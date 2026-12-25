@@ -11,6 +11,7 @@ type AsyncJob struct {
 	Kind       string    `json:"kind"`
 	State      string    `json:"state"`
 	Message    string    `json:"message,omitempty"`
+	Dropped    string    `json:"dropped,omitempty"`
 	StartedAt  time.Time `json:"started_at,omitzero"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
 	// ThenRestore tracks the safety snapshot's follow-up restore as pending, started or abandoned with a reason.
@@ -18,7 +19,9 @@ type AsyncJob struct {
 	ThenRestoreReason string `json:"then_restore_reason,omitempty"`
 	RestoreBackupID   string `json:"restore_backup_id,omitempty"`
 	RestoreRef        string `json:"-"`
+	Server            string `json:"-"`
 	Scheduled         bool   `json:"scheduled,omitempty"`
+	Replica           bool   `json:"-"`
 }
 
 type JobStatusReader interface {

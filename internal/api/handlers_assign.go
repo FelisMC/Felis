@@ -52,6 +52,8 @@ func writeAssignError(w http.ResponseWriter, r *http.Request, err error, over []
 		}
 		writeError(w, r, newError(http.StatusConflict, "quota_exceeded",
 			"the server exceeds the new owner's quota (%s); confirm to assign it anyway", strings.Join(parts, ", ")))
+	case errors.Is(err, ErrConflict):
+		writeError(w, r, newError(http.StatusConflict, "conflict", "the server's owner changed; reload before assigning it"))
 	default:
 		writeLookupError(w, r, err)
 	}
@@ -96,8 +98,9 @@ func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		UserID         string `json:"user_id"`
-		AllowOverQuota bool   `json:"allow_over_quota"`
+		UserID          string  `json:"user_id"`
+		ExpectedOwnerID *string `json:"expected_owner_id"`
+		AllowOverQuota  bool    `json:"allow_over_quota"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
@@ -107,16 +110,22 @@ func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "user_id is required"))
 		return
 	}
+	// A restore or backup that is still running belongs to the present owner.
+	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
+		writeLookupError(w, r, maintenanceError(err, ""))
+		return
+	}
 	res, err := a.serverResources(r.Context(), name)
 	if err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
-	previous, over, err := a.Repo.AssignServer(r.Context(), name, body.UserID, res, body.AllowOverQuota)
+	previous, over, err := a.Repo.AssignServer(r.Context(), name, body.UserID, body.ExpectedOwnerID, res, body.AllowOverQuota)
 	if err != nil {
 		writeAssignError(w, r, err, over)
 		return
 	}
+	a.endUploads(name, func(user string) bool { return user != body.UserID })
 	var from any
 	if previous != "" {
 		from = previous

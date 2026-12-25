@@ -106,12 +106,12 @@ func (p *PGRepo) IssueMigrationCode(ctx context.Context, sourceUserID, targetUse
 	return nil
 }
 
-func transferOwnedServersTx(ctx context.Context, tx *sql.Tx, sourceUserID, targetUserID string, now time.Time) ([]string, error) {
+func transferOwnedServersTx(ctx context.Context, tx *sql.Tx, sourceUserID, targetUserID string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx,
-		`UPDATE servers SET owner_id = $2, claimed_at = $3
+		`UPDATE servers SET owner_id = $2
 		 WHERE owner_id = $1 AND deleted_at IS NULL
 		 RETURNING name`,
-		sourceUserID, targetUserID, now)
+		sourceUserID, targetUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	switch err := tx.QueryRowContext(ctx,
 		`SELECT m.id, m.source_user_id FROM account_migrations m JOIN users u ON u.id = m.source_user_id
 		 WHERE m.code_hash = $1 AND m.target_user_id = $2 AND m.state = 'code_issued'
-		   AND m.code_expires_at > $3 AND u.role <> 'owner'
+		   AND m.code_expires_at > $3 AND u.role <> 'owner' AND NOT u.disabled AND u.deleted_at IS NULL
 		 FOR UPDATE OF m`,
 		codeHash, targetUserID, now).Scan(&migID, &sourceUserID); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -157,7 +157,10 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 		lanes[0], lanes[1] = lanes[1], lanes[0]
 	}
 	for _, id := range lanes {
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, id); err != nil {
+		switch err := lockLiveOwnerTx(ctx, tx, id); {
+		case errors.Is(err, errForbidden):
+			return "", nil, ErrLinkCodeInvalid
+		case err != nil:
 			return "", nil, err
 		}
 	}
@@ -181,8 +184,13 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 		}
 	}
 
-	moved, err := transferOwnedServersTx(ctx, tx, sourceUserID, targetUserID, now)
+	moved, err := transferOwnedServersTx(ctx, tx, sourceUserID, targetUserID)
 	if err != nil {
+		return "", nil, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE world_backups SET former_owner = $2 WHERE former_owner = $1`,
+		sourceUserID, targetUserID); err != nil {
 		return "", nil, err
 	}
 	for _, name := range moved {
@@ -190,7 +198,7 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 			return "", nil, err
 		}
 	}
-	if err := disableAuthoredSchedulesTx(ctx, tx, sourceUserID, ""); err != nil {
+	if err := disableAuthoredSchedulesTx(ctx, tx, sourceUserID); err != nil {
 		return "", nil, err
 	}
 	for _, stmt := range []string{

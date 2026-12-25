@@ -13,27 +13,19 @@ func (p *PGRepo) AllBackups(ctx context.Context, opts BackupListOpts) ([]BackupV
 }
 
 func (p *PGRepo) BackupsForAdmin(ctx context.Context, adminUserID string, opts BackupListOpts) ([]BackupView, int, error) {
-	return p.pageBackups(ctx, ` AND NOT EXISTS (
+	return p.pageBackups(ctx, ` AND (former_owner = $2 OR NOT EXISTS (
 		SELECT 1 FROM servers s
 		WHERE s.name = world_backups.server_name AND s.deleted_at IS NULL AND s.protected = true
 		  AND COALESCE(s.owner_id, '') <> $2
 		  AND NOT EXISTS (
 		    SELECT 1 FROM server_collaborators sc WHERE sc.server_name = s.name AND sc.user_id = $2
 		  )
-	)`, opts, adminUserID)
+	))`, opts, adminUserID)
 }
 
 func (p *PGRepo) BackupsForUser(ctx context.Context, userID string, opts BackupListOpts) ([]BackupView, int, error) {
 	return p.pageBackups(ctx, ` AND (
-		(
-			former_owner = $2
-			AND NOT EXISTS (
-				SELECT 1 FROM servers s
-				WHERE s.name = world_backups.server_name AND s.deleted_at IS NULL AND s.protected = true
-				  AND COALESCE(s.owner_id, '') <> $2
-				  AND NOT EXISTS (SELECT 1 FROM server_collaborators sc WHERE sc.server_name = s.name AND sc.user_id = $2)
-			)
-		)
+		former_owner = $2
 		OR EXISTS (
 			SELECT 1 FROM server_collaborators sc
 			JOIN servers s ON s.name = sc.server_name
@@ -48,7 +40,8 @@ func (p *PGRepo) pageBackups(ctx context.Context, scope string, opts BackupListO
 	match := ` FROM world_backups WHERE status = 'present' AND ($1::text = '' OR server_name = $1::text)` + scope
 	if opts.Detached {
 		match += ` AND NOT EXISTS (SELECT 1 FROM servers s WHERE s.name = world_backups.server_name
-			AND s.deleted_at IS NULL AND COALESCE(s.owner_id, '') = COALESCE(world_backups.former_owner, ''))`
+			AND s.deleted_at IS NULL AND COALESCE(s.owner_id, '') = COALESCE(world_backups.former_owner, '')
+			AND world_backups.created_at >= COALESCE(s.claimed_at, s.created_at))`
 	}
 	args := append([]any{opts.Server}, scopeArgs...)
 	var total int
@@ -106,15 +99,32 @@ func (p *PGRepo) LatestBackup(ctx context.Context, serverName string) (*BackupRe
 	return &b, nil
 }
 
-func (p *PGRepo) LatestBackupForOwner(ctx context.Context, serverName, ownerID string) (*BackupRecord, error) {
-	const q = `SELECT id, server_name, COALESCE(former_owner, ''), backup_ref, COALESCE(size_bytes, 0),
-		COALESCE(sha256, ''), created_at
-		FROM world_backups
-		WHERE server_name = $1 AND COALESCE(former_owner, '') = $2 AND status = 'present' AND corrupt_at IS NULL
-		ORDER BY created_at DESC LIMIT 1`
+func (p *PGRepo) HoldBackup(ctx context.Context, id string, until time.Time) error {
+	res, err := p.db.ExecContext(ctx,
+		`UPDATE world_backups SET held_until = GREATEST(held_until, $2) WHERE id = $1 AND status = 'present'`, id, until)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *PGRepo) LatestWorldCopy(ctx context.Context, serverName string) (*BackupRecord, error) {
+	const q = `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
+		COALESCE(b.sha256, ''), b.created_at, b.reason
+		FROM servers s JOIN world_backups b
+		  ON (b.server_name = s.name AND b.former_owner IS NOT DISTINCT FROM s.owner_id)
+		    OR (b.id = s.restored_backup_id AND s.restored_at >= COALESCE(s.claimed_at, '-infinity'))
+		WHERE s.name = $1 AND s.deleted_at IS NULL AND b.status = 'present' AND b.corrupt_at IS NULL
+		  AND (s.restored_at IS NULL OR b.id = s.restored_backup_id OR b.created_at >= s.restored_at)
+		ORDER BY COALESCE(b.id = s.restored_backup_id, false), b.created_at DESC LIMIT 1`
 	var b BackupRecord
-	switch err := p.db.QueryRowContext(ctx, q, serverName, ownerID).Scan(
-		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt); {
+	switch err := p.db.QueryRowContext(ctx, q, serverName).Scan(
+		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt, &b.Reason); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
@@ -123,13 +133,32 @@ func (p *PGRepo) LatestBackupForOwner(ctx context.Context, serverName, ownerID s
 	return &b, nil
 }
 
+func (p *PGRepo) WorldChangedAt(ctx context.Context, serverName string) (time.Time, error) {
+	var at sql.NullTime
+	err := p.db.QueryRowContext(ctx,
+		`SELECT max(t.at) FROM servers s
+		 CROSS JOIN LATERAL (SELECT s.last_active_at AS at
+		   UNION ALL SELECT w.changed_at FROM world_changes w WHERE w.server_name = s.name) t
+		 WHERE s.name = $1 AND s.deleted_at IS NULL AND t.at > COALESCE(s.claimed_at, s.created_at)`, serverName).Scan(&at)
+	return at.Time, err
+}
+
+func (p *PGRepo) RecordRestore(ctx context.Context, serverName, backupRef string, at time.Time) error {
+	_, err := p.db.ExecContext(ctx,
+		`UPDATE servers s SET restored_backup_id = b.id, restored_at = $3 FROM world_backups b
+		 WHERE s.name = $1 AND s.deleted_at IS NULL AND b.backup_ref = $2
+		   AND $3 > COALESCE(s.restored_at, s.claimed_at, s.created_at)`,
+		serverName, backupRef, at)
+	return err
+}
+
 func (p *PGRepo) BackupByID(ctx context.Context, id string) (*BackupRecord, error) {
 	const q = `SELECT id, server_name, COALESCE(former_owner, ''), backup_ref, COALESCE(size_bytes, 0),
-		corrupt_at IS NOT NULL, COALESCE(sha256, '')
+		corrupt_at IS NOT NULL, COALESCE(sha256, ''), created_at
 		FROM world_backups WHERE id = $1 AND status = 'present'`
 	var b BackupRecord
 	switch err := p.db.QueryRowContext(ctx, q, id).Scan(
-		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.Corrupt, &b.SHA256); {
+		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.Corrupt, &b.SHA256, &b.CreatedAt); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
@@ -175,6 +204,15 @@ func (p *PGRepo) LastBackupRequest(ctx context.Context, serverName string, since
 		return time.Time{}, err
 	}
 	return at.Time, nil
+}
+
+func (p *PGRepo) BackupRecordedSince(ctx context.Context, serverName string, since time.Time) (bool, error) {
+	var recorded bool
+	err := p.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM world_backups
+		 WHERE server_name = $1 AND reason IN ('manual', 'pre_restore') AND created_at >= $2)`,
+		serverName, since).Scan(&recorded)
+	return recorded, err
 }
 
 func (p *PGRepo) BackupStoreBytes(ctx context.Context) (int64, error) {

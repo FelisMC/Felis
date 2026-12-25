@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/distributed"
 )
 
 var (
@@ -92,6 +94,7 @@ func TestRetireRequest(t *testing.T) {
 		}
 	})
 
+	protect := func(repo *fakeRepo, _ *fakeCluster) { repo.byName["survival"].Protected = true }
 	for _, tc := range []struct {
 		name  string
 		p     *Principal
@@ -102,6 +105,10 @@ func TestRetireRequest(t *testing.T) {
 	}{
 		{"owner may not delete", retireOwner, `{"confirm":"survival","delete":true}`, nil, http.StatusForbidden, "forbidden"},
 		{"stranger", retireStranger, `{"confirm":"survival"}`, nil, http.StatusForbidden, "forbidden"},
+		{"owner of a protected server", retireOwner, `{"confirm":"survival"}`, protect, http.StatusConflict, "server_protected"},
+		{"admin deletes a protected server", retireAdmin, `{"confirm":"survival","delete":true}`, protect, http.StatusConflict, "server_protected"},
+		{"owner may not delete a protected server", retireOwner, `{"confirm":"survival","delete":true}`, protect, http.StatusForbidden, "forbidden"},
+		{"stranger at a protected server", retireStranger, `{"confirm":"survival"}`, protect, http.StatusForbidden, "forbidden"},
 		{"name not typed back", retireOwner, `{"confirm":"Survival"}`, nil, http.StatusBadRequest, "confirm_mismatch"},
 		{"no confirmation", retireAdmin, `{"delete":true}`, nil, http.StatusBadRequest, "confirm_mismatch"},
 		{"system server", retireAdmin, `{"confirm":"survival","delete":true}`,
@@ -152,6 +159,73 @@ func TestRetireRequest(t *testing.T) {
 	}
 }
 
+type fakeWorldLoss struct {
+	notLost   error
+	confirmed map[string]time.Time
+}
+
+func (l *fakeWorldLoss) CheckWorldLost(context.Context, string) error { return l.notLost }
+
+func (l *fakeWorldLoss) ConfirmWorldLost(_ context.Context, server string, requestedAt time.Time) error {
+	if l.notLost != nil {
+		return l.notLost
+	}
+	l.confirmed[server] = requestedAt
+	return nil
+}
+
+func (l *fakeWorldLoss) WorldLossConfirmed(_ context.Context, server string, requestedAt time.Time) (bool, error) {
+	return l.confirmed[server].Equal(requestedAt), nil
+}
+
+func TestWorldLossConfirmation(t *testing.T) {
+	platformOwner := &Principal{UserID: "root", Role: "owner", ViaAdminAccess: true}
+	const deletion = `{"confirm":"survival","delete":true,"world_lost":true}`
+	for _, tc := range []struct {
+		name    string
+		p       *Principal
+		body    string
+		notLost error
+		code    int
+		err     string
+	}{
+		{"administrator", retireAdmin, deletion, nil, http.StatusForbidden, "forbidden"},
+		{"release", platformOwner, `{"confirm":"survival","world_lost":true}`, nil, http.StatusBadRequest, "bad_request"},
+		{"node is online", platformOwner, deletion, distributed.ErrNodeNotLost, http.StatusConflict, "node_not_lost"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, repo, cl := retireAPI(tc.p)
+			loss := &fakeWorldLoss{notLost: tc.notLost, confirmed: map[string]time.Time{}}
+			a.WorldLoss = loss
+			res := putRetire(a, tc.body)
+			if res.code != tc.code || errCode([]byte(res.body)) != tc.err {
+				t.Fatalf("code = %d %q, want %d %q (%s)", res.code, errCode([]byte(res.body)), tc.code, tc.err, res.body)
+			}
+			if _, set := cl.desired["survival"]; set || repo.byName["survival"].Retire != nil || len(repo.audits) != 0 || len(loss.confirmed) != 0 {
+				t.Fatalf("a refused request left a trace: desired %v, recorded %+v, audits %+v, confirmed %v",
+					cl.desired, repo.byName["survival"].Retire, repo.audits, loss.confirmed)
+			}
+		})
+	}
+
+	t.Run("platform Owner confirms a deletion that is already pending", func(t *testing.T) {
+		a, repo, _ := retireAPI(platformOwner)
+		loss := &fakeWorldLoss{confirmed: map[string]time.Time{}}
+		a.WorldLoss = loss
+		requested := time.Date(2026, 9, 20, 8, 0, 0, 0, time.UTC)
+		repo.byName["survival"].Retire = &RetireState{RequestedAt: requested, Delete: true}
+		if res := putRetire(a, deletion); res.code != http.StatusAccepted {
+			t.Fatalf("code = %d (%s)", res.code, res.body)
+		}
+		if got := loss.confirmed["survival"]; !got.Equal(requested) {
+			t.Fatalf("confirmed for the request of %v, want %v", got, requested)
+		}
+		if len(repo.audits) != 1 || !strings.Contains(string(repo.audits[0].Payload), `"world_lost":true`) {
+			t.Fatalf("audits = %+v", repo.audits)
+		}
+	})
+}
+
 func TestRetireCancel(t *testing.T) {
 	pending := func(repo *fakeRepo, del bool) {
 		repo.byName["survival"].Retire = &RetireState{RequestedAt: time.Now(), Delete: del}
@@ -184,6 +258,29 @@ func TestRetireCancel(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a protected server keeps its deletion", func(t *testing.T) {
+		for _, tc := range []struct {
+			p    *Principal
+			code int
+			err  string
+		}{
+			{retireAdmin, http.StatusConflict, "server_protected"},
+			{retireOwner, http.StatusForbidden, "forbidden"},
+			{retireStranger, http.StatusForbidden, "forbidden"},
+		} {
+			a, repo, _ := retireAPI(tc.p)
+			pending(repo, true)
+			repo.byName["survival"].Protected = true
+			res := cancelRetire(a)
+			if res.code != tc.code || errCode([]byte(res.body)) != tc.err {
+				t.Fatalf("%s: code = %d %q, want %d %q", tc.p.UserID, res.code, errCode([]byte(res.body)), tc.code, tc.err)
+			}
+			if repo.byName["survival"].Retire == nil {
+				t.Fatalf("%s cancelled the deletion", tc.p.UserID)
+			}
+		}
+	})
 
 	t.Run("nothing pending is a quiet no-op", func(t *testing.T) {
 		a, repo, _ := retireAPI(retireOwner)

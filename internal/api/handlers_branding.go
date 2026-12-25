@@ -288,12 +288,12 @@ func (a *API) handleClearBrandingImage(kind brandingImageKind) http.HandlerFunc 
 	}
 }
 
-// checkBrandingImage inspects only the headers; the server never decodes pixels.
+// checkBrandingImage inspects only headers and lengths; the server never decodes pixels.
 func checkBrandingImage(contentType string, data []byte) error {
 	switch contentType {
 	case "image/png":
 		cfg, err := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil || cfg.Width > brandingImageMaxSide || cfg.Height > brandingImageMaxSide {
+		if err != nil || cfg.Width > brandingImageMaxSide || cfg.Height > brandingImageMaxSide || !isCompletePNG(data) {
 			return newError(http.StatusBadRequest, "bad_image", "the file is not a PNG image of at most %d×%d pixels", brandingImageMaxSide, brandingImageMaxSide)
 		}
 	case "image/webp":
@@ -304,6 +304,18 @@ func checkBrandingImage(contentType string, data []byte) error {
 		return newError(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be image/png or image/webp")
 	}
 	return nil
+}
+
+// isCompletePNG walks the chunk lengths and reports whether the file reaches its closing IEND chunk.
+func isCompletePNG(data []byte) bool {
+	const signature, overhead = 8, 12
+	for at := int64(signature); at+overhead <= int64(len(data)); {
+		if string(data[at+4:at+8]) == "IEND" {
+			return true
+		}
+		at += overhead + int64(binary.BigEndian.Uint32(data[at:at+4]))
+	}
+	return false
 }
 
 // isWebP checks the RIFF header, its length field and the first chunk type.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/distributed"
@@ -23,10 +22,11 @@ type Distribution interface {
 	LostNode(context.Context, string) (*corev1.Node, error)
 	ServersOn(context.Context, string) ([]distributed.PlacedServer, error)
 	BeginFailover(ctx context.Context, server, target, owner string, backup archivetransfer.Receipt) (distributed.Operation, error)
+	KeepStopped(ctx context.Context, server string) error
 	FencePending(context.Context) ([]string, error)
 	FailoverTarget(context.Context) (string, error)
-	LostNodes(context.Context) (map[string]time.Time, bool, error)
-	ReplicaCandidates(context.Context) ([]string, error)
+	LostNodes(context.Context) (map[string]distributed.Loss, bool, error)
+	ReplicaCandidates(context.Context) ([]distributed.ReplicaCandidate, error)
 }
 
 func (a *API) distributedReady(w http.ResponseWriter, r *http.Request) bool {
@@ -151,9 +151,28 @@ func (a *API) handleMigrationAbort(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeMigrationError(w http.ResponseWriter, r *http.Request, err error) {
+	var held *distributed.HeldError
 	switch {
+	case errors.As(err, &held):
+		writeError(w, r, maintenanceError(&MaintenanceBusyError{Kind: held.Kind}, ""))
+	case errors.Is(err, distributed.ErrArchiveDamaged):
+		writeError(w, r, newError(409, "migration_archive_damaged", "%v", err))
+	case errors.Is(err, distributed.ErrNotQuiet):
+		writeError(w, r, newError(409, "not_stopped", "stop the server completely before moving it"))
+	case errors.Is(err, distributed.ErrAttemptEnding):
+		writeError(w, r, newError(409, "maintenance_in_progress", "%v", err))
 	case errors.Is(err, distributed.ErrBusy):
 		writeError(w, r, newError(409, "migration_busy", "%v", err))
+	case errors.Is(err, distributed.ErrSettled):
+		writeError(w, r, newError(409, "migration_settled", "%v", err))
+	case errors.Is(err, distributed.ErrSystemServer):
+		writeError(w, r, newError(409, "system_server", "%v", err))
+	case errors.Is(err, distributed.ErrSameNode):
+		writeError(w, r, newError(400, "bad_node", "%v", err))
+	case errors.Is(err, distributed.ErrTargetOffline):
+		writeError(w, r, newError(503, "node_unavailable", "%v", err))
+	case errors.Is(err, distributed.ErrNoWorld):
+		writeError(w, r, errNoWorldVolume())
 	case errors.Is(err, distributed.ErrNotFound), apierrors.IsNotFound(err):
 		writeError(w, r, newError(404, "not_found", "%v", err))
 	case apierrors.IsConflict(err):

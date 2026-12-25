@@ -298,7 +298,7 @@ func (a *API) handleSetAPITokenSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	raw, _ := json.Marshal(body.Enabled)
 	if err := a.Repo.CompareAndSetSetting(r.Context(), APITokensEnabledKey, expected, raw); err != nil {
-		writeError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	a.auditDetail(r, "platform.api_tokens", "platform", map[string]any{"enabled": body.Enabled})

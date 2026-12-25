@@ -240,6 +240,30 @@ func (p *PGRepo) RemovePlayerBlacklist(ctx context.Context, mcUUID string) error
 	return nil
 }
 
+func (p *PGRepo) ThirdPartyName(ctx context.Context, mcUUID, profileName, sourcesRevision string) (string, error) {
+	var gameName string
+	err := p.db.QueryRowContext(ctx,
+		`SELECT game_name FROM third_party_names
+		 WHERE mc_uuid = $1 AND profile_name = $2 AND sources_revision = $3`,
+		mcUUID, profileName, sourcesRevision).Scan(&gameName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return gameName, err
+}
+
+func (p *PGRepo) SaveThirdPartyName(ctx context.Context, mcUUID, profileName, gameName, sourcesRevision string) error {
+	_, err := p.db.ExecContext(ctx,
+		`INSERT INTO third_party_names AS t (mc_uuid, profile_name, game_name, sources_revision) VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (mc_uuid) DO UPDATE
+		   SET profile_name = EXCLUDED.profile_name, game_name = EXCLUDED.game_name,
+		       sources_revision = EXCLUDED.sources_revision, decided_at = now()
+		 WHERE (t.profile_name, t.game_name, t.sources_revision)
+		   IS DISTINCT FROM (EXCLUDED.profile_name, EXCLUDED.game_name, EXCLUDED.sources_revision)`,
+		mcUUID, profileName, gameName, sourcesRevision)
+	return err
+}
+
 func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error) {
 	rows, err := p.db.QueryContext(ctx,
 		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at, confirmed
@@ -259,25 +283,18 @@ func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAcco
 	return out, rows.Err()
 }
 
-func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID, passkeyDomain string) error {
+func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID string, on SignInSupport) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var role, username string
-	var emailVerified bool
-	switch err := tx.QueryRowContext(ctx,
-		`SELECT role::text, username, email_verified FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
-		userID).Scan(&role, &username, &emailVerified); {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNotFound
-	case err != nil:
+	m, err := lockSignInMethodsTx(ctx, tx, userID, on)
+	if err != nil {
 		return err
 	}
-
-	var mine, totalLinks, otherMethods int
+	var mine, totalLinks int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT count(*) FILTER (WHERE mc_uuid = $2), count(*) FROM account_links WHERE user_id = $1`,
 		userID, mcUUID).Scan(&mine, &totalLinks); err != nil {
@@ -286,17 +303,10 @@ func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID, passkeyDo
 	if mine == 0 {
 		return ErrNotFound
 	}
-	if PlatformRole(role) == RoleUser && totalLinks == 1 && !emailVerified {
-		// An authenticator signs in by username, which the unlink renames when it is the player's UUID.
-		if err := tx.QueryRowContext(ctx,
-			`SELECT (SELECT count(*) FROM webauthn_credentials WHERE user_id = $1 AND domain = $3)
-			      + (SELECT count(*) FROM user_totp WHERE user_id = $1 AND NOT pending AND $2)`,
-			userID, username != mcUUID, passkeyDomain).Scan(&otherMethods); err != nil {
-			return err
-		}
-		if otherMethods == 0 {
-			return ErrLastLoginMethod
-		}
+	// An authenticator signs in by username, which the unlink renames when it is the player's UUID.
+	totpStays := m.totp && m.username != mcUUID
+	if PlatformRole(m.role) == RoleUser && totalLinks == 1 && !m.email && m.passkeys == 0 && !totpStays {
+		return ErrLastLoginMethod
 	}
 
 	if _, err := tx.ExecContext(ctx,

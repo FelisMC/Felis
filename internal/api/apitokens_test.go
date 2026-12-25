@@ -140,6 +140,7 @@ func TestAdminAPIToken(t *testing.T) {
 
 func TestAPITokenRevokesOnFactorChange(t *testing.T) {
 	f := newTokenFixture(t)
+	f.api.Mailer = &captureMailer{}
 	f.repo.passkeyCreds["player-key"] = PasskeyCredential{ID: "player-key", UserID: "u1", CredentialID: "c-u1", Domain: testPasskeyDomain, UserVerified: true}
 
 	key, _ := f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))

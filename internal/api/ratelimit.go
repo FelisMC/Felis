@@ -143,6 +143,21 @@ func (s *bucketSet) peek(key string) (bool, time.Duration) {
 	return false, s.wait(b)
 }
 
+// refund returns one token to a key that has spent some.
+func (s *bucketSet) refund(key string) {
+	if s == nil || !s.limit.enabled() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.buckets[key]
+	if !ok {
+		return
+	}
+	s.refill(b, s.now())
+	b.tokens = math.Min(float64(s.limit.Burst), b.tokens+1)
+}
+
 // wait requires mu.
 func (s *bucketSet) wait(b *tokenBucket) time.Duration {
 	missing := 1 - b.tokens
@@ -173,7 +188,7 @@ func (a *API) unauthMailGate() *bucketSet {
 
 // unauthSourceMailLimit is each client network's share of the unauthenticated mail budget.
 func unauthSourceMailLimit(unauth RateLimit) RateLimit {
-	return RateLimit{Burst: max(unauth.Burst/4, 2), PerMinute: unauth.PerMinute / 6}
+	return RateLimit{Burst: max(unauth.Burst/2, 2), PerMinute: unauth.PerMinute / 6}
 }
 
 // unauthSourceMailGate must be spent alike for known and unknown addresses.
@@ -192,6 +207,16 @@ func (a *API) takeUnauthSourceMail(r *http.Request) error {
 			"too many sign-in codes were requested from this network; try again shortly").retryAfter(wait)
 	}
 	return nil
+}
+
+const signInMailRefundWindow = time.Hour
+
+// refundSignInMail gives the caller's network back the code a completed sign-in used, once per account and signInMailRefundWindow.
+func (a *API) refundSignInMail(r *http.Request, userID string) {
+	if _, ok := a.otpLimiter().reserve("login:refund:"+userID, signInMailRefundWindow); !ok {
+		return
+	}
+	a.unauthSourceMailGate().refund(sourceKey(a.clientIP(r)))
 }
 
 const (

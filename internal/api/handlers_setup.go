@@ -33,23 +33,9 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Consume the setup token and persist the session atomically so a storage failure does not invalidate the setup link.
-	sessionToken, session := a.mintSession(r, "")
-	userID, err := a.Repo.RedeemSetupToken(r.Context(), hashCookie(token), a.now(), session)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		// Return the same 400 for unknown, consumed and expired tokens.
-		a.authFailure(r, "setup_redeem", "bad_token", nil)
-		writeError(w, r, newError(http.StatusBadRequest, "setup_token_invalid",
-			"this setup link is invalid or has already been used"))
-		return
-	case err != nil:
-		writeError(w, r, err)
-		return
-	}
-	u, err := a.Repo.UserByID(r.Context(), userID)
+	u, err := a.Repo.SetupTokenUser(r.Context(), hashCookie(token), a.now())
 	if err != nil {
-		writeError(w, r, err)
+		a.writeSetupTokenError(w, r, err)
 		return
 	}
 	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
@@ -58,12 +44,14 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !allowed {
-		if err := a.Repo.RevokeSession(r.Context(), session.TokenHash); err != nil {
-			writeError(w, r, err)
-			return
-		}
 		a.authFailure(r, "setup_redeem", "team_mode_staff_only", u)
 		writeError(w, r, errTeamModeOnly)
+		return
+	}
+	// Consume the setup token and persist the session atomically so a storage failure does not invalidate the setup link.
+	sessionToken, session := a.mintSession(r, "")
+	if _, err := a.Repo.RedeemSetupToken(r.Context(), hashCookie(token), a.now(), session); err != nil {
+		a.writeSetupTokenError(w, r, err)
 		return
 	}
 	a.clearLoginLockouts(r, u)
@@ -77,6 +65,17 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.setup_redeem", "")
 	writeJSON(w, http.StatusOK, view)
+}
+
+// writeSetupTokenError answers unknown, consumed and expired tokens with the same 400.
+func (a *API) writeSetupTokenError(w http.ResponseWriter, r *http.Request, err error) {
+	if !errors.Is(err, ErrNotFound) {
+		writeError(w, r, err)
+		return
+	}
+	a.authFailure(r, "setup_redeem", "bad_token", nil)
+	writeError(w, r, newError(http.StatusBadRequest, "setup_token_invalid",
+		"this setup link is invalid or has already been used"))
 }
 
 func (a *API) handleSetupStatus(w http.ResponseWriter, r *http.Request) {

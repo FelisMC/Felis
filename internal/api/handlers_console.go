@@ -22,28 +22,52 @@ var permissionCommands = map[string]bool{
 	"perm": true, "perms": true, "permission": true, "permissions": true, "pex": true, "permissionsex": true,
 }
 
-// freeTextCommands carry words for players to read, so a permission command named in one is only text.
-var freeTextCommands = map[string]bool{
+// inertCommands never run their arguments, so a permission command named in one is only a word or a player's name.
+var inertCommands = map[string]bool{
 	"say": true, "me": true, "tell": true, "msg": true, "w": true, "teammsg": true, "tm": true,
-	"tellraw": true, "title": true, "kick": true, "ban": true, "ban-ip": true,
+	"tellraw": true, "title": true, "kick": true, "ban": true, "ban-ip": true, "pardon": true, "whitelist": true,
+	"tp": true, "teleport": true, "spawnpoint": true, "gamemode": true, "kill": true, "clear": true,
+	"effect": true, "experience": true, "xp": true, "tag": true, "team": true, "scoreboard": true,
+	"advancement": true, "recipe": true,
 }
 
 // grantsPermissions matches a permission command anywhere in the line, because other commands run the ones passed to them.
 func grantsPermissions(command string) bool {
 	fields := strings.Fields(strings.ToLower(command))
-	if len(fields) == 0 || freeTextCommands[bareCommand(fields[0])] {
+	if len(fields) == 0 {
 		return false
 	}
+	first := bareCommand(fields[0])
+	if inertCommands[first] {
+		return false
+	}
+	if first == "execute" || first == "return" {
+		fields = beforeInertRun(fields)
+	}
 	return slices.ContainsFunc(fields, func(f string) bool { return permissionCommands[bareCommand(f)] })
+}
+
+// beforeInertRun drops an inert command after the last run; an earlier run may be the name of an objective or a tag.
+func beforeInertRun(fields []string) []string {
+	for i := len(fields) - 2; i > 0; i-- {
+		if fields[i] != "run" {
+			continue
+		}
+		if inertCommands[bareCommand(fields[i+1])] {
+			return fields[:i]
+		}
+		return fields
+	}
+	return fields
 }
 
 func bareCommand(token string) string {
 	return strings.Trim(token[strings.LastIndexByte(token, ':')+1:], `/"'`)
 }
 
-func isStopCommand(command string) bool {
+func isBareCommand(command, want string) bool {
 	fields := strings.Fields(strings.ToLower(command))
-	return len(fields) == 1 && bareCommand(fields[0]) == "stop"
+	return len(fields) == 1 && bareCommand(fields[0]) == want
 }
 
 func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +105,7 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if isStopCommand(command) {
+	if isBareCommand(command, "stop") {
 		if a.stopServer(w, r, name) {
 			writeJSON(w, http.StatusOK, ConsoleCommandResult{Name: name, Transport: "platform"})
 		}
@@ -101,6 +125,13 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
 		writeLookupError(w, r, maintenanceError(err, ""))
+		return
+	}
+	// The platform carries out a bare restart command itself.
+	if isBareCommand(command, "restart") {
+		if a.restartServer(w, r, rec) {
+			writeJSON(w, http.StatusOK, ConsoleCommandResult{Name: name, Transport: "platform"})
+		}
 		return
 	}
 

@@ -41,14 +41,21 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 	if !a.requireServerStartAllowed(w, r, name) {
 		return
 	}
-	if info.CrashStopped {
+	var operatorsOnly error
+	switch {
+	case info.CrashStopped:
+		operatorsOnly = errCrashStopped
+	case info.StopsInSeconds > 0:
+		operatorsOnly = errStopUnderway
+	}
+	if operatorsOnly != nil {
 		canOp, _, err := a.checkServerAccess(r.Context(), p, name, rec, ActionOperate)
 		if err != nil {
 			writeError(w, r, err)
 			return
 		}
 		if !canOp {
-			writeError(w, r, errCrashStopped)
+			writeError(w, r, operatorsOnly)
 			return
 		}
 	}
@@ -66,14 +73,7 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusTooManyRequests, "cooldown", "wake is cooling down, retry shortly"))
 		return
 	}
-	ok, err := a.withinRunningCap(r.Context(), info, policy.MaxRunningServers)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !ok {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "at_capacity",
-			"the cluster is at its running-server cap; retry once a server stops"))
+	if !a.requireRunningCap(w, r, info, policy.MaxRunningServers) {
 		return
 	}
 
@@ -100,27 +100,33 @@ func (a *API) handleRestart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if a.restartServer(w, r, rec) {
+		writeJSON(w, http.StatusAccepted, map[string]string{"name": rec.Name, "desiredState": "Running"})
+	}
+}
+
+func (a *API) restartServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord) bool {
 	if !a.requireServerStartAllowed(w, r, rec.Name) {
-		return
+		return false
 	}
 	if rec.Retire != nil {
 		writeError(w, r, errServerRetiring)
-		return
+		return false
 	}
 	if err := a.Cluster.RestartServer(r.Context(), rec.Name); err != nil {
 		writeLookupError(w, r, maintenanceError(err, "wait for maintenance to finish before restarting"))
-		return
+		return false
 	}
 	a.audit(r, "server.restart", rec.Name)
-	writeJSON(w, http.StatusAccepted, map[string]string{"name": rec.Name, "desiredState": "Running"})
+	return true
 }
 
 func (a *API) handleKill(w http.ResponseWriter, r *http.Request) {
-	rec, _, ok := a.authorizeServer(w, r, ActionOperate)
+	rec, _, ok := a.authorizeServer(w, r, ActionManage)
 	if !ok {
 		return
 	}
-	if err := a.Cluster.KillServer(r.Context(), rec.Name); err != nil {
+	if err := a.takeDownByHand(r.Context(), rec.Name, StepKill); err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
@@ -150,6 +156,19 @@ func (a *API) handleCancelStop(w http.ResponseWriter, r *http.Request) {
 	if !a.requireServerStartAllowed(w, r, rec.Name) {
 		return
 	}
+	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
+	if err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	policy, _, err := a.readWakePolicy(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !a.requireRunningCap(w, r, info, policy.MaxRunningServers) {
+		return
+	}
 	if err := a.Cluster.CancelStop(r.Context(), rec.Name); err != nil {
 		writeLookupError(w, r, err)
 		return
@@ -158,8 +177,18 @@ func (a *API) handleCancelStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"name": rec.Name, "desiredState": "Running"})
 }
 
+// takeDownByHand also ends the scheduled runs that would start the server again.
+func (a *API) takeDownByHand(ctx context.Context, name, step string) error {
+	if a.Schedules != nil {
+		if err := a.Schedules.CallOffRestarts(ctx, name, stoppedByHandDetail); err != nil {
+			return err
+		}
+	}
+	return a.takeDown(ctx, name, step)
+}
+
 func (a *API) stopServer(w http.ResponseWriter, r *http.Request, name string) bool {
-	if err := a.Cluster.SetDesiredState(r.Context(), name, v1alpha1.DesiredStopped); err != nil {
+	if err := a.takeDownByHand(r.Context(), name, StepStop); err != nil {
 		writeLookupError(w, r, err)
 		return false
 	}
@@ -280,6 +309,7 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 	// The internal face (no principal) is the platform itself; externally, only the owner and staff get the full record.
 	withUsage := a.usageInfo(*info)
 	info = &withUsage
+	var idle *IdleNotice
 	if p := principalFromContext(r.Context()); p != nil {
 		rec, err := a.Repo.ServerByName(r.Context(), name)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -300,11 +330,27 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 			if rec != nil {
 				joined.Protected = rec.Protected
 				joined.Retiring, joined.Tags = rec.Retire, rec.Tags
+				idle = rec.Idle
 			}
 			info = &joined
 		}
 	}
-	writeJSON(w, http.StatusOK, info)
+	removalAt, err := a.removalAt(r.Context(), idle)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if info.Retiring, err = a.retireStatus(r.Context(), name, info.Retiring); err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, serverStatusView{ServerInfo: info, RemovalAt: removalAt})
+}
+
+type serverStatusView struct {
+	*ServerInfo
+	// RemovalAt is when an idle server is archived and released, for viewers with access only.
+	RemovalAt *time.Time `json:"removalAt,omitempty"`
 }
 
 func publicServerInfo(s *ServerInfo) *ServerInfo {
@@ -362,6 +408,10 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 			if servers[i].AccessRole == AccessRoleNone {
 				continue
 			}
+		}
+		if servers[i].RemovalAt, err = a.removalAt(r.Context(), servers[i].Idle); err != nil {
+			writeError(w, r, err)
+			return
 		}
 		filtered = append(filtered, servers[i])
 	}
@@ -453,7 +503,12 @@ func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
 			CollabRole:   collabRoles[s.Name],
 			System:       system,
 		})
-		views = append(views, fleetServerView{ServerInfo: s, Owner: o.Owner, System: system,
+		removalAt, err := a.removalAt(r.Context(), o.Idle)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		views = append(views, fleetServerView{ServerInfo: s, Owner: o.Owner, System: system, RemovalAt: removalAt,
 			Owned:        o.OwnerID != "" && o.OwnerID == p.UserID,
 			Claimable:    caps.CommunityMode() && known && o.OwnerID == "" && !o.Protected && o.Retire == nil && !system,
 			OwnerUnknown: unknown})
@@ -471,7 +526,8 @@ type fleetServerView struct {
 	// OwnerUnknown means an empty Owner does not establish that the server is unclaimed.
 	OwnerUnknown bool `json:"ownerUnknown,omitempty"`
 	// System identifies platform services with reserved names and no player ownership.
-	System bool `json:"system,omitempty"`
+	System    bool       `json:"system,omitempty"`
+	RemovalAt *time.Time `json:"removalAt,omitempty"`
 }
 
 type createServerRequest struct {
@@ -543,7 +599,7 @@ func (a *API) seedAndAssignServer(w http.ResponseWriter, r *http.Request, body c
 		return nil, true
 	}
 	// Staff choose the owner deliberately, so the owner's self-service quota does not refuse it.
-	_, over, err := a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, res, true)
+	_, over, err := a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, nil, res, true)
 	if err != nil {
 		a.discardSeededServer(r.Context(), body.Name, "", time.Time{}, "could not go to its owner")
 		writeAssignError(w, r, err, over)
@@ -560,6 +616,29 @@ func (a *API) discardSeededServer(ctx context.Context, name, owner string, seede
 		log.Printf("api: server %s %s and its row could not be discarded (request_id=%s): %v",
 			name, why, requestIDFromContext(ctx), err)
 	}
+}
+
+// createSeededServer reads the server back after an unclear create and drops its row only when the cluster has no such server.
+func (a *API) createSeededServer(ctx context.Context, in CreateServerInput, owner string, seededAt time.Time) error {
+	err := a.Cluster.CreateServer(ctx, in)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrConflict) {
+		return newError(http.StatusConflict, "already_exists", "a server named %q already exists", in.Name)
+	}
+	checkCtx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	switch _, checkErr := a.Cluster.GetServer(checkCtx, in.Name); {
+	case checkErr == nil:
+		return nil
+	case errors.Is(checkErr, ErrNotFound):
+		a.discardSeededServer(ctx, in.Name, owner, seededAt, "was refused by the cluster")
+	default:
+		log.Printf("api: server %s may exist after a failed create, so its row stays (request_id=%s): %v",
+			in.Name, requestIDFromContext(ctx), checkErr)
+	}
+	return err
 }
 
 func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
@@ -635,6 +714,10 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		MemoryMB:  quantityToMB(resources.Limits[corev1.ResourceMemory]),
 		StorageMB: worldStorageMB(storage),
 	}
+	// A client that hangs up midway must not leave a server without its row or a row without its server.
+	ctx, cancel := detachedCleanupCtx(r.Context())
+	defer cancel()
+	r = r.WithContext(ctx)
 	over, ok := a.seedAndAssignServer(w, r, body, res)
 	if !ok {
 		return
@@ -645,12 +728,7 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		DisplayName: displayName, Image: image, JavaMemory: javaMemory,
 		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw,
 	}
-	if err := a.Cluster.CreateServer(r.Context(), in); err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
-			return
-		}
-		a.discardSeededServer(r.Context(), body.Name, "", time.Time{}, "was refused by the cluster")
+	if err := a.createSeededServer(r.Context(), in, "", time.Time{}); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -909,6 +987,7 @@ type patchServerRequest struct {
 	Env                *[]v1alpha1.EnvVar    `json:"env,omitempty"`
 	StopCommands       *[]string             `json:"stop_commands,omitempty"`
 	ExtraPorts         *[]v1alpha1.ExtraPort `json:"extraPorts,omitempty"`
+	Base               *settingsBase         `json:"base,omitempty"`
 	// Software type or Minecraft-version changes require confirmation; moving from a server image also requires EULA acceptance.
 	Software              *softwareRequest `json:"software,omitempty"`
 	ConfirmSoftwareChange bool             `json:"confirmSoftwareChange,omitempty"`
@@ -997,7 +1076,7 @@ func validateStoragePatch(raw string, disk *ServerDiskUsage) (string, error) {
 func buildScalarServerPatch(body patchServerRequest) (ServerSpecPatch, []string, error) {
 	patch := ServerSpecPatch{
 		JavaFlags: body.JavaFlags, Args: body.Args, Env: body.Env,
-		StopCommands: body.StopCommands, ExtraPorts: body.ExtraPorts,
+		StopCommands: body.StopCommands, ExtraPorts: body.ExtraPorts, Base: body.Base,
 	}
 	// Keep changed non-nil so no-op patches serialize as an empty array.
 	changed := []string{}
@@ -1189,7 +1268,7 @@ func applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body p
 			writeError(w, r, err)
 			return corev1.ResourceRequirements{}, false, false
 		}
-		patch.StorageSize = &size
+		patch.StorageSize, patch.SizeBase = &size, sizeOf(info)
 		*changed = append(*changed, "storage")
 	}
 	if body.Memory == nil && body.Resources == nil {
@@ -1208,7 +1287,7 @@ func applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body p
 	if body.Memory != nil || memMoved {
 		patch.JavaMemory = &javaMemory
 	}
-	patch.Resources = &resources
+	patch.Resources, patch.SizeBase = &resources, sizeOf(info)
 	if body.Memory != nil {
 		*changed = append(*changed, "memory")
 	}
@@ -1270,6 +1349,10 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 	if errors.Is(err, ErrQuotaExceeded) {
 		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded",
 			"this change would exceed the server owner's resource quota"))
+		return false
+	}
+	if errors.Is(err, ErrResizeAdminOnly) {
+		writeError(w, r, newError(http.StatusForbidden, "resize_admin_only", "%v", ErrResizeAdminOnly))
 		return false
 	}
 	if err != nil {

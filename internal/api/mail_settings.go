@@ -324,10 +324,10 @@ func relayTestError(err error) *apiError {
 	log.Printf("api: relay check failed: %v", err)
 	code, text := "smtp_failed", "the relay did not accept the test message"
 	switch {
-	case strings.Contains(msg, "refusing to dial"), strings.Contains(msg, "smtp: dial"), strings.Contains(msg, "smtp: handshake"):
-		code, text = "smtp_unreachable", "the relay could not be reached at that host and port"
 	case strings.Contains(msg, "STARTTLS"), strings.Contains(msg, "starttls"), strings.Contains(msg, "tls:"), strings.Contains(msg, "x509"):
 		code, text = "smtp_tls", "the relay's TLS could not be established"
+	case strings.Contains(msg, "refusing to dial"), strings.Contains(msg, "smtp: dial"), strings.Contains(msg, "smtp: handshake"):
+		code, text = "smtp_unreachable", "the relay could not be reached at that host and port"
 	case strings.Contains(msg, "unencrypted connection"):
 		code, text = "smtp_auth_unencrypted", "the connection to the relay is not encrypted, so the user name and password are not sent"
 	case strings.Contains(msg, "smtp: auth"):

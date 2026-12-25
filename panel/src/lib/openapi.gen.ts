@@ -31,7 +31,10 @@ export interface paths {
         /** Read durable migration progress. */
         get: operations["latestWorldMigrationStatus"];
         put?: never;
-        /** Migrate an already stopped world; persistent lock survives controller restart. */
+        /**
+         * Migrate an already stopped world; persistent lock survives controller restart.
+         * @description bad_node answers a target that is offline, not approved or the server's own node. 409 no_world_volume means that the server has never been started.
+         */
         post: operations["startWorldMigration"];
         delete?: never;
         options?: never;
@@ -65,7 +68,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Retry a failed migration, retaining the source and stopped state. */
+        /**
+         * Retry a failed migration, retaining the source and stopped state.
+         * @description A migration whose archive was found damaged archives the source world again first. When that is not possible, or for a failover, the answer is 409 migration_archive_damaged and only aborting remains. A migration or failover that has already ended answers 409 migration_settled. While a Job of the failed attempt is still running the answer is 409 maintenance_in_progress; retry once it has ended. 503 node_unavailable means that the target node is still offline.
+         */
         post: operations["retryWorldMigration"];
         delete?: never;
         options?: never;
@@ -84,7 +90,7 @@ export interface paths {
         put?: never;
         /**
          * Give up a failed migration; the server stays on its source world and node.
-         * @description Only a failed migration that never switched can be aborted. Its Jobs and its partial target world are removed and the maintenance lock is released, so the server can start where it was. The safety backup stays as a restore point. The target node does not need to be online.
+         * @description Only a failed migration that never switched can be aborted. Its Jobs and its partial target world are removed and the maintenance lock is released, so the server can start where it was. The safety backup stays as a restore point. The target node does not need to be online. A migration or failover that has already ended answers 409 migration_settled.
          */
         post: operations["abortWorldMigration"];
         delete?: never;
@@ -182,7 +188,7 @@ export interface paths {
         put?: never;
         /**
          * Create a server (admin).
-         * @description Requires a staff session on the operator console host. The server runs either a whitelisted server image or server software on the runtime image, never both. An image in the platform registry is stored pinned to the digest its tag names at creation (name:tag@sha256:…), so a later push over the tag never moves the server; 400 image_not_in_registry when the registry lacks the tag, 503 registry_unavailable when it cannot be asked. Server software needs acceptEula (400 eula_required); 502 software_metadata_unavailable when its download site cannot be reached, 503 runtime_unavailable while its Java runtime is not yet in the platform registry. On a single-node install whose host has under 3.5 GiB of memory, 409 host_too_small: such a host runs only the platform.
+         * @description Requires a staff session on the operator console host. The server runs either a whitelisted server image or server software on the runtime image, never both. An image in the platform registry is stored pinned to the digest its tag names at creation (name:tag@sha256:…), so a later push over the tag never moves the server; 400 image_not_in_registry when the registry lacks the tag, 503 registry_unavailable when it cannot be asked. An image from another registry is pinned the same way when that registry answers; otherwise it is stored with its tag alone. Server software needs acceptEula (400 eula_required); 502 software_metadata_unavailable when its download site cannot be reached, 503 runtime_unavailable while its Java runtime is not yet in the platform registry. On a single-node install whose host has under 3.5 GiB of memory, 409 host_too_small: such a host runs only the platform.
          */
         post: operations["createServer"];
         delete?: never;
@@ -200,13 +206,13 @@ export interface paths {
         };
         /**
          * What failing a lost worker over would do (Owner).
-         * @description The user servers whose worlds are on the node, each with the newest intact backup a failover would restore (so what it loses), and the online nodes that can take the worlds. lost is true only for an offline worker.
+         * @description The user servers whose worlds are on the node, each with the newest intact copy a failover would restore (so what it loses), and the online nodes that can take the worlds. lost is true for an offline worker and, with controller high availability, for an offline controller.
          */
         get: operations["failoverPlan"];
         put?: never;
         /**
          * Fail a lost worker over to another node (Owner).
-         * @description Starts a failover of every server on the node towards targetNode, each from its newest intact backup, and fences the node (cordon, remove its approval, taint it out of service). A server already failing over keeps its failover; one without an intact backup, or that cannot start, is reported in skipped and left where it is. confirm must repeat the node's name.
+         * @description Starts a failover of every server on the node towards targetNode, each from its newest intact copy, and fences the node (cordon, remove its approval, taint it out of service). A server already failing over keeps its failover; one without an intact backup, or that cannot start, is reported in skipped and left where it is. confirm must repeat the node's name.
          */
         post: operations["failOverNode"];
         delete?: never;
@@ -577,8 +583,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Break-glass on-demand world backup (service token; server must be stopped).
-         * @description The break-glass console (root on the node, holding the service token) POSTs here to snapshot a stopped world while the API is alive — it goes through the API rather than direct-to-CRD because rendering the backup Job needs deployment coordinates only felis-api holds. Same RWO stopped-gate and async 202 as the external backupNow; there is no Principal (trusted machine caller), and the action is audited to "break-glass".
+         * Break-glass on-demand world backup (service token).
+         * @description The break-glass console (root on the node, holding the service token) POSTs here to snapshot a world while the API is alive — it goes through the API rather than direct-to-CRD because rendering the backup Job needs deployment coordinates only felis-api holds. Same server states and async 202 as the external backupNow; there is no Principal (trusted machine caller), and the action is audited to "break-glass".
          */
         post: operations["internalBackupNow"];
         delete?: never;
@@ -682,8 +688,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Force stop your own server, or a system service as staff.
-         * @description Records a durable stop request for the operator to delete the game pod with zero termination grace and scale the workload to zero, without saving or warning players. Changes since the last save may be lost. Repeated requests are idempotent. Starting is refused until the operator has processed the request. Audited as server.kill.
+         * Force stop a server you own or manage, or a system service as staff.
+         * @description Operators cannot force stop. Records a durable stop request for the operator to delete the game pod with zero termination grace and scale the workload to zero, without saving or warning players. Changes since the last save may be lost. Repeated requests are idempotent. Starting is refused until the operator has processed the request. Audited as server.kill.
          */
         post: operations["kill"];
         delete?: never;
@@ -723,7 +729,7 @@ export interface paths {
         put?: never;
         /**
          * Restart your own running server, or a system service as staff.
-         * @description Records a durable request for the operator to gracefully recreate the game pod. Desired state remains Running. A concurrent stop supersedes the request; maintenance blocks admission. A full disk quota returns 409 disk_full until a successful fresh sample is below the quota.
+         * @description Records a durable request for the operator to gracefully recreate the game pod. Desired state remains Running. A concurrent stop supersedes the request; maintenance blocks admission. A full disk quota returns 409 disk_full until a successful fresh sample is below the quota; the message names the last measured use and the quota in bytes.
          */
         post: operations["restart"];
         delete?: never;
@@ -778,7 +784,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Toggle protected mode on a server (Owner). */
+        /**
+         * Toggle protected mode on a server (Owner).
+         * @description Turning protection on withdraws a pending release or deletion, and schedules saved by admins without a role on the server continue under the Owner's account.
+         */
         put: operations["setServerProtection"];
         post?: never;
         delete?: never;
@@ -833,7 +842,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a console command during startup or running (owner-or-admin).
-         * @description Requires desiredState Running and phase Starting or Running, but not readiness. Maintenance blocks input without creating a world volume. Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried first for its reply. Only failure before command execution starts may fall back once to the running game container's stdin. The fixed attach sends one line without a TTY and without reading stdout or stderr. Commands to one server are serialized and waiting is cancelable. Once execution starts, loss of a reply or interrupted delivery returns command_outcome_unknown and never automatically sends a second command. A stdin success confirms submission, not completion; check the console log for results. An older Pod without stdin needs a normal restart. RCON passwords are never accepted or returned. op, deop and LuckPerms commands, typed directly or inside execute or return run, need manage access; an operator collaborator gets 403 permission_command_needs_manager. A bare stop command (also /stop or minecraft:stop) is not sent to the game; it performs the same stop as POST /servers/{name}/stop and returns transport platform.
+         * @description Requires desiredState Running and phase Starting or Running, but not readiness. Maintenance blocks input without creating a world volume. Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried first for its reply. Only failure before command execution starts may fall back once to the running game container's stdin. The fixed attach sends one line without a TTY and without reading stdout or stderr. Commands to one server are serialized and waiting is cancelable. Once execution starts, loss of a reply or interrupted delivery returns command_outcome_unknown and never automatically sends a second command. A stdin success confirms submission, not completion; check the console log for results. An older Pod without stdin needs a normal restart. RCON passwords are never accepted or returned. A line that names op, deop or a permission plugin's command needs manage access, unless its command, or the one execute or return runs, only takes the word as text or as a player's name (say, whitelist, tp and similar); an operator collaborator gets 403 permission_command_needs_manager. A bare stop or restart command (also /stop or minecraft:stop) is not sent to the game; it performs the same action as POST /servers/{name}/stop or POST /servers/{name}/restart and returns transport platform.
          */
         post: operations["command"];
         delete?: never;
@@ -998,7 +1007,7 @@ export interface paths {
         put?: never;
         /**
          * Set or unset a LuckPerms permission node. Owner/admin only.
-         * @description Translates to "lp user <player> permission set <node> <true|false> [world=<world>]" (or unset). An omitted value defaults to true (grant), not false (deny). Player, node and world are charset-validated before the command is assembled. The RCON password is never accepted or returned.
+         * @description Translates to "lp user <player> permission set <node> <true|false> [world=<world>]", or to unset followed by unsettemp, which also removes a temporary entry. An omitted value defaults to true (grant), not false (deny). The player's current entries are read first so that the answer can name the way back. Player, node and world are charset-validated before the command is assembled. The RCON password is never accepted or returned.
          */
         post: operations["accessPermission"];
         delete?: never;
@@ -1018,7 +1027,7 @@ export interface paths {
         put?: never;
         /**
          * Add or remove a player's LuckPerms parent group. Owner/admin only.
-         * @description Translates to "lp user <player> parent add|remove <group>". Player and group are charset-validated before the command is assembled. The RCON password is never accepted or returned.
+         * @description Translates to "lp user <player> parent add|remove <group>"; a removal also sends removetemp, which removes a temporary membership. The player's current groups are read first so that the answer can name the way back. Player and group are charset-validated before the command is assembled. The RCON password is never accepted or returned.
          */
         post: operations["accessGroup"];
         delete?: never;
@@ -1036,7 +1045,7 @@ export interface paths {
         };
         /**
          * Read a player's LuckPerms groups and permission nodes. Owner/admin only.
-         * @description Translates to "lp user <player> permission info" over RCON and parses the paginated, colour-coded reply (up to 10 pages) into structured entries. Parent groups (granted group.<name> nodes without a world context) are split out from plain permission nodes. The raw concatenated RCON output is echoed back for anything the parser cannot represent.
+         * @description Translates to "lp user <player> parent info" and "permission info" over RCON and parses the paginated, colour-coded replies (up to 10 pages each) into structured entries. LuckPerms answers on a thread of its own, so its text can miss the RCON reply; read is false when an answer stayed incomplete, and the lists then hold only what arrived. Groups that apply everywhere and without an end are in groups; every other entry is in permissions, a group there as group.<name>.
          */
         get: operations["accessLuckPermsInfo"];
         put?: never;
@@ -1097,13 +1106,13 @@ export interface paths {
         get?: never;
         /**
          * Give the server up (owner) or delete it (admin). The reaper carries it out.
-         * @description The server is stopped and the request recorded; the reaper, the one component that deletes a world, carries it out on its next daily run. It archives the world as a released backup (kept for the reaper's retention, recorded against the owner), deletes the world volume and releases the server for anyone to claim; with delete it also removes the server, which frees its name and subdomain. Until then the server cannot be woken or claimed and still counts against the owner's quota, and the request can be cancelled. Repeating it keeps the first request time, and a deletion stays a deletion. confirm must repeat the server's ID (its name field). Audited as server.release / server.delete.
+         * @description The server is stopped and the request recorded; the reaper, the one component that deletes a world, carries it out on its next run (every 15 minutes by default). It archives the world as a released backup (kept for the reaper's retention, recorded against the owner), deletes the world volume and releases the server for anyone to claim; with delete it also removes the server, which frees its name and subdomain. Until then the server cannot be woken or claimed and still counts against the owner's quota, and the request can be cancelled. Repeating it keeps the first request time, and a deletion stays a deletion. confirm must repeat the server's ID (its name field). A world whose node is lost cannot be archived and is kept until the node returns or the platform Owner sends world_lost with the deletion; this removes the server's pods left on the lost node, and the reaper then deletes the world without an archive. That confirmation ends with the request it was given for. Audited as server.release / server.delete.
          */
         put: operations["retireServer"];
         post?: never;
         /**
          * Cancel a pending retirement. Only an admin cancels a deletion.
-         * @description The server stays stopped; its owner starts it again when they want it. Cancelling when nothing is pending changes nothing. Audited as server.retire_cancel.
+         * @description The server stays stopped; its owner starts it again when they want it. Cancelling when nothing is pending changes nothing. The server of a deleted account stays without an owner. Audited as server.retire_cancel.
          */
         delete: operations["cancelRetire"];
         options?: never;
@@ -1120,7 +1129,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Replace the tags of a server (owner or admin).
+         * Replace the tags of a server (owner, manager or admin).
          * @description Tags group servers in the server list and filter it. The request replaces the whole set. Only the database changes; the cluster is not touched. A malformed tag is bad_tags. A system service cannot carry tags (system_server). Audited as server.tags.
          */
         put: operations["setServerTags"];
@@ -1139,8 +1148,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Status of a server; the full record for its owner and staff.
-         * @description Anyone signed in may ask. The owner and staff get the whole projection; anyone else gets what the game's own server list shows: name, subdomain, displayName, phase, ready, playersOnline and playersMax.
+         * Status of a server; the full record for its owner, collaborators and staff.
+         * @description Anyone signed in may ask. The owner, collaborators and staff get the whole projection; anyone else gets what the game's own server list shows: name, subdomain, displayName, phase, ready, playersOnline and playersMax.
          */
         get: operations["status"];
         put?: never;
@@ -1159,7 +1168,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read private saved startup settings (server owner or administrator).
+         * Read private saved startup settings (server owner, manager or administrator).
          * @description Reads saved JVM flags, game arguments, user environment variables and stop commands without reading Pod environments or Secrets. Platform-managed environment variables are excluded. Available while stopped, starting or running. These private values are not included in server status, fleet listings or the user's server list.
          */
         get: operations["getStartupSettings"];
@@ -1179,7 +1188,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Current CPU and memory usage and the last hour of samples (owner or admin).
+         * Current CPU and memory usage and the last hour of samples (owner, collaborator or admin).
          * @description Samples running game pods every 15 seconds through metrics-server. CPU is measured in millicores and memory is the working set in bytes. At most 240 samples are retained in memory for one hour; API instance changes restart the history. Unavailable or stopped current usage is null, never a zero estimate.
          */
         get: operations["serverUsage"];
@@ -1201,8 +1210,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Identifier-first login discovery — which methods can this email use.
-         * @description Public, pre-session discovery for the SPA's identifier-first form: given a typed email, report which console login methods the account can use (passkey and/or email-OTP) so the UI prompts for the right authenticator. This is the deliberate counter-slice to the anti-enumeration login doors — the ONE sanctioned place account existence is disclosed, so an unknown address returns an empty methods array. It never reveals staffness: methods are computed identically for every resolved account (no role branch), so a staff and a player address in the same credential state return byte-identical bodies. passkey is offered only when a verifier is wired. Sends no mail and mutates nothing; bounded by the per-address sign-in rate limit (429 rate_limited). Gated on local_auth_enabled.
+         * List the sign-in methods this installation offers.
+         * @description Public, pre-session discovery for the sign-in form: reports the methods that are available on this installation. The answer is the same for every address and says nothing about whether an account exists or which methods it has set up. Sends no mail and mutates nothing. Gated on local_auth_enabled.
          */
         post: operations["authOptions"];
         delete?: never;
@@ -1302,7 +1311,7 @@ export interface paths {
         put?: never;
         /**
          * Begin a passwordless email-OTP login — mail a one-time code.
-         * @description Public, pre-session console door: the caller supplies an email and, if it resolves to a verified account, a one-time code is mailed under the login purpose. An address with no account returns the SAME 202 with no code minted, and the per-recipient cooldown is kept on that path too, so probing reveals nothing (existence is learnt only at the sanctioned /auth/options oracle). One code is mailed per recipient per minute: a start inside that window gets the same 202 (expires_at of the live code) and mails nothing. A start never cancels the codes already mailed; the three newest live codes all work, and signing in with one spends the rest. An account that spent its daily wrong-code budget (10 per 24h, across every code) also gets the same 202 and no mail until the window ends. Gated on local_auth_enabled.
+         * @description Public, pre-session console door: the caller supplies an email and, if it resolves to a verified account, a one-time code is mailed under the login purpose. An address with no account returns the SAME 202 with no code minted, and the per-recipient cooldown is kept on that path too, so probing reveals nothing. One code is mailed per recipient per minute: a start inside that window gets the same 202 (expires_at of the live code) and mails nothing. A start never cancels the codes already mailed; the three newest live codes all work, and signing in with one spends the rest. An account that spent its daily wrong-code budget (10 per 24h, across every code) also gets the same 202 and no mail until the window ends. Gated on local_auth_enabled.
          */
         post: operations["loginEmailStart"];
         delete?: never;
@@ -1627,7 +1636,7 @@ export interface paths {
         head?: never;
         /**
          * Change a server you own.
-         * @description The owner's spec change: display name, who may wake it, idle stop, memory and CPU (growth is held to the owner's quota, 403 quota_exceeded), its server software, crash restarts, resuming after a host restart and lifecycle mail, and private startup settings, under the same rules as the admin patch.
+         * @description The owner's spec change: display name, who may wake it, idle stop, memory and CPU (growth is held to the owner's quota, 403 quota_exceeded; at a server without an owner only an admin raises them, 403 resize_admin_only), its server software, crash restarts, resuming after a host restart and lifecycle mail, and private startup settings, under the same rules as the admin patch.
          */
         patch: operations["patchMyServer"];
         trace?: never;
@@ -2088,7 +2097,7 @@ export interface paths {
         get: operations["getAPITokenSettings"];
         /**
          * Turn personal API keys on or off (Owner).
-         * @description Turning keys off stops every existing key from authenticating at once and refuses new ones; turning them back on restores the keys that have not expired or been revoked. Needs a confirmation of identity from the last few minutes.
+         * @description Turning keys off stops every existing key from authenticating at once and refuses new ones; turning them back on restores the keys that have not expired or been revoked.
          */
         put: operations["setAPITokenSettings"];
         post?: never;
@@ -2310,13 +2319,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read the Owner-set auto-update maintenance window (Owner).
-         * @description Felis applies no update on its own. `felis update` checks versions and prints an explicit apply command. The window is optional. When it is set, `felis update --apply` reads this platform-wide [start,end) window before backup and before installation and refuses outside it unless `--now` starts maintenance at once; an installer rerun on an installed host waits for it too. When it is unset, an update starts as soon as it is requested. For `--apply`, an unreadable window is always a refusal, including with `--now` or `--force`. An unset window reads back as {start:null,end:null}.
+         * Read the Owner-set maintenance window (Owner).
+         * @description Felis applies no update on its own; an upgrade is a rerun of the install command on the controller host. While a set window has not opened yet, the installer refuses that rerun and changes nothing, unless FELIS_IGNORE_MAINTENANCE_WINDOW=1 is set. Once the window has opened, when it is unset, or when the installer cannot read it, the upgrade proceeds. An unset window reads back as {start:null,end:null}.
          */
         get: operations["getUpdateWindow"];
         /**
-         * Set or clear the SysAdmin auto-update maintenance window (Owner).
-         * @description Persist the maintenance window as an absolute [start,end) interval. Both ends must be set with end strictly after start, or both null to clear the window to unset. A half-set (exactly one end) or inverted/empty (end not after start) body is rejected 400, mirroring the decision core's fail-closed Window so a malformed schedule can never be stored. No forced auto-update: setting a window only permits an apply inside it; outside, a Scheduled component degrades to notify.
+         * Set or clear the maintenance window (Owner).
+         * @description Persist the maintenance window as an absolute [start,end) interval. Both ends must be set with end strictly after start, or both null to clear the window to unset. A half-set (exactly one end) or inverted/empty (end not after start) body is rejected 400. Storing a window starts no update.
          */
         put: operations["setUpdateWindow"];
         post?: never;
@@ -2335,7 +2344,7 @@ export interface paths {
         };
         /**
          * Freshness of the newest control-plane database backup (Owner).
-         * @description What the felis-db-backup CronJob (or a manual `felis db backup`) last recorded in platform_settings. last is null before the first backup; stale is true then, and whenever the newest daily backup (last.daily_at) is missing or older than max_age_seconds. Read-only.
+         * @description What the felis-db-backup CronJob (or a manual `felis db backup`) last recorded in platform_settings. last is null before the first backup; stale is true then, and whenever the newest daily backup (last.daily_at) is missing or older than max_age_seconds. During the first max_age_seconds after the platform was installed it is false. Read-only.
          */
         get: operations["getDBBackup"];
         put?: never;
@@ -2476,8 +2485,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Back up a server's data volume on demand (owner-or-admin; server must be stopped).
-         * @description Snapshots the server's whole data volume (worlds, config, plugins/mods, jars, libraries — not just world folders) into the archive store as a first-class world_backups row (reason "manual"), restorable later like an inactivity backup. A restore replaces the volume with the archive. The world PVC is RWO and held by a running server, so the server must be fully stopped first (409 not_stopped otherwise). The backup runs asynchronously as a Job, so success is 202 (backing_up).
+         * Back up a server's data volume on demand (owner-or-admin).
+         * @description Snapshots the server's whole data volume (worlds, config, plugins/mods, jars, libraries — not just world folders) into the archive store as a first-class world_backups row (reason "manual"), restorable later like an inactivity backup. A restore replaces the volume with the archive. A running server is backed up live, a stopped or hibernated one as it is; only a server that is starting, stopping, hibernating or waking is refused (409 not_stopped). The backup runs asynchronously as a Job, so success is 202 (backing_up).
          */
         post: operations["backupNow"];
         delete?: never;
@@ -2526,6 +2535,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/servers/{name}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End the downloads that read a server's volume (owner-or-admin).
+         * @description Ends every world export and file download of the server that is still being prepared or sent, whoever started it, so its volume is free for a start, a backup or a file change. Exports of a backup read the backup store and continue. Audited as export.end when something was ended.
+         */
+        delete: operations["endServerExports"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/exports/{ticket}": {
         parameters: {
             query?: never;
@@ -2555,7 +2584,7 @@ export interface paths {
         };
         /**
          * Download a ready export (once, by the user who started it).
-         * @description The first request spends the ticket, whatever becomes of it. The archive streams as the Job sends it, with Content-Length when it is known; a download that cannot finish (the Job died, a backup did not match its recorded sha256, or the bytes did not hash to the SHA-256 the Job sent with them) is cut off before its last bytes, so the browser reports it failed. HEAD is refused, since it would spend the ticket on no body.
+         * @description The first request spends the ticket, whatever becomes of it. The archive streams as the Job sends it, with Content-Length when it is known; a download that cannot finish (the Job died, a backup did not match its recorded sha256, or the bytes did not hash to the SHA-256 the Job sent with them) is cut off before its last bytes, so the browser reports it failed. An account that loses its access to the server during the download is cut off within a minute. HEAD is refused, since it would spend the ticket on no body.
          */
         get: operations["exportDownload"];
         put?: never;
@@ -2639,7 +2668,7 @@ export interface paths {
         };
         /**
          * List a directory in a running or stopped server's world volume (owner-or-admin).
-         * @description Lists one directory inside the server's world volume — the repair lever for a server that will not boot because a config file is wrong. A server that has never started gets its world volume here, the one its first start then mounts, so files can be put in place before that start. Running servers share the RWO volume with file Jobs on the game pod's node, using uid/gid 1000. Starting or stopping returns 409 server_transitioning, a hibernated server returns 409 hibernated, and backup, restore or migration returns 409 maintenance_in_progress. The listing runs as a Job whose output is read back through pods/log, so the call is synchronous but takes seconds rather than milliseconds. Paths are resolved inside the world root by os.Root, so "..", an absolute path, and a symlink leaving the root are all refused with 400 bad_path. Listings are capped; truncated reports that the cap was hit.
+         * @description Lists one directory inside the server's world volume — the repair lever for a server that will not boot because a config file is wrong. A server that has never started gets its world volume here, the one its first start then mounts, so files can be put in place before that start. Running servers share the RWO volume with file Jobs on the game pod's node, using uid/gid 1000. Starting or stopping returns 409 server_transitioning, a hibernated server returns 409 hibernated, and backup, restore or migration returns 409 maintenance_in_progress. The listing runs as a Job whose output is read back through pods/log, so the call is synchronous but takes seconds rather than milliseconds. Paths are resolved inside the world root by os.Root, so "..", an absolute path, and a symlink leaving the root are all refused with 400 bad_path. Entries are sorted by name with folders first, and at most 2000 are returned; truncated reports that the folder holds more. In every path and name, U+FFFD followed by two lowercase hex digits stands for a byte that is not valid UTF-8; send it back unchanged to address the entry.
          */
         get: operations["listServerFiles"];
         put?: never;
@@ -2709,7 +2738,7 @@ export interface paths {
         put?: never;
         /**
          * Move or rename a file or folder in a running or stopped server's world volume (owner-or-admin).
-         * @description Moves the file or folder at path to to. It never replaces: an existing destination is 409 file_exists, and a missing destination folder is 404. server.properties, config/paper-global.yml and config/ cannot be moved under any name they are reached by (400 bad_path), because elsewhere the read path would no longer withhold their secrets. Same lifecycle gates, stopped-write lock and os.Root containment as a write. Audited as file.rename.
+         * @description Moves the file or folder at path to to. It never replaces: an existing destination is 409 file_exists, and a missing destination folder is 404. server.properties, config/paper-global.yml and config/ cannot be moved under any name they are reached by (400 path_protected), because elsewhere the read path would no longer withhold their secrets. Same lifecycle gates, stopped-write lock and os.Root containment as a write. Audited as file.rename.
          */
         post: operations["renameServerFile"];
         delete?: never;
@@ -2769,7 +2798,7 @@ export interface paths {
         put?: never;
         /**
          * Begin an upload session for a running or stopped server (owner-or-admin).
-         * @description A file up to the staging limit goes up in parts: this begins a session for path and the file's size, PUT …/uploads/{id}?offset= sends each part (at most part_max_bytes, 32 MiB, so each fits the edge's body limit), and POST …/uploads/{id}/commit lands it. A single file and each account's staged bytes across all its uploads are each capped at half of felis-api's staging volume, at least 2 GiB (413 upload_too_large / 429 upload_quota_exceeded), concurrent sessions are bounded (429 too_many_uploads), and free staging disk space is reserved up front (507 upload_staging_full). A session belongs to the account and server it was begun for, answers no one else, expires after 15 minutes with no bytes received, 6 hours untouched, or 24 hours total. Sessions do not survive a felis-api restart.
+         * @description A file up to the staging limit goes up in parts: this begins a session for path and the file's size, PUT …/uploads/{id}?offset= sends each part (at most part_max_bytes, 32 MiB, so each fits the edge's body limit), and POST …/uploads/{id}/commit lands it. A single file and each account's staged bytes across all its uploads are each capped at half of felis-api's staging volume, at least 2 GiB (413 upload_too_large / 429 upload_quota_exceeded), concurrent sessions are bounded (429 too_many_uploads), and free staging disk space is reserved up front (507 upload_staging_full). When the limit is reached, uploads of the same account without progress for more than 15 minutes are cancelled first. A session belongs to the account and server it was begun for, answers no one else, expires after 15 minutes with no bytes received, 6 hours untouched, or 24 hours total. Sessions do not survive a felis-api restart.
          */
         post: operations["beginServerFileUpload"];
         delete?: never;
@@ -2834,7 +2863,7 @@ export interface paths {
         put?: never;
         /**
          * Extract a zip or tar archive into its parent folder (owner-or-admin).
-         * @description Starts a Job that extracts the archive into a temporary folder beside it and moves the result into place, and answers at once with the op; GET …/files/ops reports how it ends. Nothing changes unless every entry is safe: an entry leaving the folder, an absolute path, or a link ends archive_unsafe or archive_symlink; an entry whose size differs from what the archive declares ends archive_invalid; a file where the archive has a folder, or the reverse, ends type_conflict. Without overwrite an archive that would replace any file ends file_exists with the files it would replace, for the caller to confirm and run again with overwrite. Supported formats are .zip, .tar, .tar.gz and .tgz. Names stored in GBK in zip archives are read as such. Tar symbolic and hard links are refused. Stopped-server operations hold a maintenance lock; live operations share the game volume on its node. Audited as file.unzip.
+         * @description Starts a Job that extracts the archive into a temporary folder beside it and moves the result into place, and answers at once with the op; GET …/files/ops reports how it ends. Nothing changes unless every entry is safe: an entry leaving the folder, an absolute path, or a link ends archive_unsafe or archive_symlink; an entry whose size differs from what the archive declares ends archive_invalid; a password-protected zip ends archive_encrypted; a file where the archive has a folder, or the reverse, ends type_conflict. Without overwrite an archive that would replace any file ends file_exists with the files it would replace, for the caller to confirm and run again with overwrite. Supported formats are .zip, .tar, .tar.gz and .tgz. Names stored in GBK in zip archives are read as such. Tar symbolic and hard links are refused. Stopped-server operations hold a maintenance lock; live operations share the game volume on its node. Audited as file.unzip.
          */
         post: operations["unzipServerFile"];
         delete?: never;
@@ -2874,7 +2903,7 @@ export interface paths {
         put?: never;
         /**
          * Copy or move selected entries within a server (owner-or-admin).
-         * @description Starts a background copy or move into an existing directory. Sources retain their base names. Root, overlapping source selections and a destination inside a source directory are refused. Protected managed configuration cannot be moved. Copying withheld files is refused; server.properties copies redact credentials. Without overwrite, conflicting files are returned as file_exists with a conflict list; retry with overwrite after confirmation. Type conflicts and symbolic links are refused. Stopped-server operations hold a maintenance lock. Audited as file.copy or file.move.
+         * @description Starts a background copy or move into an existing directory. Sources retain their base names. Root, overlapping source selections and a destination inside a source directory are refused. Moving protected managed configuration ends path_protected. Copying withheld files is refused; server.properties copies redact credentials. Without overwrite, conflicting files are returned as file_exists with a conflict list; retry with overwrite after confirmation. Type conflicts and symbolic links are refused. Stopped-server operations hold a maintenance lock. Audited as file.copy or file.move.
          */
         post: operations["transferServerFiles"];
         delete?: never;
@@ -2914,7 +2943,7 @@ export interface paths {
         put?: never;
         /**
          * Download a public URL into a server file (owner-or-admin).
-         * @description felis-api fetches the URL into upload staging, computes its SHA-256, then starts the normal upload landing Job. Only HTTP and HTTPS without credentials are accepted. Private, loopback, link-local and other non-public targets are refused, including resolved dial addresses and every redirect. Environment proxies are not used. Download size is bounded by staging-disk free space and concurrent reservations; the upload filesystem keeps its minimum free-space margin. The request waits for fetching to finish, then returns a background upload op. Audited as file.from_url with the source URL and destination path.
+         * @description felis-api checks the world and the destination, then fetches the URL into upload staging, computes its SHA-256 and starts the normal upload landing Job. Only HTTP and HTTPS without credentials are accepted. Private, loopback, link-local and other non-public targets are refused, including resolved dial addresses and every redirect. Environment proxies are not used. Download size is bounded by staging-disk free space and concurrent reservations; the upload filesystem keeps its minimum free-space margin. The request answers with a background upload op once the source has responded and staging room is reserved. The transfer continues in the background for up to 30 minutes. Before landing, the caller's access is checked again; while another operation holds the world or that check is unavailable, landing is retried for up to 10 minutes. DELETE …/files/ops/{id} cancels a download before landing, and a restart of felis-api ends a running download. Audited as file.from_url with the source URL and destination path once landing starts.
          */
         post: operations["downloadServerFileURL"];
         delete?: never;
@@ -2931,13 +2960,33 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A server's background uploads and extractions (owner-or-admin).
-         * @description Newest first: the one running, if any, and those that ended within the last 30 minutes, at most 10. Needs no stopped server.
+         * A server's background file operations (owner-or-admin).
+         * @description Newest first: those running, including downloads from a URL, and those that ended within the last 30 minutes. Needs no stopped server.
          */
         get: operations["listServerFileOps"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{name}/files/ops/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a running download from a URL (owner-or-admin).
+         * @description Applies to an op with receiving set. The op ends as failed with download_cancelled, its staged bytes are dropped and no file is written. A download whose landing is already starting completes instead. Needs no stopped server.
+         */
+        delete: operations["cancelServerFileDownload"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2980,7 +3029,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a scheduled task (owner-or-admin).
-         * @description Refused while a run is in progress. Audited as schedule.delete.
+         * @description Refused while a run is in progress. A run in the state queued that has not stopped the server is called off with the task. Audited as schedule.delete.
          */
         delete: operations["deleteServerSchedule"];
         options?: never;
@@ -2999,7 +3048,7 @@ export interface paths {
         put?: never;
         /**
          * Run a scheduled task now (owner-or-admin).
-         * @description Starts a run at once, without the players' warning, whether the task is enabled or not; its next scheduled run stays where it was. The run counts toward max_runs. The answer is the task after the run's first step has begun: a step that waits (a delay, a stop, a restart, a backup) goes on in the background (run_state, run_step). Audited as schedule.run_now, and the run itself as schedule.run.
+         * @description Starts a run at once, without the players' warning, whether the task is enabled or not; its next scheduled run stays where it was. The run counts toward max_runs. The answer is the task after the run's first step has begun, or after 20 seconds: a step that waits (a delay, a stop, a restart, a backup) goes on in the background (run_state, run_step). Audited as schedule.run_now, and the run itself as schedule.run.
          */
         post: operations["runServerSchedule"];
         delete?: never;
@@ -3044,7 +3093,7 @@ export interface paths {
         delete: operations["deleteUser"];
         options?: never;
         head?: never;
-        /** Edit a user (admin only, cannot patch self). */
+        /** Edit a user (owner only). */
         patch: operations["patchUser"];
         trace?: never;
     };
@@ -3059,7 +3108,7 @@ export interface paths {
         put?: never;
         /**
          * Disable or re-enable a user (admin only, cannot disable self).
-         * @description Disabling a user additionally revokes every live session so the lockout is immediate. Re-enabling simply clears the flag.
+         * @description Disabling a user additionally revokes every live session, API key and unused sign-in link so the lockout is immediate. Re-enabling clears the flag and restores no API key.
          */
         post: operations["disableUser"];
         delete?: never;
@@ -3104,7 +3153,7 @@ export interface paths {
         get: operations["listUserSessions"];
         put?: never;
         post?: never;
-        /** Revoke every live session and API key of a user (admin only). */
+        /** Revoke every live session, API key and unused sign-in link of a user (admin only). */
         delete: operations["revokeUserSessions"];
         options?: never;
         head?: never;
@@ -3143,6 +3192,26 @@ export interface paths {
          * @description Severs a compromised or planted authenticator that would otherwise outlive a session revoke. A complete remediation pairs this with revoking the user's sessions (DELETE /users/{id}/sessions/{hash}): unbinding the credential alone leaves the live hijacked session, and revoking sessions alone leaves a re-enrollable credential. It is not a lockout — the account re-enters via the email-OTP door or op-login and re-enrolls. Removing zero passkeys is a 200 no-op, not a 404.
          */
         delete: operations["unbindUserPasskeys"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a user's authenticator app (owner only).
+         * @description For a lost or stolen authenticator. Codes of the removed app stop working at once; live sessions stay until they are revoked. A user left without a sign-in method needs a sign-in link. Removing none is a 200 no-op.
+         */
+        delete: operations["removeUserTOTP"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3446,7 +3515,7 @@ export interface paths {
         post?: never;
         /**
          * Unbind one of the caller's passkeys.
-         * @description Removes a passkey scoped to the authenticated principal, so a caller can only unbind their OWN credential. An unknown or cross-user id is a 404; it never silently no-ops as success. The account's only usable passkey cannot be removed while its email is unverified (409 last_passkey): it is then the account's only durable way in. Removing a passkey signs out every other session of the caller, so a session opened with that passkey ends with it, and mails the verified email a notice.
+         * @description Removes a passkey scoped to the authenticated principal, so a caller can only unbind their OWN credential. An unknown or cross-user id is a 404; it never silently no-ops as success. The account's only usable passkey cannot be removed while the account has no usable email address, authenticator or Owner password (409 last_passkey). Removing a passkey signs out every other session of the caller, so a session opened with that passkey ends with it, and mails the verified email a notice.
          */
         delete: operations["passkeyDelete"];
         options?: never;
@@ -3503,7 +3572,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign out every session of the caller except the one making this request, and revoke every API key of the caller. */
+        /** Sign out every session of the caller except the one making this request, and revoke every API key and unused sign-in link of the caller. */
         post: operations["revokeMyOtherSessions"];
         delete?: never;
         options?: never;
@@ -3526,7 +3595,7 @@ export interface paths {
         put?: never;
         /**
          * Create a personal API key and return it once.
-         * @description Every key needs an expiry within 365 days and a confirmation of identity from the last few minutes. An admin key also needs staff on the operator console and an expiry within 90 days. Managed from a signed-in session only.
+         * @description Every key needs an expiry within 365 days. An admin key also needs staff on the operator console and an expiry within 90 days. Managed from a signed-in session only.
          */
         post: operations["createMyAPIToken"];
         delete?: never;
@@ -3655,6 +3724,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/account/migrate/confirm/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the migration with an authenticator code.
+         * @description Spends the authenticator's current 6-digit code for the caller's initiated migration and advances it to confirmed with confirm_factor totp. A code that was used before, also for signing in, is refused. While the account has a passkey that works on this host, the code is refused with 409 passkey_required.
+         */
+        post: operations["migrateConfirmTotp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account/migrate/issue-code": {
         parameters: {
             query?: never;
@@ -3686,7 +3775,7 @@ export interface paths {
         put?: never;
         /**
          * Redeem a migration code as the named target and inherit the source's owned servers.
-         * @description The authenticated caller — who must be the target named at issue time — spends the one-time code. In a single atomic step the source's owned servers are re-pointed to the caller and the source account is retired (disabled and soft-deleted), which also spends the code so it cannot be replayed. The caller keeps its own in-game identity and credentials; only server ownership moves.
+         * @description The authenticated caller — who must be the target named at issue time — spends the one-time code. In a single atomic step the source's owned servers and world backups are re-pointed to the caller and the source account is retired (disabled and soft-deleted), which also spends the code so it cannot be replayed. The caller keeps its own in-game identity and credentials; only the ownership of servers and backups moves. A server's claim date stays unchanged.
          */
         post: operations["migrateRedeem"];
         delete?: never;
@@ -3721,8 +3810,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The per-upload build-context cap
-         * @description The effective [registry] context_max_bytes, 1 GiB by default. The panel checks a file against it before upload and sends the file through the chunked upload (/api/v1/me/submissions/{id}/context/upload), so the cap holds behind the Cloudflare edge too, whose proxy refuses a single body over 100 MB.
+         * The per-upload build-context cap and the internal registry
+         * @description The cap is the effective [registry] context_max_bytes, 1 GiB by default. The panel checks a file against it before upload and sends the file through the chunked upload (/api/v1/me/submissions/{id}/context/upload), so the cap holds behind the Cloudflare edge too, whose proxy refuses a single body over 100 MB.
          */
         get: operations["submissionLimits"];
         put?: never;
@@ -3744,7 +3833,7 @@ export interface paths {
         put?: never;
         /**
          * Upload the modpack build context for your own pending submission (user side).
-         * @description The request body IS the raw gzip build context (context.tar.gz) — not JSON, not multipart — streamed to the platform-derived, id-namespaced location the build fetches it from. The submitter is taken from the principal; a submission the caller does not own is reported as 404, so this endpoint cannot upload to or probe another user's submission. Only a pending_review submission accepts a context (409 otherwise), and one withdrawn or deleted while its context streams in answers 404 with the bytes discarded; a wrong-format or oversize body is rejected with 400 (the per-upload cap is [registry] context_max_bytes, 1 GiB by default; GET /api/v1/me/submissions/limits reports it so a client can check a file before sending it). This request carries the whole context, so behind the Cloudflare edge, whose proxy refuses bodies over 100 MB with its own HTML 413 before they reach the API, a larger context goes through the chunked upload at /api/v1/me/submissions/{id}/context/upload instead. An upload that would push the caller past their per-user stored-context budget is refused with 403 before the excess is persisted. The body's SHA-256 is required as Content-Digest; bytes that do not hash to it were changed on the way, and none of them replace the context stored before. Returns 503 when the deployment's context store has no implemented upload transport.
+         * @description The request body IS the raw gzip build context (context.tar.gz) — not JSON, not multipart — streamed to the platform-derived, id-namespaced location the build fetches it from. The submitter is taken from the principal; a submission the caller does not own is reported as 404, so this endpoint cannot upload to or probe another user's submission. Only a pending_review submission accepts a context (409 otherwise), and one withdrawn or deleted while its context streams in answers 404 with the bytes discarded; a wrong-format or oversize body is rejected with 400 (the per-upload cap is [registry] context_max_bytes, 1 GiB by default; GET /api/v1/me/submissions/limits reports it so a client can check a file before sending it). The whole archive is read before it is stored: links, special files, paths outside the archive, more than 200,000 entries, over 4 GiB unpacked or no Dockerfile at the top level is 400 bad_build_context, and the context stored before stays. This request carries the whole context, so behind the Cloudflare edge, whose proxy refuses bodies over 100 MB with its own HTML 413 before they reach the API, a larger context goes through the chunked upload at /api/v1/me/submissions/{id}/context/upload instead. An upload that would push the caller past their per-user stored-context budget is refused with 403 before the excess is persisted. The body's SHA-256 is required as Content-Digest; bytes that do not hash to it were changed on the way, and none of them replace the context stored before. Returns 503 when the deployment's context store has no implemented upload transport, and 503 uploads_store_unavailable with Retry-After when the uploads store does not answer.
          */
         post: operations["uploadSubmissionContext"];
         delete?: never;
@@ -3788,7 +3877,7 @@ export interface paths {
         put?: never;
         /**
          * Store your staged chunked upload as the submission's build context.
-         * @description Runs every check of POST /api/v1/me/submissions/{id}/context on the staged bytes (format, cap, budget, room), records the digest the same way, and deletes the staged copy. Holds the same per-user upload cooldown (429) and writes the same submission.upload audit event. Nothing staged is 400. After a failure the staged bytes stay, for a retry. The budget is checked against every blob's size read from the uploads store; a store that does not answer is 503 uploads_store_unavailable with Retry-After.
+         * @description Runs every check of POST /api/v1/me/submissions/{id}/context on the staged bytes (format, archive contents, cap, budget, room), records the digest the same way, and deletes the staged copy. Holds the same per-user upload cooldown (429) and writes the same submission.upload audit event. An archive the build could not use is 400 bad_build_context. Nothing staged is 400. After a failure the staged bytes stay, for a retry. The budget is checked against every blob's size read from the uploads store; a store that does not answer is 503 uploads_store_unavailable with Retry-After.
          */
         post: operations["completeContextUpload"];
         delete?: never;
@@ -4128,7 +4217,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Generate a pending TOTP secret and otpauth URI for the current account */
+        /**
+         * Generate a pending TOTP secret and otpauth URI for the current account
+         * @description An authenticator already enabled keeps working until the new one's first code is confirmed.
+         */
         post: operations["beginAccountTOTPEnroll"];
         delete?: never;
         options?: never;
@@ -4145,7 +4237,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Verify a 6-digit code to activate the pending TOTP authenticator */
+        /**
+         * Verify a 6-digit code to activate the pending TOTP authenticator
+         * @description Replacing an enabled authenticator signs out the account's other sessions and revokes its API keys.
+         */
         post: operations["finishAccountTOTPEnroll"];
         delete?: never;
         options?: never;
@@ -4179,10 +4274,16 @@ export interface components {
         AccessPlayer: {
             /**
              * Format: uuid
-             * @description The UUID the proxy forwards when this player joins.
+             * @description The UUID the game gives this player: the one the proxy forwards, or the one derived from the name on a server that receives no forwarded identity.
              */
             uuid: string;
             name: string;
+        };
+        LuckPermsUndo: {
+            /** @enum {string} */
+            action: "set" | "unset" | "add" | "remove";
+            /** @description Present for set. */
+            value?: boolean;
         };
         ListedPlayer: components["schemas"]["AccessPlayer"] & {
             reason?: string;
@@ -4214,7 +4315,7 @@ export interface components {
             prefix: string;
             /** @description hasJoined endpoint; HTTPS required except for localhost or private literal IP addresses. No query or fragment. */
             url: string;
-            /** @description Optional Yggdrasil API base for role lookup; empty infers it from the standard hasJoined suffix. */
+            /** @description Optional Yggdrasil API base for role lookup; empty infers it from the standard hasJoined suffix. Left empty with a custom hasJoined path, the source supports no role lookup, and all players of third-party sources listed after it get their prefix. */
             api_url: string;
             enabled: boolean;
         };
@@ -4359,7 +4460,7 @@ export interface components {
             display: string;
             revision: string;
         };
-        /** @description The Owner's failover setting. automatic fails a lost node over without waiting for the Owner once it has been gone afterMinutes (only while a controller is up and exactly one node is lost); the node is a worker or, with controller high availability, a controller. replicaMinutes is how often a world running on such a node is copied live, so a failover loses little; 0 turns the copies off. */
+        /** @description The Owner's failover setting. automatic fails a lost node over without waiting for the Owner once it has been gone afterMinutes (only while a controller is up and no other node went offline within an hour of it); the node is a worker or, with controller high availability, a controller. replicaMinutes is how often the worlds on such a node are copied, so a failover loses little: a running one live, a stopped or hibernated one only when it changed or its current owner has no backup of it; 0 turns the copies off. */
         FailoverPolicySettings: {
             automatic: boolean;
             afterMinutes: number;
@@ -4447,7 +4548,7 @@ export interface components {
                 request_id?: string;
             };
         };
-        /** @description The optional Owner-set maintenance window. An absolute [start,end) interval; while it is set, an update starts only inside it. Both ends null means unset, and an update then starts as soon as it is requested. Keys are always present; their values are null when unset. */
+        /** @description The optional Owner-set maintenance window, an absolute [start,end) interval. The installer refuses to upgrade the controller host before start; from start on, and while both ends are null (unset), it does not restrict upgrades. Keys are always present; their values are null when unset. */
         UpdateWindow: {
             /**
              * Format: date-time
@@ -4491,7 +4592,7 @@ export interface components {
                  */
                 daily_at?: string;
             } | null;
-            /** @description True when there is no record, no daily bundle, or the newest daily bundle is older than max_age_seconds. A newer manual, pre-migrate or off-site bundle leaves it as it is: the daily backups have still stopped. */
+            /** @description True when there is no record, no daily bundle, or the newest daily bundle is older than max_age_seconds. A newer manual, pre-migrate or off-site bundle leaves it as it is: the daily backups have still stopped. It is false during the first max_age_seconds after the platform was installed. */
             stale: boolean;
             /**
              * Format: int64
@@ -4645,7 +4746,7 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string;
             error?: string;
-            /** @description Most recent 64 KiB of host execution output; absent in task lists. */
+            /** @description Output of the finished task; absent while it runs and in task lists. After a restart of the API, only the last 16 KiB of the 20 newest tasks remain. */
             log?: string;
             /** @description What the action reports as data */
             result?: {
@@ -4657,9 +4758,12 @@ export interface components {
         /** @description The platform at a glance as the controller host reads it. It never carries a credential. */
         HostOverview: {
             host: string;
+            /** @description The Kubernetes namespace of the control plane. */
+            namespace: string;
             /** Format: date-time */
             at: string;
             version: string;
+            /** @description Filesystems of the node the watchdog last ran on, in bytes; empty before its first run, while it is off or when its last run is more than two hours old. */
             disks: {
                 path: string;
                 /** Format: int64 */
@@ -4667,6 +4771,7 @@ export interface components {
                 /** Format: int64 */
                 available: number;
             }[];
+            /** @description Memory of the node the watchdog last ran on, in bytes; absent before its first run, while it is off or when its last run is more than two hours old. */
             memory?: {
                 /** Format: int64 */
                 total: number;
@@ -4733,7 +4838,9 @@ export interface components {
                 dbKeep?: number;
                 /** @description This host keeps the key that seals the copies. */
                 keyKept: boolean;
-                /** @description The last off-site run as the host recorded it. */
+                /** @description An off-site run is in progress. */
+                syncing?: boolean;
+                /** @description The last off-site run to this bucket and prefix as the host recorded it, absent before the first. */
                 status?: {
                     [key: string]: unknown;
                 };
@@ -4774,11 +4881,13 @@ export interface components {
             createdAt: string;
             /** Format: int64 */
             sizeBytes: number;
+            /** @description Why the backup was taken; the same values as in BackupView. */
+            reason: string;
         };
         FailoverServer: {
             name: string;
             desiredState: string;
-            /** @description The newest intact backup a failover would restore; null when there is none. */
+            /** @description The newest intact copy of the world as it is now, which a failover would restore; null when there is none. After a restore, this is the restored backup until a newer copy exists. */
             backup: components["schemas"]["FailoverBackup"] | null;
             /** @description The migration or failover the server has underway; null when none. */
             operation: components["schemas"]["WorldMigration"] | null;
@@ -4811,7 +4920,7 @@ export interface components {
             name: string;
             value: string;
         };
-        /** @description Private saved startup settings for the server's owner and administrators. Environment variables managed by the platform or runtime are excluded. Empty arrays and empty environment values are always present. Existing values are returned without applying the current patch validation rules. */
+        /** @description Private saved startup settings for the server's owner, its managers and administrators. Environment variables managed by the platform or runtime are excluded. Empty arrays and empty environment values are always present. Existing values are returned without applying the current patch validation rules. */
         ServerStartupSettings: {
             java_flags: string[];
             args: string[];
@@ -4833,6 +4942,14 @@ export interface components {
             /** @description At most 16 commands, each at most 1024 UTF-8 bytes before normalization and without NUL. Leading and trailing Unicode whitespace and one leading slash are removed; the result must be nonempty and contain no characters below U+0020. On normal stop, commands run sequentially after the save attempt and before shutdown, with one 30-second total budget including connection and authentication. A failure still allows shutdown. Scaling retries may repeat commands; execution is best effort. */
             stop_commands?: string[] | null;
         };
+        /** @description The lists an edit started from, as read before the change. When a supplied list differs from the stored one, the patch is refused with 409 conflict and nothing changes. Omitted lists are not compared. stop_commands also matches when only normalization separates it from the stored list. */
+        ServerSettingsBase: {
+            java_flags?: string[];
+            args?: string[];
+            env?: components["schemas"]["StartupEnvVar"][];
+            stop_commands?: string[];
+            extraPorts?: components["schemas"]["ExtraPortRequest"][];
+        };
         ExtraPortRequest: {
             /** @enum {string} */
             protocol: "TCP" | "UDP";
@@ -4853,25 +4970,35 @@ export interface components {
             /** @description Direct node IP and external port */
             address?: string;
         };
-        /** @description Last successful measurement of allocated world-volume bytes; available while stopped and private to the server owner and administrators. */
+        /** @description Last known number of allocated world-volume bytes; available while stopped and private to the server owner, its collaborators and administrators. */
         ServerDiskUsage: {
             /** Format: int64 */
             usedBytes: number;
             /** Format: int64 */
             limitBytes: number;
-            /** Format: date-time */
+            /**
+             * @description What usedBytes covers. complete: the whole volume. partial: a lower bound from a scan that stopped at its time or entry limit. none: no scan has measured the volume yet, and usedBytes is 0.
+             * @enum {string}
+             */
+            coverage: "complete" | "partial" | "none";
+            /**
+             * Format: date-time
+             * @description Time of the last complete scan; of the first failed scan while no scan has completed.
+             */
             sampledAt: string;
-            /** @description The measurement is not confirmed as current, including when it is more than three minutes old or a new below-quota result is awaiting confirmation after cleanup. Use diskFull to determine whether startup is blocked. An unavailable or incomplete scan never replaces the previous successful measurement with zero. */
+            /** @description The measurement is not confirmed as current, including when it is more than 15 minutes old or a new below-quota result is awaiting confirmation after cleanup. Use diskFull to determine whether startup is blocked. An unavailable or incomplete scan never replaces the previous successful measurement with zero. */
             stale: boolean;
+            /** @description Present and true when at least three scans in a row failed and the last known usage is 90% of the quota or more, or no scan has measured the volume yet. Startup is blocked until a scan succeeds; a running server keeps running. */
+            unmeasured?: boolean;
         };
         /** @description Status projection of one server. */
         ServerInfo: {
-            /** @description Additional ports; private to the server owner and administrators. */
+            /** @description Additional ports; private to the server owner, its collaborators and administrators. */
             extraPorts?: components["schemas"]["ServerExtraPort"][];
             /** @description The requested additional-port configuration is not yet confirmed as applied. */
             extraPortsPending?: boolean;
             disk?: components["schemas"]["ServerDiskUsage"];
-            /** @description Startup is blocked by the disk quota; a successful fresh sample below the quota is required to release an existing full-disk block. */
+            /** @description Startup is blocked by the disk quota. A successful fresh sample below the quota releases the block; after three failed scans in a row, a last known usage below 90% of the quota also releases it. */
             diskFull?: boolean;
             /** @description Private runtime and startup diagnostics for authorized server managers. */
             startup?: components["schemas"]["StartupStatus"];
@@ -4907,21 +5034,25 @@ export interface components {
             cpu?: string;
             /**
              * Format: int64
-             * @description Current CPU usage in millicores; owner and admin only
+             * @description Current CPU usage in millicores; owner, collaborators and admin only, omitted when unavailable.
              */
             cpuMilli?: number;
             /**
              * Format: int64
-             * @description Current memory working set in bytes; owner and admin only
+             * @description Current memory working set in bytes; owner, collaborators and admin only, omitted when unavailable.
              */
             memoryBytes?: number;
+            /** @description The CPU limit the running server still has, present only while it differs from cpu until a restart; 0 means no limit. */
+            runningCpu?: string;
+            /** @description The memory limit the running server still has, present only while it differs from memory until a restart. */
+            runningMemory?: string;
             /**
              * Format: int32
              * @description Seconds the server may sit empty before idle auto-stop scales it down; 0 when it never idles out (off, RCON disabled, or a system server).
              */
             idleStopSeconds: number;
             /**
-             * @description Owner and admin only; what an idle server does once idleStopSeconds pass. hibernate freezes the process and moves its memory to swap; a node without enough swap stops it instead.
+             * @description Owner, collaborators and admin only; what an idle server does once idleStopSeconds pass. hibernate freezes the process and moves its memory to swap; a node without enough swap stops it instead.
              * @enum {string}
              */
             idleAction?: "hibernate" | "stop";
@@ -4930,7 +5061,7 @@ export interface components {
             playerCountUnknown?: boolean;
             /** @description Owner, collaborators and admin only; seconds until an announced stop begins, during which it can be cancelled. */
             stopsInSeconds?: number;
-            /** @description Present and true when the CR carries the label felis.lolicon.best/forwarding=legacy. The proxy then forwards this server's players BungeeCord-style in the handshake address instead of modern forwarding (Felis-Legacy Velocity fork only). */
+            /** @description Present and true when the CR carries the label felis.lolicon.best/forwarding=legacy. The proxy then forwards this server's players BungeeCord-style in the handshake address instead of modern forwarding. */
             legacyForwarding?: boolean;
             /**
              * Format: int32
@@ -4943,9 +5074,14 @@ export interface components {
             reaperExempt?: boolean;
             /** @description Present for a server built from server software on the runtime image; absent for a server image. */
             software?: components["schemas"]["ServerSoftware"];
-            /** @description Owner and staff only. Present while the owner has given the server up or an admin is deleting it; the reaper carries that out on its next run. */
+            /** @description Owner, collaborators and staff only. Present while the owner has given the server up or an admin is deleting it; the reaper carries that out on its next run. */
             retiring?: components["schemas"]["RetireState"];
-            /** @description Owner and staff only. Present when the server carries tags. */
+            /**
+             * Format: date-time
+             * @description Owner, collaborators and staff only. When the idle server is archived and released; present once the removal has been announced and until somebody uses the server again.
+             */
+            removalAt?: string;
+            /** @description Owner, collaborators and staff only. Present when the server carries tags. */
             tags?: string[];
             /** @description Present and true when only the platform Owner, the server's owner and its collaborators may operate the server; other admins see its status only. */
             protected?: boolean;
@@ -5016,7 +5152,7 @@ export interface components {
             type: "Started" | "Stopped" | "Crashed" | "HostRestarted" | "StartFailed" | "DiskWarning" | "DiskFull" | "Hibernated";
             /** Format: date-time */
             at: string;
-            /** @description The stop reason of Stopped (WakeFailed or HibernationLost after a hibernation that could not resume), the termination reason of Crashed, the failure reason of StartFailed, and Woke on a Started that resumed a hibernated process. */
+            /** @description The stop reason of Stopped (WakeFailed or HibernationLost after a hibernation that could not resume), the termination reason of Crashed, the failure reason of StartFailed, Woke on a Started that resumed a hibernated process, and Unmeasured on a DiskFull caused by failed measurements, which blocks starting without stopping the server. */
             reason?: string;
             /** Format: int32 */
             exitCode?: number;
@@ -5069,11 +5205,15 @@ export interface components {
             /** @description True for a platform-provisioned system service (the login gate, the lobby). Staff can manage them through the existing server routes; players see them read-only. Creating, claiming and deleting these reserved names remain prohibited. */
             system?: boolean;
         };
-        /** @description A pending retirement: the owner gave the server up, or with delete an admin is deleting it. The reaper carries it out on its next daily run: it archives the world as a released backup, deletes the world volume and releases the server, and for a deletion also removes it. Until then the server stays stopped and cannot be woken or claimed. */
+        /** @description A pending retirement: the owner gave the server up, or with delete an admin is deleting it. The reaper carries it out on its next run (every 15 minutes by default): it archives the world as a released backup, deletes the world volume and releases the server, and for a deletion also removes it. Until then the server stays stopped and cannot be woken or claimed. */
         RetireState: {
             /** Format: date-time */
             requested_at: string;
             delete: boolean;
+            /** @description Reported by the server's status only. The world is archived and is deleted once the archive's off-site copy is complete. */
+            awaiting_offsite?: boolean;
+            /** @description Reported by the server's status only. The platform Owner confirmed for this deletion that the world is lost, so it is deleted without an archive. */
+            world_lost?: boolean;
         };
         /** @description One player on a server's wake allowlist: someone who joined the server, and so may wake it under autostartPolicy=allowlist unless the owner took that away. */
         AllowlistEntry: {
@@ -5160,25 +5300,25 @@ export interface components {
         };
         /** @description One row of the caller's server list. */
         MyServerView: {
-            /** @description Additional ports; owned rows only. */
+            /** @description Additional ports; only on rows the caller owns or collaborates on. */
             extraPorts?: components["schemas"]["ServerExtraPort"][];
-            /** @description The requested additional-port configuration is not yet confirmed as applied; owned rows only. */
+            /** @description The requested additional-port configuration is not yet confirmed as applied; only on rows the caller owns or collaborates on. */
             extraPortsPending?: boolean;
             disk?: components["schemas"]["ServerDiskUsage"];
-            /** @description Startup is blocked by the disk quota; a successful fresh sample below the quota is required to release an existing full-disk block. */
+            /** @description Startup is blocked by the disk quota. A successful fresh sample below the quota releases the block; after three failed scans in a row, a last known usage below 90% of the quota also releases it. */
             diskFull?: boolean;
-            /** @description CPU limit; owned rows only. */
+            /** @description CPU limit; only on rows the caller owns or collaborates on. */
             cpu?: string;
-            /** @description Memory limit; owned rows only. */
+            /** @description Memory limit; only on rows the caller owns or collaborates on. */
             memory?: string;
             /**
              * Format: int64
-             * @description Current CPU usage in millicores; owned rows only
+             * @description Current CPU usage in millicores; only on rows the caller owns or collaborates on
              */
             cpuMilli?: number;
             /**
              * Format: int64
-             * @description Current memory working set in bytes; owned rows only
+             * @description Current memory working set in bytes; only on rows the caller owns or collaborates on
              */
             memoryBytes?: number;
             name: string;
@@ -5204,35 +5344,42 @@ export interface components {
             /** @description From live CRD status; omitted when unset or the cluster is unreachable. */
             displayName?: string;
             /**
-             * @description Owned rows only, from live CRD status.
+             * @description Only on rows the caller owns or collaborates on, from live CRD status.
              * @enum {string}
              */
             desiredState?: "Running" | "Stopped" | "Hibernated";
             /**
-             * @description Owned rows only, from live CRD status.
+             * @description Only on rows the caller owns or collaborates on, from live CRD status.
              * @enum {string}
              */
             autostartPolicy?: "ownerOnly" | "public" | "allowlist";
-            /** @description Owned rows only. Present and true while the operator cannot read the player count, so a stop may disconnect players. */
+            /** @description Only on rows the caller owns or collaborates on. Present and true while the operator cannot read the player count, so a stop may disconnect players. */
             playerCountUnknown?: boolean;
-            /** @description Owned rows only. Seconds until an announced stop begins, during which it can be cancelled. */
+            /** @description Only on rows the caller owns or collaborates on. Seconds until an announced stop begins, during which it can be cancelled. */
             stopsInSeconds?: number;
             /**
              * Format: int32
-             * @description Owned rows only. How often the operator recreated the pod of this start after it timed out.
+             * @description Only on rows the caller owns or collaborates on. How often the operator recreated the pod of this start after it timed out.
              */
             autoRestarts?: number;
-            /** @description Owned rows only. Present and true for a Failed server no automatic retry will bring up; waking it from the panel starts it over. */
+            /** @description Only on rows the caller owns or collaborates on. Present and true for a Failed server no automatic retry will bring up; waking it from the panel starts it over. */
             startGaveUp?: boolean;
-            /** @description Owned rows only. Present while the server is given up or being deleted. */
+            /** @description Only on rows the caller owns or collaborates on. Present while the server is given up or being deleted. */
             retiring?: components["schemas"]["RetireState"];
-            /** @description Owned rows only. Present when the server carries tags. */
+            /**
+             * Format: date-time
+             * @description Only on rows the caller owns or collaborates on. When the idle server is archived and released; present once the removal has been announced and until somebody uses the server again.
+             */
+            removalAt?: string;
+            /** @description Only on rows the caller owns or collaborates on. Present when the server carries tags. */
             tags?: string[];
         };
         /** @description The complete tag set of a server. */
         ServerTagsRequest: {
             /** @description Each tag has 1 to 20 characters after surrounding space is removed and no comma or control character. Tags that differ only in letter case count as one and keep their first spelling. At most 6 tags remain. An empty list removes every tag. */
             tags: string[];
+            /** @description The tags the edit started from, as read before the change. When the server holds other tags by now, the request is refused with 409 conflict and nothing changes. Omitting the field skips the comparison. */
+            base?: string[];
         };
         /** @description The tag set a server holds after a change. */
         ServerTags: {
@@ -5242,7 +5389,7 @@ export interface components {
         /** @description One step of a scheduled task. */
         ScheduleStep: {
             /**
-             * @description command sends a console command, delay waits, start, stop, restart and kill change the power state, and backup backs the world up. A running server is backed up live when that is possible, and otherwise stopped for the backup and started again afterwards; a stopped server stays stopped.
+             * @description command sends a console command, delay waits, start, stop, restart and kill change the power state, and backup backs the world up. A running server is backed up live when that is possible, and otherwise stopped for the backup and started again afterwards; a stopped server stays stopped. A command step that consists only of restart is stored as a restart step.
              * @enum {string}
              */
             type: "command" | "delay" | "start" | "stop" | "restart" | "kill" | "backup";
@@ -5292,12 +5439,14 @@ export interface components {
              */
             next_run_at: string | null;
             /**
-             * @description What the run in progress is doing at step run_step; empty when none is. claimed is carrying the step out, delaying waiting out a delay, stopping waiting for the server to stop, backup_stopping stopping it for a backup, backup_waiting waiting for the world to be free for the backup, backing_up backing it up, backup_restart backing it up before the server is started again, starting starting the server, and settling waiting for it to be ready before the next step.
+             * @description What the run in progress is doing at step run_step; empty when none is. claimed is carrying the step out, queued waiting for up to 2 hours for another task or operation on the server or until a live backup can start, delaying waiting out a delay, stopping waiting for the server to stop, backup_stopping stopping it for a backup, backup_waiting waiting for the world to be free for the backup, backing_up backing it up, backup_restart backing it up before the server is started again, starting starting the server, settling waiting for it to be ready before the next step, and returning starting again a server that the run took down before it failed or was called off.
              * @enum {string}
              */
-            run_state: "" | "claimed" | "delaying" | "stopping" | "backup_stopping" | "backup_waiting" | "backing_up" | "backup_restart" | "starting" | "settling";
+            run_state: "" | "claimed" | "queued" | "delaying" | "stopping" | "backup_stopping" | "backup_waiting" | "backing_up" | "backup_restart" | "starting" | "settling" | "returning";
             /** @description Index, from 0, of the step in progress; meaningful while run_state is not empty. */
             run_step: number;
+            /** @description Whether the run in progress stopped the server and still has to start it again. Such a task cannot be deleted, even while run_state is queued. */
+            run_resume: boolean;
             /** Format: date-time */
             last_run_at: string | null;
             /**
@@ -5305,7 +5454,7 @@ export interface components {
              * @enum {string}
              */
             last_result: "" | "ok" | "skipped" | "failed" | "missed";
-            /** @description What happened */
+            /** @description What happened, in English: a command's reply, that the server was stopped for a backup, or why the run was skipped or failed. */
             last_detail: string;
             created_by: string;
             /** Format: date-time */
@@ -5360,7 +5509,7 @@ export interface components {
             former_owner_name?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @description inactive_15d (idle reclaim), released (the world of a server its owner gave up or an admin deleted), manual (on demand), pre_restore (the safety snapshot in front of a restore) or scheduled (the daily restore point felis-api takes of a world played since its last one, once the server stops). */
+            /** @description inactive_15d (idle reclaim), released (the world of a server its owner gave up or an admin deleted), manual (on demand), pre_restore (the safety snapshot in front of a restore), migration (the copy taken when the server moved to another node), replica (the frequent copy of a world on a worker) or scheduled (the daily restore point felis-api takes of a world played since its last one, once the server stops). */
             reason: string;
             status: string;
             /** Format: date-time */
@@ -5452,7 +5601,7 @@ export interface components {
              * @description Public HTTP or HTTPS URL without credentials.
              */
             url: string;
-            /** @description Destination file relative to the world root. */
+            /** @description Destination file relative to the world root, including the file name. */
             path: string;
             /** @description Replace an existing destination file. */
             overwrite?: boolean;
@@ -5465,7 +5614,7 @@ export interface components {
             /** @description RCON reply; empty when a line was submitted through stdin. */
             output: string;
             /**
-             * @description stdin confirms submission only; command results remain in the console log. platform means a stop command was performed as a normal platform stop.
+             * @description stdin confirms submission only; command results remain in the console log. platform means a stop or restart command was performed by the platform.
              * @enum {string}
              */
             transport: "rcon" | "stdin" | "platform";
@@ -5576,6 +5725,8 @@ export interface components {
             path: string;
             /** @enum {string} */
             state: "running" | "succeeded" | "failed";
+            /** @description True while a download from a URL is received or waits to be written; it blocks no other file operation during that time. Omitted otherwise. */
+            receiving?: boolean;
             /** Format: date-time */
             started_at: string;
             /**
@@ -5585,12 +5736,12 @@ export interface components {
             finished_at?: string;
             /**
              * Format: int64
-             * @description Bytes landed or extracted so far; 0 before the first report.
+             * @description Bytes downloaded, landed or extracted so far; 0 before the first report.
              */
             done: number;
             /**
              * Format: int64
-             * @description Bytes in all; 0 before the first report.
+             * @description Bytes in all; 0 before the first report or when the source of a download names no length.
              */
             total: number;
             /** @description Files processed. Omitted when zero. */
@@ -5602,7 +5753,7 @@ export interface components {
             bytes?: number;
             error?: components["schemas"]["FileOpError"];
         };
-        /** @description Why an op failed. code is what the synchronous file routes answer for the same refusal (file_exists, volume_full, file_changed, not_found, bad_path), an extraction's own (archive_invalid, archive_unsafe, archive_symlink, type_conflict), rollback_incomplete when retained files need review, or job_failed for a Job that ended without saying why. */
+        /** @description Why an op failed. code is what the synchronous file routes answer for the same refusal (file_exists, volume_full, file_changed, not_found, bad_path, path_protected), an extraction's own (archive_invalid, archive_encrypted, archive_unsafe, archive_symlink, type_conflict), rollback_incomplete when retained files need review, or job_failed for a Job that ended without saying why. A download from a URL that ended before its landing Job carries the code its request would have answered: download_failed, upload_too_large, upload_staging_full or upload_quota_exceeded, download_cancelled after DELETE …/files/ops/{id}, an access refusal (unauthorized, forbidden, login_owner_only, team_mode_staff_only), or the reason landing stayed blocked (maintenance_in_progress, not_stopped, too_many_file_ops, auth_unavailable). */
         FileOpError: {
             code: string;
             message: string;
@@ -5747,6 +5898,13 @@ export interface components {
         Submission: {
             id: string;
             submitted_by: string;
+            /** @description On the admin list only, the username of submitted_by; omitted when the account no longer exists. */
+            submitter_name?: string;
+            /**
+             * @description On the admin list only, the state of the submitter's account.
+             * @enum {string}
+             */
+            submitter_state?: "active" | "disabled" | "deleted";
             display_name: string;
             /** @description Platform-derived pinned build context; not user-supplied. */
             context_ref: string;
@@ -5763,7 +5921,7 @@ export interface components {
             status: "pending_review" | "approved" | "rejected";
             /** @description Platform-derived push target, set at approval. */
             image_ref?: string;
-            /** @description image_builds.id, set only after the build hand-off succeeds. */
+            /** @description image_builds.id, set only after the build hand-off succeeds. The list routes name the newest build of this submission. */
             build_id?: string;
             /**
              * @description The linked build's outcome, attached by the LIST routes (/me/submissions, /submissions) — for a submitter this is the only visible outlet for a failed build. Omitted until a build is linked and its row is readable.
@@ -5831,6 +5989,8 @@ export interface components {
         QuotaView: {
             user_id: string;
             custom: boolean;
+            /** @description Identifies the caps as read; send it back with PUT /users/{id}/quotas. */
+            revision: string;
             max_servers?: number | null;
             max_cpu_milli?: number | null;
             max_memory_mb?: number | null;
@@ -5954,6 +6114,7 @@ export interface components {
             server_name: string;
             user_id: string;
             username: string;
+            /** @description The address; its local part is masked unless the caller is the platform Owner. */
             email?: string;
             /** @enum {string} */
             user_role: "owner" | "admin" | "user";
@@ -6153,8 +6314,17 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The file editor is not configured (files_unavailable), or the server's node has no memory or CPU left to run the file Job now (files_no_room), in which case the operation did not run; retry once a backup or another file operation has finished. */
+        /** @description The file editor is not configured (files_unavailable); the server's node has no memory or CPU left to run the file Job now (files_no_room), in which case the operation did not run and can be retried once a backup or another file operation has finished; or the file Job ended without a result (files_interrupted), in which case the folder shows whether the operation took effect. */
         FilesUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Too many file operations are running on this server or on the whole platform (too_many_file_ops). An operation whose response carries its result first waits up to 10 seconds for a free place. */
+        TooManyFileOps: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6178,6 +6348,15 @@ export interface components {
         };
         /** @description No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found). */
         AccessPlayerNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No such server, or LuckPerms has no record of the player (luckperms_player_unknown) or no such group (luckperms_group_unknown). */
+        LuckPermsNotFound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6231,7 +6410,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The structured access mutation succeeded; the raw RCON reply is in output. */
+        /** @description The command was sent. result tells what LuckPerms answered: changed, unchanged (the player already had, or already lacked, the entry) or unknown (LuckPerms sent no answer over RCON, so the change may or may not have taken effect). */
         AccessResult: {
             headers: {
                 [name: string]: unknown;
@@ -6240,9 +6419,14 @@ export interface components {
                 "application/json": {
                     name: string;
                     action: string;
-                    player?: string;
+                    player: string;
                     node?: string;
                     group?: string;
+                    /** @enum {string} */
+                    result: "changed" | "unchanged" | "unknown";
+                    /** @description The request that restores the earlier state; null when nothing changed or the earlier state could not be read completely. */
+                    undo: components["schemas"]["LuckPermsUndo"] | null;
+                    /** @description LuckPerms' own answer; empty when none arrived. */
                     output: string;
                 };
             };
@@ -6482,7 +6666,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Repo and Cluster are wired. */
+            /** @description The Kubernetes API answers; on Felis-nano, which has no cluster, the database answers. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6491,6 +6675,11 @@ export interface operations {
                     "application/json": {
                         /** @constant */
                         status: "ready";
+                        /**
+                         * @description Present only while the database does not answer.
+                         * @enum {string}
+                         */
+                        db?: "unavailable";
                     };
                 };
             };
@@ -6539,7 +6728,7 @@ export interface operations {
                     "application/json": {
                         /** @description Canonical UUID */
                         id: string;
-                        /** @description The name the source returned. A third-party player whose name is registered to a Mojang account gets it back as PREFIX_name, cut to 16 characters. */
+                        /** @description The name the source returned. A third-party player gets it back as PREFIX_name, cut to 16 characters, when Mojang is enabled and the name is registered to a Mojang account, when a third-party source listed earlier holds the name, or when such a source does not support role lookup. While a lookup needed for this decision fails, the name last decided under the same sources is kept; without one, the name gets the prefix. */
                         name: string;
                         properties?: Record<string, never>[];
                     };
@@ -6717,7 +6906,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The node is online or not a worker (node_not_lost), or a migration conflict. */
+            /** @description The node is online or cannot be failed over (node_not_lost), or a migration conflict. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6966,7 +7155,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Nothing was started. maintenance_in_progress: a restore, backup or file write holds the server's world volume. start_failed: the last start failed and its automatic retries are spent (ServerInfo.startGaveUp), or the server stopped after crashing (ServerInfo.crashStopped); it stays down until a person starts it from the panel. server_retiring: the owner gave the server up or an admin is deleting it; it stays down until the reaper archives it. world_reclaiming: the idle reaper is archiving the world; afterwards the server is released with an empty world. disk_full: the server reached its disk quota and has not yet received a successful fresh measurement below that quota. */
+            /** @description Nothing was started. maintenance_in_progress: a restore, backup or file write holds the server's world volume. start_failed: the last start failed and its automatic retries are spent (ServerInfo.startGaveUp), or the server stopped after crashing (ServerInfo.crashStopped); it stays down until a person starts it from the panel. server_retiring: the owner gave the server up or an admin is deleting it; it stays down until the reaper archives it. world_reclaiming: the idle reaper is archiving the world; afterwards the server is released with an empty world. disk_full: the server reached its disk quota, or its use could not be measured, and it has not yet received a successful fresh measurement below that quota; the message names the last measured use and the quota in bytes. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6975,7 +7164,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Wake cooldown is still active for this server. */
+            /** @description Wake cooldown is still active for this server, or an announced stop is counting down. Ask again later. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -6984,7 +7173,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The node is at its running-server cap (at_capacity). */
+            /** @description The node is at its running-server cap (at_capacity), or the execution node that holds the server is offline (node_unavailable). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -7053,8 +7242,24 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            412: components["responses"]["PreconditionFailed"];
+            /** @description already_claimed: someone else owns it. server_retiring: the server is being released or deleted, or its world is being archived after a long idle time. server_protected: the server is protected. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The UUID is not linked to any account, or its link to an administrator or Owner account is not confirmed with an in-game /link code (not_linked). */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     internalMenuStatus: {
@@ -7224,6 +7429,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            /** @description The link to an administrator or Owner account is not confirmed with an in-game /link code (link_unconfirmed). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description The UUID is not linked to any account (not_linked). */
             404: {
                 headers: {
@@ -7488,7 +7702,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Server is not stopped (not_stopped), a restore, backup or file write already holds its world volume (maintenance_in_progress), or the file changed since expect_sha256 was read (file_changed). */
+            /** @description The server is starting, stopping, hibernating or waking (not_stopped), it has no world volume yet (no_world_volume), or a restore, backup or file write already holds its world volume (maintenance_in_progress). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7542,7 +7756,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The server is not stopped (not_stopped), or a restore or another operation holds its world (restore_in_progress, maintenance_in_progress). */
+            /** @description The server is not stopped (not_stopped), a restore or another operation holds its world (restore_in_progress, maintenance_in_progress), or platform maintenance other than a rebuild is running (node_operation_busy). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7646,7 +7860,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Nothing was started. maintenance_in_progress: a restore, backup or file write holds the server's world volume. server_retiring: the server is given up or being deleted (ServerInfo.retiring). start_failed: the server stopped after crashing (ServerInfo.crashStopped) and only its owner or an admin may start it. conflict: a force stop is still being processed. disk_full: a successful fresh disk measurement below the quota is required. */
+            /** @description Nothing was started. maintenance_in_progress: a restore, backup or file write holds the server's world volume. server_retiring: the server is given up or being deleted (ServerInfo.retiring). start_failed: the server stopped after crashing (ServerInfo.crashStopped) and only its owner or an admin may start it. stop_underway: an announced stop is counting down, and only a caller who may operate the server can call it off. conflict: a force stop is still being processed. disk_full: a successful fresh disk measurement below the quota is required; the message names the last measured use and the quota in bytes. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7664,7 +7878,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The node is at its running-server cap (at_capacity). */
+            /** @description The node is at its running-server cap (at_capacity), or the execution node that holds the server is offline (node_unavailable). */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -7735,6 +7949,15 @@ export interface operations {
             404: components["responses"]["NotFound"];
             /** @description The shutdown has begun (stop_underway), the server is being given up or deleted (server_retiring), or its disk quota is used up (disk_full). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Other servers have taken the running-server cap since the stop was requested (at_capacity). */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7849,6 +8072,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The execution node that holds the server is offline (node_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     claim: {
@@ -7887,7 +8119,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description already_claimed: someone else owns it. server_retiring: the server is being deleted. */
+            /** @description already_claimed: someone else owns it. server_retiring: the server is being released or deleted, or its world is being archived after a long idle time. server_protected: the server is protected. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7957,6 +8189,8 @@ export interface operations {
             content: {
                 "application/json": {
                     user_id: string;
+                    /** @description The owner_id read before the change, empty for a server without an owner. The assignment is refused when another account owns the server by now; without the field it is unconditional. */
+                    expected_owner_id?: string;
                     /** @default false */
                     allow_over_quota?: boolean;
                 };
@@ -7984,7 +8218,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description already_owner, server_retiring, or quota_exceeded without allow_over_quota. */
+            /** @description already_owner, server_retiring, quota_exceeded without allow_over_quota, conflict when expected_owner_id no longer owns the server, or maintenance_in_progress while a restore waits for its safety snapshot. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8025,6 +8259,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description The removal of the server has already started (removal_started). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listServerCollaborators: {
@@ -8191,6 +8434,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Unknown server. */
@@ -8319,6 +8563,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -8410,6 +8655,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -8441,10 +8687,11 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Server not running. */
+            /** @description The server is not running (not_running), or it is the login space (login_space_unsupported). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8479,6 +8726,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -8582,7 +8830,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Server not running. */
+            /** @description The server is not running (not_running), or it is the login space (login_space_unsupported). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8622,8 +8870,8 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description not_running (the server is not running) or luckperms_missing (the server answered the lp command as unknown: LuckPerms is not installed, and nothing changed). */
+            404: components["responses"]["LuckPermsNotFound"];
+            /** @description not_running (the server is not running), login_space_unsupported (the login space has no LuckPerms) or luckperms_missing (the server answered the lp command as unknown: LuckPerms is not installed, and nothing changed). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8659,8 +8907,8 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description not_running (the server is not running) or luckperms_missing (the server answered the lp command as unknown: LuckPerms is not installed, and nothing changed). */
+            404: components["responses"]["LuckPermsNotFound"];
+            /** @description not_running (the server is not running), login_space_unsupported (the login space has no LuckPerms) or luckperms_missing (the server answered the lp command as unknown: LuckPerms is not installed, and nothing changed). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8684,7 +8932,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Parsed LuckPerms state plus the raw command output. */
+            /** @description Parsed LuckPerms state plus LuckPerms' own lines. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8692,13 +8940,21 @@ export interface operations {
                 content: {
                     "application/json": {
                         player: string;
+                        /** @description False when LuckPerms' answer did not arrive completely. */
+                        read: boolean;
+                        /** @description True when the player has more entries than were read. */
+                        truncated: boolean;
                         groups: string[];
                         permissions: {
                             node: string;
-                            /** @description false = negated (§c) node */
-                            value: boolean;
+                            /** @description false = negated (§c) node; absent when the server strips colours from the reply */
+                            value?: boolean;
                             /** @description present only for world-scoped nodes */
                             world?: string;
+                            /** @description conditions other than a world, such as server=survival */
+                            contexts?: string;
+                            /** @description true for an entry that expires */
+                            temporary?: boolean;
                         }[];
                         output: string;
                     };
@@ -8707,8 +8963,8 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description not_running (the server is not running) or luckperms_missing (the server answered the lp command as unknown: LuckPerms is not installed, and nothing changed). */
+            404: components["responses"]["LuckPermsNotFound"];
+            /** @description not_running (the server is not running), login_space_unsupported (the login space has no LuckPerms) or luckperms_missing (the server answered the lp command as unknown: LuckPerms is not installed, and nothing changed). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8804,6 +9060,8 @@ export interface operations {
                     confirm: string;
                     /** @description Delete the server (admin only). Default false gives it up. */
                     delete?: boolean;
+                    /** @description Confirm that the world is on a lost node and cannot be archived (platform Owner, only with delete, distributed deployments). */
+                    world_lost?: boolean;
                 };
             };
         };
@@ -8820,7 +9078,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A malformed body or name, or confirm does not match the server's ID (confirm_mismatch). */
+            /** @description A malformed body or name, confirm does not match the server's ID (confirm_mismatch), or world_lost without delete or outside a distributed deployment. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8830,7 +9088,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Neither the owner nor an admin, or an owner asking to delete. */
+            /** @description Neither the owner nor an admin, an owner asking to delete, or world_lost from anyone but the platform Owner. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8840,7 +9098,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description system_server: a system server is never given up or deleted. world_volume_orphaned: the server is gone from the cluster but its world volume remains, which an operator archives and removes by hand. */
+            /** @description system_server: a system server is never given up or deleted. server_protected: a protected server is not given up, and only the platform Owner deletes it. Only its owner and admins get this answer. conflict: its protection changed during the request. world_volume_orphaned: the server is gone from the cluster but its world volume remains, which an operator archives and removes by hand. node_not_lost: world_lost was sent but the node holding the world is online. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8881,6 +9139,15 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            /** @description The removal of the server has started, so the request can no longer be cancelled (removal_started), or an admin other than the platform Owner cancels at a protected server (server_protected). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     setServerTags: {
@@ -8917,7 +9184,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Neither the owner of the server nor an admin. */
+            /** @description The caller is neither the owner or a manager of the server nor an admin. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8927,7 +9194,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description system_server: a system service has no record to hold tags. */
+            /** @description system_server: a system service has no record to hold tags. conflict: the tags changed since base was read. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9034,14 +9301,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The login methods available for the address, in a deterministic order (passkey before email_otp). email_otp is offered only when the install has a mail relay, passkey only when a verifier is wired and the account has a credential. An empty array means no verified account, or none of its methods is available on this install. */
+            /** @description The available methods, in the order of the enum: passkey when a passkey verifier is wired, totp when an encryption key for authenticator secrets is configured, email_otp when a mail relay is configured, and password when the Owner's password sign-in is enabled. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        methods: ("passkey" | "email_otp")[];
+                        methods: ("passkey" | "totp" | "email_otp" | "password")[];
                     };
                 };
             };
@@ -9072,7 +9339,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            429: components["responses"]["RateLimited"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     passkeyLoginBegin: {
@@ -10160,6 +10427,7 @@ export interface operations {
                     }[] | null;
                     /** @description At most 16 commands, each at most 1024 UTF-8 bytes before normalization and without NUL. Leading and trailing Unicode whitespace and one leading slash are removed; the result must be nonempty and contain no characters below U+0020. On normal stop, commands run sequentially after the save attempt and before shutdown, with one 30-second total budget including connection and authentication. A failure still allows shutdown. Scaling retries may repeat commands; execution is best effort. */
                     stop_commands?: string[] | null;
+                    base?: components["schemas"]["ServerSettingsBase"];
                     /** @description Additional TCP or UDP ports. Omit or use null to keep the current list, or use an empty array to remove it. Duplicate protocol/port pairs and managed game, RCON or health TCP ports are rejected with 400 bad_extra_ports. External ports are allocated by the platform. Changes apply while running or stopped without restarting the game. */
                     extraPorts?: components["schemas"]["ExtraPortRequest"][] | null;
                     displayName?: string;
@@ -10486,7 +10754,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/octet-stream": string;
+                    "application/gzip": string;
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -12011,7 +12279,7 @@ export interface operations {
             query?: {
                 /** @description Only this server's backups */
                 server?: string;
-                /** @description Only archives whose former owner no longer holds a server of that name, such as those of deleted servers */
+                /** @description Only archives made before the server of that name got its present owner, such as those of deleted or transferred servers */
                 detached?: boolean;
                 limit?: number;
                 offset?: number;
@@ -12095,7 +12363,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @description Which backup to restore; defaults to the latest for the server. A detached archive (see GET /backups?detached=true) may be restored into another server its former owner holds; an administrator may restore it into any server. */
+                    /** @description Which backup to restore; defaults to the newest copy of the world as it is now, which after a restore is the restored backup until a newer one exists. A detached archive (see GET /backups?detached=true) may be restored into another server its former owner holds; an administrator may restore it into any server. */
                     backup_id?: string;
                     /**
                      * @description Back up the current world before overwriting it.
@@ -12151,15 +12419,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Another backup or restore of this server started within the cooldown (backup_cooldown). */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             503: components["responses"]["ServiceUnavailable"];
             507: components["responses"]["InsufficientStorage"];
         };
@@ -12208,7 +12467,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Server is not stopped (not_stopped), or a restore, backup or file write already holds its world volume (maintenance_in_progress). */
+            /** @description The server is starting, stopping, hibernating or waking (not_stopped), it has no world volume yet (no_world_volume), or a restore, backup or file write already holds its world volume (maintenance_in_progress). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12355,6 +12614,32 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    endServerExports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["NoContent"];
+            /** @description Malformed server name (bad_name). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     exportStatus: {
         parameters: {
             query?: never;
@@ -12376,6 +12661,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The export was downloaded, or expired before it was (export_expired). */
             410: {
@@ -12412,6 +12698,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description A method other than GET (method_not_allowed). */
             405: {
@@ -12468,6 +12755,11 @@ export interface operations {
                             /** @enum {string} */
                             state: "running" | "succeeded" | "failed";
                             message?: string;
+                            /**
+                             * @description Why the unfinished copy of a running server was given up; state is failed and message holds the English wording. A backup that failed does not start the manual backup cooldown.
+                             * @enum {string}
+                             */
+                            dropped?: "server_stopped" | "copy_timeout";
                             /** Format: date-time */
                             started_at?: string;
                             /** Format: date-time */
@@ -12481,7 +12773,7 @@ export interface operations {
                              * @description Why an abandoned chain was given up.
                              * @enum {string}
                              */
-                            then_restore_reason?: "snapshot_failed" | "not_configured" | "server_gone" | "server_started" | "restore_busy";
+                            then_restore_reason?: "snapshot_failed" | "not_configured" | "server_gone" | "server_started" | "restore_busy" | "backup_corrupt";
                             /** @description The backup the chained restore extracts. */
                             restore_backup_id?: string;
                             /** @description A backup felis-api took on its own: the daily restore point of a played world. Omitted when false. */
@@ -12490,6 +12782,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Unknown server. */
@@ -12814,6 +13107,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
@@ -12898,6 +13192,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             /** @description The file's bytes do not hash to the digest the file Job sent with them (read_damaged): they changed on the way to felis-api. Read it again. */
             502: {
                 headers: {
@@ -13003,6 +13298,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description Too many file operations are running on this server or on the whole platform, or the account is already saving two files; the request waits up to 10 seconds for each limit before this answer (too_many_file_ops). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
@@ -13080,6 +13384,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
@@ -13148,6 +13453,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
@@ -13195,7 +13501,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Missing path or to, malformed body, invalid server name, the world root, a file felis manages, or a path that escapes the world root. */
+            /** @description Missing path or to, malformed body, invalid server name, the world root, a file felis manages (path_protected), or a path that escapes the world root. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13224,6 +13530,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
@@ -13397,7 +13704,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The account's uploads in flight already hold its staging budget (upload_quota_exceeded); retry once they finish. */
+            /** @description The account's uploads in flight already hold its staging budget (upload_quota_exceeded), or too many file operations are still running after a wait of 10 seconds (too_many_file_ops); retry once they finish. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13498,7 +13805,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The account already has 4 uploads in progress (too_many_uploads) or its staged upload budget is full (upload_quota_exceeded). */
+            /** @description The account already has 4 uploads in progress (too_many_uploads) or its staged upload budget is full (upload_quota_exceeded), and cancelling its uploads without progress for more than 15 minutes would not make enough room. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13760,6 +14067,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -13821,6 +14129,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -13889,6 +14198,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time. */
             504: {
@@ -13954,6 +14264,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -14010,6 +14321,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            429: components["responses"]["TooManyFileOps"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -14028,7 +14340,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description URL fetched and upload landing started. */
+            /** @description Download started; poll files/ops for progress and the result. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -14037,7 +14349,7 @@ export interface operations {
                     "application/json": components["schemas"]["StartedFileOperation"];
                 };
             };
-            /** @description Invalid or non-public URL (bad_url), path, or response body (upload_incomplete). */
+            /** @description Invalid or non-public URL (bad_url), a name the host's DNS resolves to a proxy's placeholder address (proxy_dns), or a path that names no file or an existing folder (bad_path). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -14048,7 +14360,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Unknown server. */
+            /** @description Unknown server, or the destination's folder does not exist (not_found). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -14057,7 +14369,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Server is transitioning or maintenance blocks the operation. */
+            /** @description Something is already at the path and overwrite is not set (file_exists), the server is transitioning (not_stopped), or maintenance blocks the operation (maintenance_in_progress). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14066,7 +14378,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The file or unknown-length stream exceeds the upload staging limit (upload_too_large). */
+            /** @description The source names a length above the upload staging limit (upload_too_large). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -14075,7 +14387,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The account has reached its concurrent upload limit (too_many_uploads) or staged upload budget (upload_quota_exceeded). */
+            /** @description The account has reached its concurrent upload limit (too_many_uploads) or staged upload budget (upload_quota_exceeded), or too many file operations are still running after a wait of 10 seconds (too_many_file_ops). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -14093,7 +14405,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
+            /** @description Checking the destination did not finish in time (files_timeout); retry. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Downloading would exhaust the staging-space budget (upload_staging_full). */
             507: {
                 headers: {
@@ -14139,6 +14460,48 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             /** @description Unknown server. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    cancelServerFileDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancellation requested; files/ops reports how the op ends. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed server name (bad_name). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Unknown server, or no download with this id that still waits for its landing Job (upload_not_found). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -14338,7 +14701,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description A run is already in progress (schedule_running), or the server has another owner since the task was saved (schedule_stale). */
+            /** @description A run is already in progress (schedule_running), the server has another owner since the task was saved (schedule_stale), or the account that last saved the task may no longer manage the server (schedule_author_gone). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14483,7 +14846,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description Additional-port cleanup is pending or the inspected server identity changed; ownership is retained. */
+            /** @description The account owns protected servers (owns_protected_servers); additional-port cleanup is pending; or the inspected server identity changed. Ownership is retained. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14526,7 +14889,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden); a change to the caller's own role (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a change to the caller's own email or a staff role made with an API key (session_required). */
+            /** @description Not an owner (forbidden); a change to the caller's own role or own verified email (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a request with an API key (session_required). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14576,6 +14939,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             /** @description Not an owner (forbidden); the caller's own account (self_protected); or disabling the owner account (owner_protected). Re-enabling the owner is allowed. */
             403: {
@@ -14638,6 +15002,8 @@ export interface operations {
                     max_cpu_milli?: number | null;
                     max_memory_mb?: number | null;
                     max_storage_gb?: number | null;
+                    /** @description The revision of the quotas read before the change. The write is refused when they have changed since; empty or absent makes it unconditional. */
+                    revision?: string;
                 };
             };
         };
@@ -14664,6 +15030,15 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description Unknown user. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description conflict, the quotas changed after the given revision; nothing is written. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14730,6 +15105,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     revokeUserSessions: {
@@ -14743,7 +15119,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description All sessions and API keys revoked. */
+            /** @description All sessions, API keys and unused sign-in links revoked. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14757,6 +15133,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     revokeUserSession: {
@@ -14820,7 +15197,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden); or unbinding the caller's own passkeys with an API key (session_required). */
+            /** @description Not an owner (forbidden); the caller's own account (self_protected); or a request with an API key (session_required). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14829,6 +15206,43 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeUserTOTP: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authenticator is removed (a no-op 200 when the user had none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        ok: true;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not an owner (forbidden); the caller's own account (self_protected); or a request with an API key (session_required). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     createUserSetupLink: {
@@ -15399,6 +15813,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
             /** @description Another account already proved this address (email_taken); the code is not consumed. */
             409: {
                 headers: {
@@ -15537,6 +15952,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
             /** @description This passkey is already bound to an account. */
             409: {
                 headers: {
@@ -15610,7 +16026,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description last_passkey — this is the only passkey and the email is unverified. */
+            /** @description last_passkey — this is the only usable passkey and the account has no usable email address, authenticator or Owner password. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15848,7 +16264,7 @@ export interface operations {
                         state?: "initiated" | "confirmed" | "code_issued";
                         target_user_id?: string;
                         /** @enum {string} */
-                        confirm_factor?: "passkey" | "email_otp";
+                        confirm_factor?: "passkey" | "email_otp" | "totp";
                         /**
                          * Format: date-time
                          * @description Present while state is confirmed; the code must be issued before it.
@@ -15886,6 +16302,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
             /** @description The caller has no initiated migration to confirm (no_migration). */
             404: {
                 headers: {
@@ -15895,7 +16312,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A passkey is enrolled so email-OTP is forbidden (passkey_required); the migration is already confirmed (already_confirmed); or the account has no email step-up factor (no_step_up_factor). */
+            /** @description A passkey is enrolled so email-OTP is forbidden (passkey_required); the migration is already confirmed (already_confirmed); or the account has no verified email (no_step_up_factor); an authenticator can confirm instead. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15954,6 +16371,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
             /** @description The caller has no initiated migration to confirm (no_migration). */
             404: {
                 headers: {
@@ -16011,6 +16429,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
             /** @description The caller has no initiated migration to confirm (no_migration). */
             404: {
                 headers: {
@@ -16061,6 +16480,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
             /** @description The caller has no initiated migration to confirm (no_migration). */
             404: {
                 headers: {
@@ -16071,6 +16491,73 @@ export interface operations {
                 };
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    migrateConfirmTotp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Migration confirmed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        confirmed: true;
+                    };
+                };
+            };
+            /** @description Wrong or already used code (invalid_totp_code). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
+            /** @description The caller has no initiated migration to confirm (no_migration). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A passkey is enrolled so the authenticator is not accepted (passkey_required); the migration is already confirmed (already_confirmed); or the account has no authenticator that works on this host (no_step_up_factor). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many wrong codes within 10 minutes (rate_limited, with Retry-After). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     migrateIssueCode: {
@@ -16111,6 +16598,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
             /** @description The caller has no migration to issue against (no_migration). */
             404: {
                 headers: {
@@ -16282,9 +16770,12 @@ export interface operations {
                     "application/json": {
                         /** Format: int64 */
                         max_context_bytes: number;
+                        /** @description host[:port] of the internal registry; a build's base image must come from it. */
+                        registry: string;
                     };
                 };
             };
+            401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -16315,7 +16806,7 @@ export interface operations {
                     "application/json": components["schemas"]["Submission"];
                 };
             };
-            /** @description A body that is not a gzip tarball or is over the context cap (bad_request), no Content-Digest (digest_required), a malformed one (bad_digest), or bytes that do not hash to it (digest_mismatch; nothing was stored, so send it again). */
+            /** @description A body that is not a gzip tarball or is over the context cap (bad_request), an archive the build could not use (bad_build_context), no Content-Digest (digest_required), a malformed one (bad_digest), or bytes that do not hash to it (digest_mismatch; nothing was stored, so send it again). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16538,6 +17029,7 @@ export interface operations {
                     }[] | null;
                     /** @description At most 16 commands, each at most 1024 UTF-8 bytes before normalization and without NUL. Leading and trailing Unicode whitespace and one leading slash are removed; the result must be nonempty and contain no characters below U+0020. On normal stop, commands run sequentially after the save attempt and before shutdown, with one 30-second total budget including connection and authentication. A failure still allows shutdown. Scaling retries may repeat commands; execution is best effort. */
                     stop_commands?: string[] | null;
+                    base?: components["schemas"]["ServerSettingsBase"];
                     /** @description Additional TCP or UDP ports. Omit or use null to keep the current list, or use an empty array to remove it. Duplicate protocol/port pairs and managed game, RCON or health TCP ports are rejected with 400 bad_extra_ports. External ports are allocated by the platform. Changes apply while running or stopped without restarting the game. */
                     extraPorts?: components["schemas"]["ExtraPortRequest"][] | null;
                     /** @description Trimmed. An empty name clears it, and the server goes by its name again. At most 64 characters, all visible ones or spaces (400 bad_display_name otherwise). */
@@ -16666,7 +17158,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Build accepted. */
+            /** @description Build accepted. While the limit of parallel builds is reached or the cluster cannot create its job, it stays pending and starts later without another request. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -16768,7 +17260,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Build already terminal. */
+            /** @description Build already terminal (already_terminal). A build whose image reached the registry before the cancellation is recorded as succeeded and answers the same. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17156,6 +17648,43 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The account or the code is missing (bad_request). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unknown account, no authenticator, or a wrong or already used code, all uniform (invalid_credentials). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Local session login is disabled (local_auth_disabled), or the account may not use the panel in team mode (team_mode_staff_only). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description Authenticator sign-in is unavailable on this host (totp_unavailable), or the attempt could not be recorded (auth_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     authPasswordLogin: {
@@ -17181,12 +17710,42 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No Owner has set a password (password_login_disabled) */
+            /** @description The account or the password is missing (bad_request). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unknown account, an account other than the Owner, or a wrong password, all uniform (invalid_credentials). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No Owner has set a password (password_login_disabled), or local session login is disabled (local_auth_disabled). */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description The attempt could not be recorded (auth_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };
@@ -17206,6 +17765,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
         };
     };
     deleteAccountTOTP: {
@@ -17224,6 +17784,17 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
+            /** @description No other usable sign-in method would remain (last_auth_factor). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     beginAccountTOTPEnroll: {
@@ -17241,6 +17812,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
+            /** @description Authenticator enrollment is unavailable on this host (totp_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };
@@ -17266,6 +17848,35 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Wrong code (invalid_totp_code), no pending enrollment (totp_not_pending) or an expired one (totp_enroll_expired). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["SessionRequired"];
+            /** @description Too many wrong codes (rate_limited); Retry-After gives the seconds until the next attempt. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Authenticator enrollment is unavailable on this host (totp_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getOwnerPasswordStatus: {
@@ -17284,6 +17895,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     setOwnerPassword: {
@@ -17318,6 +17931,17 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description The host is busy with other password checks (rate_limited); retry shortly. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     disableOwnerPassword: {
@@ -17335,6 +17959,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No other usable sign-in method would remain (last_auth_factor). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };

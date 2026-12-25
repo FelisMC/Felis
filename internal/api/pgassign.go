@@ -34,7 +34,8 @@ func assignState(ctx context.Context, q rowQuerier, name, userID string, res Res
 	var owner string
 	var retiring bool
 	switch err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(owner_id, ''), retire_requested_at IS NOT NULL FROM servers WHERE name = $1 AND deleted_at IS NULL`+string(lock),
+		`SELECT COALESCE(owner_id, ''), retire_requested_at IS NOT NULL OR `+removalStarted+`
+		 FROM servers WHERE name = $1 AND deleted_at IS NULL`+string(lock),
 		name).Scan(&owner, &retiring); {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil, ErrNotFound
@@ -62,7 +63,7 @@ func (p *PGRepo) AssignPreview(ctx context.Context, name, userID string, res Res
 	return assignState(ctx, p.db, name, userID, res, noRowLock)
 }
 
-func (p *PGRepo) AssignServer(ctx context.Context, name, userID string, res ResourceSpec, allowOver bool) (string, []QuotaExcess, error) {
+func (p *PGRepo) AssignServer(ctx context.Context, name, userID string, expectedOwner *string, res ResourceSpec, allowOver bool) (string, []QuotaExcess, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", nil, err
@@ -70,18 +71,25 @@ func (p *PGRepo) AssignServer(ctx context.Context, name, userID string, res Reso
 	defer tx.Rollback()
 
 	// The same per-user lock as claims keeps the quota sums and the ownership write consistent.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
+	switch err := lockLiveOwnerTx(ctx, tx, userID); {
+	case errors.Is(err, errForbidden):
+		return "", nil, ErrUnknownAssignee
+	case err != nil:
 		return "", nil, err
 	}
 	previous, over, err := assignState(ctx, tx, name, userID, res, rowLockUpdate)
 	if err != nil {
 		return previous, nil, err
 	}
+	if expectedOwner != nil && *expectedOwner != previous {
+		return previous, nil, ErrConflict
+	}
 	if len(over) > 0 && !allowOver {
 		return previous, over, ErrQuotaExceeded
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE servers SET owner_id = $2, claimed_at = now(), last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL
+		`UPDATE servers SET owner_id = $2, claimed_at = now(), last_active_at = now(),
+		        warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL
 		 WHERE name = $1`, name, userID); err != nil {
 		return "", nil, err
 	}

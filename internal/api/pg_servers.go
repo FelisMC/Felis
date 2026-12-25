@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 func (p *PGRepo) ServerBySubdomain(ctx context.Context, subdomain string) (*ServerRecord, error) {
@@ -27,14 +28,18 @@ func (p *PGRepo) ServerBySubdomain(ctx context.Context, subdomain string) (*Serv
 
 func (p *PGRepo) ServerByName(ctx context.Context, name string) (*ServerRecord, error) {
 	const q = `SELECT s.name, COALESCE(sa.subdomain, ''), COALESCE(s.owner_id, ''), s.protected, s.claimed_at, COALESCE(s.cached_phase, ''),
-		s.retire_requested_at, s.retire_delete, to_jsonb(s.tags)
+		s.retire_requested_at, s.retire_delete, to_jsonb(s.tags), COALESCE(s.claimed_at, s.created_at), s.last_active_at, s.idle_notice_at,
+		EXISTS (SELECT 1 FROM world_backups b WHERE b.server_name = s.name AND b.status = 'present'
+		  AND b.reason IN ('released', 'inactive_15d') AND b.corrupt_at IS NULL AND b.offsite_at IS NULL AND b.created_at >= s.retire_requested_at)
 		FROM servers s LEFT JOIN server_aliases sa ON sa.server_name = s.name
 		WHERE s.name = $1 AND s.deleted_at IS NULL`
 	var r ServerRecord
-	var claimedAt, retireAt sql.NullTime
-	var retireDelete bool
+	var claimedAt, retireAt, noticeAt sql.NullTime
+	var lastActive time.Time
+	var retireDelete, awaitingOffsite bool
 	var rawTags []byte
-	switch err := p.db.QueryRowContext(ctx, q, name).Scan(&r.Name, &r.Subdomain, &r.OwnerID, &r.Protected, &claimedAt, &r.CachedPhase, &retireAt, &retireDelete, &rawTags); {
+	switch err := p.db.QueryRowContext(ctx, q, name).Scan(&r.Name, &r.Subdomain, &r.OwnerID, &r.Protected, &claimedAt, &r.CachedPhase,
+		&retireAt, &retireDelete, &rawTags, &r.HeldSince, &lastActive, &noticeAt, &awaitingOffsite); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
@@ -49,8 +54,20 @@ func (p *PGRepo) ServerByName(ctx context.Context, name string) (*ServerRecord, 
 		r.ClaimedAt = &t
 	}
 	r.Retire = retireState(retireAt, retireDelete)
+	if r.Retire != nil {
+		r.Retire.AwaitingOffsite = awaitingOffsite
+	}
+	r.Idle = idleNotice(lastActive, noticeAt, r.Protected || retireAt.Valid)
 	r.Tags = tags
 	return &r, nil
+}
+
+// idleNotice is nil for a kept server, which the reaper does not remove for inactivity.
+func idleNotice(lastActive time.Time, noticeAt sql.NullTime, kept bool) *IdleNotice {
+	if !noticeAt.Valid || kept {
+		return nil
+	}
+	return &IdleNotice{LastActiveAt: lastActive, NoticeAt: noticeAt.Time}
 }
 
 func retireState(at sql.NullTime, deleteServer bool) *RetireState {
@@ -136,15 +153,20 @@ func resizeNeedsCPU(caps quotaCaps, prev, to ResourceSpec, policy ResizePolicy) 
 	return resizeGrowsAny(prev, to)
 }
 
+// authorizeUnownedResize leaves growth to administrators because no owner's quota limits the server.
+func authorizeUnownedResize(prev, to ResourceSpec, policy ResizePolicy) error {
+	if policy == ResizePolicyAdmin || !resizeExpandsWithoutQuota(prev, to) {
+		return nil
+	}
+	return ErrResizeAdminOnly
+}
+
 // authorizeLockedResize expects a policy already checked by validResizePolicy.
 func authorizeLockedResize(ctx context.Context, tx *sql.Tx, owner sql.NullString, name string, prev, to ResourceSpec, policy ResizePolicy) error {
-	admin := policy == ResizePolicyAdmin
 	if !owner.Valid {
-		if admin {
-			return nil
-		}
-		return ErrQuotaExceeded
+		return authorizeUnownedResize(prev, to, policy)
 	}
+	admin := policy == ResizePolicyAdmin
 	caps, err := readQuota(ctx, tx, owner.String)
 	if err != nil {
 		return err
@@ -240,8 +262,7 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	}
 	defer tx.Rollback()
 
-	// Serializes this user's claims so the quota aggregate and the ownership write see one state.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
+	if err := lockLiveOwnerTx(ctx, tx, userID); err != nil {
 		return false, err
 	}
 
@@ -249,7 +270,8 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	var retiring, protected bool
 	var cached ResourceSpec
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT owner_id, retire_requested_at IS NOT NULL, protected, cached_cpu_milli, cached_memory_mb, cached_storage_mb
+		`SELECT owner_id, retire_requested_at IS NOT NULL OR `+removalStarted+`, protected,
+		        cached_cpu_milli, cached_memory_mb, cached_storage_mb
 		 FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
 		name).Scan(&owned, &retiring, &protected, &cached.CPUMilli, &cached.MemoryMB, &cached.StorageMB); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -257,8 +279,13 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	case err != nil:
 		return false, err
 	}
-	if owned.Valid || retiring || protected {
+	switch {
+	case owned.Valid:
 		return false, nil
+	case retiring:
+		return false, errServerRetiring
+	case protected:
+		return false, errServerProtected
 	}
 
 	fits, err := quotaFits(ctx, tx, userID, name, cached)
@@ -270,7 +297,8 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	}
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE servers SET owner_id = $2, claimed_at = now(), last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL
+		`UPDATE servers SET owner_id = $2, claimed_at = now(), last_active_at = now(),
+		        warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL
 		 WHERE name = $1 AND owner_id IS NULL AND protected = false AND deleted_at IS NULL AND retire_requested_at IS NULL`,
 		name, userID)
 	if err != nil {
@@ -295,21 +323,23 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	return true, nil
 }
 
-func (p *PGRepo) RequestRetire(ctx context.Context, name string, deleteServer bool) (RetireState, error) {
+func (p *PGRepo) RequestRetire(ctx context.Context, name string, deleteServer, protected bool) (RetireState, error) {
 	var st RetireState
 	switch err := p.db.QueryRowContext(ctx,
 		`UPDATE servers
-		    SET retire_requested_at = COALESCE(retire_requested_at, now()),
-		        retire_delete = retire_delete OR $2
-		  WHERE name = $1 AND deleted_at IS NULL
-		  RETURNING retire_requested_at, retire_delete`, name, deleteServer).Scan(&st.RequestedAt, &st.Delete); {
+		    SET retire_requested_at = COALESCE(retire_requested_at, now()), retire_delete = retire_delete OR $2
+		  WHERE name = $1 AND deleted_at IS NULL AND protected = $3
+		  RETURNING retire_requested_at, retire_delete`, name, deleteServer, protected).Scan(&st.RequestedAt, &st.Delete); {
 	case errors.Is(err, sql.ErrNoRows):
-		return RetireState{}, ErrNotFound
+		return RetireState{}, ErrConflict
 	case err != nil:
 		return RetireState{}, err
 	}
 	return st, nil
 }
+
+// removalStarted ignores the mark of an interrupted removal once the server was used, claimed or given up again.
+const removalStarted = `COALESCE(removal_started_at > GREATEST(last_active_at, claimed_at, retire_requested_at), false)`
 
 // CancelRetire locks the row so a racing staff deletion cannot be cancelled by the owner.
 func (p *PGRepo) CancelRetire(ctx context.Context, name string, mayCancelDelete bool) error {
@@ -318,10 +348,10 @@ func (p *PGRepo) CancelRetire(ctx context.Context, name string, mayCancelDelete 
 		return err
 	}
 	defer tx.Rollback()
-	var deleteServer bool
+	var deleteServer, started bool
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT retire_delete FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
-		name).Scan(&deleteServer); {
+		`SELECT retire_delete, `+removalStarted+` FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
+		name).Scan(&deleteServer, &started); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
 	case err != nil:
@@ -330,11 +360,31 @@ func (p *PGRepo) CancelRetire(ctx context.Context, name string, mayCancelDelete 
 	if deleteServer && !mayCancelDelete {
 		return ErrConflict
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE servers SET retire_requested_at = NULL, retire_delete = false WHERE name = $1`, name); err != nil {
+	if started {
+		return ErrRemovalStarted
+	}
+	if err := withdrawRetireTx(ctx, tx, name); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// withdrawRetireTx leaves a deleted account's server without an owner.
+func withdrawRetireTx(ctx context.Context, tx *sql.Tx, name string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE servers SET retire_requested_at = NULL, retire_delete = false,
+		   owner_id = (SELECT u.id FROM users u WHERE u.id = servers.owner_id AND u.deleted_at IS NULL)
+		 WHERE name = $1`, name)
+	return err
+}
+
+// RecordActivity locks the rows in name order, the order in which deleting an account locks its servers.
+func (p *PGRepo) RecordActivity(ctx context.Context, names []string) error {
+	_, err := p.db.ExecContext(ctx,
+		`UPDATE servers SET last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL
+		 WHERE name IN (SELECT name FROM servers
+		   WHERE name = ANY($1::text[]) AND deleted_at IS NULL ORDER BY name FOR UPDATE)`, names)
+	return err
 }
 
 func (p *PGRepo) RecordJoin(ctx context.Context, name, mcUUID string) error {
@@ -345,7 +395,7 @@ func (p *PGRepo) RecordJoin(ctx context.Context, name, mcUUID string) error {
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE servers SET last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL
+		`UPDATE servers SET last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL
 		 WHERE name = $1 AND deleted_at IS NULL`, name)
 	if err != nil {
 		return err
@@ -370,7 +420,7 @@ func (p *PGRepo) MyServers(ctx context.Context, userID string) ([]MyServerView, 
 		COALESCE(s.owner_id = $1, false) AS owned,
 		(s.owner_id IS NULL AND s.retire_requested_at IS NULL AND NOT s.protected) AS claimable,
 		s.protected, COALESCE(sc.role, ''),
-		COALESCE(s.cached_phase, ''), s.retire_requested_at, s.retire_delete, to_jsonb(s.tags)
+		COALESCE(s.cached_phase, ''), s.retire_requested_at, s.retire_delete, to_jsonb(s.tags), s.last_active_at, s.idle_notice_at
 		FROM servers s
 		LEFT JOIN server_aliases sa ON sa.server_name = s.name
 		LEFT JOIN server_collaborators sc ON sc.server_name = s.name AND sc.user_id = $1
@@ -385,10 +435,12 @@ func (p *PGRepo) MyServers(ctx context.Context, userID string) ([]MyServerView, 
 	for rows.Next() {
 		var v MyServerView
 		var collabRole string
-		var retireAt sql.NullTime
+		var retireAt, noticeAt sql.NullTime
+		var lastActive time.Time
 		var retireDelete bool
 		var rawTags []byte
-		if err := rows.Scan(&v.Name, &v.Subdomain, &v.Owned, &v.Claimable, &v.Protected, &collabRole, &v.Phase, &retireAt, &retireDelete, &rawTags); err != nil {
+		if err := rows.Scan(&v.Name, &v.Subdomain, &v.Owned, &v.Claimable, &v.Protected, &collabRole, &v.Phase, &retireAt, &retireDelete, &rawTags,
+			&lastActive, &noticeAt); err != nil {
 			return nil, err
 		}
 		serverOwner := ""
@@ -404,6 +456,7 @@ func (p *PGRepo) MyServers(ctx context.Context, userID string) ([]MyServerView, 
 		})
 		if v.AccessRole != AccessRoleNone {
 			v.Retiring = retireState(retireAt, retireDelete)
+			v.Idle = idleNotice(lastActive, noticeAt, v.Protected || retireAt.Valid)
 			if v.Tags, err = decodeServerTags(rawTags); err != nil {
 				return nil, err
 			}
@@ -415,7 +468,7 @@ func (p *PGRepo) MyServers(ctx context.Context, userID string) ([]MyServerView, 
 
 func (p *PGRepo) ServerOwners(ctx context.Context) (map[string]ServerOwnership, error) {
 	const q = `SELECT s.name, COALESCE(s.owner_id, ''), COALESCE(NULLIF(u.email, ''), u.username, ''),
-		s.protected, s.retire_requested_at, s.retire_delete
+		s.protected, s.retire_requested_at, s.retire_delete, s.last_active_at, s.idle_notice_at
 		FROM servers s LEFT JOIN users u ON u.id = s.owner_id
 		WHERE s.deleted_at IS NULL`
 	rows, err := p.db.QueryContext(ctx, q)
@@ -427,12 +480,14 @@ func (p *PGRepo) ServerOwners(ctx context.Context) (map[string]ServerOwnership, 
 	for rows.Next() {
 		var name string
 		var o ServerOwnership
-		var retireAt sql.NullTime
+		var retireAt, noticeAt sql.NullTime
+		var lastActive time.Time
 		var retireDelete bool
-		if err := rows.Scan(&name, &o.OwnerID, &o.Owner, &o.Protected, &retireAt, &retireDelete); err != nil {
+		if err := rows.Scan(&name, &o.OwnerID, &o.Owner, &o.Protected, &retireAt, &retireDelete, &lastActive, &noticeAt); err != nil {
 			return nil, err
 		}
 		o.Retire = retireState(retireAt, retireDelete)
+		o.Idle = idleNotice(lastActive, noticeAt, o.Protected || retireAt.Valid)
 		out[name] = o
 	}
 	return out, rows.Err()
@@ -479,8 +534,9 @@ func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMill
 	err = tx.QueryRowContext(ctx,
 		`INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (name) DO UPDATE SET owner_id = NULL, claimed_at = NULL, last_active_at = now(),
-		   warned_3d_at = NULL, warned_1d_at = NULL, cached_phase = NULL, created_at = now(), deleted_at = NULL,
-		   retire_requested_at = NULL, retire_delete = false, protected = false, tags = '{}',
+		   warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL, restored_backup_id = NULL, restored_at = NULL,
+		   cached_phase = NULL, created_at = now(), deleted_at = NULL,
+		   retire_requested_at = NULL, retire_delete = false, removal_started_at = NULL, protected = false, tags = '{}',
 		   cached_cpu_milli = EXCLUDED.cached_cpu_milli, cached_memory_mb = EXCLUDED.cached_memory_mb,
 		   cached_storage_mb = EXCLUDED.cached_storage_mb
 		 WHERE `+seedReclaimable+`

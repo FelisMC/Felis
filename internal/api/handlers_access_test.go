@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -61,8 +62,8 @@ func TestAccessInjectionRejected(t *testing.T) {
 			`{"action":"add","player":"Ste\tve"}`},
 		{"whitelist player over 16 chars", "/api/v1/servers/survival/access/whitelist",
 			`{"action":"add","player":"AAAAAAAAAAAAAAAAA"}`},
-		{"permission node over 64 chars", "/api/v1/servers/survival/access/permission",
-			`{"action":"set","player":"Steve","node":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`},
+		{"permission node over 200 chars", "/api/v1/servers/survival/access/permission",
+			`{"action":"set","player":"Steve","node":"` + strings.Repeat("a", 201) + `"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

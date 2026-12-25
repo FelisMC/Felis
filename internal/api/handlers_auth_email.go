@@ -197,6 +197,7 @@ func (a *API) handleLoginEmailVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	a.refundSignInMail(r, u.ID)
 	a.auditAccount(r, u, "auth.login_email", "")
 	if staff {
 		a.notifyStaffEmailSignIn(r, u.Email)

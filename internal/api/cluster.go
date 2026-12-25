@@ -6,6 +6,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 )
 
 // ServerInfo projects CRD lifecycle state; business ownership and quotas remain in Postgres.
@@ -26,11 +27,14 @@ type ServerInfo struct {
 	Image           string `json:"image,omitempty"`
 	JavaMemory      string `json:"javaMemory,omitempty"`
 	// Memory is the pod limit; JavaMemory is the heap derived from it.
-	Memory            string            `json:"memory,omitempty"`
-	StorageSize       string            `json:"storageSize,omitempty"`
-	CPU               string            `json:"cpu,omitempty"`
-	CPUMilli          *int64            `json:"cpuMilli,omitempty"`
-	MemoryBytes       *int64            `json:"memoryBytes,omitempty"`
+	Memory      string `json:"memory,omitempty"`
+	StorageSize string `json:"storageSize,omitempty"`
+	CPU         string `json:"cpu,omitempty"`
+	CPUMilli    *int64 `json:"cpuMilli,omitempty"`
+	MemoryBytes *int64 `json:"memoryBytes,omitempty"`
+	// RunningCPU and RunningMemory are the running Pod's limits while they differ from CPU and Memory.
+	RunningCPU        string            `json:"runningCpu,omitempty"`
+	RunningMemory     string            `json:"runningMemory,omitempty"`
 	Disk              *ServerDiskUsage  `json:"disk,omitempty"`
 	DiskFull          bool              `json:"diskFull,omitempty"`
 	ExtraPorts        []ServerExtraPort `json:"extraPorts,omitempty"`
@@ -137,6 +141,19 @@ type CreateServerInput struct {
 	Software *v1alpha1.SoftwareSpec
 }
 
+type serverSize struct {
+	resources corev1.ResourceRequirements
+	storage   string
+}
+
+func sizeOf(info *ServerInfo) *serverSize {
+	return &serverSize{resources: info.Resources, storage: info.StorageSize}
+}
+
+func (s serverSize) equal(other serverSize) bool {
+	return s.storage == other.storage && equality.Semantic.DeepEqual(s.resources, other.resources)
+}
+
 // ServerSpecPatch uses nil for unchanged fields and excludes routing identity to avoid cross-store drift.
 type ServerSpecPatch struct {
 	DisplayName     *string
@@ -151,11 +168,14 @@ type ServerSpecPatch struct {
 	Env             *[]v1alpha1.EnvVar
 	StopCommands    *[]string
 	ExtraPorts      *[]v1alpha1.ExtraPort
+	Base            *settingsBase
 	// ClearSoftware removes the runtime-software selection when moving to a server image.
 	Software      *v1alpha1.SoftwareSpec
 	ClearSoftware bool
 	// StorageSize moves only the world quota; the claim keeps the size it was created with.
 	StorageSize *string
+	// SizeBase is the size that Resources and StorageSize were worked out from.
+	SizeBase *serverSize
 
 	ResumeAfterHostRestart *bool
 	RestartOnCrash         *bool
@@ -207,9 +227,9 @@ type Cluster interface {
 	KillServer(ctx context.Context, name string) error
 	CheckFileAccess(ctx context.Context, name string) error
 	// AcquireMaintenance atomically checks the stopped state and locks against wakes; only system-config writes may run live.
-	AcquireMaintenance(ctx context.Context, name, kind string) error
-	// ReleaseMaintenance is idempotent and runs after Job creation succeeds or fails.
-	ReleaseMaintenance(ctx context.Context, name string) error
+	AcquireMaintenance(ctx context.Context, name, kind string) (lock string, err error)
+	// ReleaseMaintenance drops only the lock AcquireMaintenance returned; it is idempotent and runs after Job creation succeeds or fails.
+	ReleaseMaintenance(ctx context.Context, name, lock string) error
 	CreateServer(ctx context.Context, in CreateServerInput) error
 	EnsureSystemLobby(ctx context.Context, image string) error
 	// PatchServerSpec merge-patches non-nil fields so concurrent operator status updates survive.

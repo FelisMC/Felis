@@ -178,7 +178,7 @@ func (a *API) stopExportJob(job string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := a.Exporter.Stop(ctx, job); err != nil {
-		log.Printf("api: stop export job %s, which never connected: %v", job, err)
+		log.Printf("api: stop export job %s: %v", job, err)
 	}
 }
 
@@ -261,6 +261,29 @@ func (g *exportRegistry) started(e *exportEntry, job string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	e.job = job
+	if e.state == exportSpent {
+		go g.stop(job)
+	}
+}
+
+// endVolumeReads stops every export that reads server's volume; one that has connected ends with its Job.
+func (g *exportRegistry) endVolumeReads(server string, now time.Time) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ended := 0
+	for _, e := range g.byTicket {
+		if e.server != server || e.mode == worldexport.ModeBackup || !e.active() {
+			continue
+		}
+		if e.state == exportPending {
+			e.state, e.at = exportSpent, now
+		}
+		if e.job != "" {
+			go g.stop(e.job)
+		}
+		ended++
+	}
+	return ended
 }
 
 // lookup returns 404-equivalent unknown for another user's ticket and export_expired for a spent ticket.
@@ -563,10 +586,31 @@ func (a *API) startExport(w http.ResponseWriter, r *http.Request, e *exportEntry
 	return true
 }
 
-func (a *API) handleExportStatus(w http.ResponseWriter, r *http.Request) {
+// handleEndExports frees a server's volume from the downloads that read it, whoever started them.
+func (a *API) handleEndExports(w http.ResponseWriter, r *http.Request) {
+	rec, _, ok := a.authorizeServer(w, r, ActionManage)
+	if !ok {
+		return
+	}
+	if ended := a.exportTickets().endVolumeReads(rec.Name, a.now()); ended > 0 {
+		a.auditDetail(r, "export.end", rec.Name, map[string]any{"count": ended})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// lookupExport refuses a caller who no longer manages the server the export reads.
+func (a *API) lookupExport(r *http.Request) (exportEntry, error) {
 	p := principalFromContext(r.Context())
+	e, err := a.exportTickets().lookup(r.PathValue("ticket"), p.UserID, a.now())
+	if err != nil {
+		return exportEntry{}, err
+	}
+	return e, a.accessRecheck(e.server, ActionManage)(r.Context(), p)
+}
+
+func (a *API) handleExportStatus(w http.ResponseWriter, r *http.Request) {
 	reg := a.exportTickets()
-	e, err := reg.lookup(r.PathValue("ticket"), p.UserID, a.now())
+	e, err := a.lookupExport(r)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -591,9 +635,11 @@ func (a *API) handleExportDownload(w http.ResponseWriter, r *http.Request) {
 			"%s is not allowed here; use GET", r.Method))
 		return
 	}
-	p := principalFromContext(r.Context())
 	reg := a.exportTickets()
-	e, err := reg.claim(r.PathValue("ticket"), p.UserID, a.now())
+	e, err := a.lookupExport(r)
+	if err == nil {
+		e, err = reg.claim(e.ticket, e.userID, a.now())
+	}
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -614,7 +660,8 @@ func (a *API) handleExportDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 
-	n, sum, err := relayExport(w, e.upload)
+	allowed := a.streamRecheck(r, a.accessRecheck(e.server, ActionManage))
+	n, sum, err := relayExport(w, e.upload, func() error { return allowed(r.Context()) })
 	e.upload.done <- err
 	if err != nil {
 		log.Printf("api: export %s of %s ended early: %v", e.id, e.server, err)
@@ -628,6 +675,7 @@ var (
 	errExportDigest       = errors.New("the bytes the export Job sent do not match the SHA-256 it sent with them")
 	errExportLength       = errors.New("the export Job sent a different number of bytes than it declared")
 	errExportReceiverGone = errors.New("the browser stopped receiving")
+	errExportRevoked      = errors.New("the downloading account lost its access")
 )
 
 // errExportAbandoned answers an export Job whose download nobody finished, which the Job treats as a clean end.
@@ -635,14 +683,21 @@ func errExportAbandoned(format string, args ...any) error {
 	return newError(http.StatusGone, "export_abandoned", format, args...)
 }
 
-// relayExport holds the final buffer until the Job's digest trailer and declared length match, aborting on mismatch.
-func relayExport(w http.ResponseWriter, up *exportUpload) (int64, string, error) {
+// relayExport holds the final buffer until the Job's digest trailer and declared length match, aborting on mismatch or lost access.
+func relayExport(w http.ResponseWriter, up *exportUpload, recheck func() error) (int64, string, error) {
 	out := &stallWriter{w: w, rc: http.NewResponseController(w)}
 	h := sha256.New()
 	var n int64
 	next, spare := make([]byte, exportCopyBuffer), make([]byte, exportCopyBuffer)
 	var held []byte
+	checked := time.Now()
 	for {
+		if time.Since(checked) >= streamRecheckEvery {
+			if err := recheck(); err != nil {
+				return n, "", fmt.Errorf("%w: %w", errExportRevoked, err)
+			}
+			checked = time.Now()
+		}
 		k, err := up.body.Read(next)
 		if k > 0 {
 			if len(held) > 0 {
@@ -740,7 +795,7 @@ func (a *API) handleInternalExportUpload(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	switch err := <-up.done; {
-	case errors.Is(err, errExportReceiverGone):
+	case errors.Is(err, errExportReceiverGone), errors.Is(err, errExportRevoked):
 		writeError(w, r, errExportAbandoned("%v", err))
 		return
 	case err != nil:

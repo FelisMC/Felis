@@ -82,6 +82,11 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 			"role must be 'admin' or 'user', got %q", body.Role))
 		return
 	}
+	body.Email = strings.TrimSpace(body.Email)
+	if body.Email != "" && !looksLikeEmail(body.Email) {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		return
+	}
 
 	u, err := a.Repo.CreateUser(r.Context(), CreateUserInput(body), p.Email)
 	if err != nil {
@@ -133,7 +138,6 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Prevent self-demotion while allowing username and email edits.
 	if body.Role != nil && id == p.UserID && *body.Role != p.Role {
 		writeError(w, r, newError(http.StatusForbidden, codeSelfProtected,
 			"cannot change your own role"))
@@ -163,6 +167,18 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 			"role must be 'admin' or 'user', got %q", *body.Role))
 		return
 	}
+	if body.Email != nil && *body.Email != before.Email {
+		if id == p.UserID && before.EmailVerified {
+			writeError(w, r, newError(http.StatusForbidden, codeSelfProtected,
+				"change your own verified email address on your account page"))
+			return
+		}
+		*body.Email = strings.TrimSpace(*body.Email)
+		if *body.Email != "" && !looksLikeEmail(*body.Email) {
+			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+			return
+		}
+	}
 
 	u, err := a.Repo.UpdateUser(r.Context(), id, UpdateUserInput(body), p.Email)
 	if err != nil {
@@ -191,6 +207,19 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditDetail(r, "user.patch", id, change)
 	writeJSON(w, http.StatusOK, u)
+}
+
+func (a *API) requireLiveUser(w http.ResponseWriter, r *http.Request, id string) bool {
+	d, err := a.Repo.UserDetail(r.Context(), id)
+	switch {
+	case errors.Is(err, ErrNotFound), err == nil && d.DeletedAt != nil:
+		writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
+	case err != nil:
+		writeError(w, r, err)
+	default:
+		return true
+	}
+	return false
 }
 
 // requireNotOwner admits only an existing account other than the Owner.
@@ -281,19 +310,24 @@ func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Disabled bool `json:"disabled"`
+		Disabled *bool `json:"disabled"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
+	if body.Disabled == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "disabled is required"))
+		return
+	}
+	disabled := *body.Disabled
 
 	// Disabling the owner revokes its sessions, so the panel permits only re-enabling it.
-	if body.Disabled && !a.requireNotOwner(w, r, id, "the owner account cannot be disabled from the panel") {
+	if disabled && !a.requireNotOwner(w, r, id, "the owner account cannot be disabled from the panel") {
 		return
 	}
 
-	if err := a.Repo.SetUserDisabled(r.Context(), id, body.Disabled); err != nil {
+	if err := a.Repo.SetUserDisabled(r.Context(), id, disabled); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
 			return
@@ -303,11 +337,11 @@ func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	action := "user.enable"
-	if body.Disabled {
+	if disabled {
 		action = "user.disable"
 	}
 	a.audit(r, action, id)
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "disabled": body.Disabled})
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "disabled": disabled})
 }
 
 func (a *API) handleGetQuotas(w http.ResponseWriter, r *http.Request) {
@@ -368,6 +402,10 @@ func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
 			return
 		}
+		if errors.Is(err, ErrConflict) {
+			writeError(w, r, newError(http.StatusConflict, "conflict", "the user's quota changed; reload before saving"))
+			return
+		}
 		writeError(w, r, err)
 		return
 	}
@@ -407,6 +445,9 @@ func (a *API) handleListUserSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errBadRequest)
 		return
 	}
+	if !a.requireLiveUser(w, r, id) {
+		return
+	}
 	sessions, err := a.Repo.ListUserSessions(r.Context(), id, a.now())
 	if err != nil {
 		writeError(w, r, err)
@@ -427,12 +468,11 @@ func (a *API) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errBadRequest)
 		return
 	}
-
-	if err := a.Repo.RevokeAllUserSessions(r.Context(), id); err != nil {
-		writeError(w, r, err)
+	if !a.requireLiveUser(w, r, id) {
 		return
 	}
-	if err := a.Repo.RevokeAllUserAPITokens(r.Context(), id, a.now()); err != nil {
+
+	if err := a.Repo.RevokeAllUserSessions(r.Context(), id); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -470,12 +510,21 @@ func (a *API) handleRevokeUserSession(w http.ResponseWriter, r *http.Request) {
 
 // handleUnbindUserPasskeys is idempotent and preserves other login methods; session revocation alone cannot remove compromised passkeys.
 func (a *API) handleUnbindUserPasskeys(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
+	p := principalFromContext(r.Context())
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
+		return
+	}
+	if id == p.UserID {
+		writeError(w, r, newError(http.StatusForbidden, codeSelfProtected,
+			"remove your own passkeys on your account page"))
+		return
+	}
+	if !a.requireLiveUser(w, r, id) {
 		return
 	}
 
@@ -485,6 +534,29 @@ func (a *API) handleUnbindUserPasskeys(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.audit(r, "user.unbind_passkeys", id)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleRemoveUserTOTP is idempotent and, like handleUnbindUserPasskeys, leaves live sessions alone.
+func (a *API) handleRemoveUserTOTP(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if !requireNoAPIKey(w, r, p) {
+		return
+	}
+	id := r.PathValue("id")
+	if id == p.UserID {
+		writeError(w, r, newError(http.StatusForbidden, codeSelfProtected,
+			"replace or remove your own authenticator app on your account page"))
+		return
+	}
+	if !a.requireLiveUser(w, r, id) {
+		return
+	}
+	if err := a.Repo.DeleteTOTP(r.Context(), id); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.audit(r, "user.remove_totp", id)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

@@ -202,7 +202,7 @@ func (a *API) handleUnlinkMyAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.UnlinkOwnAccount(r.Context(), p.UserID, mcUUID, a.passkeyDomain()); err != nil {
+	if err := a.Repo.UnlinkOwnAccount(r.Context(), p.UserID, mcUUID, a.signInSupport(r.Context())); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found",
 				"no linked account for this UUID"))
@@ -210,7 +210,8 @@ func (a *API) handleUnlinkMyAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, ErrLastLoginMethod) {
 			writeError(w, r, newError(http.StatusConflict, "last_login_method",
-				"this is your only linked Minecraft account and you have no passkey or verified email; add another sign-in method first"))
+				"unlinking your only Minecraft account would leave no sign-in method; verify an email or add a passkey first "+
+					"(an authenticator also counts unless your username is this Minecraft UUID)"))
 			return
 		}
 		writeError(w, r, err)

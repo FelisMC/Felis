@@ -292,6 +292,12 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if persistLobbyEULA {
+		if err := a.Repo.SetSetting(ctx, lobbyEULAAcceptedKey, []byte("true")); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
 	if body.UseLobby != nil && !a.NoLobby && *body.UseLobby != currentEntry.UseLobby {
 		if err := a.syncLobbyServer(ctx, *body.UseLobby); err != nil {
 			writeError(w, r, err)
@@ -305,22 +311,14 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		AllowSubmissions: body.AllowSubmissions,
 	})
 	rawFeatures, _ := json.Marshal(nextFeatures)
-	if err := a.Repo.CompareAndSetSetting(ctx, platformFeaturesKey, expectedFeatures, rawFeatures); err != nil {
-		writeError(w, r, err)
-		return
-	}
+	changes := []SettingChange{{Key: platformFeaturesKey, Expected: expectedFeatures, Value: rawFeatures}}
 	if entryChanged {
 		rawEntry, _ := json.Marshal(nextEntry)
-		if err := a.Repo.CompareAndSetSetting(ctx, entryPolicyKey, expectedEntry, rawEntry); err != nil {
-			writeError(w, r, err)
-			return
-		}
+		changes = append(changes, SettingChange{Key: entryPolicyKey, Expected: expectedEntry, Value: rawEntry})
 	}
-	if persistLobbyEULA {
-		if err := a.Repo.SetSetting(ctx, lobbyEULAAcceptedKey, []byte("true")); err != nil {
-			writeError(w, r, err)
-			return
-		}
+	if err := a.Repo.CompareAndSetSettings(ctx, changes...); err != nil {
+		writeLookupError(w, r, err)
+		return
 	}
 	a.auditDetail(r, "platform.features", "platform", map[string]any{
 		"mode":             nextFeatures.Mode,

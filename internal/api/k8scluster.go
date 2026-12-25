@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
@@ -115,6 +113,9 @@ func (k *K8sCluster) GetServer(ctx context.Context, name string) (*ServerInfo, e
 		if ms.Status.Phase == v1alpha1.PhaseRunning {
 			info.Ready, info.Phase = false, string(v1alpha1.PhaseFailed)
 		}
+	}
+	if ms.Status.Phase == v1alpha1.PhaseRunning {
+		info.RunningCPU, info.RunningMemory = runningLimits(ms.Spec.Resources.Limits, latestActivePod(pods.Items))
 	}
 	return info, nil
 }
@@ -377,10 +378,15 @@ func (k *K8sCluster) CancelStop(ctx context.Context, name string) error {
 			return nil
 		}
 		if _, killing := ms.Annotations[v1alpha1.AnnotationKill]; killing || !v1alpha1.StopCancelable(&ms) {
-			return newError(http.StatusConflict, "stop_underway", "the server is already shutting down; start it again once it has stopped")
+			return errStopUnderway
 		}
-		if err := k.checkDiskQuota(ctx, &ms); err != nil {
+		reason, err := k.diskQuotaReason(ctx, &ms)
+		if err != nil {
 			return err
+		}
+		if reason == v1alpha1.StopDiskFull {
+			disk, _ := serverDiskUsage(&ms, k.clock())
+			return newError(http.StatusConflict, "disk_full", "%s", diskRefusal(diskFullDetail, disk))
 		}
 		patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		ms.Spec.DesiredState = v1alpha1.DesiredRunning
@@ -482,12 +488,13 @@ func (k *K8sCluster) startWith(ctx context.Context, name, annotation string) err
 }
 
 // AcquireMaintenance persists the admission lock; after Job creation and ReleaseMaintenance, the Job holds the volume.
-func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) error {
+func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) (string, error) {
 	if err := k.checkNodeMaintenance(ctx); err != nil {
-		return err
+		return "", err
 	}
 
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	var lock string
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var ms v1alpha1.MinecraftServer
 		if err := k.getServer(ctx, name, &ms); err != nil {
 			return err
@@ -496,7 +503,7 @@ func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) 
 		if desired == "" {
 			desired = v1alpha1.DesiredStopped
 		}
-		frozenBackup := kind == maintenance.KindBackup && frozen(&ms)
+		frozenBackup := kind == maintenance.KindBackup && ms.Frozen()
 		if !frozenBackup && (kind != maintenance.KindConfigWrite || !naming.IsSystemServer(name)) {
 			if desired != v1alpha1.DesiredStopped || ms.Status.Ready || ms.Status.Phase != v1alpha1.PhaseStopped {
 				return ErrNotStopped
@@ -507,7 +514,8 @@ func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) 
 				return ErrNotStopped
 			}
 		}
-		if ms.Annotations[v1alpha1.AnnotationRestart] != "" {
+		// A frozen server restarts only after it wakes, which the lock holds back.
+		if ms.Annotations[v1alpha1.AnnotationRestart] != "" && !frozenBackup {
 			return ErrMaintenanceInProgress
 		}
 		holder, held, err := k.maintenanceHolder(ctx, &ms)
@@ -521,29 +529,32 @@ func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) 
 		if ms.Annotations == nil {
 			ms.Annotations = map[string]string{}
 		}
-		ms.Annotations[maintenance.Annotation] = maintenance.LockValue(kind, k.clock())
+		lock = maintenance.LockValue(kind, k.clock())
+		ms.Annotations[maintenance.Annotation] = lock
 		return k.c.Patch(ctx, &ms, patch)
 	})
+	if err != nil {
+		return "", err
+	}
+	return lock, nil
 }
 
-// ReleaseMaintenance drops admission locks, which also expire after maintenance.Grace if abandoned.
-func (k *K8sCluster) ReleaseMaintenance(ctx context.Context, name string) error {
-	var ms v1alpha1.MinecraftServer
-	if err := k.getServer(ctx, name, &ms); err != nil {
-		if errors.Is(err, ErrNotFound) {
+// ReleaseMaintenance leaves a lock that replaced the caller's own after maintenance.Grace.
+func (k *K8sCluster) ReleaseMaintenance(ctx context.Context, name, lock string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var ms v1alpha1.MinecraftServer
+		if err := k.getServer(ctx, name, &ms); errors.Is(err, ErrNotFound) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if held, ok := ms.Annotations[maintenance.Annotation]; !ok || held != lock {
 			return nil
 		}
-		return err
-	}
-	if value := ms.Annotations[maintenance.Annotation]; strings.HasPrefix(value, maintenance.KindMigration+"@") {
-		return nil
-	}
-	if _, ok := ms.Annotations[maintenance.Annotation]; !ok {
-		return nil
-	}
-	patch := client.MergeFrom(ms.DeepCopy())
-	delete(ms.Annotations, maintenance.Annotation)
-	return k.c.Patch(ctx, &ms, patch)
+		patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		delete(ms.Annotations, maintenance.Annotation)
+		return k.c.Patch(ctx, &ms, patch)
+	})
 }
 
 func (k *K8sCluster) CheckFileAccess(ctx context.Context, name string) error {
@@ -695,24 +706,17 @@ func applyServerSpecPatch(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerSpecPatch) error {
 	sized := p.Resources != nil || p.StorageSize != nil
 	checked := p.setsStartupSettings() || p.ExtraPorts != nil || sized
-	var (
-		baseCaptured  bool
-		baseResources corev1.ResourceRequirements
-		baseStorage   string
-	)
 	apply := func() error {
 		var ms v1alpha1.MinecraftServer
 		if err := k.getServer(ctx, name, &ms); err != nil {
 			return err
 		}
-		if sized {
-			if !baseCaptured {
-				baseResources = *ms.Spec.Resources.DeepCopy()
-				baseStorage = ms.Spec.Storage.Size
-				baseCaptured = true
-			} else if !reflect.DeepEqual(ms.Spec.Resources, baseResources) || ms.Spec.Storage.Size != baseStorage {
-				return ErrConflict
-			}
+		stored := serverSize{resources: ms.Spec.Resources, storage: ms.Spec.Storage.Size}
+		if sized && p.SizeBase != nil && !p.SizeBase.equal(stored) {
+			return ErrConflict
+		}
+		if !p.Base.matches(&ms.Spec) {
+			return ErrConflict
 		}
 		original := ms.DeepCopy()
 		patch := client.MergeFrom(original)
@@ -804,12 +808,6 @@ func stopsInSeconds(ms *v1alpha1.MinecraftServer, now time.Time) int {
 	}
 	left := ms.Status.StopNoticeAt.Add(v1alpha1.StopNoticeWindow).Sub(now)
 	return max(0, int(math.Ceil(left.Seconds())))
-}
-
-// frozen reports a hibernated server whose world was flushed before its process stopped, so the volume can be read.
-func frozen(ms *v1alpha1.MinecraftServer) bool {
-	return ms.Spec.DesiredState == v1alpha1.DesiredHibernated && ms.Status.Phase == v1alpha1.PhaseHibernated &&
-		ms.Status.Hibernation != nil && ms.Status.Hibernation.Stage == v1alpha1.HibernationFrozen
 }
 
 func idleAction(idle v1alpha1.IdleSpec) v1alpha1.IdleAction {

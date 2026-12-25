@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -35,6 +36,41 @@ type ServerStartupSettings struct {
 type StartupEnvVar struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+// settingsBase holds the lists an edit started from; a stored list that differs by now refuses the edit.
+type settingsBase struct {
+	JavaFlags    *[]string             `json:"java_flags,omitempty"`
+	Args         *[]string             `json:"args,omitempty"`
+	Env          *[]v1alpha1.EnvVar    `json:"env,omitempty"`
+	StopCommands *[]string             `json:"stop_commands,omitempty"`
+	ExtraPorts   *[]v1alpha1.ExtraPort `json:"extraPorts,omitempty"`
+}
+
+func (b *settingsBase) matches(spec *v1alpha1.MinecraftServerSpec) bool {
+	return b == nil || sameList(b.JavaFlags, spec.JavaFlags) && sameList(b.Args, spec.Args) &&
+		sameList(b.Env, userStartupEnv(spec.Env)) && sameStopCommands(b.StopCommands, spec.Lifecycle.StopCommands) &&
+		sameList(b.ExtraPorts, spec.ExtraPorts)
+}
+
+func sameList[T comparable](base *[]T, stored []T) bool {
+	return base == nil || slices.Equal(*base, stored)
+}
+
+// sameStopCommands also accepts the list as it was typed before normalization.
+func sameStopCommands(base *[]string, stored []string) bool {
+	return sameList(base, stored) || slices.Equal(normalizeStopCommands(*base), stored)
+}
+
+// normalizeStopCommands leaves an invalid command unchanged so that validateStartupSettings refuses it.
+func normalizeStopCommands(commands []string) []string {
+	out := append([]string(nil), commands...)
+	for i, command := range out {
+		if normalized, err := normalizeConsoleCommand(command); err == nil {
+			out[i] = normalized
+		}
+	}
+	return out
 }
 
 func serverStartupSettings(spec *v1alpha1.MinecraftServerSpec) *ServerStartupSettings {
@@ -104,13 +140,7 @@ func applyStartupSettings(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 		spec.Env = append(env, (*p.Env)...)
 	}
 	if p.StopCommands != nil {
-		commands := append([]string(nil), (*p.StopCommands)...)
-		for i, command := range commands {
-			if normalized, err := normalizeConsoleCommand(command); err == nil {
-				commands[i] = normalized
-			}
-		}
-		spec.Lifecycle.StopCommands = commands
+		spec.Lifecycle.StopCommands = normalizeStopCommands(*p.StopCommands)
 	}
 	return validateStartupSettings(spec)
 }

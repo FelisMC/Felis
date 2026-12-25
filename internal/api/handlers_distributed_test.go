@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"time"
 
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/distributed"
@@ -22,10 +21,10 @@ type fakeDistribution struct {
 	begun        []fakeFailover
 	beginErr     map[string]error
 	pending      []string
-	lost         map[string]time.Time
+	lost         map[string]distributed.Loss
 	controllerUp bool
 	failTarget   string
-	replicas     []string
+	replicas     []distributed.ReplicaCandidate
 }
 
 type fakeFailover struct {
@@ -89,6 +88,8 @@ func (d *fakeDistribution) BeginFailover(_ context.Context, server, target, owne
 	return distributed.Operation{ID: "fo-" + server, Kind: distributed.KindFailover, Server: server, TargetNode: target, State: "fencing"}, nil
 }
 
+func (d *fakeDistribution) KeepStopped(context.Context, string) error { return nil }
+
 func (d *fakeDistribution) FencePending(context.Context) ([]string, error) { return d.pending, nil }
 
 func (d *fakeDistribution) FailoverTarget(context.Context) (string, error) {
@@ -98,10 +99,10 @@ func (d *fakeDistribution) FailoverTarget(context.Context) (string, error) {
 	return d.failTarget, nil
 }
 
-func (d *fakeDistribution) LostNodes(context.Context) (map[string]time.Time, bool, error) {
+func (d *fakeDistribution) LostNodes(context.Context) (map[string]distributed.Loss, bool, error) {
 	return d.lost, d.controllerUp, nil
 }
 
-func (d *fakeDistribution) ReplicaCandidates(context.Context) ([]string, error) {
+func (d *fakeDistribution) ReplicaCandidates(context.Context) ([]distributed.ReplicaCandidate, error) {
 	return d.replicas, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/rcon"
+	"felis.lolicon.best/internal/software"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -22,7 +23,11 @@ import (
 type Console interface {
 	RunCommand(ctx context.Context, name, command string) (string, error)
 	SubmitCommand(ctx context.Context, name, command string, preferStdin bool) (ConsoleCommandResult, error)
+	// RunExclusive keeps other callers off the server's RCON session until fn returns, so text that arrives late still reaches fn.
+	RunExclusive(ctx context.Context, name string, fn func(run runCommandFunc) error) error
 }
+
+type runCommandFunc func(command string) (string, error)
 
 type ConsoleCommandResult struct {
 	Name      string `json:"name"`
@@ -71,20 +76,30 @@ func NewK8sConsole(c client.Client, cs kubernetes.Interface, config *rest.Config
 
 // RunCommand reports dial, authentication and Secret errors as ErrConsoleUnavailable, keeping the cause for logs.
 func (k *K8sConsole) RunCommand(ctx context.Context, name, command string) (string, error) {
-	ms, err := k.consoleServer(ctx, name)
-	if err != nil {
-		return "", err
-	}
 	var out string
-	err = k.withRCON(ctx, ms, func(conn consoleRCON) error {
+	err := k.RunExclusive(ctx, name, func(run runCommandFunc) error {
 		var err error
-		out, err = conn.ExecuteContext(ctx, command)
+		out, err = run(command)
 		return err
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrConsoleUnavailable, err)
+		return "", err
 	}
 	return out, nil
+}
+
+func (k *K8sConsole) RunExclusive(ctx context.Context, name string, fn func(run runCommandFunc) error) error {
+	ms, err := k.consoleServer(ctx, name)
+	if err != nil {
+		return err
+	}
+	err = k.withRCON(ctx, ms, func(conn consoleRCON) error {
+		return fn(func(command string) (string, error) { return conn.ExecuteContext(ctx, command) })
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrConsoleUnavailable, err)
+	}
+	return nil
 }
 
 func (k *K8sConsole) consoleServer(ctx context.Context, name string) (*v1alpha1.MinecraftServer, error) {
@@ -125,6 +140,9 @@ func (k *K8sConsole) withRCON(ctx context.Context, ms *v1alpha1.MinecraftServer,
 	}
 
 	return k.sessions.Do(ctx, rconEndpoint(ms), password, timeout, func(conn consoleRCON) error {
+		if ms.Spec.Software != nil && software.HangsOnStop(ms.Spec.Software.MinecraftVersion) {
+			defer conn.Close()
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -138,7 +156,6 @@ func (k *K8sConsole) withRCON(ctx context.Context, ms *v1alpha1.MinecraftServer,
 	})
 }
 
-// rconEndpoint must match the operator's rconAddress convention.
 func rconEndpoint(server *v1alpha1.MinecraftServer) string {
 	port := server.Spec.Rcon.Port
 	if port <= 0 {

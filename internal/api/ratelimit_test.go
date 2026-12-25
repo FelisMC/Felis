@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"testing"
+	"time"
 )
 
 var testTrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
@@ -66,13 +67,13 @@ func TestUntrustedPeerCannotBypassAuthRateLimitWithXFF(t *testing.T) {
 	eh := api.ExternalHandler()
 
 	for i, spoof := range []string{"203.0.113.1", "203.0.113.2"} {
-		w := do(eh, "POST", "/api/v1/auth/options", `{"email":"x@example.net"}`,
+		w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"x@example.net","code":"000000"}`,
 			map[string]string{"Content-Type": "application/json", "X-Forwarded-For": spoof})
-		if w.Code != http.StatusOK {
-			t.Fatalf("call %d = %d (%s), want 200", i+1, w.Code, w.Body.String())
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("call %d = %d (%s), want 400", i+1, w.Code, w.Body.String())
 		}
 	}
-	w := do(eh, "POST", "/api/v1/auth/options", `{"email":"x@example.net"}`,
+	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"x@example.net","code":"000000"}`,
 		map[string]string{"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.3"})
 	if c := decodeErr(t, w); w.Code != http.StatusTooManyRequests || c != "rate_limited" {
 		t.Fatalf("3rd call with rotated XFF from untrusted peer = %d %s, want 429 rate_limited", w.Code, c)
@@ -89,7 +90,7 @@ func TestAuthDoorsThrottlePerClientAddress(t *testing.T) {
 		return map[string]string{"Content-Type": "application/json", "CF-Connecting-IP": ip}
 	}
 	for i := 0; i < 3; i++ {
-		if w := do(eh, "POST", "/api/v1/auth/options", `{"email":"x@example.net"}`, from("203.0.113.9")); w.Code != http.StatusOK {
+		if w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"x@example.net","code":"000000"}`, from("203.0.113.9")); w.Code != http.StatusBadRequest {
 			t.Fatalf("call %d = %d (%s)", i+1, w.Code, w.Body.String())
 		}
 	}
@@ -100,7 +101,7 @@ func TestAuthDoorsThrottlePerClientAddress(t *testing.T) {
 	if ra := w.Header().Get("Retry-After"); ra != "20" {
 		t.Fatalf("Retry-After = %q, want 20 (3/min)", ra)
 	}
-	if w := do(eh, "POST", "/api/v1/auth/options", `{"email":"x@example.net"}`, from("198.51.100.7")); w.Code != http.StatusOK {
+	if w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"x@example.net","code":"000000"}`, from("198.51.100.7")); w.Code != http.StatusBadRequest {
 		t.Fatalf("another address was throttled: %d", w.Code)
 	}
 	for i := 0; i < 5; i++ {
@@ -115,10 +116,10 @@ func TestAuthDoorsIgnoreVisitorHeaderUnlessConfigured(t *testing.T) {
 	api.AuthDoorLimit = RateLimit{Burst: 2, PerMinute: 2}
 	eh := api.ExternalHandler()
 	for i := 0; i < 2; i++ {
-		do(eh, "POST", "/api/v1/auth/options", `{"email":"x@example.net"}`,
+		do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"x@example.net","code":"000000"}`,
 			map[string]string{"Content-Type": "application/json", "CF-Connecting-IP": fmt.Sprintf("203.0.113.%d", i)})
 	}
-	w := do(eh, "POST", "/api/v1/auth/options", `{"email":"x@example.net"}`,
+	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"x@example.net","code":"000000"}`,
 		map[string]string{"Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.200"})
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("forged visitor header escaped the limit: %d", w.Code)
@@ -148,5 +149,33 @@ func TestUnauthenticatedMailSpamDoesNotExhaustAuthenticatedDoor(t *testing.T) {
 	}
 	if mailer.calls != 2 {
 		t.Fatalf("mailer calls = %d, want 2", mailer.calls)
+	}
+}
+
+func TestOneSignInAnHourReturnsItsMailToTheNetwork(t *testing.T) {
+	api, _, mailer := seedLoginEmailAPI(t)
+	clock := time.Unix(1_700_000_000, 0)
+	api.Now = func() time.Time { return clock }
+	api.UnauthMailLimit = RateLimit{Burst: 4, PerMinute: 0.6}
+	eh := api.ExternalHandler()
+	start := func(email string) *httptest.ResponseRecorder {
+		return do(eh, "POST", "/api/v1/auth/email/start", `{"email":"`+email+`"}`, jsonHeader)
+	}
+
+	for range 2 {
+		if w := start("player@example.net"); w.Code != http.StatusAccepted {
+			t.Fatalf("start = %d (%s), want 202", w.Code, w.Body.String())
+		}
+		api.WaitAsyncMail()
+		if w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"player@example.net","code":"`+mailer.code+`"}`, jsonHeader); w.Code != http.StatusOK {
+			t.Fatalf("verify = %d (%s), want 200", w.Code, w.Body.String())
+		}
+		clock = clock.Add(otpResendCooldown)
+	}
+	if w := start("second@example.net"); w.Code != http.StatusAccepted {
+		t.Fatalf("start after two sign-ins = %d (%s), want 202", w.Code, w.Body.String())
+	}
+	if w := start("third@example.net"); w.Code != http.StatusTooManyRequests || decodeErr(t, w) != "mail_rate_limited" {
+		t.Fatalf("start past the network's share = %d (%s), want 429 mail_rate_limited", w.Code, w.Body.String())
 	}
 }

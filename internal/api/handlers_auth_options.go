@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log"
 	"net/http"
 	"strings"
 )
@@ -12,7 +13,13 @@ type authOptionsRequest struct {
 }
 
 func (a *API) handleAuthOptions(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
+	enabled, err := localAuthEnabledStatus(r.Context(), a.Repo)
+	if err != nil {
+		log.Printf("auth options: %v", err)
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !enabled {
 		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
 			"session login is disabled"))
 		return

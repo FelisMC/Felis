@@ -290,22 +290,90 @@ func (p *PGRepo) AssignPasskeyDomain(ctx context.Context, domain string) error {
 	return err
 }
 
-func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id, domain string) error {
+// SignInSupport states which stored sign-in methods work on this host.
+type SignInSupport struct {
+	PasskeyDomain string
+	Passkeys      bool
+	Mail          bool
+	OpensTOTP     func(userID string, sealed []byte) bool // nil opens none
+}
+
+// signInMethods holds the methods an account can sign in with on this host.
+type signInMethods struct {
+	role, username        string
+	emailVerified         bool
+	email, totp, password bool
+	passkeys, links       int
+}
+
+func (m signInMethods) signsIn() bool {
+	return m.email || m.totp || m.password || m.passkeys > 0 || m.links > 0
+}
+
+// lockSignInMethodsTx reads the methods after locking the users row, so concurrent removals each see what the other one left.
+func lockSignInMethodsTx(ctx context.Context, tx *sql.Tx, userID string, on SignInSupport) (signInMethods, error) {
+	var m signInMethods
+	var hasPassword bool
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT role::text, username, email_verified, COALESCE(owner_password_hash, '') <> ''
+		   FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+		userID).Scan(&m.role, &m.username, &m.emailVerified, &hasPassword); {
+	case errors.Is(err, sql.ErrNoRows):
+		return signInMethods{}, ErrNotFound
+	case err != nil:
+		return signInMethods{}, err
+	}
+	var passkeys, links int
+	var sealed, passwordSetting []byte
+	if err := tx.QueryRowContext(ctx,
+		`SELECT (SELECT count(*) FROM webauthn_credentials WHERE user_id = $1 AND domain = $2 AND user_verified),
+		        (SELECT count(*) FROM account_links WHERE user_id = $1),
+		        (SELECT secret_enc FROM user_totp WHERE user_id = $1 AND NOT pending),
+		        (SELECT value FROM platform_settings WHERE key = $3)`,
+		userID, on.PasskeyDomain, ownerPasswordFallbackSettingKey).Scan(&passkeys, &links, &sealed, &passwordSetting); err != nil {
+		return signInMethods{}, err
+	}
+	m.email = m.emailVerified && on.Mail
+	m.totp = sealed != nil && on.OpensTOTP != nil && on.OpensTOTP(userID, sealed)
+	m.password = isOwnerRole(m.role) && hasPassword && parseOwnerPasswordFallbackSetting(passwordSetting)
+	if on.Passkeys {
+		m.passkeys = passkeys
+	}
+	if !staffRole(m.role) {
+		m.links = links
+	}
+	return m, nil
+}
+
+func (p *PGRepo) ChangeOwnEmail(ctx context.Context, userID, email string, on SignInSupport) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// The user row lock queues deletes so the count below cannot go stale before the DELETE.
-	var verified bool
-	var role string
-	var hasOwnerPw bool
-	switch err := tx.QueryRowContext(ctx,
-		`SELECT email_verified, role::text, (role = 'owner' AND owner_password_hash IS NOT NULL AND owner_password_hash <> '') FROM users WHERE id = $1 FOR UPDATE`,
-		userID).Scan(&verified, &role, &hasOwnerPw); {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNotFound
-	case err != nil:
+	left, err := lockSignInMethodsTx(ctx, tx, userID, on)
+	if err != nil {
+		return err
+	}
+	left.email = false
+	if left.emailVerified && !left.signsIn() {
+		return ErrLastLoginMethod
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET email = $2, email_verified = false WHERE id = $1`, userID, email); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string, on SignInSupport) error {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	methods, err := lockSignInMethodsTx(ctx, tx, userID, on)
+	if err != nil {
 		return err
 	}
 	var mine, usable, usableLeft int
@@ -313,32 +381,14 @@ func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id, domain
 		`SELECT count(*) FILTER (WHERE id = $2), count(*) FILTER (WHERE id = $2 AND domain = $3),
 		        count(*) FILTER (WHERE id <> $2 AND domain = $3)
 		   FROM webauthn_credentials WHERE user_id = $1`,
-		userID, id, domain).Scan(&mine, &usable, &usableLeft); err != nil {
+		userID, id, on.PasskeyDomain).Scan(&mine, &usable, &usableLeft); err != nil {
 		return err
 	}
 	if mine == 0 {
 		return ErrNotFound
 	}
-	if usable == 1 && usableLeft == 0 && !verified {
-		var hasTOTP bool
-		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND pending = false)`,
-			userID).Scan(&hasTOTP); err != nil {
-			return err
-		}
-		var pwFallbackEnabled bool
-		if isOwnerRole(role) && hasOwnerPw {
-			var raw []byte
-			if err := tx.QueryRowContext(ctx,
-				`SELECT value FROM platform_settings WHERE key = $1`,
-				ownerPasswordFallbackSettingKey).Scan(&raw); err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			pwFallbackEnabled = parseOwnerPasswordFallbackSetting(raw)
-		}
-		if !hasTOTP && !pwFallbackEnabled {
-			return ErrLastPasskey
-		}
+	if usable == 1 && usableLeft == 0 && !methods.email && !methods.totp && !methods.password {
+		return ErrLastPasskey
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM webauthn_credentials WHERE id = $1 AND user_id = $2`, id, userID); err != nil {

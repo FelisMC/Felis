@@ -6,25 +6,31 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/distributed"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/nodecontrol"
-	"felis.lolicon.best/internal/placement"
 )
 
-// Automatic failover requires a live controller and exactly one lost, unfenced node to avoid reacting to controller network loss.
+// Automatic failover requires a live controller and leaves nodes that went offline together alone to avoid reacting to controller network loss.
 
 const failoverPolicyKey = "failover_policy"
+
+// lostTogether is how close two losses lie when the network of the controller may be their common cause.
+const lostTogether = time.Hour
 
 type FailoverPolicy struct {
 	Automatic    bool `json:"automatic"`
 	AfterMinutes int  `json:"afterMinutes"`
-	// ReplicaMinutes=0 disables live replicas.
+	// ReplicaMinutes=0 disables replicas.
 	ReplicaMinutes int `json:"replicaMinutes"`
 }
 
@@ -119,6 +125,7 @@ type FailoverBackup struct {
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
 	SizeBytes int64     `json:"sizeBytes"`
+	Reason    string    `json:"reason"`
 }
 
 type FailoverServer struct {
@@ -141,37 +148,41 @@ func validNode(name string) bool {
 	return nodecontrol.Request{Action: nodecontrol.ActionFence, Name: name, ConfirmMaintenance: true}.Validate() == nil
 }
 
-func buildFailoverPlanBase(nodes []distributed.Node, node string) (FailoverPlan, bool) {
+// failoverPlanBase offers only the targets that a failover accepts.
+func (a *API) failoverPlanBase(ctx context.Context, node string) (FailoverPlan, error) {
 	plan := FailoverPlan{Node: node, Servers: []FailoverServer{}, Targets: []string{}}
+	nodes, err := a.Distribution.Nodes(ctx)
+	if err != nil {
+		return plan, err
+	}
 	found := false
 	for _, n := range nodes {
-		switch {
-		case n.Name == node:
-			found = true
-			plan.Lost, plan.Fenced, plan.LostSince = !n.Ready && n.Role == placement.RoleWorker, n.Fenced, n.LostSince
-		case n.Ready && (n.Role == placement.RoleController || (n.Role == placement.RoleWorker && n.Approved)):
+		if n.Name == node {
+			found, plan.Fenced, plan.LostSince = true, n.Fenced, n.LostSince
+		} else if n.Ready && a.Distribution.ValidateNode(ctx, n.Name) == nil {
 			plan.Targets = append(plan.Targets, n.Name)
 		}
 	}
-	return plan, found
+	if !found {
+		return plan, newError(http.StatusNotFound, "not_found", "no such node")
+	}
+	_, err = a.Distribution.LostNode(ctx, node)
+	plan.Lost = err == nil
+	if errors.Is(err, distributed.ErrNodeNotLost) {
+		return plan, nil
+	}
+	return plan, err
 }
 
 func (a *API) latestFailoverBackup(ctx context.Context, serverName string) (*FailoverBackup, error) {
-	rec, err := a.Repo.ServerByName(ctx, serverName)
+	b, err := a.Repo.LatestWorldCopy(ctx, serverName)
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	b, err := a.Repo.LatestBackupForOwner(ctx, serverName, rec.OwnerID)
-	if errors.Is(err, ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &FailoverBackup{ID: b.ID, CreatedAt: b.CreatedAt, SizeBytes: b.SizeBytes}, nil
+	return &FailoverBackup{ID: b.ID, CreatedAt: b.CreatedAt, SizeBytes: b.SizeBytes, Reason: b.Reason}, nil
 }
 
 func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
@@ -183,14 +194,9 @@ func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_node", "invalid node name"))
 		return
 	}
-	nodes, err := a.Distribution.Nodes(r.Context())
+	plan, err := a.failoverPlanBase(r.Context(), node)
 	if err != nil {
 		writeError(w, r, err)
-		return
-	}
-	plan, found := buildFailoverPlanBase(nodes, node)
-	if !found {
-		writeError(w, r, newError(http.StatusNotFound, "not_found", "no such node"))
 		return
 	}
 	placed, err := a.Distribution.ServersOn(r.Context(), node)
@@ -254,7 +260,12 @@ func (a *API) handleFailover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_node", "%v", err))
 		return
 	}
-	res, err := a.failOver(r.Context(), node, body.TargetNode, auditActor(principalFromContext(r.Context())))
+	placed, err := a.Distribution.ServersOn(r.Context(), node)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	res, err := a.failOver(r.Context(), node, body.TargetNode, auditActor(principalFromContext(r.Context())), placed)
 	if err != nil {
 		writeFailoverError(w, r, err)
 		return
@@ -266,19 +277,16 @@ func (a *API) handleFailover(w http.ResponseWriter, r *http.Request) {
 
 func writeFailoverError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, distributed.ErrNodeNotLost) {
-		writeError(w, r, newError(http.StatusConflict, "node_not_lost", "only an offline worker can be failed over"))
+		writeError(w, r, newError(http.StatusConflict, "node_not_lost", "%v", err))
 		return
 	}
 	writeMigrationError(w, r, err)
 }
 
 // failOver preserves existing operations and skips servers without an intact backup or an admissible target.
-func (a *API) failOver(ctx context.Context, node, target, actor string) (FailoverResult, error) {
+func (a *API) failOver(ctx context.Context, node, target, actor string, placed []distributed.PlacedServer) (FailoverResult, error) {
 	res := FailoverResult{Operations: []distributed.Operation{}, Skipped: []FailoverSkip{}}
-	if _, err := a.Distribution.LostNode(ctx, node); err != nil {
-		return res, err
-	}
-	placed, err := a.Distribution.ServersOn(ctx, node)
+	lost, err := a.Distribution.LostNode(ctx, node)
 	if err != nil {
 		return res, err
 	}
@@ -294,11 +302,14 @@ func (a *API) failOver(ctx context.Context, node, target, actor string) (Failove
 		} else if err != nil {
 			return res, err
 		}
-		b, err := a.Repo.LatestBackupForOwner(ctx, p.Name, rec.OwnerID)
+		b, err := a.Repo.LatestWorldCopy(ctx, p.Name)
 		if errors.Is(err, ErrNotFound) {
 			res.Skipped = append(res.Skipped, FailoverSkip{Name: p.Name, Reason: "no_backup"})
 			continue
 		} else if err != nil {
+			return res, err
+		}
+		if err := a.Repo.HoldBackup(ctx, b.ID, a.now().Add(restoreHold)); err != nil {
 			return res, err
 		}
 		op, err := a.Distribution.BeginFailover(ctx, p.Name, target, rec.OwnerID, archivetransfer.Receipt{Ref: b.BackupRef, Size: b.SizeBytes, SHA256: b.SHA256})
@@ -309,7 +320,8 @@ func (a *API) failOver(ctx context.Context, node, target, actor string) (Failove
 		log.Printf("api: failover of %s from %s to %s started by %s (backup %s)", p.Name, node, target, actor, b.ID)
 		res.Operations = append(res.Operations, op)
 	}
-	if len(res.Operations) > 0 {
+	// A node removed from the cluster has no UID and nothing left to fence.
+	if len(res.Operations) > 0 && lost.UID != "" {
 		task, err := a.ensureFence(ctx, node, actor)
 		res.FenceTask = task
 		if err != nil {
@@ -348,15 +360,16 @@ func (a *API) ensureFence(ctx context.Context, node, actor string) (*nodecontrol
 }
 
 type failoverState struct {
-	once     sync.Once
-	fences   *cooldownLimiter
-	replicas *cooldownLimiter
-	mu       sync.Mutex
-	lostSeen map[string]time.Time
+	once      sync.Once
+	fences    *cooldownLimiter
+	replicas  *cooldownLimiter
+	mu        sync.Mutex
+	lostSeen  map[string]time.Time
+	suspended bool
 }
 
 // watchLost reports how long this API has watched each node stay lost, on the monotonic clock so a stepped wall clock cannot shorten the wait.
-func (a *API) watchLost(lost map[string]time.Time) map[string]time.Duration {
+func (a *API) watchLost(lost map[string]distributed.Loss) map[string]time.Duration {
 	a.failover.mu.Lock()
 	defer a.failover.mu.Unlock()
 	now := a.now()
@@ -434,40 +447,97 @@ func (a *API) autoFailover(ctx context.Context, policy FailoverPolicy) error {
 		return err
 	}
 	watched := a.watchLost(lost)
-	if !controllerUp || len(lost) != 1 {
+	if !controllerUp {
 		return nil
 	}
 	wait := time.Duration(policy.AfterMinutes) * time.Minute
-	for node, since := range lost {
-		if watched[node] < wait || (!since.IsZero() && a.now().Sub(since) < wait) {
-			return nil
+	var together []string
+	var errs []error
+	for _, node := range slices.Sorted(maps.Keys(lost)) {
+		if lostWithOthers(node, lost) {
+			together = append(together, node)
+			continue
 		}
-		placed, err := a.Distribution.ServersOn(ctx, node)
+		loss := lost[node]
+		if watched[node] < wait || (!loss.Since.IsZero() && a.now().Sub(loss.Since) < wait) {
+			continue
+		}
+		if err := a.failOverLost(ctx, node, loss); err != nil {
+			errs = append(errs, fmt.Errorf("automatic failover of %s: %w", node, err))
+		}
+	}
+	a.noteFailoverSuspended(together)
+	return errors.Join(errs...)
+}
+
+// lostWithOthers reports whether another node still in the cluster went offline at about the same time as node.
+func lostWithOthers(node string, lost map[string]distributed.Loss) bool {
+	own := lost[node]
+	if own.Removed {
+		return false
+	}
+	for name, other := range lost {
+		if name == node || other.Removed {
+			continue
+		}
+		if own.Since.IsZero() || other.Since.IsZero() || other.Since.Sub(own.Since).Abs() <= lostTogether {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *API) noteFailoverSuspended(nodes []string) {
+	a.failover.mu.Lock()
+	defer a.failover.mu.Unlock()
+	suspended := len(nodes) > 0
+	if suspended && !a.failover.suspended {
+		log.Printf("api: automatic failover is suspended for %s: they went offline within %v of each other, which can also mean that this controller lost its network",
+			strings.Join(nodes, ", "), lostTogether)
+	}
+	a.failover.suspended = suspended
+}
+
+func (a *API) failOverLost(ctx context.Context, node string, loss distributed.Loss) error {
+	placed, err := a.Distribution.ServersOn(ctx, node)
+	if err != nil {
+		return err
+	}
+	var due []distributed.PlacedServer
+	for _, p := range placed {
+		abandoned := !p.AbandonedAt.IsZero() && (loss.Removed || p.AbandonedAt.After(loss.Since))
+		if abandoned || (p.Operation != nil && p.Operation.Kind == distributed.KindFailover) {
+			continue
+		}
+		b, err := a.latestFailoverBackup(ctx, p.Name)
 		if err != nil {
 			return err
 		}
-		due := false
-		for _, p := range placed {
-			if p.Operation == nil || p.Operation.Kind != distributed.KindFailover {
-				due = true
-			}
+		if b != nil {
+			due = append(due, p)
 		}
-		if !due {
-			return nil
-		}
-		target, err := a.Distribution.FailoverTarget(ctx)
-		if err != nil {
-			return fmt.Errorf("automatic failover of %s: %w", node, err)
-		}
-		res, err := a.failOver(ctx, node, target, failoverActor)
-		if err != nil {
-			return fmt.Errorf("automatic failover of %s: %w", node, err)
-		}
-		log.Printf("api: automatic failover of %s to %s: %d started, %d skipped", node, target, len(res.Operations), len(res.Skipped))
-		a.writeAudit(ctx, AuditEntry{Actor: failoverActor, Source: failoverActor, Action: "platform.node.failover", ServerName: node,
-			Payload: auditPayload(map[string]any{"target": target, "automatic": true, "operations": len(res.Operations), "skipped": res.Skipped})})
 	}
-	return nil
+	if len(due) == 0 {
+		return nil
+	}
+	target, err := a.Distribution.FailoverTarget(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := a.failOver(ctx, node, target, failoverActor, due)
+	if err != nil {
+		return err
+	}
+	for _, s := range res.Skipped {
+		err = errors.Join(err, fmt.Errorf("%s: %s %s", s.Name, s.Reason, s.Error))
+	}
+	if len(res.Operations) == 0 {
+		return err
+	}
+	log.Printf("api: automatic failover of %s to %s: %d started, %d skipped", node, target, len(res.Operations), len(res.Skipped))
+	a.writeAudit(ctx, AuditEntry{Actor: failoverActor, Source: failoverActor, Action: "platform.node.failover", ServerName: node,
+		Payload: auditPayload(map[string]any{"target": target, "automatic": true, "operations": len(res.Operations), "skipped": res.Skipped})})
+	return err
 }
 
 // startReplica starts at most one per tick and waits behind all running backup and restore Jobs.
@@ -477,41 +547,94 @@ func (a *API) startReplica(ctx context.Context, every time.Duration) error {
 			return err
 		}
 	}
-	names, err := a.Distribution.ReplicaCandidates(ctx)
+	candidates, err := a.Distribution.ReplicaCandidates(ctx)
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		if !a.replicaLimiter().allowed(name, every) {
+	for _, c := range candidates {
+		if !a.replicaLimiter().allowed(c.Name, every) {
 			continue
 		}
-		rec, err := a.Repo.ServerByName(ctx, name)
-		if errors.Is(err, ErrNotFound) {
+		rec, err := a.Repo.ServerByName(ctx, c.Name)
+		if errors.Is(err, ErrNotFound) || (err == nil && rec.Retire != nil) {
 			continue
 		} else if err != nil {
 			return err
 		}
-		if b, err := a.Repo.LatestBackupForOwner(ctx, name, rec.OwnerID); err == nil && a.now().Sub(b.CreatedAt) < every {
-			continue
-		} else if err != nil && !errors.Is(err, ErrNotFound) {
+		if due, err := a.replicaDue(ctx, c, every); err != nil {
 			return err
+		} else if !due {
+			continue
+		}
+		start := a.startReplicaAtRest
+		if c.Live {
+			start = a.startReplicaLive
 		}
 		var busy *MaintenanceBusyError
-		switch err := a.startLiveBackup(ctx, name, rec.OwnerID, backupjob.ReasonReplica); {
+		switch err := start(ctx, c.Name, rec.OwnerID); {
 		case err == nil:
-		case errors.Is(err, ErrNotRunning), errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress), errors.Is(err, errLiveBackupUnavailable):
+		case errors.Is(err, ErrNotRunning), errors.Is(err, ErrNotStopped), errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress), errors.Is(err, errLiveBackupUnavailable):
 			continue
-		case errors.Is(err, errLiveBackupConsole):
-			a.replicaLimiter().record(name)
+		case errors.Is(err, errLiveBackupConsole), errors.Is(err, errNoReplicaSource):
+			a.replicaLimiter().record(c.Name)
 			continue
 		default:
-			a.replicaLimiter().record(name)
-			return fmt.Errorf("start the replica of %s: %w", name, err)
+			a.replicaLimiter().record(c.Name)
+			return fmt.Errorf("start the replica of %s: %w", c.Name, err)
 		}
-		a.replicaLimiter().record(name)
-		log.Printf("api: started the replica of %s", name)
-		a.writeAudit(ctx, AuditEntry{Actor: failoverActor, Source: failoverActor, Action: replicaAction, ServerName: name, Payload: []byte(`{"live":true}`)})
+		a.replicaLimiter().record(c.Name)
+		log.Printf("api: started the replica of %s", c.Name)
+		a.writeAudit(ctx, AuditEntry{Actor: failoverActor, Source: failoverActor, Action: replicaAction, ServerName: c.Name,
+			Payload: auditPayload(map[string]any{"live": c.Live})})
 		return nil
 	}
 	return nil
+}
+
+// replicaDue asks for a copy of a world at rest only when its current owner has none or it changed since the newest one.
+func (a *API) replicaDue(ctx context.Context, c distributed.ReplicaCandidate, every time.Duration) (bool, error) {
+	newest, err := a.Repo.LatestWorldCopy(ctx, c.Name)
+	copied := err == nil
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return false, err
+	}
+	if copied && a.now().Sub(newest.CreatedAt) < every {
+		return false, nil
+	}
+	if c.Live {
+		return true, nil
+	}
+	changed, err := a.Repo.WorldChangedAt(ctx, c.Name)
+	return !copied || newest.CreatedAt.Before(changed), err
+}
+
+// ReplicaBackuper copies the world of a server that is stopped or frozen.
+type ReplicaBackuper interface {
+	BackupReplica(ctx context.Context, serverName, formerOwner string) error
+}
+
+var errNoReplicaSource = errors.New("the world has no volume to copy")
+
+func (a *API) startReplicaLive(ctx context.Context, name, owner string) error {
+	return a.startLiveBackup(ctx, name, owner, backupjob.ReasonReplica)
+}
+
+func (a *API) startReplicaAtRest(ctx context.Context, name, owner string) error {
+	b, ok := a.Backuper.(ReplicaBackuper)
+	if !ok {
+		return errNoReplicaSource
+	}
+	exists, err := a.Cluster.WorldVolumeExists(ctx, name)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errNoReplicaSource
+	}
+	lock, err := a.Cluster.AcquireMaintenance(ctx, name, maintenance.KindBackup)
+	if err != nil {
+		return err
+	}
+	defer a.releaseMaintenance(ctx, name, lock)
+	return b.BackupReplica(ctx, name, owner)
 }

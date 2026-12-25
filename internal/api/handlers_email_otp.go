@@ -345,18 +345,11 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	if p.EmailVerified {
-		hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if !hasAlt {
-			writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll another sign-in method before replacing your verified email"))
-			return
-		}
-	}
-	if err := a.Repo.SetUserEmail(r.Context(), p.UserID, email); err != nil {
+	switch err := a.Repo.ChangeOwnEmail(r.Context(), p.UserID, email, a.signInSupport(r.Context())); {
+	case errors.Is(err, ErrLastLoginMethod):
+		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll another sign-in method before replacing your verified email"))
+		return
+	case err != nil:
 		writeError(w, r, err)
 		return
 	}

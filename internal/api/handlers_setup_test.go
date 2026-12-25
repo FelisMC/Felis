@@ -86,6 +86,15 @@ func TestTeamModeSignInLinkOnlyForAccountsItAdmits(t *testing.T) {
 	if live != 1 {
 		t.Fatalf("u-helper has %d live sessions, want only the one from the admitted redeem", live)
 	}
+
+	repo.collaborators["survival"]["u-helper"] = "operator"
+	if got := redeem(token); got != http.StatusOK {
+		t.Fatalf("redeem of the refused link after being admitted again = %d, want 200", got)
+	}
+	w = do(h, "POST", "/api/v1/auth/setup/redeem", `{"token":"`+token+`"}`, jsonHeader)
+	if w.Code != http.StatusBadRequest || decodeErr(t, w) != "setup_token_invalid" {
+		t.Fatalf("second redeem of a used link = %d (%s), want 400 setup_token_invalid", w.Code, w.Body.String())
+	}
 }
 
 func TestSignInLinkLiftsTheLockoutOnTheNetworkThatRedeemsIt(t *testing.T) {

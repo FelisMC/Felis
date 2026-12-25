@@ -75,13 +75,31 @@ func (p *PGRepo) SetSetting(ctx context.Context, key string, value []byte) error
 }
 
 func (p *PGRepo) CompareAndSetSetting(ctx context.Context, key string, expected, value []byte) error {
+	return compareAndSetSetting(ctx, p.db, SettingChange{Key: key, Expected: expected, Value: value})
+}
+
+func (p *PGRepo) CompareAndSetSettings(ctx context.Context, changes ...SettingChange) error {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, c := range changes {
+		if err := compareAndSetSetting(ctx, tx, c); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func compareAndSetSetting(ctx context.Context, db sqlExecer, c SettingChange) error {
 	query := `UPDATE platform_settings SET value = $2::jsonb, updated_at = now() WHERE key = $1 AND value = $3::jsonb`
-	args := []any{key, string(value), string(expected)}
-	if expected == nil {
+	args := []any{c.Key, string(c.Value), string(c.Expected)}
+	if c.Expected == nil {
 		query = `INSERT INTO platform_settings (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO NOTHING`
 		args = args[:2]
 	}
-	res, err := p.db.ExecContext(ctx, query, args...)
+	res, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -119,14 +137,7 @@ func (p *PGRepo) RevokeAllUserSessions(ctx context.Context, userID string) error
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-		userID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-		userID); err != nil {
+	if err := revokeUserAccessTx(ctx, tx, userID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -151,7 +162,15 @@ func (p *PGRepo) RevokeUserSession(ctx context.Context, userID, tokenHash string
 }
 
 func (p *PGRepo) RevokeOtherUserSessions(ctx context.Context, userID, keepTokenHash string) (int, error) {
-	res, err := p.db.ExecContext(ctx,
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM setup_tokens WHERE user_id = $1`, userID); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET revoked_at = now()
 		 WHERE user_id = $1 AND token_hash <> $2 AND revoked_at IS NULL AND expires_at > now()`,
 		userID, keepTokenHash)
@@ -159,5 +178,8 @@ func (p *PGRepo) RevokeOtherUserSessions(ctx context.Context, userID, keepTokenH
 		return 0, err
 	}
 	n, err := res.RowsAffected()
-	return int(n), err
+	if err != nil {
+		return 0, err
+	}
+	return int(n), tx.Commit()
 }

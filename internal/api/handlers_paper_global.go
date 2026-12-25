@@ -2,8 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"io"
 	"net/http"
 
@@ -87,15 +85,9 @@ func writePaperGlobalConfig(w http.ResponseWriter, config fileedit.PaperGlobalCo
 
 // YAML errors may echo stored values, so only sentinel errors reach the client.
 func writePaperGlobalError(w http.ResponseWriter, r *http.Request, err error) {
-	for _, safe := range []error{
-		fileedit.ErrNotFound, fileedit.ErrBadPath, fileedit.ErrTooLarge,
-		fileedit.ErrConflict, fileedit.ErrNoSpace, fileedit.ErrDigestMismatch,
-		fileedit.ErrReadDamaged, context.DeadlineExceeded,
-	} {
-		if errors.Is(err, safe) {
-			writeFileEditError(w, r, safe)
-			return
-		}
+	if known := fileedit.KnownError(err); known != nil {
+		writeFileEditError(w, r, known)
+		return
 	}
 	writeError(w, r, newError(http.StatusInternalServerError, "internal",
 		"the protected configuration could not be read or saved"))

@@ -39,7 +39,8 @@ func failedExit(s *StartupStatus, container string, t *corev1.ContainerStateTerm
 func applyContainerStartupStatus(s *StartupStatus, c corev1.ContainerStatus) {
 	if w := c.State.Waiting; w != nil {
 		switch w.Reason {
-		case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "RunContainerError":
+		case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "InvalidImageName",
+			"CreateContainerConfigError", "CreateContainerError", "RunContainerError":
 			s.Stage, s.Reason, s.Message = "failed", w.Reason, w.Message
 			// During back-off the previous exit explains the failure.
 			if last := c.LastTerminationState.Terminated; w.Reason == "CrashLoopBackOff" && last != nil {

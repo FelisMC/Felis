@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -278,6 +279,7 @@ func (a *API) handleOpLoginFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	a.refundSignInMail(r, u.ID)
 	a.auditAccount(r, u, "auth.op_login", "")
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
 }
@@ -333,15 +335,24 @@ func (a *API) opLoginApprover(r *http.Request, mcUUID string) (*StaffUser, error
 	if !staffRole(approver.Role) {
 		return nil, notAdmin
 	}
-	links, err := a.Repo.ListUserLinks(r.Context(), approverID)
+	confirmed, err := a.linkConfirmed(r.Context(), approverID, mcUUID)
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(links, func(l LinkedAccount) bool { return l.MCUUID == mcUUID && l.Confirmed }) {
+	if !confirmed {
 		return nil, newError(http.StatusForbidden, "link_unconfirmed",
 			"this Minecraft identity was linked without an in-game code; confirm it with /link before approving sign-ins")
 	}
 	return approver, nil
+}
+
+// linkConfirmed reports whether an in-game bind code proved the link; mcUUID must be canonical.
+func (a *API) linkConfirmed(ctx context.Context, userID, mcUUID string) (bool, error) {
+	links, err := a.Repo.ListUserLinks(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(links, func(l LinkedAccount) bool { return l.MCUUID == mcUUID && l.Confirmed }), nil
 }
 
 // pendingOpLogin returns the same 404 for all requests that cannot be approved.

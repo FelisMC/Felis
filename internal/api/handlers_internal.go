@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/maintenance"
@@ -20,20 +21,36 @@ func (a *API) handleConsoleURLs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"panel_url": a.panelURL(), "admin_url": a.adminURL()})
 }
 
+// readyDBTimeout leaves the answer time to arrive within the kubelet probe's one second.
+const readyDBTimeout = 500 * time.Millisecond
+
+// handleReadyz stays ready through a database outage in a cluster.
 func (a *API) handleReadyz(w http.ResponseWriter, r *http.Request) {
-	checks := map[string]func(context.Context) error{"db": a.Repo.Ping}
-	if a.Cluster != nil {
-		checks["k8s_api"] = a.Cluster.Ping
+	if a.Cluster != nil && !dependencyReady(r.Context(), "k8s_api", a.Cluster.Ping) {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "not_ready", "%s is unavailable", "k8s_api"))
+		return
 	}
-	for name, check := range checks {
-		if err := check(r.Context()); err != nil {
-			// Return only the failed dependency's name; driver diagnostics may expose database or host details.
-			log.Printf("api: readyz: %s: %v (request_id=%s)", name, err, requestIDFromContext(r.Context()))
-			writeError(w, r, newError(http.StatusServiceUnavailable, "not_ready", "%s is unavailable", name))
-			return
-		}
+	ctx, cancel := context.WithTimeout(r.Context(), readyDBTimeout)
+	defer cancel()
+	dbReady := dependencyReady(ctx, "db", a.Repo.Ping)
+	if a.Cluster == nil && !dbReady {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "not_ready", "%s is unavailable", "db"))
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	body := map[string]string{"status": "ready"}
+	if !dbReady {
+		body["db"] = "unavailable"
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+// dependencyReady logs the failure, whose text may name the database or host and must stay out of the response.
+func dependencyReady(ctx context.Context, name string, ping func(context.Context) error) bool {
+	err := ping(ctx)
+	if err != nil {
+		log.Printf("api: readyz: %s: %v (request_id=%s)", name, err, requestIDFromContext(ctx))
+	}
+	return err == nil
 }
 
 func (a *API) handleListServers(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +133,11 @@ func (a *API) checkInternalWakeGate(w http.ResponseWriter, r *http.Request, name
 		writeError(w, r, errCrashStopped)
 		return false
 	}
+	// A join must not call off an announced stop; the proxy asks again and starts the server once it is down.
+	if info.StopsInSeconds > 0 {
+		writeError(w, r, newError(http.StatusTooManyRequests, "cooldown", "the server is about to stop, retry shortly"))
+		return false
+	}
 	policy, _, err := a.readWakePolicy(r.Context())
 	if err != nil {
 		writeError(w, r, err)
@@ -126,20 +148,10 @@ func (a *API) checkInternalWakeGate(w http.ResponseWriter, r *http.Request, name
 		return false
 	}
 	// Capacity refusal is 503, distinct from cooldown's 429; Velocity must not enqueue players when no startup is pending.
-	ok, err := a.withinRunningCap(r.Context(), info, policy.MaxRunningServers)
-	if err != nil {
-		writeError(w, r, err)
-		return false
-	}
-	if !ok {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "at_capacity",
-			"the cluster is at its running-server cap; retry once a server stops"))
-		return false
-	}
-	return true
+	return a.requireRunningCap(w, r, info, policy.MaxRunningServers)
 }
 
-// handleInternalWake shares the external wake cooldown; 429 means Velocity can keep waiting for the existing start.
+// handleInternalWake shares the external wake cooldown; 429 means the server is down and Velocity has to ask again.
 func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := naming.ValidateServerName(name); err != nil {
@@ -206,6 +218,9 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 var errCrashStopped = newError(http.StatusConflict, "start_failed",
 	"the server stopped after crashing and no longer restarts on its own; its owner can start it from the panel")
 
+var errStopUnderway = newError(http.StatusConflict, "stop_underway",
+	"the server is already shutting down; start it again once it has stopped")
+
 var errWorldReclaiming = newError(http.StatusConflict, "world_reclaiming",
 	"this server sat idle too long and its world is being archived; afterwards it is released with an empty world")
 
@@ -235,16 +250,17 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// An unlinked claimant is 412, distinct from a missing server's 404.
-	userID, err := a.Repo.UserByMCUUID(r.Context(), mcUUID)
+	standing, err := a.standingByUUID(r.Context(), mcUUID)
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeError(w, r, newError(http.StatusPreconditionFailed, "not_linked",
-				"link your Minecraft account before claiming (see /api/v1/account/link/start)"))
-			return
-		}
 		writeError(w, r, err)
 		return
 	}
+	if standing.userID == "" {
+		writeError(w, r, newError(http.StatusPreconditionFailed, "not_linked",
+			"link your Minecraft account before claiming (see /api/v1/account/link/start)"))
+		return
+	}
+	userID := standing.userID
 
 	res, err := a.claimResources(r.Context(), name)
 	if err != nil {
@@ -282,7 +298,7 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "claimed": true})
 }
 
-// handleInternalMenuStatus reports ownership-only claimability; link and quota eligibility are checked when claiming.
+// handleInternalMenuStatus reports whether anyone may claim; link and quota eligibility are checked when claiming.
 func (a *API) handleInternalMenuStatus(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := naming.ValidateServerName(name); err != nil {
@@ -294,15 +310,17 @@ func (a *API) handleInternalMenuStatus(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	claimable := true
 	rec, err := a.Repo.ServerByName(r.Context(), name)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		writeError(w, r, err)
 		return
 	}
-	if rec != nil && (rec.OwnerID != "" || rec.Retire != nil) {
-		claimable = false
+	mode, err := a.effectiveMode(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return
 	}
+	claimable := mode == ModeCommunity && rec != nil && rec.OwnerID == "" && !rec.Protected && rec.Retire == nil
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":          name,
 		"phase":         info.Phase,
@@ -416,7 +434,7 @@ func (s uuidStanding) principal() *Principal {
 	return &Principal{UserID: s.userID, Role: s.role, ViaAdminAccess: true}
 }
 
-// standingByUUID treats a missing link as no standing and a missing user as non-staff.
+// standingByUUID gives no standing for a missing link or an unconfirmed staff link, and treats a missing user as non-staff.
 func (a *API) standingByUUID(ctx context.Context, mcUUID string) (uuidStanding, error) {
 	userID, err := a.Repo.UserByMCUUID(ctx, mcUUID)
 	switch {
@@ -426,6 +444,12 @@ func (a *API) standingByUUID(ctx context.Context, mcUUID string) (uuidStanding, 
 		return uuidStanding{}, err
 	}
 	switch u, err := a.Repo.UserByID(ctx, userID); {
+	case err == nil && staffRole(u.Role):
+		confirmed, err := a.linkConfirmed(ctx, userID, mcUUID)
+		if err != nil || !confirmed {
+			return uuidStanding{}, err
+		}
+		return uuidStanding{userID: userID, role: u.Role}, nil
 	case err == nil:
 		return uuidStanding{userID: userID, role: u.Role}, nil
 	case errors.Is(err, ErrNotFound):

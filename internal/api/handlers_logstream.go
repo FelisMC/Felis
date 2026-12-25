@@ -49,23 +49,25 @@ func (a *API) handleServerConsole(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.audit(r, "console.attach", name)
-	relayLogStream(w, r, src, since, a.streamRecheck(r, func(ctx context.Context, p *Principal) error {
-		rec, err := a.managedServerRecord(ctx, name)
+	relayLogStream(w, r, src, since, a.streamRecheck(r, a.accessRecheck(name, ActionOperate)), a.streamsClosing())
+}
+
+// accessRecheck repeats the access check of one server; store outages do not revoke access.
+func (a *API) accessRecheck(server string, action ServerAction) func(ctx context.Context, p *Principal) error {
+	return func(ctx context.Context, p *Principal) error {
+		rec, err := a.managedServerRecord(ctx, server)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			return errForbidden
 		case err != nil:
 			return nil
 		}
-		allowed, _, err := a.checkServerAccess(ctx, p, name, rec, ActionOperate)
-		if err != nil {
+		allowed, _, err := a.checkServerAccess(ctx, p, server, rec, action)
+		if err != nil || allowed {
 			return nil
 		}
-		if !allowed {
-			return errForbidden
-		}
-		return nil
-	}), a.streamsClosing())
+		return errForbidden
+	}
 }
 
 // streamRecheck repeats authentication, operator-host checks and route authorization; store outages do not revoke access.

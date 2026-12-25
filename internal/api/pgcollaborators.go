@@ -6,21 +6,54 @@ import (
 	"errors"
 )
 
-func (p *PGRepo) SetServerProtected(ctx context.Context, name string, protected bool) error {
-	res, err := p.db.ExecContext(ctx,
-		`UPDATE servers SET protected = $2 WHERE name = $1 AND deleted_at IS NULL`,
-		name, protected)
+func (p *PGRepo) SetServerProtected(ctx context.Context, name string, protected bool, actorID string) (withdrawn bool, err error) {
+	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
+	defer tx.Rollback()
+	var was, retiring, started bool
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT protected, retire_requested_at IS NOT NULL, `+removalStarted+`
+		 FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`, name).Scan(&was, &retiring, &started); {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, ErrNotFound
+	case err != nil:
+		return false, err
 	}
-	if n == 0 {
-		return ErrNotFound
+	if protected == was {
+		return false, nil
 	}
-	return nil
+	if protected && started {
+		return false, ErrRemovalStarted
+	}
+	if protected && retiring {
+		if err := withdrawRetireTx(ctx, tx, name); err != nil {
+			return false, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE servers SET protected = $2 WHERE name = $1`, name, protected); err != nil {
+		return false, err
+	}
+	if protected {
+		if err := adoptAdminSchedulesTx(ctx, tx, name, actorID); err != nil {
+			return false, err
+		}
+	}
+	return protected && retiring, tx.Commit()
+}
+
+// adoptAdminSchedulesTx keeps schedules running whose author loses access with the protection.
+func adoptAdminSchedulesTx(ctx context.Context, tx *sql.Tx, server, actorID string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE server_schedules s SET author_id = $2
+		 FROM users u, servers v
+		 WHERE s.server_name = $1 AND v.name = s.server_name AND u.id = s.author_id
+		   AND u.role = 'admin' AND NOT u.disabled AND u.deleted_at IS NULL AND u.id IS DISTINCT FROM v.owner_id
+		   AND NOT EXISTS (SELECT 1 FROM server_collaborators c
+		     WHERE c.server_name = s.server_name AND c.user_id = u.id AND c.role = 'manager')`,
+		server, actorID)
+	return err
 }
 
 func (p *PGRepo) ServerCollaborators(ctx context.Context, name string) ([]CollaboratorRecord, error) {
@@ -125,17 +158,25 @@ func (p *PGRepo) UpsertServerCollaborator(ctx context.Context, name, userID, rol
 		ON CONFLICT (server_name, user_id)
 		DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by, updated_at = now()
 		RETURNING server_name, user_id, role, COALESCE(granted_by, ''), created_at, updated_at`
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	var rec CollaboratorRecord
-	if err := p.db.QueryRowContext(ctx, q, name, userID, role, grantedBy).Scan(
+	if err := tx.QueryRowContext(ctx, q, name, userID, role, grantedBy).Scan(
 		&rec.ServerName, &rec.UserID, &rec.Role, &rec.GrantedBy, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 		return nil, err
 	}
-	if err := p.db.QueryRowContext(ctx,
+	if err := tx.QueryRowContext(ctx,
 		`SELECT username, COALESCE(email, ''), role::text FROM users WHERE id = $1`, userID).
 		Scan(&rec.Username, &rec.Email, &rec.UserRole); err != nil {
 		return nil, err
 	}
-	return &rec, nil
+	if err := disableStrandedSchedulesTx(ctx, tx, userID); err != nil {
+		return nil, err
+	}
+	return &rec, tx.Commit()
 }
 
 func (p *PGRepo) DeleteServerCollaborator(ctx context.Context, name, userID string) error {
@@ -158,7 +199,7 @@ func (p *PGRepo) DeleteServerCollaborator(ctx context.Context, name, userID stri
 	if n == 0 {
 		return ErrNotFound
 	}
-	if err := disableAuthoredSchedulesTx(ctx, tx, userID, name); err != nil {
+	if err := disableStrandedSchedulesTx(ctx, tx, userID); err != nil {
 		return err
 	}
 	return tx.Commit()

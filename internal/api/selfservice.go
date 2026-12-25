@@ -43,15 +43,15 @@ func (a *API) admitImage(ctx context.Context, ref string) (string, error) {
 
 // checkNewServerName reserves names with leftover PVCs to prevent a new owner from inheriting a deleted server's world.
 func (a *API) checkNewServerName(ctx context.Context, name, subdomain string) error {
-	switch _, err := a.Cluster.GetBySubdomain(ctx, subdomain); {
-	case err == nil:
-		return newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", subdomain)
-	case !errors.Is(err, ErrNotFound):
-		return err
-	}
 	switch _, err := a.Cluster.GetServer(ctx, name); {
 	case err == nil:
 		return newError(http.StatusConflict, "already_exists", "a server named %q already exists", name)
+	case !errors.Is(err, ErrNotFound):
+		return err
+	}
+	switch _, err := a.Cluster.GetBySubdomain(ctx, subdomain); {
+	case err == nil:
+		return newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", subdomain)
 	case !errors.Is(err, ErrNotFound):
 		return err
 	}
@@ -312,6 +312,10 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		MemoryMB:  quantityToMB(resources.Limits[corev1.ResourceMemory]),
 		StorageMB: worldStorageMB(storage),
 	}
+	// A client that hangs up midway must not leave a server without its row or a row without its server.
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	r = r.WithContext(ctx)
 	seededAt, ok := a.seedSelfOwnedServer(w, r, body, p.UserID, res)
 	if !ok {
 		return
@@ -322,12 +326,7 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		DisplayName: displayName, Image: image, JavaMemory: javaMemory,
 		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw,
 	}
-	if err := a.Cluster.CreateServer(ctx, in); err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
-			return
-		}
-		a.discardSeededServer(ctx, body.Name, p.UserID, seededAt, "was self-created but refused by the cluster")
+	if err := a.createSeededServer(ctx, in, p.UserID, seededAt); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -355,6 +354,7 @@ type ownerPatchRequest struct {
 	Env                   *[]v1alpha1.EnvVar    `json:"env,omitempty"`
 	StopCommands          *[]string             `json:"stop_commands,omitempty"`
 	ExtraPorts            *[]v1alpha1.ExtraPort `json:"extraPorts,omitempty"`
+	Base                  *settingsBase         `json:"base,omitempty"`
 
 	ResumeAfterHostRestart *bool               `json:"resumeAfterHostRestart,omitempty"`
 	RestartOnCrash         *bool               `json:"restartOnCrash,omitempty"`
@@ -393,6 +393,7 @@ func (a *API) handleOwnerPatchServer(w http.ResponseWriter, r *http.Request) {
 		Env:                   body.Env,
 		StopCommands:          body.StopCommands,
 		ExtraPorts:            body.ExtraPorts,
+		Base:                  body.Base,
 
 		ResumeAfterHostRestart: body.ResumeAfterHostRestart,
 		RestartOnCrash:         body.RestartOnCrash,

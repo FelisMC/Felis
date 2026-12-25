@@ -1,13 +1,17 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 )
 
 var _ ServerSchedules = (*PGRepo)(nil)
@@ -66,13 +70,214 @@ func TestScheduleOfAnAuthorWithoutAccessDoesNotRun(t *testing.T) {
 	}
 }
 
+func TestManualRunOfAnAuthorWithoutAccessIsRefused(t *testing.T) {
+	a, _, cl, _ := seedCollaboratorFixture(t, "Running", false)
+	schedules := a.Schedules.(*fakeSchedules)
+	schedules.owners["survival"] = "u-srv-owner"
+	schedules.barred = map[string]bool{"u-op": true}
+	id := schedules.put(Schedule{Server: "survival", OwnerID: "u-srv-owner", AuthorID: "u-op",
+		Steps: []ScheduleStep{{Type: StepRestart}}, Weekdays: 0x7f, Timezone: "UTC"})
+
+	w := do(a.ExternalHandler(), "POST", fmt.Sprintf("/api/v1/servers/survival/schedules/%d/run", id), "", nil)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "schedule_author_gone" {
+		t.Fatalf("manual run = %d %s, want 409 schedule_author_gone", w.Code, w.Body)
+	}
+	if state, touched := cl.desired["survival"]; touched || schedules.rows[id].RunCount != 0 {
+		t.Fatalf("the refused run set the server to %q and counts %d runs", state, schedules.rows[id].RunCount)
+	}
+}
+
+// addDue adds a schedule of survival that is due now.
+func (f *liveFixture) addDue(schedules *fakeSchedules, step string) int64 {
+	return schedules.put(Schedule{Server: "survival", OwnerID: "owner1", Steps: []ScheduleStep{{Type: step}},
+		Weekdays: 0x7f, Timezone: "UTC", Enabled: true, NextRunAt: new(f.a.now())})
+}
+
+func TestSchedulesOfOneServerTakeTurns(t *testing.T) {
+	f, schedules := newLiveFixture(), newFakeSchedules()
+	schedules.owners["survival"] = "owner1"
+	f.a.Schedules = schedules
+	restart, backup := f.addDue(schedules, StepRestart), f.addDue(schedules, StepBackup)
+
+	tick := func() {
+		t.Helper()
+		if err := f.a.RunSchedules(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	survival := f.cl.byName["survival"]
+	survival.DesiredState = string(v1alpha1.DesiredStopped)
+	tick()
+	if len(f.backup.live) != 0 || f.backup.calls != 0 {
+		t.Fatal("the backup began while the restart was stopping the server")
+	}
+
+	survival.Phase, survival.Ready = string(v1alpha1.PhaseStopped), false
+	tick()
+	if got := schedules.rows[restart]; got.RunState != "" || got.LastResult != ScheduleOK || f.cl.desired["survival"] != v1alpha1.DesiredRunning {
+		t.Fatalf("restart after the server stopped: %+v, server asked to be %q", got, f.cl.desired["survival"])
+	}
+	survival.Phase, survival.Ready, survival.DesiredState = string(v1alpha1.PhaseRunning), true, string(v1alpha1.DesiredRunning)
+	tick()
+	if got := schedules.rows[backup]; len(f.backup.live)+f.backup.calls != 1 || got.LastResult == ScheduleFailed {
+		t.Fatalf("backup after the restart: %+v, %d live and %d stopped backups", got, len(f.backup.live), f.backup.calls)
+	}
+}
+
+// dueThen calls then after the due schedules were read, the place of a long live backup of another server.
+type dueThen struct {
+	*fakeSchedules
+	then func()
+}
+
+func (d dueThen) DueSchedules(ctx context.Context, horizon time.Time) ([]DueSchedule, error) {
+	due, err := d.fakeSchedules.DueSchedules(ctx, horizon)
+	d.then()
+	return due, err
+}
+
+func TestAServerStoppedByHandDuringATickStaysStopped(t *testing.T) {
+	f, schedules := newLiveFixture(), newFakeSchedules()
+	schedules.owners["survival"] = "owner1"
+	f.a.Schedules = schedules
+	id := f.addDue(schedules, StepRestart)
+	if err := f.a.RunSchedules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	survival := f.cl.byName["survival"]
+	survival.Phase, survival.Ready, survival.DesiredState = string(v1alpha1.PhaseStopped), false, string(v1alpha1.DesiredStopped)
+	f.cl.wakeErr["survival"] = &MaintenanceBusyError{Kind: "backup"}
+	if err := f.a.RunSchedules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := schedules.rows[id].RunState; got != phaseStarting {
+		t.Fatalf("the restart is %q while the world is busy, want it to wait for the start", got)
+	}
+	delete(f.cl.wakeErr, "survival")
+
+	f.a.Schedules = dueThen{schedules, func() {
+		if w := do(f.a.ExternalHandler(), "POST", "/api/v1/servers/survival/stop", "", nil); w.Code != http.StatusAccepted {
+			t.Fatalf("stop = %d %s", w.Code, w.Body)
+		}
+	}}
+	if err := f.a.RunSchedules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.cl.desired["survival"]; got != v1alpha1.DesiredStopped {
+		t.Fatalf("server asked to be %q after its owner stopped it, want Stopped", got)
+	}
+	if got := schedules.rows[id]; got.RunState != "" || got.LastResult != ScheduleSkipped {
+		t.Fatalf("the called-off run: state %q, result %q, want it ended as skipped", got.RunState, got.LastResult)
+	}
+}
+
+func TestScheduledBackupWaitsForABusyWorldWithoutStoppingTheServer(t *testing.T) {
+	f, schedules := newLiveFixture(), newFakeSchedules()
+	schedules.owners["survival"] = "owner1"
+	f.a.Schedules = schedules
+	id := f.addDue(schedules, StepBackup)
+
+	f.cl.acquireErr = ErrMaintenanceInProgress
+	if err := f.a.RunSchedules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if state, touched := f.cl.desired["survival"]; touched || schedules.rows[id].LastResult != "" {
+		t.Fatalf("a busy world set the server to %q and ended the run as %q", state, schedules.rows[id].LastResult)
+	}
+	f.cl.acquireErr = nil
+	if err := f.a.RunSchedules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.backup.live) != 1 {
+		t.Fatalf("live backups once the world was free = %v, want one", f.backup.live)
+	}
+}
+
+func TestScheduledBackupStopsTheServerOnlyWhenTheConsoleStaysSilent(t *testing.T) {
+	f, schedules := newLiveFixture(), newFakeSchedules()
+	schedules.owners["survival"] = "owner1"
+	f.a.Schedules = schedules
+	id := f.addDue(schedules, StepBackup)
+	now := f.a.now()
+	f.a.Now = func() time.Time { return now }
+	tick := func() {
+		t.Helper()
+		if err := f.a.RunSchedules(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	f.cl.acquireErr = ErrMaintenanceInProgress
+	tick()
+	now = now.Add(10 * time.Minute)
+	f.cl.acquireErr, f.console.unsent = nil, true
+	tick()
+	if state, touched := f.cl.desired["survival"]; touched {
+		t.Fatalf("one unanswered console command set the server to %q", state)
+	}
+	now = now.Add(10 * time.Minute)
+	tick()
+	if f.cl.desired["survival"] != v1alpha1.DesiredStopped {
+		t.Fatal("the server was not stopped for its backup after 10 minutes without a console")
+	}
+
+	survival := f.cl.byName["survival"]
+	survival.Phase, survival.Ready, survival.DesiredState = string(v1alpha1.PhaseStopped), false, string(v1alpha1.DesiredStopped)
+	tick()
+	if f.backup.calls != 1 {
+		t.Fatalf("backups of the stopped server = %d, want 1", f.backup.calls)
+	}
+	tick()
+	got := schedules.rows[id]
+	if f.cl.desired["survival"] != v1alpha1.DesiredRunning || got.LastResult != ScheduleOK || got.LastDetail != "the server was stopped for the backup" {
+		t.Fatalf("after the backup: server asked to be %q, run %q %q", f.cl.desired["survival"], got.LastResult, got.LastDetail)
+	}
+}
+
+func TestCommandThatWaitedIsSentOnceWhenItsResultCannotBeStored(t *testing.T) {
+	const command = "give Steve diamond 64"
+	f, schedules := newLiveFixture(), newFakeSchedules()
+	schedules.owners["survival"] = "owner1"
+	f.a.Schedules = schedules
+	now := f.a.now()
+	f.a.Now = func() time.Time { return now }
+	id := schedules.put(Schedule{Server: "survival", OwnerID: "owner1", Steps: []ScheduleStep{{Type: StepCommand, Command: command}},
+		Weekdays: 0x7f, Timezone: "UTC", Enabled: true, NextRunAt: &now})
+	tick := func(after time.Duration) {
+		t.Helper()
+		now = now.Add(after)
+		if err := f.a.RunSchedules(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	f.cl.fileAccessErr = ErrMaintenanceInProgress
+	tick(0)
+	if len(f.console.got) != 0 {
+		t.Fatalf("commands sent while a backup copies the world = %q, want none", f.console.got)
+	}
+	f.cl.fileAccessErr, schedules.finishErr = nil, errors.New("the database refuses writes")
+	tick(15 * time.Second)
+	tick(15 * time.Second)
+	schedules.finishErr = nil
+	tick(10 * time.Minute)
+	if !slices.Equal(f.console.got, []string{command}) {
+		t.Fatalf("commands sent = %q, want %q once", f.console.got, command)
+	}
+	if got := schedules.rows[id]; got.RunState != "" || got.LastResult != ScheduleFailed {
+		t.Fatalf("run whose result was lost: state %q, result %q, want it ended as failed", got.RunState, got.LastResult)
+	}
+}
+
 // fakeSchedules copies records and keys its compare-and-set transitions on the run position like PGRepo.
 type fakeSchedules struct {
-	rows   map[int64]*Schedule
-	owners map[string]string // server -> its owner now, for DueSchedules
-	barred map[string]bool   // accounts that lost access to every server
-	nextID int64
-	claims int
+	rows      map[int64]*Schedule
+	owners    map[string]string // server -> its owner now, for DueSchedules
+	barred    map[string]bool   // accounts that lost access to every server
+	finishErr error
+	nextID    int64
+	claims    int
 }
 
 func newFakeSchedules() *fakeSchedules {
@@ -174,11 +379,32 @@ func (f *fakeSchedules) DeleteSchedule(_ context.Context, server string, id int6
 	return nil
 }
 
+func (f *fakeSchedules) withAccess(r *Schedule) DueSchedule {
+	return DueSchedule{Schedule: *cloneSchedule(r), ServerOwner: f.owners[r.Server], AuthorLostAccess: f.barred[r.AuthorID]}
+}
+
+func (f *fakeSchedules) ScheduleToRun(_ context.Context, server string, id int64) (*DueSchedule, error) {
+	r, ok := f.rows[id]
+	if !ok || r.Server != server {
+		return nil, ErrNotFound
+	}
+	return new(f.withAccess(r)), nil
+}
+
+func (f *fakeSchedules) OtherRunWorking(_ context.Context, server string, id int64) (bool, error) {
+	for _, r := range f.rows {
+		if r.Server == server && r.ID != id && !slices.Contains([]string{"", phaseQueued, phaseDelaying}, r.RunState) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeSchedules) DueSchedules(_ context.Context, horizon time.Time) ([]DueSchedule, error) {
 	var out []DueSchedule
 	for _, r := range f.rows {
 		if r.RunState != "" || (r.Enabled && r.NextRunAt != nil && !r.NextRunAt.After(horizon)) {
-			out = append(out, DueSchedule{Schedule: *cloneSchedule(r), ServerOwner: f.owners[r.Server], AuthorLostAccess: f.barred[r.AuthorID]})
+			out = append(out, f.withAccess(r))
 		}
 	}
 	slices.SortFunc(out, func(a, b DueSchedule) int {
@@ -238,13 +464,14 @@ func (f *fakeSchedules) AdvanceScheduleRun(_ context.Context, id int64, from, to
 		return false, nil
 	}
 	r.RunStep, r.RunState, r.RunResume, r.RunStepAt = to.Step, to.Phase, resume, new(now)
-	if result != "" {
-		r.LastResult, r.LastDetail = result, detail
-	}
+	r.LastResult, r.LastDetail = cmp.Or(result, r.LastResult), cmp.Or(detail, r.LastDetail)
 	return true, nil
 }
 
 func (f *fakeSchedules) FinishScheduleRun(_ context.Context, id int64, from RunPos, result, detail string, next *time.Time, now time.Time) (bool, error) {
+	if f.finishErr != nil {
+		return false, f.finishErr
+	}
 	r, ok := f.at(id, from)
 	if !ok {
 		return false, nil
@@ -261,6 +488,16 @@ func (f *fakeSchedules) FinishScheduleRun(_ context.Context, id int64, from RunP
 	r.RunStep, r.RunState, r.RunResume, r.RunStepAt = 0, "", false, nil
 	r.LastResult, r.LastDetail = result, detail
 	return true, nil
+}
+
+func (f *fakeSchedules) CallOffRestarts(_ context.Context, server, detail string) error {
+	for _, r := range f.rows {
+		if r.Server == server && r.RunResume {
+			r.RunStep, r.RunState, r.RunResume, r.RunStepAt = 0, "", false, nil
+			r.LastResult, r.LastDetail = ScheduleSkipped, detail
+		}
+	}
+	return nil
 }
 
 func (f *fakeSchedules) MissScheduleRun(_ context.Context, id int64, due time.Time, next *time.Time, detail string) (bool, error) {

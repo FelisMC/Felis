@@ -46,6 +46,7 @@ type fakeRepo struct {
 	claimOK      map[string]bool // name -> claim succeeds; absent name -> ErrNotFound
 	assignOver   []QuotaExcess
 	assignErr    error
+	restored     []string
 	// claimQuotaRefuse refuses a name whose advisory pre-check already passed.
 	claimQuotaRefuse       map[string]bool
 	migrateQuotaRefuse     map[string]bool
@@ -69,6 +70,7 @@ type fakeRepo struct {
 	linkAuthSource         map[string]string       // mc_uuid -> mojang|thirdparty
 	linkUnconfirmed        map[string]bool         // mc_uuid linked by lookup or by an admin, without an in-game code
 	backups                []fakeBackup
+	worldChanged           map[string]time.Time
 	backupListOpts         BackupListOpts          // the last AllBackups or BackupsForUser options
 	staff                  map[string]*StaffUser   // username -> staff login row
 	sessions               map[string]*fakeSession // token_hash -> session
@@ -97,6 +99,7 @@ type fakeRepo struct {
 	discoverableChallenges map[string]*fakeDiscoverableChallenge // keyed by opaque handle
 	discoverableFull       bool                                  // forces the capped-out path (ErrTooManyDiscoverableChallenges)
 	seededUsers            []seededUser
+	thirdPartyNames        map[string][3]string // mc_uuid -> profile name, in-game name, sources revision
 	fakeQuotas             map[string]*QuotaView
 	deletedIDs             map[string]bool // soft-deleted user ids, kept dead for the liveness guards
 	pingErr                error
@@ -232,6 +235,7 @@ func newFakeRepo() *fakeRepo {
 		opLogins:          map[string]*fakeOpLogin{},
 		setupTokens:       map[string]fakeSetupToken{},
 		blacklist:         map[string]bool{},
+		thirdPartyNames:   map[string][3]string{},
 		passkeyCreds:      map[string]PasskeyCredential{},
 		passkeyChallenges: map[string]*fakePasskeyChallenge{},
 
@@ -302,8 +306,8 @@ func (f *fakeRepo) ResizeServer(_ context.Context, name string, next ResourceSpe
 		prev = o.res
 	}
 	if rec.OwnerID == "" {
-		if policy != ResizePolicyAdmin {
-			return ResourceSpec{}, ErrQuotaExceeded
+		if err := authorizeUnownedResize(prev, next, policy); err != nil {
+			return ResourceSpec{}, err
 		}
 		f.resourceUpdates[name] = next
 		return prev, nil
@@ -487,11 +491,38 @@ func (f *fakeRepo) VerifyEmailOTP(_ context.Context, userID, purpose, codeHash s
 	return live.email, nil
 }
 
-func (f *fakeRepo) SetUserEmail(_ context.Context, userID, email string) error {
-	for _, u := range f.staff { // record + clear verified (proves nothing) — mirrors PGRepo
+func (f *fakeRepo) signInMethods(userID string, on SignInSupport) signInMethods {
+	var m signInMethods
+	for _, u := range f.staff {
 		if u.ID == userID {
-			u.Email = email
-			u.EmailVerified = false
+			m.role, m.username, m.emailVerified = u.Role, u.Username, u.EmailVerified
+		}
+	}
+	m.email = m.emailVerified && on.Mail
+	rec, ok := f.totps[userID]
+	m.totp = ok && !rec.Pending && on.OpensTOTP(userID, rec.SecretEnc)
+	m.password = isOwnerRole(m.role) && f.ownerPasswords[userID] != "" &&
+		parseOwnerPasswordFallbackSetting(f.settings[ownerPasswordFallbackSettingKey])
+	for _, c := range f.passkeyCreds {
+		if on.Passkeys && c.UserID == userID && c.Domain == on.PasskeyDomain && c.UserVerified {
+			m.passkeys++
+		}
+	}
+	if !staffRole(m.role) && f.linked[userID] {
+		m.links = 1
+	}
+	return m
+}
+
+func (f *fakeRepo) ChangeOwnEmail(_ context.Context, userID, email string, on SignInSupport) error {
+	left := f.signInMethods(userID, on)
+	left.email = false
+	if left.emailVerified && !left.signsIn() {
+		return ErrLastLoginMethod
+	}
+	for _, u := range f.staff {
+		if u.ID == userID {
+			u.Email, u.EmailVerified = email, false
 			return nil
 		}
 	}
@@ -620,37 +651,20 @@ func (f *fakeRepo) PasskeyCredentialsForUser(_ context.Context, userID string) (
 	return out, nil
 }
 
-func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id, domain string) error {
+func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id string, on SignInSupport) error {
 	c, ok := f.passkeyCreds[id]
 	if !ok || c.UserID != userID {
 		return ErrNotFound
 	}
 	usable := 0
 	for _, other := range f.passkeyCreds {
-		if other.UserID == userID && other.Domain == domain {
+		if other.UserID == userID && other.Domain == on.PasskeyDomain {
 			usable++
 		}
 	}
-	verified := false
-	for _, u := range f.staff {
-		if u.ID == userID {
-			verified = u.EmailVerified
-		}
-	}
-	if c.Domain == domain && usable == 1 && !verified {
-		totp, ok := f.totps[userID]
-		hasTOTP := ok && !totp.Pending
-		role := ""
-		for _, u := range f.staff {
-			if u.ID == userID {
-				role = u.Role
-			}
-		}
-		hasPw := isOwnerRole(role) && f.ownerPasswords[userID] != "" &&
-			parseOwnerPasswordFallbackSetting(f.settings[ownerPasswordFallbackSettingKey])
-		if !hasTOTP && !hasPw {
-			return ErrLastPasskey
-		}
+	m := f.signInMethods(userID, on)
+	if c.Domain == on.PasskeyDomain && usable == 1 && !m.email && !m.totp && !m.password {
+		return ErrLastPasskey
 	}
 	delete(f.passkeyCreds, id)
 	return nil
@@ -665,15 +679,16 @@ func (f *fakeRepo) DeleteAllPasskeyCredentialsForUser(_ context.Context, userID 
 	return nil
 }
 
-func (f *fakeRepo) UpsertPendingTOTP(_ context.Context, userID string, secretEnc []byte, now time.Time) error {
+func (f *fakeRepo) StageTOTP(_ context.Context, userID string, secretEnc []byte, now time.Time) error {
 	if f.totps == nil {
 		f.totps = make(map[string]TOTPRecord)
 	}
-	if existing, ok := f.totps[userID]; ok && !existing.Pending {
-		return ErrTOTPAlreadyEnabled
+	if rec, ok := f.totps[userID]; ok && !rec.Pending {
+		rec.NextSecretEnc, rec.NextCreatedAt = bytes.Clone(secretEnc), now
+		f.totps[userID] = rec
+		return nil
 	}
-	cp := append([]byte(nil), secretEnc...)
-	f.totps[userID] = TOTPRecord{UserID: userID, SecretEnc: cp, Pending: true, LastUsedStep: -1, CreatedAt: now}
+	f.totps[userID] = TOTPRecord{UserID: userID, SecretEnc: bytes.Clone(secretEnc), Pending: true, LastUsedStep: -1, CreatedAt: now}
 	return nil
 }
 
@@ -685,11 +700,12 @@ func (f *fakeRepo) GetTOTP(_ context.Context, userID string) (TOTPRecord, error)
 	return rec, nil
 }
 
-func (f *fakeRepo) ConfirmTOTP(_ context.Context, userID string, step int64, now time.Time) error {
-	rec, ok := f.totps[userID]
-	if !ok || !rec.Pending {
+func (f *fakeRepo) ConfirmTOTP(_ context.Context, userID string, secretEnc []byte, step int64, now time.Time) error {
+	rec := f.totps[userID]
+	if staged, _, ok := rec.enrolling(); !ok || !bytes.Equal(staged, secretEnc) {
 		return ErrNotFound
 	}
+	rec.SecretEnc, rec.NextSecretEnc = bytes.Clone(secretEnc), nil
 	rec.Pending = false
 	rec.LastUsedStep = step
 	t := now
@@ -698,9 +714,9 @@ func (f *fakeRepo) ConfirmTOTP(_ context.Context, userID string, step int64, now
 	return nil
 }
 
-func (f *fakeRepo) ConsumeTOTPStep(_ context.Context, userID string, step int64) (bool, error) {
+func (f *fakeRepo) ConsumeTOTPStep(_ context.Context, userID string, secretEnc []byte, step int64) (bool, error) {
 	rec, ok := f.totps[userID]
-	if !ok || rec.Pending || rec.LastUsedStep >= step {
+	if !ok || rec.Pending || rec.LastUsedStep >= step || !bytes.Equal(rec.SecretEnc, secretEnc) {
 		return false, nil
 	}
 	rec.LastUsedStep = step
@@ -711,6 +727,15 @@ func (f *fakeRepo) ConsumeTOTPStep(_ context.Context, userID string, step int64)
 func (f *fakeRepo) DeleteTOTP(_ context.Context, userID string) error {
 	delete(f.totps, userID)
 	return nil
+}
+
+func (f *fakeRepo) RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport) error {
+	left := f.signInMethods(userID, on)
+	left.totp = false
+	if !left.signsIn() {
+		return ErrLastLoginMethod
+	}
+	return f.DeleteTOTP(ctx, userID)
 }
 
 func (f *fakeRepo) ListAllTOTPRecords(_ context.Context) ([]TOTPRecord, error) {
@@ -781,6 +806,15 @@ func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash stri
 	return nil
 }
 
+func (f *fakeRepo) DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport) error {
+	left := f.signInMethods(userID, on)
+	left.password = false
+	if !left.signsIn() {
+		return ErrLastLoginMethod
+	}
+	return f.SetOwnerPasswordFallback(ctx, userID, "")
+}
+
 func (f *fakeRepo) ReserveFactorAttempt(_ context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error) {
 	f.factorMu.Lock()
 	defer f.factorMu.Unlock()
@@ -822,6 +856,19 @@ func (f *fakeRepo) ClearFactorAttempt(_ context.Context, bucketKey string) error
 	defer f.factorMu.Unlock()
 	delete(f.factorAttempts, bucketKey)
 	return nil
+}
+
+func (f *fakeRepo) ClearFactorAttempts(_ context.Context, bucketPrefix string) ([]string, error) {
+	f.factorMu.Lock()
+	defer f.factorMu.Unlock()
+	var cleared []string
+	for key := range f.factorAttempts {
+		if strings.HasPrefix(key, bucketPrefix) {
+			delete(f.factorAttempts, key)
+			cleared = append(cleared, key)
+		}
+	}
+	return cleared, nil
 }
 
 func (f *fakeRepo) UpsertTrustedDevice(_ context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error {
@@ -1019,10 +1066,10 @@ func (f *fakeRepo) SetAllowlistWake(_ context.Context, n, uuid string, canWake b
 	return ErrNotFound
 }
 
-func (f *fakeRepo) RequestRetire(_ context.Context, n string, del bool) (RetireState, error) {
+func (f *fakeRepo) RequestRetire(_ context.Context, n string, del, protected bool) (RetireState, error) {
 	rec, ok := f.byName[n]
-	if !ok {
-		return RetireState{}, ErrNotFound
+	if !ok || rec.Protected != protected {
+		return RetireState{}, ErrConflict
 	}
 	if rec.Retire == nil {
 		rec.Retire = &RetireState{RequestedAt: time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)}
@@ -1078,9 +1125,21 @@ func (f *fakeRepo) RemovePlayerBlacklist(_ context.Context, mcUUID string) error
 	return nil
 }
 
+func (f *fakeRepo) ThirdPartyName(_ context.Context, mcUUID, profileName, sourcesRevision string) (string, error) {
+	if n, ok := f.thirdPartyNames[mcUUID]; ok && n[0] == profileName && n[2] == sourcesRevision {
+		return n[1], nil
+	}
+	return "", ErrNotFound
+}
+
+func (f *fakeRepo) SaveThirdPartyName(_ context.Context, mcUUID, profileName, gameName, sourcesRevision string) error {
+	f.thirdPartyNames[mcUUID] = [3]string{profileName, gameName, sourcesRevision}
+	return nil
+}
+
 func (f *fakeRepo) ClaimServer(_ context.Context, n, u string) (bool, error) {
 	if rec, exists := f.byName[n]; exists && rec.Protected {
-		return false, nil
+		return false, errServerProtected
 	}
 	ok, present := f.claimOK[n]
 	if !present {
@@ -1099,11 +1158,13 @@ func (f *fakeRepo) AssignPreview(_ context.Context, name, _ string, _ ResourceSp
 	return f.owners[name].OwnerID, f.assignOver, f.assignErr
 }
 
-func (f *fakeRepo) AssignServer(ctx context.Context, name, userID string, res ResourceSpec, allowOver bool) (string, []QuotaExcess, error) {
+func (f *fakeRepo) AssignServer(ctx context.Context, name, userID string, expectedOwner *string, res ResourceSpec, allowOver bool) (string, []QuotaExcess, error) {
 	previous, over, err := f.AssignPreview(ctx, name, userID, res)
 	switch {
 	case err != nil:
 		return previous, nil, err
+	case expectedOwner != nil && *expectedOwner != previous:
+		return previous, nil, ErrConflict
 	case len(over) > 0 && !allowOver:
 		return previous, over, ErrQuotaExceeded
 	}
@@ -1146,10 +1207,13 @@ func (f *fakeRepo) ServerTags(_ context.Context) (map[string][]string, error) {
 	return out, nil
 }
 
-func (f *fakeRepo) SetServerTags(_ context.Context, name string, tags []string) error {
+func (f *fakeRepo) SetServerTags(_ context.Context, name string, tags, base []string) error {
 	rec, ok := f.byName[name]
 	if !ok {
 		return ErrNotFound
+	}
+	if base != nil && !slices.Equal(base, rec.Tags) {
+		return ErrConflict
 	}
 	rec.Tags = tags
 	return nil
@@ -1230,6 +1294,12 @@ func (f *fakeRepo) LastBackupRequest(_ context.Context, serverName string, since
 		return at, nil
 	}
 	return time.Time{}, nil
+}
+
+func (f *fakeRepo) BackupRecordedSince(_ context.Context, serverName string, since time.Time) (bool, error) {
+	return slices.ContainsFunc(f.backups, func(b fakeBackup) bool {
+		return b.view.ServerName == serverName && (b.view.Reason == "manual" || b.view.Reason == "pre_restore") && !b.view.CreatedAt.Before(since)
+	}), nil
 }
 
 func (f *fakeRepo) BackupStoreBytes(context.Context) (int64, error) {
@@ -1322,19 +1392,19 @@ func (f *fakeRepo) fakeUserMeta(userID string) (username, email, role string, ok
 	return "", "", "", false
 }
 
-func (f *fakeRepo) SetServerProtected(_ context.Context, name string, protected bool) error {
+func (f *fakeRepo) SetServerProtected(_ context.Context, name string, protected bool, _ string) (bool, error) {
 	f.collabMu.Lock()
 	defer f.collabMu.Unlock()
 	rec, ok := f.byName[name]
 	if !ok {
-		return ErrNotFound
+		return false, ErrNotFound
 	}
 	rec.Protected = protected
 	if o, ok := f.owners[name]; ok {
 		o.Protected = protected
 		f.owners[name] = o
 	}
-	return nil
+	return false, nil
 }
 
 func (f *fakeRepo) ServerCollaborators(_ context.Context, name string) ([]CollaboratorRecord, error) {
@@ -1476,9 +1546,29 @@ func (f *fakeRepo) LatestBackup(_ context.Context, serverName string) (*BackupRe
 	return f.latestBackup(serverName, nil)
 }
 
-func (f *fakeRepo) LatestBackupForOwner(_ context.Context, serverName, ownerID string) (*BackupRecord, error) {
-	return f.latestBackup(serverName, &ownerID)
+func (f *fakeRepo) HoldBackup(ctx context.Context, id string, _ time.Time) error {
+	_, err := f.BackupByID(ctx, id)
+	return err
 }
+
+func (f *fakeRepo) LatestWorldCopy(_ context.Context, serverName string) (*BackupRecord, error) {
+	rec := f.byName[serverName]
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	return f.latestBackup(serverName, &rec.OwnerID)
+}
+
+func (f *fakeRepo) WorldChangedAt(_ context.Context, name string) (time.Time, error) {
+	return f.worldChanged[name], nil
+}
+
+func (f *fakeRepo) RecordRestore(_ context.Context, serverName, backupRef string, _ time.Time) error {
+	f.restored = append(f.restored, serverName+"<-"+backupRef)
+	return nil
+}
+
+func (f *fakeRepo) MarkBackupsCorrupt(context.Context, []string) error { return nil }
 
 func (f *fakeRepo) latestBackup(serverName string, ownerID *string) (*BackupRecord, error) {
 	var latest *fakeBackup
@@ -1539,6 +1629,12 @@ func (f *fakeRepo) UserByUsername(_ context.Context, username string) (*StaffUse
 		cp := *u
 		return &cp, nil
 	}
+	for name, u := range f.staff {
+		if strings.EqualFold(name, username) {
+			cp := *u
+			return &cp, nil
+		}
+	}
 	return nil, ErrNotFound
 }
 
@@ -1553,14 +1649,39 @@ func (f *fakeRepo) UserByID(_ context.Context, id string) (*StaffUser, error) {
 }
 
 func (f *fakeRepo) UpsertOwner(_ context.Context, id, username, email string) error {
-	// Preserves the existing id so live sessions survive a re-bootstrap.
 	if existing, ok := f.staff[username]; ok {
 		id, email = existing.ID, cmp.Or(email, existing.Email)
 	}
 	f.staff[username] = &StaffUser{
 		ID: id, Username: username, Email: email, Role: "admin",
 	}
+	f.revokeUserAccess(id)
 	return nil
+}
+
+func (f *fakeRepo) revokeUserAccess(userID string) {
+	f.dropSetupTokens(userID)
+	for _, s := range f.sessions {
+		if s.userID == userID {
+			s.revoked = true
+		}
+	}
+	for i := range f.apiTokens {
+		if f.apiTokens[i].UserID == userID {
+			f.apiTokens[i].revoked = true
+		}
+	}
+	f.deviceMu.Lock()
+	defer f.deviceMu.Unlock()
+	f.revokeTrustedDevicesLocked(userID, "")
+}
+
+func (f *fakeRepo) dropSetupTokens(userID string) {
+	for hash, st := range f.setupTokens {
+		if st.UserID == userID {
+			delete(f.setupTokens, hash)
+		}
+	}
 }
 
 func (f *fakeRepo) AdminExists(_ context.Context) (bool, error) {
@@ -1737,6 +1858,7 @@ func (f *fakeRepo) RevokeOtherUserSessions(_ context.Context, userID, keepTokenH
 	if f.failRevokeOthers != nil {
 		return 0, f.failRevokeOthers
 	}
+	f.dropSetupTokens(userID)
 	n := 0
 	for hash, s := range f.sessions {
 		if s.userID == userID && hash != keepTokenHash && !s.revoked {
@@ -1763,11 +1885,20 @@ func (f *fakeRepo) SetSetting(_ context.Context, key string, value []byte) error
 }
 
 func (f *fakeRepo) CompareAndSetSetting(ctx context.Context, key string, expected, value []byte) error {
-	current, exists := f.settings[key]
-	if (expected == nil && exists) || (expected != nil && (!exists || string(current) != string(expected))) {
-		return ErrConflict
+	return f.CompareAndSetSettings(ctx, SettingChange{Key: key, Expected: expected, Value: value})
+}
+
+func (f *fakeRepo) CompareAndSetSettings(_ context.Context, changes ...SettingChange) error {
+	for _, c := range changes {
+		current, exists := f.settings[c.Key]
+		if (c.Expected == nil && exists) || (c.Expected != nil && (!exists || string(current) != string(c.Expected))) {
+			return ErrConflict
+		}
 	}
-	return f.SetSetting(ctx, key, value)
+	for _, c := range changes {
+		f.settings[c.Key] = c.Value
+	}
+	return nil
 }
 
 type seededUser struct {
@@ -1858,7 +1989,7 @@ func (f *fakeRepo) UserDetail(_ context.Context, userID string) (*UserDetail, er
 
 func (f *fakeRepo) CreateUser(_ context.Context, input CreateUserInput, _ string) (*UserView, error) {
 	for _, su := range f.seededUsers {
-		if su.view.Username == input.Username {
+		if strings.EqualFold(su.view.Username, input.Username) {
 			return nil, ErrConflict
 		}
 	}
@@ -1881,7 +2012,7 @@ func (f *fakeRepo) UpdateUser(_ context.Context, userID string, patch UpdateUser
 		}
 		if patch.Username != nil {
 			for _, other := range f.seededUsers {
-				if other.view.ID != userID && other.view.Username == *patch.Username {
+				if other.view.ID != userID && strings.EqualFold(other.view.Username, *patch.Username) {
 					return nil, ErrConflict
 				}
 			}
@@ -1907,19 +2038,7 @@ func (f *fakeRepo) UpdateUser(_ context.Context, userID string, patch UpdateUser
 				}
 			}
 			if *patch.Role != prevRole {
-				for _, s := range f.sessions {
-					if s.userID == userID {
-						s.revoked = true
-					}
-				}
-				for j := range f.apiTokens {
-					if f.apiTokens[j].UserID == userID {
-						f.apiTokens[j].revoked = true
-					}
-				}
-				f.deviceMu.Lock()
-				f.revokeTrustedDevicesLocked(userID, "")
-				f.deviceMu.Unlock()
+				f.revokeUserAccess(userID)
 				if !isOwnerRole(*patch.Role) {
 					delete(f.ownerPasswords, userID)
 				}
@@ -1964,9 +2083,7 @@ func (f *fakeRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts 
 			for _, users := range f.collaborators {
 				delete(users, userID)
 			}
-			f.deviceMu.Lock()
-			f.revokeTrustedDevicesLocked(userID, "")
-			f.deviceMu.Unlock()
+			f.revokeUserAccess(userID)
 			return nil
 		}
 	}
@@ -1996,9 +2113,7 @@ func (f *fakeRepo) SetUserDisabled(_ context.Context, userID string, disabled bo
 			f.seededUsers[i].view.Disabled = disabled
 			f.seededUsers[i].detail.Disabled = disabled
 			if disabled {
-				f.deviceMu.Lock()
-				f.revokeTrustedDevicesLocked(userID, "")
-				f.deviceMu.Unlock()
+				f.revokeUserAccess(userID)
 			}
 			return nil
 		}
@@ -2175,9 +2290,6 @@ func (f *fakeRepo) GetQuotas(_ context.Context, userID string) (*QuotaView, erro
 		return nil, ErrNotFound
 	}
 	v := &QuotaView{UserID: userID}
-	if f.fakeQuotas == nil {
-		return v, nil
-	}
 	if qv, ok := f.fakeQuotas[userID]; ok {
 		v.Custom = true
 		v.MaxServers = qv.MaxServers
@@ -2185,27 +2297,32 @@ func (f *fakeRepo) GetQuotas(_ context.Context, userID string) (*QuotaView, erro
 		v.MaxMemoryMB = qv.MaxMemoryMB
 		v.MaxStorageGB = qv.MaxStorageGB
 	}
+	v.Revision = revisionOf(v)
 	return v, nil
 }
 
-func (f *fakeRepo) ClearQuotas(_ context.Context, userID string) (*QuotaView, error) {
+func (f *fakeRepo) ClearQuotas(ctx context.Context, userID string) (*QuotaView, error) {
 	if !f.userLive(userID) {
 		return nil, ErrNotFound
 	}
 	delete(f.fakeQuotas, userID)
-	return &QuotaView{UserID: userID}, nil
+	return f.GetQuotas(ctx, userID)
 }
 
-func (f *fakeRepo) SetQuotas(_ context.Context, userID string, qi QuotaInput, _ string) (*QuotaView, error) {
-	if !f.userLive(userID) {
-		return nil, ErrNotFound
+func (f *fakeRepo) SetQuotas(ctx context.Context, userID string, qi QuotaInput, _ string) (*QuotaView, error) {
+	stored, err := f.GetQuotas(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if qi.Revision != "" && qi.Revision != stored.Revision {
+		return nil, ErrConflict
 	}
 	if f.fakeQuotas == nil {
 		f.fakeQuotas = map[string]*QuotaView{}
 	}
 	f.fakeQuotas[userID] = &QuotaView{UserID: userID, Custom: true, MaxServers: qi.MaxServers,
 		MaxCPUMilli: qi.MaxCPUMilli, MaxMemoryMB: qi.MaxMemoryMB, MaxStorageGB: qi.MaxStorageGB}
-	return f.fakeQuotas[userID], nil
+	return f.GetQuotas(ctx, userID)
 }
 
 func (f *fakeRepo) ListUserSessions(_ context.Context, userID string, now time.Time) ([]SessionView, error) {
@@ -2223,14 +2340,7 @@ func (f *fakeRepo) ListUserSessions(_ context.Context, userID string, now time.T
 }
 
 func (f *fakeRepo) RevokeAllUserSessions(_ context.Context, userID string) error {
-	for _, s := range f.sessions {
-		if s.userID == userID {
-			s.revoked = true
-		}
-	}
-	f.deviceMu.Lock()
-	f.revokeTrustedDevicesLocked(userID, "")
-	f.deviceMu.Unlock()
+	f.revokeUserAccess(userID)
 	return nil
 }
 
@@ -2251,7 +2361,7 @@ func (f *fakeRepo) ListUserLinks(_ context.Context, userID string) ([]LinkedAcco
 	return out, nil
 }
 
-func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID, passkeyDomain string) error {
+func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string, on SignInSupport) error {
 	if f.links[mcUUID] != userID {
 		return ErrNotFound
 	}
@@ -2261,24 +2371,10 @@ func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID, passkeyDo
 			totalLinks++
 		}
 	}
-	role := "user"
-	emailVerified := false
-	for _, u := range f.staff {
-		if u.ID == userID {
-			role = u.Role
-			emailVerified = u.EmailVerified
-		}
-	}
-	if role == "user" && totalLinks == 1 && !emailVerified {
-		passkeys := 0
-		for _, c := range f.passkeyCreds {
-			if c.UserID == userID && c.Domain == passkeyDomain {
-				passkeys++
-			}
-		}
-		if passkeys == 0 {
-			return ErrLastLoginMethod
-		}
+	m := f.signInMethods(userID, on)
+	totpStays := m.totp && m.username != mcUUID
+	if !staffRole(m.role) && totalLinks == 1 && !m.email && m.passkeys == 0 && !totpStays {
+		return ErrLastLoginMethod
 	}
 	delete(f.links, mcUUID)
 	delete(f.linkAuthSource, mcUUID)
@@ -2429,13 +2525,17 @@ func (f *fakeRepo) ApproveOpLogin(_ context.Context, id, approverUserID string, 
 }
 
 func (f *fakeRepo) CreateSetupToken(_ context.Context, tokenHash, userID string, expiresAt time.Time) error {
-	for h, st := range f.setupTokens {
-		if st.UserID == userID {
-			delete(f.setupTokens, h)
-		}
-	}
+	f.dropSetupTokens(userID)
 	f.setupTokens[tokenHash] = fakeSetupToken{TokenHash: tokenHash, UserID: userID, ExpiresAt: expiresAt}
 	return nil
+}
+
+func (f *fakeRepo) SetupTokenUser(ctx context.Context, tokenHash string, now time.Time) (*StaffUser, error) {
+	tok, ok := f.setupTokens[tokenHash]
+	if !ok || !tok.ConsumedAt.IsZero() || !tok.ExpiresAt.After(now) {
+		return nil, ErrNotFound
+	}
+	return f.UserByID(ctx, tok.UserID)
 }
 
 // RedeemSetupToken returns ErrNotFound for an absent, spent or expired token; failRedeemSetup fails it outright.
@@ -2649,15 +2749,15 @@ func (c *fakeCluster) CheckFileAccess(context.Context, string) error {
 	return c.fileAccessErr
 }
 
-func (c *fakeCluster) AcquireMaintenance(_ context.Context, n, kind string) error {
+func (c *fakeCluster) AcquireMaintenance(_ context.Context, n, kind string) (string, error) {
 	if err := c.maintErr[n]; err != nil {
-		return err
+		return "", err
 	}
 	c.acquired = append(c.acquired, n+":"+kind)
-	return nil
+	return kind, nil
 }
 
-func (c *fakeCluster) ReleaseMaintenance(_ context.Context, n string) error {
+func (c *fakeCluster) ReleaseMaintenance(_ context.Context, n, _ string) error {
 	c.released = append(c.released, n)
 	return nil
 }

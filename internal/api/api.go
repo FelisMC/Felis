@@ -24,6 +24,7 @@ import (
 
 type API struct {
 	Distribution Distribution
+	WorldLoss    WorldLoss // nil: the deployment is not distributed
 	NodeControl  NodeControl
 	// NoLobby marks an install without the formal lobby, so players wait in and leave from the login space.
 	NoLobby                 bool
@@ -107,6 +108,9 @@ type API struct {
 	// FreeMemory reports each schedulable node's unrequested memory for fleet usage; nil or a failure leaves it out.
 	FreeMemory func(context.Context) ([]nodecontrol.NodeMemory, error)
 
+	// InstalledAt is when this platform was installed; nil or a zero time gives the first daily backup no grace period.
+	InstalledAt func(context.Context) time.Time
+
 	WakeCooldown time.Duration
 
 	// BackupCooldown and BackupStoreCap exempt staff and internal operations; zero disables the limit.
@@ -144,7 +148,9 @@ type API struct {
 
 	Now func() time.Time
 
-	fileCommits sync.Map
+	fileCommits   sync.Map
+	fileDownloads fileDownloads
+	liveFailing   sync.Map // scheduleRun → when its live backup first failed
 
 	cooldownOnce sync.Once
 	cooldown     *cooldownLimiter
@@ -339,7 +345,7 @@ func (a *API) internalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/internal/op-login/{id}/approve", Callers: proxy, h: a.handleOpLoginApprove},
 
 		{Method: "POST", Pattern: "/api/v1/internal/servers/{name}/backup", Callers: ops, h: a.handleInternalBackup},
-		{Method: "POST", Pattern: "/api/v1/internal/servers/{name}/restore", Callers: ops, h: a.handleInternalRestore},
+		{Method: "POST", Pattern: "/api/v1/internal/servers/{name}/restore", Callers: ops, h: rebuildRequest(a.handleInternalRestore)},
 		{Method: "GET", Pattern: "/api/v1/internal/host-tasks", Callers: ops, h: a.handleInternalNodeTasks},
 		{Method: "POST", Pattern: "/api/v1/internal/host-tasks", Callers: ops, h: a.handleInternalStartNodeTask},
 
@@ -358,7 +364,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "GET", Pattern: "/healthz", Public: true, h: handleHealthz},
 
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Public: true, h: a.handleLogout},
-		{Method: "POST", Pattern: "/api/v1/auth/options", Public: true, AuthDoor: true, h: a.handleAuthOptions},
+		{Method: "POST", Pattern: "/api/v1/auth/options", Public: true, h: a.handleAuthOptions},
 		{Method: "POST", Pattern: "/api/v1/auth/setup/redeem", Public: true, AuthDoor: true, h: a.handleSetupRedeem},
 		{Method: "GET", Pattern: "/api/v1/auth/setup/status", SetupAllowed: true, h: a.handleSetupStatus},
 		{Method: "GET", Pattern: "/api/v1/auth/owner-status", Public: true, h: a.handleOwnerStatus},
@@ -431,6 +437,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/backup", h: a.handleBackupNow},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/backups/{id}/export", h: a.handleExportBackup},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/world/export", h: a.handleExportWorld},
+		{Method: "DELETE", Pattern: "/api/v1/servers/{name}/exports", h: a.handleEndExports},
 		{Method: "GET", Pattern: "/api/v1/exports/{ticket}", h: a.handleExportStatus},
 		{Method: "GET", Pattern: "/api/v1/exports/{ticket}/download", h: a.handleExportDownload},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/files", h: a.handleListFiles},
@@ -451,6 +458,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/files/uploads/{id}/commit", h: a.handleCommitFileUpload},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/files/unzip", h: a.handleUnzipFile},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/files/ops", h: a.handleListFileOps},
+		{Method: "DELETE", Pattern: "/api/v1/servers/{name}/files/ops/{id}", h: a.handleCancelFileDownload},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/files/download", h: a.handleDownloadFile},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/schedules", h: a.handleListSchedules},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/schedules", h: a.handleCreateSchedule},
@@ -532,6 +540,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/account/migrate/confirm/otp/verify", h: a.handleMigrateConfirmOTPVerify},
 		{Method: "POST", Pattern: "/api/v1/account/migrate/confirm/passkey/begin", h: a.handleMigrateConfirmPasskeyBegin},
 		{Method: "POST", Pattern: "/api/v1/account/migrate/confirm/passkey/finish", h: a.handleMigrateConfirmPasskeyFinish},
+		{Method: "POST", Pattern: "/api/v1/account/migrate/confirm/totp", h: a.handleMigrateConfirmTOTP},
 		{Method: "POST", Pattern: "/api/v1/account/migrate/issue-code", h: a.handleMigrateIssueCode},
 		{Method: "POST", Pattern: "/api/v1/account/migrate/redeem", h: a.handleMigrateRedeem},
 		{Method: "POST", Pattern: "/api/v1/me/submissions", h: a.handleCreateSubmission},
@@ -592,6 +601,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "DELETE", Pattern: "/api/v1/users/{id}/sessions", Owner: true, h: a.handleRevokeUserSessions},
 		{Method: "DELETE", Pattern: "/api/v1/users/{id}/sessions/{hash}", Owner: true, h: a.handleRevokeUserSession},
 		{Method: "DELETE", Pattern: "/api/v1/users/{id}/passkeys", Owner: true, h: a.handleUnbindUserPasskeys},
+		{Method: "DELETE", Pattern: "/api/v1/users/{id}/totp", Owner: true, h: a.handleRemoveUserTOTP},
 		{Method: "POST", Pattern: "/api/v1/users/{id}/setup-link", Owner: true, h: a.handleUserSetupLink},
 		{Method: "DELETE", Pattern: "/api/v1/users/{id}/links/{mc_uuid}", Owner: true, h: a.handleUnlinkAccount},
 		{Method: "POST", Pattern: "/api/v1/users/{id}/links", Owner: true, h: a.handleLinkAccount},
@@ -655,9 +665,9 @@ var nanoRoutes = routeSet(
 	"PUT /api/v1/settings/branding/background", "DELETE /api/v1/settings/branding/background",
 	"GET /api/v1/platform/audit", "GET /api/v1/platform/audit-export",
 	"GET /api/v1/users", "POST /api/v1/users", "GET /api/v1/users/{id}", "PATCH /api/v1/users/{id}",
-	"DELETE /api/v1/users/{id}", "POST /api/v1/users/{id}/disable",
+	"DELETE /api/v1/users/{id}", "POST /api/v1/users/{id}/disable", "POST /api/v1/users/{id}/setup-link",
 	"GET /api/v1/users/{id}/sessions", "DELETE /api/v1/users/{id}/sessions", "DELETE /api/v1/users/{id}/sessions/{hash}",
-	"DELETE /api/v1/users/{id}/passkeys", "DELETE /api/v1/users/{id}/links/{mc_uuid}", "POST /api/v1/users/{id}/links",
+	"DELETE /api/v1/users/{id}/passkeys", "DELETE /api/v1/users/{id}/totp", "DELETE /api/v1/users/{id}/links/{mc_uuid}", "POST /api/v1/users/{id}/links",
 )
 
 func routeSet(routes ...string) map[string]bool {
@@ -970,4 +980,18 @@ func (a *API) withinRunningCap(ctx context.Context, info *ServerInfo, cap int) (
 		}
 	}
 	return running < cap, nil
+}
+
+// requireRunningCap answers 503 at_capacity when starting the server would exceed the running-server cap.
+func (a *API) requireRunningCap(w http.ResponseWriter, r *http.Request, info *ServerInfo, cap int) bool {
+	ok, err := a.withinRunningCap(r.Context(), info, cap)
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if !ok {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "at_capacity",
+			"the cluster is at its running-server cap; retry once a server stops"))
+	}
+	return ok
 }

@@ -100,7 +100,7 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
+	if err := lockLiveOwnerTx(ctx, tx, userID); err != nil {
 		return time.Time{}, err
 	}
 	caps, err := readQuota(ctx, tx, userID)
@@ -125,8 +125,9 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 		`INSERT INTO servers (name, owner_id, claimed_at, cached_cpu_milli, cached_memory_mb, cached_storage_mb)
 		 VALUES ($1, $2, clock_timestamp(), $3, $4, $5)
 		 ON CONFLICT (name) DO UPDATE SET owner_id = EXCLUDED.owner_id, claimed_at = EXCLUDED.claimed_at, last_active_at = now(),
-		   warned_3d_at = NULL, warned_1d_at = NULL, cached_phase = NULL, created_at = now(), deleted_at = NULL,
-		   retire_requested_at = NULL, retire_delete = false, protected = false, tags = '{}',
+		   warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL, restored_backup_id = NULL, restored_at = NULL,
+		   cached_phase = NULL, created_at = now(), deleted_at = NULL,
+		   retire_requested_at = NULL, retire_delete = false, removal_started_at = NULL, protected = false, tags = '{}',
 		   cached_cpu_milli = EXCLUDED.cached_cpu_milli, cached_memory_mb = EXCLUDED.cached_memory_mb,
 		   cached_storage_mb = EXCLUDED.cached_storage_mb
 		 WHERE `+seedReclaimable+`

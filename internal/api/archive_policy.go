@@ -73,6 +73,19 @@ func (p *ArchivePolicy) Audit(ctx context.Context) time.Duration {
 	return p.HostAudit
 }
 
+// removalAt dates an announced idle removal; team mode removes no idle server.
+func (a *API) removalAt(ctx context.Context, n *IdleNotice) (*time.Time, error) {
+	if n == nil || a.ArchivePolicy == nil {
+		return nil, nil
+	}
+	mode, err := a.effectiveMode(ctx)
+	if err != nil || mode == ModeTeam {
+		return nil, err
+	}
+	at := a.ArchivePolicy.Reaper(ctx).RemovalAt(n.LastActiveAt, n.NoticeAt)
+	return &at, nil
+}
+
 func (a *API) backupCooldown(ctx context.Context) time.Duration {
 	if a.ArchivePolicy != nil {
 		return a.ArchivePolicy.Reaper(ctx).ManualCooldown
@@ -197,6 +210,7 @@ func (a *API) writeArchivePolicy(w http.ResponseWriter, r *http.Request, revisio
 	if err := a.Repo.ExtendBackupRetention(r.Context(), map[string]time.Duration{
 		"manual":                   rc.ManualRetention,
 		backupjob.ReasonPreRestore: rc.ManualRetention,
+		backupjob.ReasonMigration:  rc.ManualRetention,
 		backupjob.ReasonScheduled:  rc.ScheduledRetention,
 		reaper.ReasonInactive:      rc.Retention,
 		reaper.ReasonReleased:      rc.Retention,

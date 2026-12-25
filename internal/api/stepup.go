@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"felis.lolicon.best/internal/authfactor"
 	"felis.lolicon.best/internal/randid"
 )
 
@@ -96,6 +97,44 @@ func (a *API) finishStepUpPasskey(w http.ResponseWriter, r *http.Request, p *Pri
 		writeError(w, r, err)
 		return false
 	}
+	return true
+}
+
+// verifyStepUpTOTP spends the code and counts misses per keyPrefix and account; false means the error response was written.
+func (a *API) verifyStepUpTOTP(w http.ResponseWriter, r *http.Request, p *Principal, keyPrefix, door, code string) bool {
+	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		writeError(w, r, err)
+		return false
+	}
+	secret, openErr := a.decryptTOTPSecret(p.UserID, rec.SecretEnc)
+	if err != nil || rec.Pending || openErr != nil {
+		writeError(w, r, newError(http.StatusConflict, "no_step_up_factor", "no authenticator that works on this host is set up for this account"))
+		return false
+	}
+	failKey := keyPrefix + ":" + p.UserID
+	if ok, wait := a.factorFails.reserve(failKey, a.now()); !ok {
+		writeError(w, r, errTooManyAttempts(wait))
+		return false
+	}
+	refuse := func(reason string) bool {
+		a.authFailure(r, door, reason, nil)
+		writeError(w, r, newError(http.StatusBadRequest, "invalid_totp_code", "invalid authenticator code"))
+		return false
+	}
+	step, valid := authfactor.VerifyTOTP(secret, code, a.now())
+	if !valid {
+		return refuse("bad_code")
+	}
+	unused, err := a.Repo.ConsumeTOTPStep(r.Context(), p.UserID, rec.SecretEnc, step)
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if !unused {
+		return refuse("replayed_code")
+	}
+	a.factorFails.clear(failKey)
 	return true
 }
 

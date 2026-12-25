@@ -126,22 +126,6 @@ func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash s
 	return email, nil
 }
 
-func (p *PGRepo) SetUserEmail(ctx context.Context, userID, email string) error {
-	res, err := p.db.ExecContext(ctx,
-		`UPDATE users SET email = $2, email_verified = false WHERE id = $1`, userID, email)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 // ConsumeLoginEmailOTP locks all live codes, charges mismatches to every eligible code and the account, and consumes all on a match.
 func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, deviceID, codeHash string, now time.Time) error {
 	tx, err := p.db.BeginTx(ctx, nil)

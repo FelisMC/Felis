@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/rcon"
 )
 
@@ -17,7 +18,16 @@ const liveFreezeCap = 5 * time.Minute
 
 const liveFlushTimeout = 2 * time.Minute
 
-const liveUnrecordedGrace = time.Minute
+// liveUnrecordedGrace outlasts save-off, the flush and the creation of the Job.
+const liveUnrecordedGrace = liveFlushTimeout + time.Minute
+
+// liveStuckAfter gives SettleLiveBackups several attempts to turn saving back on before the console counts as silent.
+const liveStuckAfter = liveUnrecordedGrace + time.Minute
+
+var backupDroppedText = map[string]string{
+	maintenance.BackupDroppedServerStopped: "the server stopped or restarted while its world was being copied",
+	maintenance.BackupDroppedCopyTimeout:   "copying the world took longer than 5 minutes",
+}
 
 // LiveBackuper uses an empty reason for manual backups and scheduled or replica for background copies.
 type LiveBackuper interface {
@@ -73,10 +83,10 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 	}
 	wasOff := savingWasOff(reply)
 	flush, cancel := context.WithTimeout(ctx, liveFlushTimeout)
-	_, err = a.Console.RunCommand(flush, name, "save-all flush")
+	err = rcon.SaveWorld(flush, func(command string) (string, error) { return a.Console.RunCommand(flush, name, command) })
 	cancel()
 	if err != nil {
-		log.Printf("api: live backup of %s: save-all flush failed: %v", name, err)
+		log.Printf("api: live backup of %s: saving the world failed: %v", name, err)
 		thaw(wasOff)
 		return errLiveBackupConsole
 	}
@@ -143,14 +153,15 @@ func (a *API) settleLiveBackup(ctx context.Context, lc LiveBackupCluster, f Live
 	case !samePod:
 		// A restart saves during shutdown, invalidating any copy still in progress.
 		if running && !p.StagingDone {
-			if err := lc.DeleteLiveBackupJob(ctx, f.Server, f.Job); err != nil {
+			log.Printf("api: live backup of %s: the game stopped during the copy; dropping it", f.Server)
+			if err := lc.DropLiveBackupJob(ctx, f.Job, maintenance.BackupDroppedServerStopped); err != nil {
 				return err
 			}
 		}
 	case p.StagingDone || !running:
 	case age >= liveFreezeCap:
 		log.Printf("api: live backup of %s: the copy took longer than %s; dropping it so the world saves again", f.Server, liveFreezeCap)
-		if err := lc.DeleteLiveBackupJob(ctx, f.Server, f.Job); err != nil {
+		if err := lc.DropLiveBackupJob(ctx, f.Job, maintenance.BackupDroppedCopyTimeout); err != nil {
 			return err
 		}
 	default:

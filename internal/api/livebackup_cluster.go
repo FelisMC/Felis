@@ -41,13 +41,15 @@ type LiveProgress struct {
 type LiveBackupCluster interface {
 	// AcquireLiveBackup atomically records the freeze and locks the ready, running world's checked resourceVersion.
 	AcquireLiveBackup(ctx context.Context, name string) (LiveFreeze, error)
-	// SaveLiveBackup hands the volume hold from the admission lock to the recorded Job.
+	// SaveLiveBackup hands the volume hold from the admission lock to the recorded Job, unless the freeze was lifted meanwhile.
 	SaveLiveBackup(ctx context.Context, f LiveFreeze) error
 	ClearLiveBackup(ctx context.Context, name string) error
 	ListLiveBackups(ctx context.Context) ([]LiveFreeze, error)
 	LiveBackupProgress(ctx context.Context, f LiveFreeze) (LiveProgress, error)
-	// DeleteLiveBackupJob deletes every live backup Job for the server when job is empty.
+	// DeleteLiveBackupJob deletes every Job still copying the server's world when job is empty.
 	DeleteLiveBackupJob(ctx context.Context, name, job string) error
+	// DropLiveBackupJob ends an unfinished copy and keeps its Job as failed with the cause.
+	DropLiveBackupJob(ctx context.Context, job, cause string) error
 	// ReleaseLiveBackupWorld stops a Job that has finished copying from holding the world while it archives.
 	ReleaseLiveBackupWorld(ctx context.Context, job string) error
 }
@@ -66,6 +68,9 @@ func (k *K8sCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFr
 		}
 		if ms.Spec.DesiredState != v1alpha1.DesiredRunning || !ms.Status.Ready || ms.Status.Phase != v1alpha1.PhaseRunning {
 			return ErrNotRunning
+		}
+		if stuckFreeze(ms.Annotations[v1alpha1.AnnotationLiveBackup], k.clock()) {
+			return errLiveBackupConsole
 		}
 		if ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationLiveBackup] != "" {
 			return ErrMaintenanceInProgress
@@ -100,20 +105,27 @@ func (k *K8sCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFr
 	return f, err
 }
 
+// stuckFreeze reports a freeze without a Job that is at least liveStuckAfter old.
+func stuckFreeze(raw string, now time.Time) bool {
+	var f LiveFreeze
+	return json.Unmarshal([]byte(raw), &f) == nil && f.Job == "" && now.Sub(f.Started) >= liveStuckAfter
+}
+
 func (k *K8sCluster) SaveLiveBackup(ctx context.Context, f LiveFreeze) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var ms v1alpha1.MinecraftServer
 		if err := k.getServer(ctx, f.Server, &ms); err != nil {
 			return err
 		}
+		var held LiveFreeze
+		if err := json.Unmarshal([]byte(ms.Annotations[v1alpha1.AnnotationLiveBackup]), &held); err != nil || !held.Started.Equal(f.Started) {
+			return errLiveBackupConsole
+		}
 		raw, err := json.Marshal(f)
 		if err != nil {
 			return err
 		}
-		patch := client.MergeFrom(ms.DeepCopy())
-		if ms.Annotations == nil {
-			ms.Annotations = map[string]string{}
-		}
+		patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		ms.Annotations[v1alpha1.AnnotationLiveBackup] = string(raw)
 		delete(ms.Annotations, maintenance.Annotation)
 		return k.c.Patch(ctx, &ms, patch)
@@ -206,18 +218,38 @@ func (k *K8sCluster) DeleteLiveBackupJob(ctx context.Context, name, job string) 
 	}
 	background := client.PropagationPolicy("Background")
 	for i := range jobs.Items {
-		if job != "" && jobs.Items[i].Name != job {
+		j := &jobs.Items[i]
+		if job != "" && j.Name != job {
 			continue
 		}
-		if err := k.c.Delete(ctx, &jobs.Items[i], background); client.IgnoreNotFound(err) != nil {
+		if job == "" && (maintenance.JobFinished(j) || j.Labels[maintenance.LabelWorldCopied] == "true") {
+			continue
+		}
+		if err := k.c.Delete(ctx, j, background); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func (k *K8sCluster) DropLiveBackupJob(ctx context.Context, job, cause string) error {
+	return k.patchJob(ctx, job, map[string]any{
+		"metadata": map[string]any{
+			"labels":      map[string]string{maintenance.LabelWorldCopied: "true"},
+			"annotations": map[string]string{maintenance.AnnotationBackupDropped: cause},
+		},
+		"spec": map[string]any{"activeDeadlineSeconds": 1},
+	})
+}
+
 func (k *K8sCluster) ReleaseLiveBackupWorld(ctx context.Context, job string) error {
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"labels": map[string]string{maintenance.LabelWorldCopied: "true"}}})
+	return k.patchJob(ctx, job, map[string]any{
+		"metadata": map[string]any{"labels": map[string]string{maintenance.LabelWorldCopied: "true"}},
+	})
+}
+
+func (k *K8sCluster) patchJob(ctx context.Context, job string, change map[string]any) error {
+	patch, err := json.Marshal(change)
 	if err != nil {
 		return err
 	}

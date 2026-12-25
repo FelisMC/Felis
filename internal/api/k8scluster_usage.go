@@ -12,6 +12,28 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// runningLimits returns the limits of the game container that differ from the stored ones, as they do between a change and the next restart.
+func runningLimits(stored corev1.ResourceList, pod *corev1.Pod) (cpu, memory string) {
+	if pod == nil {
+		return "", ""
+	}
+	for _, c := range pod.Spec.Containers {
+		if c.Name == serverLogContainer {
+			return changedLimit(stored, c.Resources.Limits, corev1.ResourceCPU), changedLimit(stored, c.Resources.Limits, corev1.ResourceMemory)
+		}
+	}
+	return "", ""
+}
+
+// changedLimit returns "0" for a container that has no limit while one is stored.
+func changedLimit(stored, running corev1.ResourceList, name corev1.ResourceName) string {
+	limit := running[name]
+	if limit.Cmp(stored[name]) == 0 {
+		return ""
+	}
+	return limit.String()
+}
+
 func (k *K8sCluster) ReadPodUsage(ctx context.Context) (map[string]UsagePoint, error) {
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(schema.GroupVersionKind{Group: "metrics.k8s.io", Version: "v1beta1", Kind: "PodMetricsList"})

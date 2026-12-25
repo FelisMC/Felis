@@ -5,12 +5,14 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/maintenance"
+	"felis.lolicon.best/internal/software"
 )
 
 // accessApplied tells the panel when a list change reaches the game.
@@ -105,15 +107,18 @@ func (a *API) prepareAccessEdit(w http.ResponseWriter, r *http.Request, name str
 		writeError(w, r, err)
 		return accessEdit{}, false
 	}
-	running, ok := a.authorizeAccessFiles(w, r, name)
+	info, ok := a.authorizeAccessFiles(w, r, name)
 	if !ok {
 		return accessEdit{}, false
 	}
-	edit := accessEdit{action: body.Action, adding: body.Action == add, target: accessPlayer{UUID: body.UUID}, running: running}
+	edit := accessEdit{
+		action: body.Action, adding: body.Action == add,
+		target: accessPlayer{UUID: body.UUID}, running: serverIsRunning(*info),
+	}
 	if !edit.adding {
 		return edit, true
 	}
-	target, err := a.resolveAccessPlayer(r.Context(), name, body)
+	target, err := a.resolveAccessPlayer(r.Context(), info, body)
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return accessEdit{}, false
@@ -188,20 +193,39 @@ func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	entry := edit.target
-	changed, err := a.editAccessList(ctx, name, whitelistFile, func(l *accessList) (bool, error) {
-		return edit.apply(l, entry)
-	})
+	changed, applied, err := a.changeWhitelist(ctx, name, &edit)
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-
-	applied := a.reloadWhitelist(ctx, name)
 	a.auditDetail(r, "access.whitelist."+string(edit.action), name, map[string]any{"mc_uuid": edit.target.UUID, "player": edit.target.Name})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": name, "action": edit.action, "player": edit.target, "changed": changed, "applied": applied,
 	})
+}
+
+// changeWhitelist repeats the edit until a reloaded file still holds it.
+func (a *API) changeWhitelist(ctx context.Context, name string, edit *accessEdit) (changed bool, applied accessApplied, err error) {
+	entry := edit.target
+	change := func(l *accessList) (bool, error) { return edit.apply(l, entry) }
+	for range accessEditAttempts {
+		edited, err := a.editAccessList(ctx, name, whitelistFile, change)
+		if err != nil && applied == "" {
+			return false, "", err
+		}
+		if err != nil {
+			log.Printf("access: check the whitelist of %s after a change: %v", name, err)
+			return changed, appliedReloadFailed, nil
+		}
+		if !edited && applied == appliedLive {
+			return changed, applied, nil
+		}
+		changed = changed || edited
+		if applied = a.reloadWhitelist(ctx, name); applied != appliedLive {
+			return changed, applied, nil
+		}
+	}
+	return changed, appliedReloadFailed, nil
 }
 
 // reloadWhitelist reports reload_failed when the file is saved but a running game may not have reread it.
@@ -292,35 +316,34 @@ func (a *API) banLive(w http.ResponseWriter, r *http.Request, name string, edit 
 }
 
 // authorizeAccessFiles keeps list changes at operate level and requires a running or fully stopped server.
-func (a *API) authorizeAccessFiles(w http.ResponseWriter, r *http.Request, name string) (running bool, ok bool) {
+func (a *API) authorizeAccessFiles(w http.ResponseWriter, r *http.Request, name string) (*ServerInfo, bool) {
 	rec, _, ok := a.authorizeServerName(w, r, name, ActionOperate)
 	if !ok {
-		return false, false
+		return nil, false
 	}
 	*r = *r.WithContext(withAuthorizedServerAction(r.Context(), rec, ActionOperate))
 
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
 		writeLookupError(w, r, err)
-		return false, false
+		return nil, false
 	}
 	if info.hibernated() {
 		writeError(w, r, newError(http.StatusConflict, "hibernated",
 			"wake or stop the server before changing its player lists"))
-		return false, false
+		return nil, false
 	}
-	running = serverIsRunning(*info)
-	if !running && !fullyStopped(*info) {
+	if !serverIsRunning(*info) && !fullyStopped(*info) {
 		writeError(w, r, newError(http.StatusConflict, "server_transitioning",
 			"wait for the server to finish starting or stopping before changing its player lists"))
-		return false, false
+		return nil, false
 	}
-	return running, a.openWorldFiles(w, r, name)
+	return info, a.openWorldFiles(w, r, name)
 }
 
-func (a *API) resolveAccessPlayer(ctx context.Context, server string, body accessListRequest) (accessPlayer, error) {
+func (a *API) resolveAccessPlayer(ctx context.Context, info *ServerInfo, body accessListRequest) (accessPlayer, error) {
 	if body.Joined {
-		cache, err := a.readUserCache(ctx, server)
+		cache, err := a.readUserCache(ctx, info.Name)
 		if err != nil {
 			return accessPlayer{}, err
 		}
@@ -341,7 +364,36 @@ func (a *API) resolveAccessPlayer(ctx context.Context, server string, body acces
 	if err != nil {
 		return accessPlayer{}, err
 	}
-	return accessPlayer{UUID: profile.MCUUID, Name: gameProfileName(ctx, sources, src, profile.Name)}, nil
+	player := accessPlayer{UUID: profile.MCUUID, Name: a.thirdPartyName(ctx, sources, src, profile.MCUUID, profile.Name)}
+	derived, err := a.derivesUUIDs(ctx, info)
+	if err != nil {
+		return accessPlayer{}, err
+	}
+	if derived {
+		player.UUID = offlineUUID(player.Name)
+	}
+	return player, nil
+}
+
+// derivesUUIDs reports whether the game derives players' UUIDs from their names.
+func (a *API) derivesUUIDs(ctx context.Context, info *ServerInfo) (bool, error) {
+	if info.Software == nil || info.Software.Forwarding != software.ForwardingNone {
+		return false, nil
+	}
+	switch software.Type(info.Software.Type) {
+	case software.Vanilla:
+		return true, nil
+	case software.Custom:
+		// Forwarding set up by hand shows only in the UUIDs the game has recorded.
+		cache, err := a.readUserCache(ctx, info.Name)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(cache, func(p cachedProfile) bool { return p.UUID != offlineUUID(p.Name) }) {
+			return false, nil
+		}
+	}
+	return !info.LegacyForwarding, nil
 }
 
 // readAccessList treats a missing file as an empty list; the empty hash makes the next write create-only.

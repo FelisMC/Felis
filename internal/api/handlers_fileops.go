@@ -44,7 +44,7 @@ func sessionView(s fileedit.Session) fileSessionView {
 
 func namesFit(path string) bool {
 	for _, name := range strings.Split(path, "/") {
-		if len(name) > fileedit.NameMax {
+		if fileedit.NameLen(name) > fileedit.NameMax {
 			return false
 		}
 	}
@@ -277,23 +277,23 @@ func (a *API) handleListFileOps(w http.ResponseWriter, r *http.Request) {
 			"the file editor is not configured"))
 		return
 	}
-	ops, err := a.Files.Ops(r.Context(), name)
+	// Listing downloads before Jobs keeps an operation visible while its landing Job takes it over.
+	downloads := a.fileDownloads.list(name, a.now())
+	jobs, err := a.Files.Ops(r.Context(), name)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	views := make([]fileOpView, 0, len(ops))
-	for _, op := range ops {
-		views = append(views, opView(op))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ops": views})
+	writeJSON(w, http.StatusOK, map[string]any{"ops": fileOpViews(jobs, downloads)})
 }
 
 type fileOpView struct {
-	ID         string       `json:"id"`
-	Op         string       `json:"op"`
-	Path       string       `json:"path"`
-	State      string       `json:"state"`
+	ID    string `json:"id"`
+	Op    string `json:"op"`
+	Path  string `json:"path"`
+	State string `json:"state"`
+	// Receiving marks a running download from a URL that has no landing Job yet and so blocks no other file operation.
+	Receiving  bool         `json:"receiving,omitempty"`
 	StartedAt  time.Time    `json:"started_at"`
 	FinishedAt *time.Time   `json:"finished_at,omitempty"`
 	Done       int64        `json:"done"`
@@ -413,41 +413,44 @@ func (a *API) authorizeFileSession(w http.ResponseWriter, r *http.Request) (name
 }
 
 func writeFileSessionError(w http.ResponseWriter, r *http.Request, err error) {
+	writeError(w, r, fileSessionError(err))
+}
+
+func fileSessionError(err error) error {
 	var offset *fileedit.OffsetError
 	switch {
 	case errors.Is(err, fileedit.ErrNotStaged):
-		writeError(w, r, newError(http.StatusNotFound, "upload_not_found",
-			"no such upload; it was cancelled, landed, or left idle too long, so start it again"))
+		return newError(http.StatusNotFound, "upload_not_found",
+			"no such upload; it was cancelled, landed, or left idle too long, so start it again")
 	case errors.Is(err, fileedit.ErrStageFull):
-		writeError(w, r, newError(http.StatusInsufficientStorage, "upload_staging_full",
-			"felis has no room to take this upload right now; try again later or ask an admin"))
+		return newError(http.StatusInsufficientStorage, "upload_staging_full",
+			"felis has no room to take this upload right now; try again later or ask an admin")
 	case errors.Is(err, fileedit.ErrTooManySessions):
-		writeError(w, r, newError(http.StatusTooManyRequests, "too_many_uploads",
-			"you have %d uploads in progress; finish or cancel one first", fileedit.MaxSessionsPerUser))
+		return newError(http.StatusTooManyRequests, "too_many_uploads",
+			"you have %d uploads in progress; finish or cancel one first", fileedit.MaxSessionsPerUser)
 	case errors.Is(err, fileedit.ErrUserStageQuota):
-		writeError(w, r, newError(http.StatusTooManyRequests, "upload_quota_exceeded",
-			"your account's upload staging budget is full; finish or cancel an existing upload first"))
+		return newError(http.StatusTooManyRequests, "upload_quota_exceeded",
+			"your account's upload staging budget is full; finish or cancel an existing upload first")
 	case errors.Is(err, fileedit.ErrUploadTooLarge):
-		writeError(w, r, newError(http.StatusRequestEntityTooLarge, "upload_too_large",
-			"the upload exceeds the maximum allowed size for a single file"))
+		return newError(http.StatusRequestEntityTooLarge, "upload_too_large",
+			"the upload exceeds the maximum allowed size for a single file")
 	case errors.Is(err, fileedit.ErrUploadBusy):
-		writeError(w, r, newError(http.StatusConflict, "upload_busy",
-			"another request is still writing this upload; read where it stands and continue from there"))
+		return newError(http.StatusConflict, "upload_busy",
+			"another request is still writing this upload; read where it stands and continue from there")
 	case errors.As(err, &offset):
-		writeError(w, r, newError(http.StatusConflict, "upload_offset_mismatch",
-			"the upload holds %d bytes; send the part that starts there", offset.Received))
+		return newError(http.StatusConflict, "upload_offset_mismatch",
+			"the upload holds %d bytes; send the part that starts there", offset.Received)
 	case errors.Is(err, fileedit.ErrPartTooLarge):
-		writeError(w, r, newError(http.StatusRequestEntityTooLarge, "part_too_large",
-			"the part is larger than part_max_bytes, or runs past the size the upload began with"))
+		return newError(http.StatusRequestEntityTooLarge, "part_too_large",
+			"the part is larger than part_max_bytes, or runs past the size the upload began with")
 	case errors.Is(err, fileedit.ErrDigestMismatch):
-		writeError(w, r, errDigestMismatch())
+		return errDigestMismatch()
 	case errors.Is(err, fileedit.ErrShortUpload):
-		writeError(w, r, newError(http.StatusBadRequest, "upload_incomplete",
-			"the part ended before its Content-Length; read where the upload stands and send it again"))
+		return newError(http.StatusBadRequest, "upload_incomplete",
+			"the part ended before its Content-Length; read where the upload stands and send it again")
 	case errors.Is(err, fileedit.ErrUploadIncomplete):
-		writeError(w, r, newError(http.StatusConflict, "upload_incomplete",
-			"the upload has not finished arriving; read where it stands and send the rest"))
-	default:
-		writeError(w, r, err)
+		return newError(http.StatusConflict, "upload_incomplete",
+			"the upload has not finished arriving; read where it stands and send the rest")
 	}
+	return err
 }

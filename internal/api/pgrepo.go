@@ -32,7 +32,12 @@ const (
 	rowLockUpdate rowLock = " FOR UPDATE"
 )
 
-func isUniqueViolation(err error) bool {
+func isUniqueViolation(err error) bool { return hasSQLState(err, "23505") }
+
+// isInvalidText reports text PostgreSQL cannot store: a NUL character or bytes that are not UTF-8.
+func isInvalidText(err error) bool { return hasSQLState(err, "22021") || hasSQLState(err, "22P05") }
+
+func hasSQLState(err error, code string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	return errors.As(err, &pgErr) && pgErr.Code == code
 }

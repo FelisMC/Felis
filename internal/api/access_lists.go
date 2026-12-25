@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/md5"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -155,6 +156,14 @@ type cachedProfile struct {
 	Name      string `json:"name"`
 	UUID      string `json:"uuid"`
 	ExpiresOn string `json:"expiresOn"`
+}
+
+// offlineUUID is the version 3 UUID that a game without forwarded identities derives from a name.
+func offlineUUID(name string) string {
+	id := uuid.UUID(md5.Sum([]byte("OfflinePlayer:" + name)))
+	id[6] = id[6]&0x0f | 0x30
+	id[8] = id[8]&0x3f | 0x80
+	return id.String()
 }
 
 // parseUserCache drops rows without a valid UUID; a damaged cache reads as empty.

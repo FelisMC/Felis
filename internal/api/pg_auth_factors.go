@@ -7,43 +7,30 @@ import (
 	"time"
 )
 
-var ErrTOTPAlreadyEnabled = errors.New("totp is already enabled")
-
-// UpsertPendingTOTP stages an unconfirmed TOTP secret without overwriting a confirmed credential.
-func (r *PGRepo) UpsertPendingTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error {
-	res, err := r.db.ExecContext(ctx, `
+func (r *PGRepo) StageTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error {
+	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO user_totp (user_id, secret_enc, pending, last_used_step, created_at, confirmed_at)
 		VALUES ($1, $2, true, -1, $3, NULL)
 		ON CONFLICT (user_id) DO UPDATE
-		  SET secret_enc = EXCLUDED.secret_enc,
-		      pending = true,
-		      last_used_step = -1,
-		      created_at = EXCLUDED.created_at,
-		      confirmed_at = NULL
-		  WHERE user_totp.pending = true
+		  SET secret_enc = CASE WHEN user_totp.pending THEN EXCLUDED.secret_enc ELSE user_totp.secret_enc END,
+		      created_at = CASE WHEN user_totp.pending THEN EXCLUDED.created_at ELSE user_totp.created_at END,
+		      next_secret_enc = CASE WHEN user_totp.pending THEN NULL ELSE EXCLUDED.secret_enc END,
+		      next_created_at = CASE WHEN user_totp.pending THEN NULL ELSE EXCLUDED.created_at END
 	`, userID, secretEnc, now)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrTOTPAlreadyEnabled
-	}
-	return nil
+	return err
 }
 
 func (r *PGRepo) GetTOTP(ctx context.Context, userID string) (TOTPRecord, error) {
 	var rec TOTPRecord
-	var confirmed sql.NullTime
+	var confirmed, next sql.NullTime
 	err := r.db.QueryRowContext(ctx, `
-		SELECT t.user_id, t.secret_enc, t.pending, t.last_used_step, t.created_at, t.confirmed_at
+		SELECT t.user_id, t.secret_enc, t.pending, t.last_used_step, t.created_at, t.confirmed_at,
+		       t.next_secret_enc, t.next_created_at
 		  FROM user_totp t
 		  JOIN users u ON u.id = t.user_id
 		 WHERE t.user_id = $1 AND u.disabled = false AND u.deleted_at IS NULL
-	`, userID).Scan(&rec.UserID, &rec.SecretEnc, &rec.Pending, &rec.LastUsedStep, &rec.CreatedAt, &confirmed)
+	`, userID).Scan(&rec.UserID, &rec.SecretEnc, &rec.Pending, &rec.LastUsedStep, &rec.CreatedAt, &confirmed,
+		&rec.NextSecretEnc, &next)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TOTPRecord{}, ErrNotFound
 	}
@@ -54,17 +41,21 @@ func (r *PGRepo) GetTOTP(ctx context.Context, userID string) (TOTPRecord, error)
 		t := confirmed.Time
 		rec.ConfirmedAt = &t
 	}
+	rec.NextCreatedAt = next.Time
 	return rec, nil
 }
 
-func (r *PGRepo) ConfirmTOTP(ctx context.Context, userID string, step int64, now time.Time) error {
+func (r *PGRepo) ConfirmTOTP(ctx context.Context, userID string, secretEnc []byte, step int64, now time.Time) error {
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE user_totp
-		   SET pending = false,
-		       last_used_step = $2,
-		       confirmed_at = $3
-		 WHERE user_id = $1 AND pending = true
-	`, userID, step, now)
+		   SET secret_enc = $2,
+		       pending = false,
+		       last_used_step = $3,
+		       confirmed_at = $4,
+		       next_secret_enc = NULL,
+		       next_created_at = NULL
+		 WHERE user_id = $1 AND CASE WHEN pending THEN secret_enc ELSE next_secret_enc END = $2
+	`, userID, secretEnc, step, now)
 	if err != nil {
 		return err
 	}
@@ -78,13 +69,12 @@ func (r *PGRepo) ConfirmTOTP(ctx context.Context, userID string, step int64, now
 	return nil
 }
 
-// ConsumeTOTPStep atomically advances last_used_step so a 30s code can never be replayed.
-func (r *PGRepo) ConsumeTOTPStep(ctx context.Context, userID string, step int64) (bool, error) {
+func (r *PGRepo) ConsumeTOTPStep(ctx context.Context, userID string, secretEnc []byte, step int64) (bool, error) {
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE user_totp
-		   SET last_used_step = $2
-		 WHERE user_id = $1 AND pending = false AND last_used_step < $2
-	`, userID, step)
+		   SET last_used_step = $3
+		 WHERE user_id = $1 AND secret_enc = $2 AND pending = false AND last_used_step < $3
+	`, userID, secretEnc, step)
 	if err != nil {
 		return false, err
 	}
@@ -98,6 +88,26 @@ func (r *PGRepo) ConsumeTOTPStep(ctx context.Context, userID string, step int64)
 func (r *PGRepo) DeleteTOTP(ctx context.Context, userID string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID)
 	return err
+}
+
+func (r *PGRepo) RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	left, err := lockSignInMethodsTx(ctx, tx, userID, on)
+	if err != nil {
+		return err
+	}
+	left.totp = false
+	if !left.signsIn() {
+		return ErrLastLoginMethod
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *PGRepo) ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error) {
@@ -150,10 +160,45 @@ func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash stri
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtext('owner_password_fallback'))`); err != nil {
+	if err := lockOwnerPasswordTx(ctx, tx); err != nil {
 		return err
 	}
+	if err := storeOwnerPasswordTx(ctx, tx, userID, hash); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *PGRepo) DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockOwnerPasswordTx(ctx, tx); err != nil {
+		return err
+	}
+	left, err := lockSignInMethodsTx(ctx, tx, userID, on)
+	if err != nil {
+		return err
+	}
+	left.password = false
+	if !left.signsIn() {
+		return ErrLastLoginMethod
+	}
+	if err := storeOwnerPasswordTx(ctx, tx, userID, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// lockOwnerPasswordTx must run before any users row is locked, the order every owner password change follows.
+func lockOwnerPasswordTx(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('owner_password_fallback'))`)
+	return err
+}
+
+func storeOwnerPasswordTx(ctx context.Context, tx *sql.Tx, userID, hash string) error {
 	var setHash any
 	if hash != "" {
 		setHash = hash
@@ -173,10 +218,7 @@ func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash stri
 	if n == 0 {
 		return ErrNotFound
 	}
-	if err := writeOwnerPasswordFallbackFlag(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return writeOwnerPasswordFallbackFlag(ctx, tx)
 }
 
 // writeOwnerPasswordFallbackFlag stores whether any live Owner still holds an emergency password.
@@ -244,6 +286,24 @@ func (r *PGRepo) RefundFactorAttempt(ctx context.Context, bucketKey string) erro
 func (r *PGRepo) ClearFactorAttempt(ctx context.Context, bucketKey string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM auth_factor_attempts WHERE bucket_key = $1`, bucketKey)
 	return err
+}
+
+func (r *PGRepo) ClearFactorAttempts(ctx context.Context, bucketPrefix string) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`DELETE FROM auth_factor_attempts WHERE starts_with(bucket_key, $1) RETURNING bucket_key`, bucketPrefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cleared []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		cleared = append(cleared, key)
+	}
+	return cleared, rows.Err()
 }
 
 // UpsertTrustedDevice records or refreshes a persistent trusted device, revoking the oldest active ones past maxActive.

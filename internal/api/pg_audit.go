@@ -45,7 +45,7 @@ func (p *PGRepo) ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, er
 		where(`action LIKE ?`, likeEscaper.Replace(q.Action)+"%")
 	}
 	if q.Server != "" {
-		where(`server_name = ?`, q.Server)
+		where(`(split_part(server_name, ':', 1) = ? OR server_name = ?)`, q.Server)
 	}
 	if !q.Since.IsZero() {
 		where(`created_at >= ?`, q.Since)

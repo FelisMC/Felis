@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"testing"
 	"time"
 )
 
@@ -86,4 +88,42 @@ func (f *fakeRepo) DiscardSeededServer(_ context.Context, name, ownerID string, 
 func (f *fakeRepo) SelfServiceState(_ context.Context, userID string) (QuotaState, error) {
 	caps, source := f.fakeCaps(userID)
 	return QuotaState{Source: source, Limits: caps, Usage: f.usage(userID, "")}, nil
+}
+
+// lostAnswerCluster stores the new server but loses the answer to its creation.
+type lostAnswerCluster struct {
+	*fakeCluster
+	readErr error
+}
+
+func (c *lostAnswerCluster) CreateServer(ctx context.Context, in CreateServerInput) error {
+	if err := c.fakeCluster.CreateServer(ctx, in); err != nil {
+		return err
+	}
+	return context.DeadlineExceeded
+}
+
+func (c *lostAnswerCluster) GetServer(ctx context.Context, name string) (*ServerInfo, error) {
+	if c.readErr != nil {
+		return nil, c.readErr
+	}
+	return c.fakeCluster.GetServer(ctx, name)
+}
+
+func TestLostCreateAnswerKeepsTheOwnersServer(t *testing.T) {
+	for _, readErr := range []error{nil, errors.New("connection refused")} {
+		repo := newFakeRepo()
+		seededAt := time.Now()
+		repo.owned["island"] = fakeOwned{owner: "u1", claimedAt: seededAt}
+		repo.byName["island"] = &ServerRecord{Name: "island", OwnerID: "u1"}
+		a := newTestAPI(repo, &lostAnswerCluster{fakeCluster: newFakeCluster(), readErr: readErr})
+
+		err := a.createSeededServer(t.Context(), CreateServerInput{Name: "island", Subdomain: "island"}, "u1", seededAt)
+		if rec := repo.byName["island"]; rec == nil || rec.OwnerID != "u1" {
+			t.Errorf("read error %v: the server exists in the cluster and its owner's row is gone", readErr)
+		}
+		if (err != nil) != (readErr != nil) {
+			t.Errorf("read error %v: create reported %v", readErr, err)
+		}
+	}
 }

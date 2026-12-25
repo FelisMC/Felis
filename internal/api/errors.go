@@ -16,6 +16,7 @@ var (
 	ErrServerExists          = errors.New("server already exists")
 	ErrQuotaExceeded         = errors.New("server quota exhausted")
 	ErrCPUQuotaRequired      = errors.New("the owner has a total CPU quota, so the server needs a specific CPU limit instead of unlimited")
+	ErrResizeAdminOnly       = errors.New("only a platform administrator can raise the CPU, memory or storage of a server without an owner")
 	ErrLinkCodeInvalid       = errors.New("link code invalid or expired")
 	ErrConsoleUnavailable    = errors.New("server console is unavailable")
 	ErrConsoleNotRunning     = errors.New("server is not accepting console input")
@@ -101,14 +102,25 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
-// writeError logs non-apiError diagnostics under request_id and returns an opaque 500.
-func writeError(w http.ResponseWriter, r *http.Request, err error) {
+// asAPIError logs non-apiError diagnostics under request_id and returns an opaque 500 for them.
+func asAPIError(r *http.Request, err error) *apiError {
 	var ae *apiError
-	if !errors.As(err, &ae) {
-		log.Printf("api: %s %s: unmapped error (request_id=%s): %v",
-			r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
-		ae = newError(http.StatusInternalServerError, "internal", "internal error")
+	if errors.As(err, &ae) {
+		return ae
 	}
+	if isInvalidText(err) {
+		return newError(http.StatusBadRequest, "bad_request", "the request contains text that is not valid UTF-8 or holds a NUL character")
+	}
+	if errors.Is(err, ErrConflict) {
+		return newError(http.StatusConflict, "conflict", "conflict")
+	}
+	log.Printf("api: %s %s: unmapped error (request_id=%s): %v",
+		r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
+	return newError(http.StatusInternalServerError, "internal", "internal error")
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	ae := asAPIError(r, err)
 	if ae.wait > 0 {
 		w.Header().Set("Retry-After", strconv.FormatInt(int64((ae.wait+time.Second-1)/time.Second), 10))
 	}

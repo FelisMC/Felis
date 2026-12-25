@@ -82,7 +82,8 @@ func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper,
 		return false, nil
 	}
 	var busy *MaintenanceBusyError
-	switch err := s.API.Cluster.AcquireMaintenance(ctx, c.Name, maintenance.KindBackup); {
+	lock, err := s.API.Cluster.AcquireMaintenance(ctx, c.Name, maintenance.KindBackup)
+	switch {
 	case errors.Is(err, ErrNotStopped):
 		return s.startLive(ctx, c, now)
 	case errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress):
@@ -95,7 +96,7 @@ func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper,
 	}
 	err = b.BackupScheduled(ctx, c.Name, c.OwnerID)
 	// The Job holds the volume after creation; the annotation protects only the admission gap.
-	s.API.releaseMaintenance(ctx, c.Name)
+	s.API.releaseMaintenance(ctx, c.Name, lock)
 	s.tried[c.Name] = now
 	if err != nil {
 		return false, fmt.Errorf("start the scheduled backup of %s: %w", c.Name, err)

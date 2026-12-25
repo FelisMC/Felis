@@ -229,12 +229,30 @@ func NodeMaintenanceGuard(control NodeControl) func(context.Context) error {
 			return newError(503, "node_control_unavailable", "node operations are unavailable")
 		}
 		for _, task := range tasks {
-			if task.State == nodecontrol.TaskStateRunning && nodecontrol.Blocking(task.Request.Action) {
-				return newError(409, "node_operation_busy", "node maintenance is in progress")
+			if task.State != nodecontrol.TaskStateRunning || !nodecontrol.Blocking(task.Request.Action) {
+				continue
 			}
+			if task.Request.Action == nodecontrol.ActionRestoreHost && isRebuildRequest(ctx) {
+				continue
+			}
+			return newError(409, "node_operation_busy", "node maintenance is in progress")
 		}
 		return nil
 	}
+}
+
+type rebuildRequestKey struct{}
+
+// rebuildRequest marks the requests a running rebuild sends itself, which its own task must not hold back.
+func rebuildRequest(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(w, r.WithContext(context.WithValue(r.Context(), rebuildRequestKey{}, true)))
+	}
+}
+
+func isRebuildRequest(ctx context.Context) bool {
+	marked, _ := ctx.Value(rebuildRequestKey{}).(bool)
+	return marked
 }
 
 // checkedMainCommit admits only the main commit the last recorded update check found, so the panel cannot install arbitrary code.

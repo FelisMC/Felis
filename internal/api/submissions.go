@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,10 +9,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/build"
 	"felis.lolicon.best/internal/submit"
 )
 
@@ -39,11 +42,8 @@ type SubmissionService interface {
 	RecordReviewDownload(ctx context.Context, id, reviewerID, digest string) error
 }
 
-func reviewerIdentity(p *Principal) string {
-	if email := strings.TrimSpace(p.Email); email != "" {
-		return email
-	}
-	return p.UserID
+func staffIdentity(p *Principal) string {
+	return cmp.Or(strings.TrimSpace(p.Email), p.Username, p.UserID)
 }
 
 type createSubmissionRequest struct {
@@ -224,6 +224,8 @@ func (a *API) handleContextUploadComplete(w http.ResponseWriter, r *http.Request
 
 type SubmissionLimits struct {
 	MaxContextBytes int64 `json:"max_context_bytes"`
+	// Registry is the internal registry a build's base image comes from.
+	Registry string `json:"registry"`
 }
 
 func (a *API) handleSubmissionLimits(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +234,7 @@ func (a *API) handleSubmissionLimits(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errSubmissionsUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, SubmissionLimits{MaxContextBytes: l.ContextLimit()})
+	writeJSON(w, http.StatusOK, SubmissionLimits{MaxContextBytes: l.ContextLimit(), Registry: a.RuntimeRegistry})
 }
 
 func (a *API) handleMySubmissions(w http.ResponseWriter, r *http.Request) {
@@ -293,28 +295,30 @@ type submissionView struct {
 	BuildError  string `json:"build_error,omitempty"`
 }
 
-// submissionViews reads builds without reconciliation; list rendering must not advance state or contact the cluster.
+// submissionViews shows each submission's newest build without reconciliation; list rendering must not advance state or contact the cluster.
 func (a *API) submissionViews(ctx context.Context, subs []submit.Submission) ([]submissionView, error) {
 	views := make([]submissionView, len(subs))
-	var ids []string
+	var contexts []string
 	for i, s := range subs {
 		views[i] = submissionView{Submission: s}
 		if s.BuildID != "" {
-			ids = append(ids, s.BuildID)
+			contexts = append(contexts, s.ContextRef)
 		}
 	}
-	if a.Builder == nil || len(ids) == 0 {
+	if a.Builder == nil || len(contexts) == 0 {
 		return views, nil
 	}
-	builds, err := a.Builder.GetMany(ctx, ids)
+	builds, err := a.Builder.LatestBuilds(ctx, contexts)
 	if err != nil {
 		return nil, err
 	}
 	for i := range views {
-		if bld, ok := builds[views[i].BuildID]; ok {
-			views[i].BuildStatus = string(bld.Status)
-			views[i].BuildError = bld.Error
+		v := &views[i]
+		at := slices.IndexFunc(builds, func(b build.Build) bool { return b.ContextRef == v.ContextRef && b.ImageRef == v.ImageRef })
+		if at < 0 {
+			continue
 		}
+		v.BuildID, v.BuildStatus, v.BuildError = builds[at].ID, string(builds[at].Status), builds[at].Error
 	}
 	return views, nil
 }
@@ -336,7 +340,7 @@ func (a *API) handleApproveSubmission(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sub, err := a.Submissions.Approve(r.Context(), id, submit.Reviewer{ID: p.UserID, Name: reviewerIdentity(p)}, body.ExpectedDigest)
+	sub, err := a.Submissions.Approve(r.Context(), id, submit.Reviewer{ID: p.UserID, Name: staffIdentity(p)}, body.ExpectedDigest)
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
@@ -357,7 +361,7 @@ func (a *API) handleRejectSubmission(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	sub, err := a.Submissions.Reject(r.Context(), id, reviewerIdentity(p), body.Reason)
+	sub, err := a.Submissions.Reject(r.Context(), id, staffIdentity(p), body.Reason)
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
@@ -408,6 +412,9 @@ func writeSubmitError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, submit.ErrInvalid):
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "%s", err.Error()))
+	case errors.Is(err, build.ErrBadContext):
+		_, reason, _ := strings.Cut(err.Error(), build.ErrBadContext.Error()+": ")
+		writeError(w, r, newError(http.StatusBadRequest, "bad_build_context", "%s", reason))
 	case errors.Is(err, submit.ErrNotFound):
 		writeError(w, r, newError(http.StatusNotFound, "not_found", "submission not found"))
 	case errors.Is(err, submit.ErrAlreadyReviewed):
@@ -428,7 +435,6 @@ func writeSubmitError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "uploads_unavailable",
 			"modpack upload transport is not configured"))
 	case errors.Is(err, submit.ErrStoreUnavailable):
-		// A failed budget check writes nothing, so the same upload request can retry.
 		log.Printf("api: %s %s: %v", r.Method, r.URL.Path, err)
 		writeError(w, r, newError(http.StatusServiceUnavailable, "uploads_store_unavailable",
 			"the uploads store did not answer; send the request again").retryAfter(uploadsStoreRetry))

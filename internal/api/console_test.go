@@ -35,6 +35,14 @@ func (s *scriptedConsole) SubmitCommand(context.Context, string, string, bool) (
 	panic("reply-dependent operations must use RunCommand")
 }
 
+func (f *fakeConsole) RunExclusive(ctx context.Context, name string, fn func(run runCommandFunc) error) error {
+	return fn(func(command string) (string, error) { return f.RunCommand(ctx, name, command) })
+}
+
+func (s *scriptedConsole) RunExclusive(ctx context.Context, name string, fn func(run runCommandFunc) error) error {
+	return fn(func(command string) (string, error) { return s.RunCommand(ctx, name, command) })
+}
+
 type consoleExecutorFunc func(context.Context, remotecommand.StreamOptions) error
 
 func (f consoleExecutorFunc) Stream(options remotecommand.StreamOptions) error {

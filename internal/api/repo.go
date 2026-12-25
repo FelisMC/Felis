@@ -15,6 +15,14 @@ type ServerRecord struct {
 	CachedPhase string       // non-authoritative
 	Retire      *RetireState // nil when no retirement is pending
 	Tags        []string     // set by ServerByName only
+	HeldSince   time.Time    // when the current ownership began; set by ServerByName only
+	Idle        *IdleNotice  // nil when no idle removal is announced; set by ServerByName only
+}
+
+// IdleNotice is the reaper's announcement that an idle server will be removed.
+type IdleNotice struct {
+	LastActiveAt time.Time
+	NoticeAt     time.Time
 }
 
 type CollaboratorRecord struct {
@@ -39,6 +47,10 @@ type CollaboratorCandidate struct {
 type RetireState struct {
 	RequestedAt time.Time `json:"requested_at"`
 	Delete      bool      `json:"delete"`
+	// AwaitingOffsite means the world is archived without an off-site copy yet; set by ServerByName only.
+	AwaitingOffsite bool `json:"awaiting_offsite,omitempty"`
+	// WorldLost means this deletion removes the world without an archive; set by the status route only.
+	WorldLost bool `json:"world_lost,omitempty"`
 }
 
 // MyServerView exposes detailed lifecycle fields only for owned rows; other status fields are best effort.
@@ -68,6 +80,8 @@ type MyServerView struct {
 	ExtraPorts         []ServerExtraPort `json:"extraPorts,omitempty"`
 	ExtraPortsPending  bool              `json:"extraPortsPending,omitempty"`
 	Retiring           *RetireState      `json:"retiring,omitempty"`
+	Idle               *IdleNotice       `json:"-"`
+	RemovalAt          *time.Time        `json:"removalAt,omitempty"`
 	Tags               []string          `json:"tags,omitempty"`
 }
 
@@ -78,6 +92,7 @@ type ServerOwnership struct {
 	Protected bool
 	// Retire=nil means no request; pending deletion prevents claims.
 	Retire *RetireState
+	Idle   *IdleNotice
 }
 
 // Actor is display text; ActorUserID is the binding attribution.
@@ -143,7 +158,7 @@ type BackupView struct {
 // BackupListOpts.Server empty includes every server in the caller's scope.
 type BackupListOpts struct {
 	Server string
-	// Detached keeps only archives whose former owner no longer holds a live server of that name.
+	// Detached keeps only archives made before the live server of that name got its present owner.
 	Detached bool
 	Limit    int
 	Offset   int
@@ -164,6 +179,7 @@ type BackupRecord struct {
 	Corrupt     bool
 	SHA256      string // empty for archives written before digests were kept
 	CreatedAt   time.Time
+	Reason      string
 }
 
 type StaffUser struct {
@@ -182,6 +198,17 @@ type TOTPRecord struct {
 	LastUsedStep int64
 	CreatedAt    time.Time
 	ConfirmedAt  *time.Time
+	// NextSecretEnc replaces an enabled secret once its first code is confirmed.
+	NextSecretEnc []byte
+	NextCreatedAt time.Time
+}
+
+// enrolling returns the secret that still waits for its first code.
+func (t TOTPRecord) enrolling() (secretEnc []byte, since time.Time, ok bool) {
+	if t.Pending {
+		return t.SecretEnc, t.CreatedAt, true
+	}
+	return t.NextSecretEnc, t.NextCreatedAt, len(t.NextSecretEnc) > 0
 }
 
 // PasskeyCredential is one bound passkey; it holds only public attestation material.
@@ -272,7 +299,7 @@ type Repo interface {
 	RedeemPlayerBindCode(ctx context.Context, newUserID, code string, now time.Time) (userID, mcUUID, authSource string, err error)
 	// QuotaCheck is advisory, excludes excludeName from existing usage and treats unset caps as unlimited.
 	QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) (bool, error)
-	// ClaimServer atomically checks owner and quota and resets activity; false means already claimed or retiring.
+	// ClaimServer atomically checks owner and quota and resets activity; false means already claimed.
 	ClaimServer(ctx context.Context, name, userID string) (bool, error)
 	UserInAllowlist(ctx context.Context, name, userID string) (bool, error)
 	UUIDInAllowlist(ctx context.Context, name, mcUUID string) (bool, error)
@@ -280,9 +307,9 @@ type Repo interface {
 	ServerAllowlist(ctx context.Context, name string) ([]AllowlistEntry, error)
 	// SetAllowlistWake retains revoked entries until ownership changes so rejoining cannot restore access.
 	SetAllowlistWake(ctx context.Context, name, mcUUID string, canWake bool) error
-	// RequestRetire preserves the first request time and never downgrades deletion to release.
-	RequestRetire(ctx context.Context, name string, deleteServer bool) (RetireState, error)
-	// CancelRetire requires mayCancelDelete for a pending deletion, otherwise ErrConflict.
+	// RequestRetire preserves the first request time, never downgrades deletion to release, and returns ErrConflict unless the server's protection is as given.
+	RequestRetire(ctx context.Context, name string, deleteServer, protected bool) (RetireState, error)
+	// CancelRetire requires mayCancelDelete for a pending deletion, otherwise ErrConflict; ErrRemovalStarted means the world is already going.
 	CancelRetire(ctx context.Context, name string, mayCancelDelete bool) error
 	// UserByMCUUID returns ErrNotFound for missing, disabled or deleted accounts.
 	UserByMCUUID(ctx context.Context, mcUUID string) (userID string, err error)
@@ -293,12 +320,12 @@ type Repo interface {
 	ServerOwners(ctx context.Context) (map[string]ServerOwnership, error)
 	// AssignPreview reports the current owner and the caps userID would pass with one more server of size res.
 	AssignPreview(ctx context.Context, name, userID string, res ResourceSpec) (owner string, over []QuotaExcess, err error)
-	// AssignServer gives name to userID with its settings kept, refusing ErrQuotaExceeded unless allowOver; it returns the previous owner.
-	AssignServer(ctx context.Context, name, userID string, res ResourceSpec, allowOver bool) (previous string, over []QuotaExcess, err error)
+	// AssignServer returns the previous owner, with ErrQuotaExceeded unless allowOver and ErrConflict when a non-nil expectedOwner is outdated.
+	AssignServer(ctx context.Context, name, userID string, expectedOwner *string, res ResourceSpec, allowOver bool) (previous string, over []QuotaExcess, err error)
 	// ServerTags lists the tags of live servers that have any.
 	ServerTags(ctx context.Context) (map[string][]string, error)
-	// SetServerTags replaces the whole tag set; the caller has validated it, and ErrNotFound means no live server.
-	SetServerTags(ctx context.Context, name string, tags []string) error
+	// SetServerTags replaces the whole validated tag set, with ErrConflict when a non-nil base differs from the stored tags and ErrNotFound without a live server.
+	SetServerTags(ctx context.Context, name string, tags, base []string) error
 	// ServerNoticeRecipients is the owner's verified email, or every Owner's if unclaimed.
 	ServerNoticeRecipients(ctx context.Context, server string) ([]string, error)
 	AllBackups(ctx context.Context, opts BackupListOpts) ([]BackupView, int, error)
@@ -306,7 +333,8 @@ type Repo interface {
 	BackupsForAdmin(ctx context.Context, adminUserID string, opts BackupListOpts) ([]BackupView, int, error)
 	// BackupsForUser scopes to former ownership recorded at archive time and active collaborator assignments.
 	BackupsForUser(ctx context.Context, userID string, opts BackupListOpts) ([]BackupView, int, error)
-	SetServerProtected(ctx context.Context, name string, protected bool) error
+	// SetServerProtected, when it turns protection on, withdraws a pending removal and makes actorID the author of other admins' schedules.
+	SetServerProtected(ctx context.Context, name string, protected bool, actorID string) (withdrawn bool, err error)
 	ServerCollaborators(ctx context.Context, name string) ([]CollaboratorRecord, error)
 	// CollaboratorCandidates lists active non-Owner accounts not yet on server whose username or email contains query.
 	CollaboratorCandidates(ctx context.Context, server, query string, limit int) ([]CollaboratorCandidate, error)
@@ -316,7 +344,16 @@ type Repo interface {
 	UpsertServerCollaborator(ctx context.Context, name, userID, role, grantedBy string) (*CollaboratorRecord, error)
 	DeleteServerCollaborator(ctx context.Context, name, userID string) error
 	LatestBackup(ctx context.Context, serverName string) (*BackupRecord, error)
-	LatestBackupForOwner(ctx context.Context, serverName, ownerID string) (*BackupRecord, error)
+	// HoldBackup keeps retention from removing the backup before until; ErrNotFound means it is already gone.
+	HoldBackup(ctx context.Context, id string, until time.Time) error
+	// LatestWorldCopy is the newest intact copy of the world as it is now: after a restore, the restored backup until a newer one exists.
+	LatestWorldCopy(ctx context.Context, serverName string) (*BackupRecord, error)
+	// WorldChangedAt is when the current owner's world was last played or edited, zero when it never was.
+	WorldChangedAt(ctx context.Context, serverName string) (time.Time, error)
+	// RecordRestore notes the archive that replaced the world at the given time; an older restore changes nothing.
+	RecordRestore(ctx context.Context, serverName, backupRef string, at time.Time) error
+	// MarkBackupsCorrupt takes the backups with these archive references out of every list of restorable copies.
+	MarkBackupsCorrupt(ctx context.Context, refs []string) error
 	BackupByID(ctx context.Context, id string) (*BackupRecord, error)
 	// ExpireBackup removes restore and budget eligibility immediately; retention and offsite sync clean up archive bytes later.
 	ExpireBackup(ctx context.Context, id string, at time.Time) error
@@ -324,6 +361,8 @@ type Repo interface {
 	ExtendBackupRetention(ctx context.Context, byReason map[string]time.Duration) error
 	// LastBackupRequest returns zero when no manual backup was accepted at or after since.
 	LastBackupRequest(ctx context.Context, serverName string, since time.Time) (time.Time, error)
+	// BackupRecordedSince reports a manual backup or safety snapshot taken at or after since, even one deleted by now.
+	BackupRecordedSince(ctx context.Context, serverName string, since time.Time) (bool, error)
 	BackupStoreBytes(ctx context.Context) (int64, error)
 	OwnerBackupStoreBytes(ctx context.Context, ownerID string) (used int64, owners int, err error)
 	// SeedServer reuses a deleted or abandoned row; a live one is ErrServerExists and a taken subdomain ErrConflict.
@@ -349,7 +388,8 @@ type Repo interface {
 	AddLoginEmailOTP(ctx context.Context, id, userID, email, codeHash, purpose string, now, expiresAt time.Time) error
 	// VerifyEmailOTP consumes a match and verifies its address; wrong hashes count attempts, while email conflicts leave the code live.
 	VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time) (email string, err error)
-	SetUserEmail(ctx context.Context, userID, email string) error
+	// ChangeOwnEmail stores the address unverified and returns ErrLastLoginMethod when the verified one was the last sign-in method.
+	ChangeOwnEmail(ctx context.Context, userID, email string, on SignInSupport) error
 	// ConsumeLoginEmailOTP consumes all live codes on a match, applies OTP lockout rules and never changes account identity.
 	// deviceID names a browser that has signed in to the account, or is empty; each such browser has its own failure budget.
 	ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, deviceID, codeHash string, now time.Time) error
@@ -374,23 +414,32 @@ type Repo interface {
 	ConsumeDiscoverableChallenge(ctx context.Context, id string, now time.Time) (sessionData []byte, err error)
 	CreatePasskeyCredential(ctx context.Context, c PasskeyCredential) error
 	PasskeyCredentialsForUser(ctx context.Context, userID string) ([]PasskeyCredential, error)
-	// DeletePasskeyCredential locks across checking the last factor and deletion; an unverified account cannot lose its last passkey of domain.
-	DeletePasskeyCredential(ctx context.Context, userID, id, domain string) error
+	// DeletePasskeyCredential returns ErrLastPasskey for the only passkey of this domain when no email, authenticator or owner password signs in.
+	DeletePasskeyCredential(ctx context.Context, userID, id string, on SignInSupport) error
 	// DeleteAllPasskeyCredentialsForUser must be paired with a session revoke; zero rows is success.
 	DeleteAllPasskeyCredentialsForUser(ctx context.Context, userID string) error
 
-	UpsertPendingTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error
+	// StageTOTP leaves an enabled secret in use until ConfirmTOTP replaces it.
+	StageTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error
 	GetTOTP(ctx context.Context, userID string) (TOTPRecord, error)
-	ConfirmTOTP(ctx context.Context, userID string, step int64, now time.Time) error
-	ConsumeTOTPStep(ctx context.Context, userID string, step int64) (bool, error)
+	// ConfirmTOTP enables the staged secretEnc and returns ErrNotFound when another one was staged since.
+	ConfirmTOTP(ctx context.Context, userID string, secretEnc []byte, step int64, now time.Time) error
+	// ConsumeTOTPStep reports false when the step was used before or secretEnc is no longer the enabled secret.
+	ConsumeTOTPStep(ctx context.Context, userID string, secretEnc []byte, step int64) (bool, error)
 	DeleteTOTP(ctx context.Context, userID string) error
+	// RemoveOwnTOTP returns ErrLastLoginMethod when no other sign-in method would be left.
+	RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport) error
 	ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error)
 	UpdateTOTPSecretEnc(ctx context.Context, userID string, secretEnc []byte) error
 	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
 	SetOwnerPasswordFallback(ctx context.Context, userID, hash string) error
+	// DisableOwnerPassword returns ErrLastLoginMethod when no other sign-in method would be left.
+	DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport) error
 	ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error)
 	RefundFactorAttempt(ctx context.Context, bucketKey string) error
 	ClearFactorAttempt(ctx context.Context, bucketKey string) error
+	// ClearFactorAttempts drops every bucket whose key starts with bucketPrefix and returns the dropped keys.
+	ClearFactorAttempts(ctx context.Context, bucketPrefix string) ([]string, error)
 	UpsertTrustedDevice(ctx context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error
 	IsTrustedDeviceActive(ctx context.Context, userID, deviceID string, now time.Time) (bool, error)
 	RevokeTrustedDevices(ctx context.Context, userID, keepDeviceID string, now time.Time) error
@@ -402,6 +451,10 @@ type Repo interface {
 	// AddPlayerBlacklist reports whether the entry is new and returns ErrConflict for an identity linked to an admin or Owner.
 	AddPlayerBlacklist(ctx context.Context, e BlacklistEntry) (bool, error)
 	RemovePlayerBlacklist(ctx context.Context, mcUUID string) error
+
+	// ThirdPartyName returns the in-game name last given to mcUUID under profileName and the same sources, or ErrNotFound.
+	ThirdPartyName(ctx context.Context, mcUUID, profileName, sourcesRevision string) (string, error)
+	SaveThirdPartyName(ctx context.Context, mcUUID, profileName, gameName, sourcesRevision string) error
 
 	UserByUsername(ctx context.Context, username string) (*StaffUser, error)
 	UserByID(ctx context.Context, id string) (*StaffUser, error)
@@ -427,11 +480,13 @@ type Repo interface {
 	TouchAPIToken(ctx context.Context, id string, now time.Time) error
 	RevokeSession(ctx context.Context, tokenHash string) error
 	RevokeUserSession(ctx context.Context, userID, tokenHash string) error
-	// RevokeOtherUserSessions revokes every live session of userID except keepTokenHash (all when empty) and returns the count.
+	// RevokeOtherUserSessions revokes every live session of userID except keepTokenHash (all when empty), deletes the user's sign-in links and returns the session count.
 	RevokeOtherUserSessions(ctx context.Context, userID, keepTokenHash string) (int, error)
 
 	// CreateSetupToken replaces userID's earlier one-time sign-in links with the one stored by tokenHash.
 	CreateSetupToken(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error
+	// SetupTokenUser returns the live account of an unspent link without spending it, or ErrNotFound.
+	SetupTokenUser(ctx context.Context, tokenHash string, now time.Time) (*StaffUser, error)
 	// RedeemSetupToken atomically spends the token and creates its user's session, ignoring s.UserID; failure leaves the token usable.
 	RedeemSetupToken(ctx context.Context, tokenHash string, now time.Time, s NewSession) (userID string, err error)
 
@@ -440,6 +495,8 @@ type Repo interface {
 	SetSetting(ctx context.Context, key string, value []byte) error
 	// CompareAndSetSetting returns ErrConflict on a concurrent edit; a nil expected creates only a never-written setting.
 	CompareAndSetSetting(ctx context.Context, key string, expected, value []byte) error
+	// CompareAndSetSettings applies every change like CompareAndSetSetting, or none of them.
+	CompareAndSetSettings(ctx context.Context, changes ...SettingChange) error
 
 	ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView, int, error)
 	// UserDetail includes deleted users because their rows remain for auditing.
@@ -448,22 +505,22 @@ type Repo interface {
 	UpdateUser(ctx context.Context, userID string, patch UpdateUserInput, updatedBy string) (*UserView, error)
 	// DeleteUser soft-deletes and revokes sessions, retires servers and removes credentials while retaining the audit identity.
 	DeleteUser(ctx context.Context, userID, deletedBy string, clearPorts func(context.Context, string) error) error
-	// SetUserDisabled flips the disabled flag of a live user, revoking every session when disabling; ErrNotFound if unknown or deleted.
+	// SetUserDisabled flips the disabled flag of a live user, revoking all existing access when disabling; ErrNotFound if unknown or deleted.
 	SetUserDisabled(ctx context.Context, userID string, disabled bool) error
 
 	// GetQuotas returns the user's quotas row, or a zero-value view when none exists (default quota applies, see readQuota).
 	GetQuotas(ctx context.Context, userID string) (*QuotaView, error)
-	// SetQuotas replaces the quotas row: a nil field is NULL (unlimited), any other value is the cap, 0 included.
+	// SetQuotas replaces the quotas row: a nil field is NULL (unlimited), any other value is the cap, 0 included; ErrConflict when q.Revision is outdated.
 	SetQuotas(ctx context.Context, userID string, q QuotaInput, setBy string) (*QuotaView, error)
 	ClearQuotas(ctx context.Context, userID string) (*QuotaView, error)
 
 	ListUserSessions(ctx context.Context, userID string, now time.Time) ([]SessionView, error)
-	// RevokeAllUserSessions revokes every live session of userID; zero sessions is not an error.
+	// RevokeAllUserSessions revokes every session, API key, remembered device and unused sign-in link of userID; having none is not an error.
 	RevokeAllUserSessions(ctx context.Context, userID string) error
 
 	ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error)
-	// UnlinkOwnAccount counts only passkeys of passkeyDomain when it protects an account's last login method.
-	UnlinkOwnAccount(ctx context.Context, userID, mcUUID, passkeyDomain string) error
+	// UnlinkOwnAccount returns ErrLastLoginMethod for the only link when no other sign-in method would be left.
+	UnlinkOwnAccount(ctx context.Context, userID, mcUUID string, on SignInSupport) error
 	UnlinkAccount(ctx context.Context, userID, mcUUID string) error
 	LinkAccount(ctx context.Context, userID, mcUUID, authSource string) error
 
@@ -476,6 +533,11 @@ type Repo interface {
 	IssueMigrationCode(ctx context.Context, sourceUserID, targetUserID, session, codeHash string, now, expiresAt time.Time) error
 	// RedeemMigration atomically transfers ownership and retires the source; quota refusals preserve the code and credentials never move.
 	RedeemMigration(ctx context.Context, targetUserID, codeHash string, now time.Time) (sourceUserID string, movedServers []string, err error)
+}
+
+type SettingChange struct {
+	Key             string
+	Expected, Value []byte
 }
 
 type ListUsersOpts struct {
@@ -548,6 +610,7 @@ type QuotaView struct {
 	MaxCPUMilli  *int   `json:"max_cpu_milli,omitempty"`
 	MaxMemoryMB  *int   `json:"max_memory_mb,omitempty"`
 	MaxStorageGB *int   `json:"max_storage_gb,omitempty"`
+	Revision     string `json:"revision"`
 }
 
 // QuotaInput replaces all four caps at once: absent or null is unlimited, 0 grants none.
@@ -556,6 +619,8 @@ type QuotaInput struct {
 	MaxCPUMilli  *int `json:"max_cpu_milli,omitempty"`
 	MaxMemoryMB  *int `json:"max_memory_mb,omitempty"`
 	MaxStorageGB *int `json:"max_storage_gb,omitempty"`
+	// Revision is the QuotaView the caps are based on; empty replaces whatever is stored.
+	Revision string `json:"revision,omitempty"`
 }
 
 // Source is "user", "default" or "" (unlimited claims, no server creation, nil Limits).

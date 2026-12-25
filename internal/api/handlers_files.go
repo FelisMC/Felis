@@ -7,10 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/fileedit"
@@ -50,6 +54,17 @@ func (a *API) handleInternalFileBrowser(w http.ResponseWriter, r *http.Request) 
 	a.FileBrowser.ServeHTTP(w, r)
 }
 
+const (
+	fileContentSlots   = 6 // about 30 MiB each while content of the largest size is decoded
+	fileContentPerUser = 2
+	fileContentWait    = 10 * time.Second
+)
+
+var (
+	fileContentSem    = make(chan struct{}, fileContentSlots)
+	fileContentByUser sync.Map // account → chan struct{}
+)
+
 // writeFileRequest distinguishes omitted content from an explicit empty file; content is base64-encoded bytes.
 type writeFileRequest struct {
 	Content       *[]byte `json:"content"`
@@ -64,7 +79,10 @@ func (a *API) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	path := r.URL.Query().Get("path")
+	path, ok := queryPath(w, r)
+	if !ok {
+		return
+	}
 
 	ls, err := a.Files.List(r.Context(), name, path)
 	if err != nil {
@@ -121,7 +139,7 @@ func (a *API) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body writeFileRequest
-	if err := decodeJSONLimit(w, r, &body, (fileedit.MaxWriteBytes+2)/3*4+4096); err != nil {
+	if err := decodeFileContent(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -186,13 +204,53 @@ func (a *API) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 
 // requirePath writes a 400 response when returning false.
 func requirePath(w http.ResponseWriter, r *http.Request) (string, bool) {
-	path := r.URL.Query().Get("path")
+	path, ok := queryPath(w, r)
+	if !ok {
+		return "", false
+	}
 	if path == "" {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request",
 			"the ?path= query parameter is required"))
 		return "", false
 	}
 	return path, true
+}
+
+// queryPath accepts an empty path and writes a 400 response when returning false.
+func queryPath(w http.ResponseWriter, r *http.Request) (string, bool) {
+	path := r.URL.Query().Get("path")
+	if err := checkPathText(path); err != nil {
+		writeError(w, r, err)
+		return "", false
+	}
+	return path, true
+}
+
+func checkPathText(path string) error {
+	if !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
+		return newError(http.StatusBadRequest, "bad_path", "the path contains text that is not valid UTF-8 or holds a NUL character")
+	}
+	return nil
+}
+
+func userContentSlots(user string) chan struct{} {
+	slots, _ := fileContentByUser.LoadOrStore(user, make(chan struct{}, fileContentPerUser))
+	return slots.(chan struct{})
+}
+
+// decodeFileContent takes the account's own slot first, so one account's slow bodies cannot hold every shared slot.
+func decodeFileContent(w http.ResponseWriter, r *http.Request, body *writeFileRequest) error {
+	freeUser, ok := acquireSlot(r.Context(), userContentSlots(streamKey(principalFromContext(r.Context()))), fileContentWait)
+	if !ok {
+		return fileEditError(fileedit.ErrTooManyJobs)
+	}
+	defer freeUser()
+	freeSlot, ok := acquireSlot(r.Context(), fileContentSem, fileContentWait)
+	if !ok {
+		return fileEditError(fileedit.ErrTooManyJobs)
+	}
+	defer freeSlot()
+	return decodeJSONLimit(w, r, body, (fileedit.MaxWriteBytes+2)/3*4+4096)
 }
 
 func (a *API) handleMkdir(w http.ResponseWriter, r *http.Request) {
@@ -263,6 +321,10 @@ func (a *API) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.To == "" {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "the to field is required"))
+		return
+	}
+	if err := checkPathText(body.To); err != nil {
+		writeError(w, r, err)
 		return
 	}
 	release, ok := a.acquireFileWorld(w, r, name, maintenance.KindFileWrite, "wait for the server to stop or finish starting before editing its files")
@@ -519,38 +581,47 @@ func liveExperienceFile(r *http.Request, name string) bool {
 		r.URL.Query().Get("path") == naming.ExperienceConfigFile
 }
 
-// writeFileEditError maps timeouts to 504 and hides unrecognized executor errors behind 500.
 func writeFileEditError(w http.ResponseWriter, r *http.Request, err error) {
+	writeError(w, r, fileEditError(err))
+}
+
+// fileEditError returns unrecognized executor errors unchanged, which writeError hides behind 500.
+func fileEditError(err error) error {
 	switch {
 	case errors.Is(err, fileedit.ErrNotFound):
-		writeError(w, r, newError(http.StatusNotFound, "not_found", "%s", err.Error()))
+		return newError(http.StatusNotFound, "not_found", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrBadPath):
-		writeError(w, r, newError(http.StatusBadRequest, "bad_path", "%s", err.Error()))
+		return newError(http.StatusBadRequest, "bad_path", "%s", err.Error())
+	case errors.Is(err, fileedit.ErrProtected):
+		return newError(http.StatusBadRequest, "path_protected", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrTooLarge):
-		writeError(w, r, newError(http.StatusRequestEntityTooLarge, "too_large", "%s", err.Error()))
+		return newError(http.StatusRequestEntityTooLarge, "too_large", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrConflict):
-		writeError(w, r, newError(http.StatusConflict, "file_changed", "%s", err.Error()))
+		return newError(http.StatusConflict, "file_changed", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrStageFull):
-		writeError(w, r, newError(http.StatusInsufficientStorage, "upload_staging_full", "there is no room to stage the file content"))
+		return newError(http.StatusInsufficientStorage, "upload_staging_full", "there is no room to stage the file content")
 	case errors.Is(err, fileedit.ErrNoSpace):
-		writeError(w, r, newError(http.StatusInsufficientStorage, "volume_full", "%s", err.Error()))
+		return newError(http.StatusInsufficientStorage, "volume_full", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrExists):
-		writeError(w, r, newError(http.StatusConflict, "file_exists", "%s", err.Error()))
+		return newError(http.StatusConflict, "file_exists", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrDigestMismatch):
-		writeError(w, r, newError(http.StatusBadRequest, "digest_mismatch", "%s", err.Error()))
+		return newError(http.StatusBadRequest, "digest_mismatch", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrReadDamaged):
-		writeError(w, r, newError(http.StatusBadGateway, "read_damaged",
-			"the file's bytes changed on their way from the file Job; read it again"))
+		return newError(http.StatusBadGateway, "read_damaged",
+			"the file's bytes changed on their way from the file Job; read it again")
 	case errors.Is(err, fileedit.ErrTooManyJobs):
-		writeError(w, r, newError(http.StatusTooManyRequests, "too_many_file_ops",
-			"too many file operations are running; wait for an existing operation to finish"))
+		return newError(http.StatusTooManyRequests, "too_many_file_ops",
+			"too many file operations are running; wait for an existing operation to finish")
 	case errors.Is(err, fileedit.ErrNoRoom):
-		writeError(w, r, newError(http.StatusServiceUnavailable, "files_no_room",
-			"the server's node has no room to run the file operation now; retry once a backup or another file operation has finished"))
+		return newError(http.StatusServiceUnavailable, "files_no_room",
+			"the server's node has no room to run the file operation now; retry once a backup or another file operation has finished")
+	case errors.Is(err, fileedit.ErrInterrupted):
+		log.Printf("api: %v", err)
+		return newError(http.StatusServiceUnavailable, "files_interrupted",
+			"the file operation ended before it finished; reload the folder and retry")
 	case errors.Is(err, context.DeadlineExceeded):
-		writeError(w, r, newError(http.StatusGatewayTimeout, "files_timeout",
-			"the file operation did not finish in time; retry shortly"))
-	default:
-		writeError(w, r, err)
+		return newError(http.StatusGatewayTimeout, "files_timeout",
+			"the file operation did not finish in time; retry shortly")
 	}
+	return err
 }

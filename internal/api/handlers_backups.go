@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -183,10 +184,12 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 			return nil, false
 		}
 	} else {
-		if p.IsAdmin() {
+		backup, err = a.Repo.LatestWorldCopy(r.Context(), rec.Name)
+		if errors.Is(err, ErrNotFound) && p.IsAdmin() {
 			backup, err = a.Repo.LatestBackup(r.Context(), rec.Name)
-		} else {
-			backup, err = a.Repo.LatestBackupForOwner(r.Context(), rec.Name, rec.OwnerID)
+		}
+		if err == nil && !backupAccessible(p, rec, collabRole, backup) {
+			err = ErrNotFound
 		}
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no restorable backup exists for this server"))
@@ -205,18 +208,21 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 	return backup, true
 }
 
-// archiveMovable lets an archive leave its server only once that server is gone from its former owner, and only into a server that owner holds.
+// archiveMovable lets an archive leave its server only once the ownership it was made under has ended, and only into a server that owner holds.
 func (a *API) archiveMovable(ctx context.Context, p *Principal, rec *ServerRecord, backup *BackupRecord) (bool, error) {
 	src, err := a.Repo.ServerByName(ctx, backup.ServerName)
 	gone := errors.Is(err, ErrNotFound)
 	if err != nil && !gone {
 		return false, err
 	}
-	if !gone && src.OwnerID == backup.FormerOwner {
+	if !gone && src.OwnerID == backup.FormerOwner && !backup.CreatedAt.Before(src.HeldSince) {
 		return false, nil
 	}
+	if p.UserID != "" && backup.FormerOwner == p.UserID && rec.OwnerID == p.UserID {
+		return true, nil
+	}
 	if !p.IsAdmin() {
-		return p.UserID != "" && backup.FormerOwner == p.UserID && rec.OwnerID == p.UserID, nil
+		return false, nil
 	}
 	if gone {
 		return true, nil
@@ -313,6 +319,9 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if !a.holdBackup(w, r, backup.ID) {
+		return
+	}
 	if !exists {
 		if err := a.Cluster.EnsureWorldVolume(r.Context(), name); err != nil {
 			writeLookupError(w, r, err)
@@ -327,22 +336,33 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		err = a.Restorer.Restore(r.Context(), name, backup.BackupRef, backup.SHA256)
 	}
 	if err != nil {
-		if isRestoreInProgress(err) {
-			writeError(w, r, newError(http.StatusConflict, "restore_in_progress",
-				"a restore of another backup is still running on this server's world; retry once it finishes"))
-			return
-		}
-		writeLookupError(w, r, err)
+		a.writeRestoreError(w, r, backup.BackupRef, err)
 		return
 	}
 
-	a.audit(r, "backup.restore", name)
+	a.auditDetail(r, "backup.restore", name, map[string]any{"backup_id": backup.ID, "safety_snapshot": snapshot})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"name":            name,
 		"status":          "restoring",
 		"backup_id":       backup.ID,
 		"safety_snapshot": snapshot,
 	})
+}
+
+// restoreHold outlasts a restore together with the safety snapshot in front of it.
+const restoreHold = 24 * time.Hour
+
+// holdBackup keeps retention away from a backup that a restore is about to read.
+func (a *API) holdBackup(w http.ResponseWriter, r *http.Request, id string) bool {
+	err := a.Repo.HoldBackup(r.Context(), id, a.now().Add(restoreHold))
+	if errors.Is(err, ErrNotFound) {
+		err = errNoBackup
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	return true
 }
 
 func (a *API) handleBackupNow(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +396,8 @@ func (a *API) backupCooldownAllowance(ctx context.Context, name string) error {
 		return nil
 	}
 	now := a.now()
-	last, err := a.Repo.LastBackupRequest(ctx, name, now.Add(-cooldown))
+	since := now.Add(-cooldown)
+	last, err := a.Repo.LastBackupRequest(ctx, name, since)
 	if err != nil {
 		return err
 	}
@@ -387,9 +408,31 @@ func (a *API) backupCooldownAllowance(ctx context.Context, name string) error {
 	if wait <= 0 {
 		return nil
 	}
+	if failed, err := a.manualBackupFailed(ctx, name, last, since); err != nil || failed {
+		return err
+	}
 	return newError(http.StatusTooManyRequests, "backup_cooldown",
 		"a backup of this server was started %s ago; the next one can start in %s",
 		now.Sub(last).Round(time.Second), wait.Round(time.Second)).retryAfter(wait)
+}
+
+// manualBackupFailed reports whether the manual backup requested at the given time ended without an archive.
+func (a *API) manualBackupFailed(ctx context.Context, name string, requested, since time.Time) (bool, error) {
+	if a.JobStatus == nil {
+		return false, nil
+	}
+	jobs, err := a.JobStatus.LatestJobs(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(jobs, func(j AsyncJob) bool { return j.Kind == "backup" && !j.Scheduled && !j.Replica })
+	if i < 0 {
+		// Kubernetes removes a finished Job before a long cooldown ends.
+		recorded, err := a.Repo.BackupRecordedSince(ctx, name, since.Add(-backupJobSkew))
+		return err == nil && !recorded, err
+	}
+	return JobState(jobs[i].State) == JobStateFailed &&
+		jobs[i].StartedAt.After(requested.Add(-backupJobSkew)), nil
 }
 
 func (a *API) backupStoreAllowance(ctx context.Context, ownerID string) error {
@@ -529,12 +572,11 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err))
 		return
 	}
-	rec, err := a.Repo.ServerByName(r.Context(), name)
-	if err != nil {
+	if _, err := a.Repo.ServerByName(r.Context(), name); err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
-	backup, err := a.Repo.LatestBackupForOwner(r.Context(), name, rec.OwnerID)
+	backup, err := a.Repo.LatestWorldCopy(r.Context(), name)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, r, newError(http.StatusNotFound, "no_backup", "no restorable backup exists for this server"))
 		return
@@ -565,13 +607,11 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if !a.holdBackup(w, r, backup.ID) {
+		return
+	}
 	if err := a.Restorer.Restore(r.Context(), name, backup.BackupRef, backup.SHA256); err != nil {
-		if isRestoreInProgress(err) {
-			writeError(w, r, newError(http.StatusConflict, "restore_in_progress",
-				"a restore is still running on this server's world; retry once it finishes"))
-			return
-		}
-		writeLookupError(w, r, err)
+		a.writeRestoreError(w, r, backup.BackupRef, err)
 		return
 	}
 	payload := auditPayload(map[string]any{"backup_id": backup.ID, "rebuild": true})

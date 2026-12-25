@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"time"
 
@@ -48,6 +49,18 @@ func (k *K8sCluster) EmergencyStop(ctx context.Context, name string) error {
 	})
 }
 
+// callOffRestartsBriefly keeps an unreachable database from holding up an emergency stop.
+func (a *API) callOffRestartsBriefly(ctx context.Context, name string) {
+	if a.Schedules == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := a.Schedules.CallOffRestarts(ctx, name, stoppedByHandDetail); err != nil {
+		log.Printf("api: emergency stop of %s: call off scheduled restarts: %v", name, err)
+	}
+}
+
 func (a *API) handleEmergencyStop(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
@@ -81,6 +94,7 @@ func (a *API) handleEmergencyStop(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	a.callOffRestartsBriefly(ctx, name)
 	if err := stopper.EmergencyStop(ctx, name); err != nil {
 		a.audit(r, "emergency_stop.failed", name)
 		writeLookupError(w, r, err)

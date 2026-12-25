@@ -104,7 +104,7 @@ func (a *API) blacklistIdentity(ctx context.Context, source, player string) (Bla
 	}
 	profile, err := lookupSourceProfile(ctx, src, player)
 	if err == nil {
-		return BlacklistEntry{MCUUID: profile.MCUUID, Username: gameProfileName(ctx, sources, src, profile.Name)}, nil
+		return BlacklistEntry{MCUUID: profile.MCUUID, Username: a.thirdPartyName(ctx, sources, src, profile.MCUUID, profile.Name)}, nil
 	}
 	id, notUUID := uuid.Parse(player)
 	var refused *apiError

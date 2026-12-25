@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"felis.lolicon.best/internal/authfactor"
 )
 
 // migrateEnv shares one fake store across source, target and third-party sessions, with captured mail and canned passkey proof.
@@ -186,6 +188,20 @@ func TestTheOwnerAccountCannotStartAMigration(t *testing.T) {
 	w := startMigrate(t, mk(nil).InternalHandler(), uuid)
 	if w.Code != http.StatusConflict || decodeErr(t, w) != "owner_protected" || len(repo.migrations) != 0 {
 		t.Fatalf("start = %d %s with %d migrations, want 409 owner_protected and none", w.Code, w.Body.String(), len(repo.migrations))
+	}
+}
+
+func TestAnAdminLinkWithoutAnInGameCodeCannotStartAMigration(t *testing.T) {
+	const uuid = "88888888-8888-8888-8888-888888888888"
+	repo := newFakeRepo()
+	repo.seedUser(UserView{ID: "u-admin", Username: "admin", Email: "admin@example.net", Role: "admin"})
+	if err := repo.LinkAccount(context.Background(), "u-admin", uuid, authSourceMojang); err != nil {
+		t.Fatal(err)
+	}
+	mk, _, _ := migrateEnv(repo)
+	w := startMigrate(t, mk(nil).InternalHandler(), uuid)
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != "link_unconfirmed" || len(repo.migrations) != 0 {
+		t.Fatalf("start = %d %s with %d migrations, want 403 link_unconfirmed and none", w.Code, w.Body.String(), len(repo.migrations))
 	}
 }
 
@@ -371,6 +387,57 @@ func TestMigrateConfirmFallsBackToEmailWhenPasskeysAreOff(t *testing.T) {
 	}
 	if b := do(eh, "GET", "/api/v1/account/migrate", "", nil); acctBody(t, b)["confirm_factor"] != "email_otp" {
 		t.Fatalf("status after confirm = %s, want confirm_factor email_otp", b.Body.String())
+	}
+}
+
+func TestMigrateConfirmWithAnAuthenticator(t *testing.T) {
+	const uuid = "88888888-8888-8888-8888-888888888888"
+	src := &Principal{UserID: "u1", Email: "old@example.net", Role: "user"}
+
+	repo := newFakeRepo()
+	repo.seedUser(UserView{ID: "u1", Username: "old", Email: "old@example.net", Role: "user"})
+	repo.links[uuid] = "u1"
+	repo.passkeyCreds["row1"] = PasskeyCredential{
+		ID: "row1", UserID: "u1", CredentialID: "cred-1", Domain: testPasskeyDomain, PublicKey: "k", UserVerified: true, CreatedAt: frozenNow,
+	}
+
+	mk, _, _ := migrateEnv(repo)
+	a := mk(src)
+	secret := authfactor.GenerateTOTPSecret()
+	enc, err := authfactor.EncryptSecret(a.FactorSecretKey, "u1", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.totps = map[string]TOTPRecord{"u1": {UserID: "u1", SecretEnc: enc, LastUsedStep: -1}}
+	code, err := authfactor.TOTPCode(secret, a.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ih, eh := a.InternalHandler(), a.ExternalHandler()
+	start := func() {
+		t.Helper()
+		if w := startMigrate(t, ih, uuid); w.Code != http.StatusCreated {
+			t.Fatalf("start: %d (%s)", w.Code, w.Body.String())
+		}
+	}
+	confirm := func() *httptest.ResponseRecorder {
+		return do(eh, "POST", "/api/v1/account/migrate/confirm/totp", `{"code":"`+code+`"}`, jsonHeader)
+	}
+
+	start()
+	if w := confirm(); w.Code != http.StatusConflict || decodeErr(t, w) != "passkey_required" {
+		t.Fatalf("authenticator beside a passkey: %d (%s), want 409 passkey_required", w.Code, w.Body.String())
+	}
+	delete(repo.passkeyCreds, "row1")
+	if w := confirm(); w.Code != http.StatusOK {
+		t.Fatalf("authenticator without a passkey: %d (%s), want 200", w.Code, w.Body.String())
+	}
+	start()
+	if w := confirm(); w.Code != http.StatusBadRequest || decodeErr(t, w) != "invalid_totp_code" {
+		t.Fatalf("the same code again: %d (%s), want 400 invalid_totp_code", w.Code, w.Body.String())
+	}
+	if m, err := repo.MigrationForSource(context.Background(), "u1"); err != nil || m.State != "initiated" {
+		t.Fatalf("migration after the refused code = %+v, %v; want still initiated", m, err)
 	}
 }
 

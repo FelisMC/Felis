@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -99,21 +100,46 @@ func podLogOptions(ctx context.Context, container string, tail int64) *corev1.Po
 	return opts
 }
 
-func startLogLineScanner(ctx context.Context, src io.Reader) <-chan string {
+func startLogLineReader(ctx context.Context, src io.Reader) <-chan string {
 	lines := make(chan string)
 	go func() {
 		defer close(lines)
-		scanner := bufio.NewScanner(src)
-		scanner.Buffer(make([]byte, 0, 64*1024), maxLogLineBytes)
-		for scanner.Scan() {
+		r := bufio.NewReaderSize(src, 64*1024)
+		for {
+			line, err := readLogLine(r)
+			if err != nil && line == "" {
+				return
+			}
 			select {
-			case lines <- scanner.Text():
+			case lines <- line:
 			case <-ctx.Done():
 				return
 			}
 		}
 	}()
 	return lines
+}
+
+const logLineCut = " … [line cut]"
+
+// readLogLine returns the next line without its line ending, keeping the first maxLogLineBytes of a longer one.
+func readLogLine(r *bufio.Reader) (string, error) {
+	var line []byte
+	cut := false
+	for {
+		part, err := r.ReadSlice('\n')
+		keep := min(len(part), maxLogLineBytes-len(line))
+		line = append(line, part[:keep]...)
+		cut = cut || keep < len(part)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		text := strings.TrimRight(string(line), "\r\n")
+		if cut {
+			text += logLineCut
+		}
+		return text, err
+	}
 }
 
 // relayLogStream commits SSE headers; validate JSON error conditions before calling it.
@@ -144,7 +170,7 @@ func relayLogStream(w http.ResponseWriter, r *http.Request, src io.ReadCloser, s
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	lines := startLogLineScanner(ctx, src)
+	lines := startLogLineReader(ctx, src)
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	recheck := time.NewTicker(streamRecheckEvery)
@@ -276,12 +302,25 @@ func (k *K8sBuildLogStreamer) StreamLogs(ctx context.Context, buildID string) (i
 		return nil, ErrNotFound
 	}
 	// backoffLimit=0 and RestartPolicyNever limit each build Job to one Pod.
-	podName := pods.Items[0].Name
+	pod := &pods.Items[0]
 
-	stream, err := k.clientset.CoreV1().Pods(k.namespace).GetLogs(podName,
-		podLogOptions(ctx, build.ContainerBuild, k.tailLines)).Stream(ctx)
+	stream, err := k.clientset.CoreV1().Pods(k.namespace).GetLogs(pod.Name,
+		podLogOptions(ctx, buildLogContainer(pod), k.tailLines)).Stream(ctx)
 	if err != nil {
 		return nil, ErrConsoleUnavailable
 	}
 	return stream, nil
+}
+
+// buildLogContainer is the build step, or the step that failed before the build could start.
+func buildLogContainer(pod *corev1.Pod) string {
+	for _, st := range pod.Status.InitContainerStatuses {
+		if st.Name == build.ContainerBuild {
+			break
+		}
+		if t := st.State.Terminated; t != nil && t.ExitCode != 0 {
+			return st.Name
+		}
+	}
+	return build.ContainerBuild
 }

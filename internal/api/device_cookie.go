@@ -107,15 +107,26 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 }
 
 func (a *API) loginIdentGateKey(r *http.Request, prefix, ident string) string {
-	low := strings.ToLower(ident)
 	if _, devID, ok := a.trustedDevice(r); ok {
-		return prefix + ":dev:" + devID + ":" + low
+		return deviceIdentGateKey(prefix, devID, ident)
 	}
 	src := "unknown"
 	if ip := a.clientIP(r); ip.IsValid() {
 		src = sourceKey(ip)
 	}
-	return prefix + ":src:" + src + ":" + low
+	return prefix + ":src:" + src + ":" + strings.ToLower(ident)
+}
+
+func deviceIdentGateKey(prefix, deviceID, ident string) string {
+	return prefix + ":dev:" + deviceID + ":" + strings.ToLower(ident)
+}
+
+func deviceBucket(prefix, userID, deviceID string) string {
+	return prefix + ":dev:" + userID + ":" + deviceID
+}
+
+func deviceAccountBucket(prefix, userID string) string {
+	return prefix + ":dev-acct:" + userID
 }
 
 // anonLoginBucket counts per sign-in identifier, matched account or not, so its exhaustion never reveals whether an account exists.
@@ -138,7 +149,7 @@ type factorAttempt struct {
 func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, prefix, ident, userID string) (factorAttempt, error) {
 	now := a.now()
 	if devID, ok := a.knownDeviceID(r, userID); ok {
-		devBucket, acctBucket := prefix+":dev:"+userID+":"+devID, prefix+":dev-acct:"+userID
+		devBucket, acctBucket := deviceBucket(prefix, userID, devID), deviceAccountBucket(prefix, userID)
 		admitted, wait, err := a.Repo.ReserveFactorAttempt(ctx, devBucket, now, factorDeviceWindow, factorDeviceMaxAttempts)
 		if err != nil || !admitted {
 			return factorAttempt{wait: wait}, err
@@ -165,15 +176,34 @@ func (a *API) completeLoginFactorAttempt(ctx context.Context, attempt factorAtte
 	}
 }
 
-// clearLoginLockouts lifts the account's new-browser lockout, and the redeeming network's, once it has signed in through a setup link.
+// clearLoginLockouts lifts the lockouts of new browsers, of the redeeming network and of every remembered browser once the account has signed in through a setup link.
 func (a *API) clearLoginLockouts(r *http.Request, u *StaffUser) {
 	for _, prefix := range []string{"totp-login", "pw-login"} {
+		devices := a.clearDeviceLockouts(r.Context(), prefix, u.ID)
 		for _, ident := range []string{u.Username, u.Email} {
 			if ident == "" {
 				continue
 			}
 			a.identFails.clear(a.loginIdentGateKey(r, prefix, ident))
+			for _, devID := range devices {
+				a.identFails.clear(deviceIdentGateKey(prefix, devID, ident))
+			}
 			a.completeLoginFactorAttempt(r.Context(), factorAttempt{clear: anonLoginBucket(prefix, ident)})
 		}
 	}
+}
+
+// clearDeviceLockouts resets the counters of the account's remembered browsers and returns the browsers that had one.
+func (a *API) clearDeviceLockouts(ctx context.Context, prefix, userID string) []string {
+	a.completeLoginFactorAttempt(ctx, factorAttempt{clear: deviceAccountBucket(prefix, userID)})
+	bucketPrefix := deviceBucket(prefix, userID, "")
+	keys, err := a.Repo.ClearFactorAttempts(ctx, bucketPrefix)
+	if err != nil {
+		log.Printf("api: clear sign-in attempts %s (request_id=%s): %v", bucketPrefix, requestIDFromContext(ctx), err)
+	}
+	devices := make([]string, 0, len(keys))
+	for _, key := range keys {
+		devices = append(devices, strings.TrimPrefix(key, bucketPrefix))
+	}
+	return devices
 }

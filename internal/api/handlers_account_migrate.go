@@ -80,6 +80,18 @@ func (a *API) handleMigrateStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if staffRole(source.Role) {
+		confirmed, err := a.linkConfirmed(r.Context(), sourceUserID, mcUUID)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if !confirmed {
+			writeError(w, r, newError(http.StatusForbidden, "link_unconfirmed",
+				"this Minecraft identity was linked without an in-game code; confirm it with /link before migrating"))
+			return
+		}
+	}
 	if isOwnerRole(source.Role) {
 		writeError(w, r, newError(http.StatusConflict, codeOwnerProtected,
 			"the owner account cannot be migrated to another account"))
@@ -159,7 +171,36 @@ func (a *API) passkeyMustConfirm(ctx context.Context, userID string) (bool, erro
 	return len(creds) > 0, nil
 }
 
-// handleMigrateConfirmOTPStart refuses email while a usable passkey is enrolled to prevent factor downgrade.
+// allowConfirmWithoutPasskey refuses weaker factors while a usable passkey is enrolled; false means the error response was written.
+func (a *API) allowConfirmWithoutPasskey(w http.ResponseWriter, r *http.Request, userID string) bool {
+	needPk, err := a.passkeyMustConfirm(r.Context(), userID)
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if needPk {
+		writeError(w, r, newError(http.StatusConflict, "passkey_required",
+			"this account has a passkey; confirm the migration with your passkey"))
+		return false
+	}
+	return true
+}
+
+// confirmMigration records proof that the caller has already verified and answers the request.
+func (a *API) confirmMigration(w http.ResponseWriter, r *http.Request, p *Principal, factor string) {
+	switch err := a.Repo.ConfirmMigration(r.Context(), p.UserID, factor, currentSessionHash(r), a.now()); {
+	case errors.Is(err, ErrConflict):
+		writeError(w, r, newError(http.StatusConflict, "already_confirmed",
+			"this migration has already been confirmed"))
+		return
+	case err != nil:
+		writeError(w, r, err)
+		return
+	}
+	a.audit(r, "account.migrate.confirmed", "")
+	writeJSON(w, http.StatusOK, map[string]any{"confirmed": true})
+}
+
 func (a *API) handleMigrateConfirmOTPStart(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !requireNoAPIKey(w, r, p) {
@@ -168,19 +209,12 @@ func (a *API) handleMigrateConfirmOTPStart(w http.ResponseWriter, r *http.Reques
 	if _, ok := a.requireInitiatedMigration(w, r, p.UserID); !ok {
 		return
 	}
-	needPk, err := a.passkeyMustConfirm(r.Context(), p.UserID)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if needPk {
-		writeError(w, r, newError(http.StatusConflict, "passkey_required",
-			"this account has a passkey; confirm the migration with your passkey"))
+	if !a.allowConfirmWithoutPasskey(w, r, p.UserID) {
 		return
 	}
 	if p.Email == "" || !p.EmailVerified {
 		writeError(w, r, newError(http.StatusConflict, "no_step_up_factor",
-			"no verified email or passkey on this account to confirm the migration"))
+			"this account has no verified email to confirm the migration; use an authenticator instead"))
 		return
 	}
 	a.startStepUpOTP(w, r, p, otpPurposeMigrate, "migrate:confirm:", "account.migrate.confirm_otp_sent")
@@ -205,30 +239,39 @@ func (a *API) handleMigrateConfirmOTPVerify(w http.ResponseWriter, r *http.Reque
 	if _, ok := a.requireInitiatedMigration(w, r, p.UserID); !ok {
 		return
 	}
-	needPk, err := a.passkeyMustConfirm(r.Context(), p.UserID)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if needPk {
-		writeError(w, r, newError(http.StatusConflict, "passkey_required",
-			"this account has a passkey; confirm the migration with your passkey"))
+	if !a.allowConfirmWithoutPasskey(w, r, p.UserID) {
 		return
 	}
 	if !a.verifyStepUpOTP(w, r, p, otpPurposeMigrate, "migrate_confirm", code) {
 		return
 	}
-	if err := a.Repo.ConfirmMigration(r.Context(), p.UserID, "email_otp", currentSessionHash(r), a.now()); err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "already_confirmed",
-				"this migration has already been confirmed"))
-			return
-		}
+	a.confirmMigration(w, r, p, "email_otp")
+}
+
+func (a *API) handleMigrateConfirmTOTP(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if !requireNoAPIKey(w, r, p) {
+		return
+	}
+	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	a.audit(r, "account.migrate.confirmed", "")
-	writeJSON(w, http.StatusOK, map[string]any{"confirmed": true})
+	var req totpCodeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if _, ok := a.requireInitiatedMigration(w, r, p.UserID); !ok {
+		return
+	}
+	if !a.allowConfirmWithoutPasskey(w, r, p.UserID) {
+		return
+	}
+	if !a.verifyStepUpTOTP(w, r, p, "totp-migrate", "migrate_totp", req.Code) {
+		return
+	}
+	a.confirmMigration(w, r, p, "totp")
 }
 
 func (a *API) handleMigrateConfirmPasskeyBegin(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +287,7 @@ func (a *API) handleMigrateConfirmPasskeyBegin(w http.ResponseWriter, r *http.Re
 		return
 	}
 	a.beginStepUpPasskey(w, r, p, passkeyPurposeMigrate,
-		"no passkey enrolled; confirm the migration with an email code")
+		"no passkey enrolled; confirm the migration with an authenticator or an email code")
 }
 
 func (a *API) handleMigrateConfirmPasskeyFinish(w http.ResponseWriter, r *http.Request) {
@@ -271,17 +314,7 @@ func (a *API) handleMigrateConfirmPasskeyFinish(w http.ResponseWriter, r *http.R
 	if !a.finishStepUpPasskey(w, r, p, passkeyPurposeMigrate, "migrate_passkey", req.Assertion) {
 		return
 	}
-	if err := a.Repo.ConfirmMigration(r.Context(), p.UserID, "passkey", currentSessionHash(r), a.now()); err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "already_confirmed",
-				"this migration has already been confirmed"))
-			return
-		}
-		writeError(w, r, err)
-		return
-	}
-	a.audit(r, "account.migrate.confirmed", "")
-	writeJSON(w, http.StatusOK, map[string]any{"confirmed": true})
+	a.confirmMigration(w, r, p, "passkey")
 }
 
 type migrateIssueCodeRequest struct {

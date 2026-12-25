@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"felis.lolicon.best/internal/dbbackup"
 )
@@ -14,18 +15,22 @@ type dbBackupView struct {
 
 // handleGetDBBackup treats only missing keys as no backup; store errors remain failures.
 func (a *API) handleGetDBBackup(w http.ResponseWriter, r *http.Request) {
-	view := dbBackupView{Stale: true, MaxAgeSeconds: int64(dbbackup.StaleAfter.Seconds())}
 	st, err := recordedDBBackup(r.Context(), a.Repo)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if st == nil {
-		writeJSON(w, http.StatusOK, view)
-		return
+	var installed time.Time
+	if a.InstalledAt != nil {
+		installed = a.InstalledAt(r.Context())
 	}
-	st.DailyAt = st.Daily()
-	view.Last = st
-	view.Stale = a.now().Sub(st.DailyAt) > dbbackup.StaleAfter
+	view := dbBackupView{
+		Last:          st,
+		Stale:         dbbackup.DailyMissed(st, installed, a.now()),
+		MaxAgeSeconds: int64(dbbackup.StaleAfter.Seconds()),
+	}
+	if st != nil {
+		st.DailyAt = st.Daily()
+	}
 	writeJSON(w, http.StatusOK, view)
 }

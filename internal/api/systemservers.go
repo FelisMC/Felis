@@ -7,9 +7,9 @@ import (
 	"felis.lolicon.best/internal/naming"
 )
 
-// System services have no ownership row; staff manage existing objects while creation and claims still reject reserved names.
+// System services have no ownership row; staff and the internal face, which has no principal, reach existing objects.
 func validateManagedServerName(r *http.Request, name string) error {
-	if p := principalFromContext(r.Context()); naming.IsSystemServer(name) && p != nil && p.IsAdmin() {
+	if p := principalFromContext(r.Context()); naming.IsSystemServer(name) && (p == nil || p.IsAdmin()) {
 		return naming.ValidateSystemServerName(name)
 	}
 	return naming.ValidateServerName(name)

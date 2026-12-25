@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -10,8 +11,11 @@ import (
 	"felis.lolicon.best/internal/naming"
 )
 
-// scheduleRunTimeout bounds work that outlives the request so a disconnect cannot interrupt the first step.
-const scheduleRunTimeout = 30 * time.Second
+const (
+	// scheduleStepTimeout bounds a manual run's first step, which outlives the request, and covers a live backup's flush.
+	scheduleStepTimeout = 4 * time.Minute
+	scheduleAnswerAfter = 20 * time.Second
+)
 
 func (a *API) scheduleServer(w http.ResponseWriter, r *http.Request) (*ServerRecord, bool) {
 	name := r.PathValue("name")
@@ -181,19 +185,23 @@ func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s, err := a.Schedules.GetSchedule(r.Context(), rec.Name, id)
+	due, err := a.Schedules.ScheduleToRun(r.Context(), rec.Name, id)
 	if err != nil {
 		writeScheduleError(w, r, err)
 		return
 	}
-	if s.OwnerID != rec.OwnerID {
+	s := &due.Schedule
+	if s.OwnerID != due.ServerOwner {
 		writeError(w, r, newError(http.StatusConflict, "schedule_stale",
 			"the server has a new owner since this schedule was saved; save it again first"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), scheduleRunTimeout)
-	defer cancel()
-	now := a.now()
+	if due.AuthorLostAccess {
+		writeError(w, r, newError(http.StatusConflict, "schedule_author_gone",
+			"the account that last saved this schedule lost access to the server; save it again first"))
+		return
+	}
+	ctx, now := context.WithoutCancel(r.Context()), a.now()
 	claimed, err := a.Schedules.ClaimScheduleRun(ctx, id, nil, nil, now)
 	if err != nil {
 		writeError(w, r, err)
@@ -205,7 +213,7 @@ func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	a.auditSchedule(r, "schedule.run_now", s)
 	markClaimed(s, now)
-	if err := a.beginStep(ctx, s); err != nil {
+	if err := a.beginManualRun(ctx, s); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -215,6 +223,27 @@ func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, after)
+}
+
+// beginManualRun waits only briefly for the first step, which carries on in the background.
+func (a *API) beginManualRun(ctx context.Context, s *Schedule) error {
+	id, server := s.ID, s.Server
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, scheduleStepTimeout)
+		defer cancel()
+		err := a.beginStep(ctx, s)
+		if err != nil {
+			log.Printf("api: schedule %d of %s: %v", id, server, err)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(scheduleAnswerAfter):
+		return nil
+	}
 }
 
 func (a *API) firstRun(s *Schedule) *time.Time {

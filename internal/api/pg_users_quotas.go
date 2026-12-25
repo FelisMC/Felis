@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -28,6 +29,7 @@ func (p *PGRepo) CompleteOwnerSetup(ctx context.Context, newUserID string, now t
 		`SELECT u.id, u.username, u.email_verified OR EXISTS (
 		   SELECT 1 FROM webauthn_credentials c WHERE c.user_id = u.id) OR EXISTS (
 		   SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND NOT t.pending)
+		   OR (u.role = 'owner' AND COALESCE(u.owner_password_hash, '') <> '')
 		 FROM users u WHERE u.role IN ('owner', 'admin') AND u.deleted_at IS NULL
 		 ORDER BY (u.role = 'owner') DESC, u.created_at, u.id LIMIT 1 FOR UPDATE`,
 	).Scan(&userID, &username, &onboarded)
@@ -63,9 +65,11 @@ func (p *PGRepo) CompleteOwnerSetup(ctx context.Context, newUserID string, now t
 	return userID, username, nil
 }
 
+// UserByUsername ignores case, and an exact match wins among older accounts whose names differ only in case.
 func (p *PGRepo) UserByUsername(ctx context.Context, username string) (*StaffUser, error) {
 	const q = `SELECT id, username, COALESCE(email, ''), role::text, email_verified
-		FROM users WHERE username = $1 AND disabled = false AND deleted_at IS NULL`
+		FROM users WHERE lower(username) = lower($1) AND disabled = false AND deleted_at IS NULL
+		ORDER BY (username = $1) DESC, created_at LIMIT 1`
 	var u StaffUser
 	switch err := p.db.QueryRowContext(ctx, q, username).Scan(
 		&u.ID, &u.Username, &u.Email, &u.Role, &u.EmailVerified); {
@@ -103,14 +107,45 @@ func (p *PGRepo) UserByID(ctx context.Context, id string) (*StaffUser, error) {
 	return &u, nil
 }
 
-// UpsertOwner's reset re-enables the Owner, drops the emergency password and TOTP, keeps the email when none is given, and leaves a new email unverified.
+func (p *PGRepo) SetupTokenUser(ctx context.Context, tokenHash string, now time.Time) (*StaffUser, error) {
+	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text, u.email_verified
+		FROM setup_tokens st JOIN users u ON u.id = st.user_id
+		WHERE st.token_hash = $1 AND st.consumed_at IS NULL AND st.expires_at > $2
+		  AND u.disabled = false AND u.deleted_at IS NULL`
+	var u StaffUser
+	switch err := p.db.QueryRowContext(ctx, q, tokenHash, now).Scan(
+		&u.ID, &u.Username, &u.Email, &u.Role, &u.EmailVerified); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, err
+	}
+	return &u, nil
+}
+
+// revokeUserAccessTx deletes sign-in links first so that a link being redeemed at the same moment leaves no live session.
+func revokeUserAccessTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	for _, stmt := range []string{
+		`DELETE FROM setup_tokens WHERE user_id = $1`,
+		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpsertOwner resets the Owner: it revokes all existing access and leaves a new email unverified.
 func (p *PGRepo) UpsertOwner(ctx context.Context, id, username, email string) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('owner_password_fallback'))`); err != nil {
+	if err := lockOwnerPasswordTx(ctx, tx); err != nil {
 		return err
 	}
 	var ownerID string
@@ -123,6 +158,9 @@ func (p *PGRepo) UpsertOwner(ctx context.Context, id, username, email string) er
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = $1`, ownerID); err != nil {
+		return err
+	}
+	if err := revokeUserAccessTx(ctx, tx, ownerID); err != nil {
 		return err
 	}
 	if err := writeOwnerPasswordFallbackFlag(ctx, tx); err != nil {
@@ -146,10 +184,19 @@ func (p *PGRepo) OwnerUsername(ctx context.Context) (string, error) {
 }
 
 func (p *PGRepo) InsertOperator(ctx context.Context, id, username, email string) error {
-	_, err := p.db.ExecContext(ctx,
-		`INSERT INTO users (id, username, email, role) VALUES ($1, $2, NULLIF($3, ''), 'admin')`,
+	res, err := p.db.ExecContext(ctx,
+		`INSERT INTO users (id, username, email, role)
+		 SELECT $1::text, $2::text, NULLIF($3::text, ''), 'admin'::user_role
+		 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(username) = lower($2::text))`,
 		id, username, email)
-	if err != nil && isUniqueViolation(err) {
+	if err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
 		return ErrConflict
 	}
 	return err
@@ -172,7 +219,7 @@ func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView,
 	if opts.Query != "" {
 		argn++
 		where += fmt.Sprintf(` AND (u.username ILIKE '%%' || $%d || '%%' OR u.email ILIKE '%%' || $%d || '%%')`, argn, argn)
-		args = append(args, opts.Query)
+		args = append(args, likeEscaper.Replace(opts.Query))
 	}
 	if opts.Role != "" {
 		argn++
@@ -197,7 +244,7 @@ func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView,
 		COALESCE((SELECT count(*) FROM servers s WHERE s.owner_id = u.id AND s.deleted_at IS NULL), 0)
 	  FROM users u` + where
 	argn++
-	q += fmt.Sprintf(` ORDER BY u.created_at DESC LIMIT $%d OFFSET $%d`, argn, argn+1)
+	q += fmt.Sprintf(` ORDER BY u.created_at DESC, u.id LIMIT $%d OFFSET $%d`, argn, argn+1)
 	args = append(args, limit, offset)
 
 	rows, err := p.db.QueryContext(ctx, q, args...)
@@ -258,7 +305,8 @@ func (p *PGRepo) UserDetail(ctx context.Context, userID string) (*UserDetail, er
 
 func (p *PGRepo) CreateUser(ctx context.Context, input CreateUserInput, _ string) (*UserView, error) {
 	const q = `INSERT INTO users (id, username, email, role)
-		VALUES (gen_random_uuid()::text, $1, NULLIF($2, ''), $3::user_role)
+		SELECT gen_random_uuid()::text, $1::text, NULLIF($2::text, ''), $3::user_role
+		WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(username) = lower($1::text))
 		ON CONFLICT (username) DO NOTHING
 		RETURNING id, username, COALESCE(email, ''), role::text, disabled, email_verified,
 			created_at, updated_at, 0`
@@ -286,14 +334,19 @@ func (p *PGRepo) UpdateUser(ctx context.Context, userID string, patch UpdateUser
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var prevRole string
+	var prevRole, prevUsername string
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT role::text FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
-		userID).Scan(&prevRole); {
+		`SELECT role::text, username FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
+		userID).Scan(&prevRole, &prevUsername); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
 		return nil, err
+	}
+	if patch.Username != nil && *patch.Username != prevUsername {
+		if err := requireFreeUsernameTx(ctx, tx, *patch.Username, userID); err != nil {
+			return nil, err
+		}
 	}
 
 	var sets []string
@@ -339,15 +392,8 @@ func (p *PGRepo) UpdateUser(ctx context.Context, userID string, patch UpdateUser
 		return nil, err
 	}
 	if patch.Role != nil && *patch.Role != prevRole {
-		stmts := []string{
-			`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-			`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-			`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-		}
-		for _, stmt := range stmts {
-			if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
-				return nil, err
-			}
+		if err := revokeUserAccessTx(ctx, tx, userID); err != nil {
+			return nil, err
 		}
 		if !isOwnerRole(*patch.Role) {
 			if _, err := tx.ExecContext(ctx,
@@ -355,11 +401,33 @@ func (p *PGRepo) UpdateUser(ctx context.Context, userID string, patch UpdateUser
 				return nil, err
 			}
 		}
+		if !staffRole(*patch.Role) {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM account_links WHERE user_id = $1 AND NOT confirmed`, userID); err != nil {
+				return nil, err
+			}
+		}
+		if err := disableStrandedSchedulesTx(ctx, tx, userID); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &v, nil
+}
+
+func requireFreeUsernameTx(ctx context.Context, tx *sql.Tx, username, exceptID string) error {
+	var taken bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE lower(username) = lower($1) AND id <> $2)`,
+		username, exceptID).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (p *PGRepo) userView(ctx context.Context, userID string) (*UserView, error) {
@@ -397,6 +465,20 @@ func lockOwnedServerNamesTx(ctx context.Context, tx *sql.Tx, userID string) ([]s
 	return servers, rows.Err()
 }
 
+// lockLiveOwnerTx serializes the ownership changes of one account and keeps it from being disabled or deleted meanwhile.
+func lockLiveOwnerTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
+		return err
+	}
+	var live int
+	err := tx.QueryRowContext(ctx,
+		`SELECT 1 FROM users WHERE id = $1 AND NOT disabled AND deleted_at IS NULL FOR SHARE`, userID).Scan(&live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errForbidden
+	}
+	return err
+}
+
 func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts func(context.Context, string) error) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -407,18 +489,27 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
 		return err
 	}
-	var exists bool
-	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)`,
-		userID).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
+	var id string
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, userID).Scan(&id); {
+	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
+	case err != nil:
+		return err
 	}
 	servers, err := lockOwnedServerNamesTx(ctx, tx, userID)
 	if err != nil {
 		return err
+	}
+	var protected sql.NullString
+	if err := tx.QueryRowContext(ctx,
+		`SELECT string_agg(name, ', ' ORDER BY name) FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND protected`,
+		userID).Scan(&protected); err != nil {
+		return err
+	}
+	if protected.Valid {
+		return newError(http.StatusConflict, "owns_protected_servers",
+			"the account owns protected servers (%s); transfer them or turn their protection off first", protected.String)
 	}
 	for _, name := range servers {
 		if err := clearPorts(ctx, name); err != nil {
@@ -441,14 +532,14 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 			return err
 		}
 	}
-	if err := disableAuthoredSchedulesTx(ctx, tx, userID, ""); err != nil {
+	if err := disableAuthoredSchedulesTx(ctx, tx, userID); err != nil {
 		return err
 	}
 
+	if err := revokeUserAccessTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	cleanupStmts := []string{
-		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-		`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-		`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
 		`DELETE FROM user_totp WHERE user_id = $1`,
 		`DELETE FROM account_links WHERE user_id = $1`,
@@ -482,19 +573,10 @@ func (p *PGRepo) SetUserDisabled(ctx context.Context, userID string, disabled bo
 	}
 
 	if disabled {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-			userID); err != nil {
+		if err := revokeUserAccessTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-			userID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-			userID); err != nil {
+		if err := disableStrandedSchedulesTx(ctx, tx, userID); err != nil {
 			return err
 		}
 	}
@@ -505,17 +587,20 @@ func (p *PGRepo) GetQuotas(ctx context.Context, userID string) (*QuotaView, erro
 	if err := p.requireLiveUser(ctx, userID); err != nil {
 		return nil, err
 	}
-	const q = `SELECT user_id, max_servers, max_cpu_milli, max_memory_mb, max_storage_gb
-		FROM quotas WHERE user_id = $1`
-	v := QuotaView{UserID: userID}
-	switch err := p.db.QueryRowContext(ctx, q, userID).Scan(
-		&v.UserID, &v.MaxServers, &v.MaxCPUMilli, &v.MaxMemoryMB, &v.MaxStorageGB); {
+	return readQuotaView(ctx, p.db, userID)
+}
+
+func readQuotaView(ctx context.Context, q rowQuerier, userID string) (*QuotaView, error) {
+	v := QuotaView{UserID: userID, Custom: true}
+	switch err := q.QueryRowContext(ctx,
+		`SELECT max_servers, max_cpu_milli, max_memory_mb, max_storage_gb FROM quotas WHERE user_id = $1`, userID).Scan(
+		&v.MaxServers, &v.MaxCPUMilli, &v.MaxMemoryMB, &v.MaxStorageGB); {
 	case errors.Is(err, sql.ErrNoRows):
-		return &v, nil
+		v.Custom = false
 	case err != nil:
 		return nil, err
 	}
-	v.Custom = true
+	v.Revision = revisionOf(v)
 	return &v, nil
 }
 
@@ -533,23 +618,43 @@ func (p *PGRepo) requireLiveUser(ctx context.Context, userID string) error {
 }
 
 func (p *PGRepo) SetQuotas(ctx context.Context, userID string, qi QuotaInput, setBy string) (*QuotaView, error) {
-	if err := p.requireLiveUser(ctx, userID); err != nil {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
-	v := QuotaView{}
-	if err := p.db.QueryRowContext(ctx,
+	defer tx.Rollback()
+
+	var live int
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, userID).Scan(&live); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, err
+	}
+	if qi.Revision != "" {
+		stored, err := readQuotaView(ctx, tx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if stored.Revision != qi.Revision {
+			return nil, ErrConflict
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO quotas (user_id, updated_by, max_servers, max_cpu_milli, max_memory_mb, max_storage_gb)
 		 VALUES ($1, $2, $3, $4, $5, $6)
 		 ON CONFLICT (user_id) DO UPDATE SET updated_by = EXCLUDED.updated_by,
 		   max_servers = EXCLUDED.max_servers, max_cpu_milli = EXCLUDED.max_cpu_milli,
-		   max_memory_mb = EXCLUDED.max_memory_mb, max_storage_gb = EXCLUDED.max_storage_gb
-		 RETURNING user_id, max_servers, max_cpu_milli, max_memory_mb, max_storage_gb`,
-		userID, setBy, qi.MaxServers, qi.MaxCPUMilli, qi.MaxMemoryMB, qi.MaxStorageGB).Scan(
-		&v.UserID, &v.MaxServers, &v.MaxCPUMilli, &v.MaxMemoryMB, &v.MaxStorageGB); err != nil {
+		   max_memory_mb = EXCLUDED.max_memory_mb, max_storage_gb = EXCLUDED.max_storage_gb`,
+		userID, setBy, qi.MaxServers, qi.MaxCPUMilli, qi.MaxMemoryMB, qi.MaxStorageGB); err != nil {
 		return nil, err
 	}
-	v.Custom = true
-	return &v, nil
+	v, err := readQuotaView(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return v, tx.Commit()
 }
 
 func (p *PGRepo) ClearQuotas(ctx context.Context, userID string) (*QuotaView, error) {
@@ -559,7 +664,7 @@ func (p *PGRepo) ClearQuotas(ctx context.Context, userID string) (*QuotaView, er
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM quotas WHERE user_id = $1`, userID); err != nil {
 		return nil, err
 	}
-	return &QuotaView{UserID: userID}, nil
+	return readQuotaView(ctx, p.db, userID)
 }
 
 func (p *PGRepo) UserByEmail(ctx context.Context, email string) (*StaffUser, error) {

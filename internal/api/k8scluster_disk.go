@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -16,6 +17,19 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// The panel reads these texts and the usage diskRefusal adds in diskRefusal.ts.
+const (
+	diskFullDetail       = "the server's world volume reached its disk quota; remove files and wait for a successful usage sample before starting"
+	diskUnmeasuredDetail = "the usage of the server's world volume could not be measured; reduce its number of files and wait for a successful usage sample before starting"
+)
+
+func diskRefusal(detail string, disk *ServerDiskUsage) string {
+	if disk == nil || disk.Coverage == v1alpha1.DiskCoverageNone {
+		return detail
+	}
+	return fmt.Sprintf("%s (last measured usage: %d of %d bytes)", detail, disk.UsedBytes, disk.LimitBytes)
+}
+
 type DiskUsageTarget struct {
 	Name      string
 	ServerUID types.UID
@@ -25,10 +39,12 @@ type DiskUsageTarget struct {
 }
 
 type ServerDiskUsage struct {
-	UsedBytes  int64     `json:"usedBytes"`
-	LimitBytes int64     `json:"limitBytes"`
-	SampledAt  time.Time `json:"sampledAt"`
-	Stale      bool      `json:"stale"`
+	UsedBytes  int64                 `json:"usedBytes"`
+	LimitBytes int64                 `json:"limitBytes"`
+	Coverage   v1alpha1.DiskCoverage `json:"coverage"`
+	SampledAt  time.Time             `json:"sampledAt"`
+	Stale      bool                  `json:"stale"`
+	Unmeasured bool                  `json:"unmeasured,omitempty"`
 }
 
 func serverDiskUsage(server *v1alpha1.MinecraftServer, now time.Time) (*ServerDiskUsage, bool) {
@@ -39,8 +55,10 @@ func serverDiskUsage(server *v1alpha1.MinecraftServer, now time.Time) (*ServerDi
 		return nil, latched
 	}
 	fresh := sample.FailedScans == 0 && v1alpha1.DiskSampleFresh(sample, now)
-	view := &ServerDiskUsage{UsedBytes: sample.UsedBytes, LimitBytes: limit, SampledAt: sample.SampledAt, Stale: !fresh || (latched && sample.UsedBytes < limit)}
-	return view, latched || (!sample.SampledAt.After(now) && (sample.UsedBytes >= limit || sample.FailedScans >= v1alpha1.DiskSampleFailureLimit))
+	reason := v1alpha1.DiskQuotaReason(server, sample.PVCUID, now)
+	view := &ServerDiskUsage{UsedBytes: sample.UsedBytes, LimitBytes: limit, Coverage: sample.Coverage, SampledAt: sample.SampledAt,
+		Stale: !fresh || (latched && sample.UsedBytes < limit), Unmeasured: reason == v1alpha1.DiskUnmeasured}
+	return view, latched || reason == v1alpha1.StopDiskFull || reason == v1alpha1.DiskUnmeasured
 }
 
 func (k *K8sCluster) DiskUsageTarget(ctx context.Context, name string) (DiskUsageTarget, error) {
@@ -83,19 +101,23 @@ func (k *K8sCluster) PublishDiskUsage(ctx context.Context, target DiskUsageTarge
 		if ok && old.FailedScans == 0 && !sampledAt.After(old.SampledAt) {
 			return old, ErrConflict
 		}
-		return v1alpha1.DiskUsageSample{UsedBytes: usedBytes, SampledAt: sampledAt.UTC()}, nil
+		return v1alpha1.DiskUsageSample{UsedBytes: usedBytes, Coverage: v1alpha1.DiskCoverageComplete, SampledAt: sampledAt.UTC()}, nil
 	})
 }
 
-func (k *K8sCluster) RecordDiskUsageFailure(ctx context.Context, target DiskUsageTarget, failedAt time.Time) error {
+// RecordDiskUsageFailure counts a failed scan and raises the stored usage to atLeast, the bytes the scan had counted.
+func (k *K8sCluster) RecordDiskUsageFailure(ctx context.Context, target DiskUsageTarget, atLeast int64, failedAt time.Time) error {
 	if failedAt.IsZero() || failedAt.After(k.clock()) {
 		return errors.New("invalid disk usage failure timestamp")
 	}
 	return k.patchDiskUsage(ctx, target, func(old v1alpha1.DiskUsageSample, ok bool) (v1alpha1.DiskUsageSample, error) {
 		if !ok {
-			return v1alpha1.DiskUsageSample{SampledAt: failedAt.UTC(), FailedScans: 1}, nil
+			old = v1alpha1.DiskUsageSample{Coverage: v1alpha1.DiskCoverageNone, SampledAt: failedAt.UTC()}
 		}
 		old.FailedScans++
+		if atLeast > old.UsedBytes {
+			old.UsedBytes, old.Coverage = atLeast, v1alpha1.DiskCoveragePartial
+		}
 		return old, nil
 	})
 }
@@ -134,21 +156,34 @@ func (k *K8sCluster) patchDiskUsage(ctx context.Context, target DiskUsageTarget,
 	})
 }
 
-func (k *K8sCluster) checkDiskQuota(ctx context.Context, server *v1alpha1.MinecraftServer) error {
+// diskQuotaReason judges the last sample of the world volume that is bound now.
+func (k *K8sCluster) diskQuotaReason(ctx context.Context, server *v1alpha1.MinecraftServer) (string, error) {
 	_, sampled := v1alpha1.ServerDiskSample(server)
 	if !sampled && v1alpha1.DiskQuotaReason(server, "", k.clock()) != v1alpha1.StopDiskFull {
-		return nil
+		return "", nil
 	}
 	var claim corev1.PersistentVolumeClaim
 	err := k.c.Get(ctx, types.NamespacedName{Namespace: k.namespace, Name: server.WorldPVC()}, &claim)
 	if err != nil && !apierrors.IsNotFound(err) {
-		return err
+		return "", err
 	}
 	if claim.Status.Phase != corev1.ClaimBound || claim.DeletionTimestamp != nil {
 		claim.UID = ""
 	}
-	if v1alpha1.DiskQuotaReason(server, claim.UID, k.clock()) == v1alpha1.StopDiskFull {
-		return newError(http.StatusConflict, "disk_full", "the server's world volume reached its disk quota; remove files and wait for a successful usage sample before starting")
+	return v1alpha1.DiskQuotaReason(server, claim.UID, k.clock()), nil
+}
+
+func (k *K8sCluster) checkDiskQuota(ctx context.Context, server *v1alpha1.MinecraftServer) error {
+	reason, err := k.diskQuotaReason(ctx, server)
+	if err != nil {
+		return err
+	}
+	disk, _ := serverDiskUsage(server, k.clock())
+	switch reason {
+	case v1alpha1.StopDiskFull:
+		return newError(http.StatusConflict, "disk_full", "%s", diskRefusal(diskFullDetail, disk))
+	case v1alpha1.DiskUnmeasured:
+		return newError(http.StatusConflict, "disk_full", "%s", diskRefusal(diskUnmeasuredDetail, disk))
 	}
 	return nil
 }

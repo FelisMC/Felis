@@ -38,11 +38,15 @@ const (
 var argonSem = make(chan struct{}, argonMaxConcurrent)
 
 func acquireArgonSlot(ctx context.Context) (func(), bool) {
-	timer := time.NewTimer(argonAcquireTimeout)
+	return acquireSlot(ctx, argonSem, argonAcquireTimeout)
+}
+
+func acquireSlot(ctx context.Context, slots chan struct{}, wait time.Duration) (func(), bool) {
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
-	case argonSem <- struct{}{}:
-		return func() { <-argonSem }, true
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
 	case <-timer.C:
 		return nil, false
 	case <-ctx.Done():
@@ -332,17 +336,7 @@ func (a *API) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if rec, err := a.Repo.GetTOTP(r.Context(), p.UserID); err == nil && !rec.Pending && !a.opensTOTP(p.UserID, rec.SecretEnc) {
-		if err := a.Repo.DeleteTOTP(r.Context(), p.UserID); err != nil {
-			writeError(w, r, err)
-			return
-		}
-	}
-	if err := a.Repo.UpsertPendingTOTP(r.Context(), p.UserID, enc, a.now()); err != nil {
-		if errors.Is(err, ErrTOTPAlreadyEnabled) {
-			writeError(w, r, newError(http.StatusConflict, "totp_already_enabled", "an authenticator app is already enabled; remove it first"))
-			return
-		}
+	if err := a.Repo.StageTOTP(r.Context(), p.UserID, enc, a.now()); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -358,6 +352,8 @@ func (a *API) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request) {
 		"account":     account,
 	})
 }
+
+var errTOTPNotPending = newError(http.StatusBadRequest, "totp_not_pending", "no pending TOTP enrollment")
 
 type totpCodeRequest struct {
 	Code string `json:"code"`
@@ -388,20 +384,23 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
-	if errors.Is(err, ErrNotFound) || (err == nil && !rec.Pending) {
-		writeError(w, r, newError(http.StatusBadRequest, "totp_not_pending", "no pending TOTP enrollment"))
-		return
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		writeError(w, r, err)
 		return
 	}
-	if rec.CreatedAt.Add(totpEnrollTTL).Before(a.now()) {
-		_ = a.Repo.DeleteTOTP(r.Context(), p.UserID)
+	staged, since, ok := rec.enrolling()
+	if !ok {
+		writeError(w, r, errTOTPNotPending)
+		return
+	}
+	if since.Add(totpEnrollTTL).Before(a.now()) {
+		if rec.Pending {
+			_ = a.Repo.DeleteTOTP(r.Context(), p.UserID)
+		}
 		writeError(w, r, newError(http.StatusBadRequest, "totp_enroll_expired", "pending TOTP enrollment expired; generate a new key"))
 		return
 	}
-	secret, err := authfactor.DecryptSecret(key, p.UserID, rec.SecretEnc)
+	secret, err := authfactor.DecryptSecret(key, p.UserID, staged)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -411,11 +410,18 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "invalid_totp_code", "invalid authenticator code"))
 		return
 	}
-	if err := a.Repo.ConfirmTOTP(r.Context(), p.UserID, step, a.now()); err != nil {
+	switch err := a.Repo.ConfirmTOTP(r.Context(), p.UserID, staged, step, a.now()); {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, r, errTOTPNotPending)
+		return
+	case err != nil:
 		writeError(w, r, err)
 		return
 	}
 	a.factorFails.clear(failKey)
+	if !rec.Pending && a.opensTOTP(p.UserID, rec.SecretEnc) {
+		a.revokeOtherSessionsAfter(r, "totp replacement")
+	}
 	a.audit(r, "account.totp_enrolled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 }
@@ -425,16 +431,11 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	hasAlt, err := a.signsInWithoutTOTP(r.Context(), p)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !hasAlt {
+	switch err := a.Repo.RemoveOwnTOTP(r.Context(), p.UserID, a.signInSupport(r.Context())); {
+	case errors.Is(err, ErrLastLoginMethod):
 		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "add another sign-in method before removing your authenticator app"))
 		return
-	}
-	if err := a.Repo.DeleteTOTP(r.Context(), p.UserID); err != nil {
+	case err != nil:
 		writeError(w, r, err)
 		return
 	}
@@ -443,16 +444,13 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 }
 
-// signsInWithoutTOTP reports whether a sign-in method that works on this host remains once the authenticator app is gone.
-func (a *API) signsInWithoutTOTP(ctx context.Context, p *Principal) (bool, error) {
-	ok, err := a.signsInByPasskeyOrEmail(ctx, p, a.Passkey != nil)
-	if err != nil || ok {
-		return ok, err
+func (a *API) signInSupport(ctx context.Context) SignInSupport {
+	return SignInSupport{
+		PasskeyDomain: a.passkeyDomain(),
+		Passkeys:      a.Passkey != nil,
+		Mail:          a.mailer(ctx) != nil,
+		OpensTOTP:     a.opensTOTP,
 	}
-	if staffRole(p.Role) {
-		return a.userHasOwnerPassword(ctx, p.UserID, p.Role)
-	}
-	return a.Repo.IsLinked(ctx, p.UserID)
 }
 
 // signsInByPasskeyOrEmail reports whether a passkey, where passkeysWork, or an email code signs p in.
@@ -584,7 +582,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errTeamModeOnly)
 		return
 	}
-	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), u.ID, step)
+	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), u.ID, rec.SecretEnc, step)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -677,19 +675,11 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	hasAlt, err := a.signsInByPasskeyOrEmail(r.Context(), p, a.Passkey != nil)
-	if err == nil && !hasAlt {
-		hasAlt, err = a.userHasConfirmedTOTP(r.Context(), p.UserID)
-	}
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !hasAlt {
+	switch err := a.Repo.DisableOwnerPassword(r.Context(), p.UserID, a.signInSupport(r.Context())); {
+	case errors.Is(err, ErrLastLoginMethod):
 		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll a passkey, authenticator app, or verified email before disabling password login"))
 		return
-	}
-	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, ""); err != nil {
+	case err != nil:
 		writeError(w, r, err)
 		return
 	}

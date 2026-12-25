@@ -33,6 +33,7 @@ const (
 	ChainAbandonServerGone     = "server_gone"
 	ChainAbandonServerStarted  = "server_started"
 	ChainAbandonRestoreBusy    = "restore_busy"
+	ChainAbandonBackupCorrupt  = "backup_corrupt"
 )
 
 var chainAbandonText = map[string]string{
@@ -41,6 +42,7 @@ var chainAbandonText = map[string]string{
 	ChainAbandonServerGone:     "the server no longer exists",
 	ChainAbandonServerStarted:  "the server was started before the restore could run",
 	ChainAbandonRestoreBusy:    "another restore is running on this world",
+	ChainAbandonBackupCorrupt:  "the backup to restore is damaged",
 }
 
 // chainAbandonMessage preserves unknown reason codes written by newer API versions.
@@ -62,6 +64,27 @@ func (a *API) snapshotFirst() (RestoreSnapshotter, bool) {
 	}
 	s, ok := a.Backuper.(RestoreSnapshotter)
 	return s, ok
+}
+
+// RecordRestores notes every restore that succeeded.
+func (a *API) RecordRestores(ctx context.Context) error {
+	if a.JobStatus == nil {
+		return nil
+	}
+	jobs, err := a.JobStatus.RestoreJobs(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, j := range jobs {
+		if j.Kind != "restore" || JobState(j.State) != JobStateSucceeded {
+			continue
+		}
+		if err := a.Repo.RecordRestore(ctx, j.Server, j.RestoreRef, j.FinishedAt); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", j.Name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // SettleRestoreChains retries restore creation failures and abandons chains only after snapshot failure or invalid state.
@@ -122,6 +145,9 @@ func (a *API) settleRestoreChain(ctx context.Context, c RestoreChain) (string, s
 	if err := a.Restorer.Restore(ctx, c.Server, c.BackupRef, c.BackupSHA256); err != nil {
 		if isRestoreInProgress(err) {
 			return maintenance.ThenRestoreAbandoned, ChainAbandonRestoreBusy, nil
+		}
+		if a.condemnArchive(ctx, c.BackupRef, err) {
+			return maintenance.ThenRestoreAbandoned, ChainAbandonBackupCorrupt, nil
 		}
 		if errors.Is(err, ErrNotFound) {
 			return maintenance.ThenRestoreAbandoned, ChainAbandonServerGone, nil

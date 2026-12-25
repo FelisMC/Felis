@@ -13,6 +13,9 @@ import (
 func maintenanceError(err error, notStopped string) error {
 	var busy *MaintenanceBusyError
 	switch {
+	case errors.As(err, &busy) && busy.Kind == maintenance.KindMigration:
+		return newError(http.StatusConflict, "maintenance_in_progress",
+			"this server's migration or failover has not ended; wait for it, or retry or abandon it if it failed")
 	case errors.As(err, &busy):
 		return newError(http.StatusConflict, "maintenance_in_progress",
 			"%s is running on this server's world; retry once it finishes", maintenanceLabel(busy.Kind))
@@ -47,19 +50,48 @@ func detachedCleanupCtx(ctx context.Context) (context.Context, context.CancelFun
 	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 }
 
-// acquireWorld returns a release callback detached from the request so client disconnects cannot strand the admission lock.
-func (a *API) acquireWorld(w http.ResponseWriter, r *http.Request, name, kind, notStopped string) (func(), bool) {
-	if err := a.Cluster.AcquireMaintenance(r.Context(), name, kind); err != nil {
-		writeLookupError(w, r, maintenanceError(err, notStopped))
-		return nil, false
+// lockWorld returns a release callback detached from ctx so client disconnects cannot strand the admission lock.
+func (a *API) lockWorld(ctx context.Context, name, kind, notStopped string) (func(), error) {
+	lock, err := a.Cluster.AcquireMaintenance(ctx, name, kind)
+	if err != nil {
+		return nil, maintenanceError(err, notStopped)
 	}
-	return func() { a.releaseMaintenance(r.Context(), name) }, true
+	return func() { a.releaseMaintenance(ctx, name, lock) }, nil
 }
 
-func (a *API) releaseMaintenance(ctx context.Context, name string) {
+func (a *API) acquireWorld(w http.ResponseWriter, r *http.Request, name, kind, notStopped string) (func(), bool) {
+	release, err := a.lockWorld(r.Context(), name, kind, notStopped)
+	if err != nil {
+		writeLookupError(w, r, err)
+		return nil, false
+	}
+	return release, true
+}
+
+// WithFileWorld runs a write of the platform itself under the locks a user's file write takes.
+func (a *API) WithFileWorld(ctx context.Context, name string, write func(context.Context) error) error {
+	info, err := a.Cluster.GetServer(ctx, name)
+	if err != nil {
+		return err
+	}
+	if serverIsRunning(*info) {
+		if err := a.Cluster.CheckFileAccess(ctx, name); err != nil {
+			return err
+		}
+		return write(ctx)
+	}
+	lock, err := a.Cluster.AcquireMaintenance(ctx, name, maintenance.KindFileWrite)
+	if err != nil {
+		return err
+	}
+	defer a.releaseMaintenance(ctx, name, lock)
+	return write(ctx)
+}
+
+func (a *API) releaseMaintenance(ctx context.Context, name, lock string) {
 	ctx, cancel := detachedCleanupCtx(ctx)
 	defer cancel()
-	if err := a.Cluster.ReleaseMaintenance(ctx, name); err != nil {
+	if err := a.Cluster.ReleaseMaintenance(ctx, name, lock); err != nil {
 		log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", name, err, maintenance.Grace)
 	}
 }
@@ -98,62 +130,71 @@ func sameClaimedAt(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-func (a *API) recheckAuthorizedServer(w http.ResponseWriter, r *http.Request, name string) (*ServerRecord, bool) {
-	p := principalFromContext(r.Context())
-	cur, err := a.managedServerRecord(r.Context(), name)
+// authorizedServer checks the current record of a server against the principal and server snapshot in ctx.
+func (a *API) authorizedServer(ctx context.Context, name string) (*ServerRecord, error) {
+	p := principalFromContext(ctx)
+	cur, err := a.managedServerRecord(ctx, name)
 	if err != nil {
-		writeLookupError(w, r, err)
-		return nil, false
+		return nil, err
 	}
 	action := ActionManage
-	snap, hasSnap := r.Context().Value(authServerKey{}).(authServerSnapshot)
+	snap, hasSnap := ctx.Value(authServerKey{}).(authServerSnapshot)
 	if hasSnap {
 		action = snap.action
 	}
-	allowed, collabRole, err := a.checkServerAccess(r.Context(), p, name, cur, action)
+	allowed, collabRole, err := a.checkServerAccess(ctx, p, name, cur, action)
 	if err != nil {
-		writeError(w, r, err)
-		return nil, false
+		return nil, err
 	}
 	if !allowed {
-		writeError(w, r, errForbidden)
-		return nil, false
+		return nil, errForbidden
 	}
 	if hasSnap && (p == nil || (!p.IsAdmin() && collabRole == "")) {
 		if cur.OwnerID != snap.ownerID || !sameClaimedAt(cur.ClaimedAt, snap.claimedAt) {
-			writeError(w, r, errForbidden)
-			return nil, false
+			return nil, errForbidden
 		}
+	}
+	return cur, nil
+}
+
+func (a *API) recheckAuthorizedServer(w http.ResponseWriter, r *http.Request, name string) (*ServerRecord, bool) {
+	cur, err := a.authorizedServer(r.Context(), name)
+	if err != nil {
+		writeLookupError(w, r, err)
+		return nil, false
 	}
 	return cur, true
 }
 
-func (a *API) acquireFileWorld(w http.ResponseWriter, r *http.Request, name, kind, notStopped string) (func(), bool) {
-	if _, ok := a.recheckAuthorizedServer(w, r, name); !ok {
-		return nil, false
+func (a *API) lockFileWorld(ctx context.Context, name, kind, notStopped string) (func(), error) {
+	if _, err := a.authorizedServer(ctx, name); err != nil {
+		return nil, err
 	}
-	info, err := a.Cluster.GetServer(r.Context(), name)
+	info, err := a.Cluster.GetServer(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	release := func() {}
+	if serverIsRunning(*info) {
+		err = maintenanceError(a.Cluster.CheckFileAccess(ctx, name), notStopped)
+	} else {
+		release, err = a.lockWorld(ctx, name, kind, notStopped)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.authorizedServer(ctx, name); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+func (a *API) acquireFileWorld(w http.ResponseWriter, r *http.Request, name, kind, notStopped string) (func(), bool) {
+	release, err := a.lockFileWorld(r.Context(), name, kind, notStopped)
 	if err != nil {
 		writeLookupError(w, r, err)
 		return nil, false
 	}
-	if !serverIsRunning(*info) {
-		release, ok := a.acquireWorld(w, r, name, kind, notStopped)
-		if !ok {
-			return nil, false
-		}
-		if _, ok := a.recheckAuthorizedServer(w, r, name); !ok {
-			release()
-			return nil, false
-		}
-		return release, true
-	}
-	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		writeLookupError(w, r, maintenanceError(err, notStopped))
-		return nil, false
-	}
-	if _, ok := a.recheckAuthorizedServer(w, r, name); !ok {
-		return nil, false
-	}
-	return func() {}, true
+	return release, true
 }

@@ -14,8 +14,10 @@ const (
 	maxServerTagLength = 20
 )
 
+// serverTagsRequest.Base is the tag list the edit started from; nil skips the comparison.
 type serverTagsRequest struct {
 	Tags []string `json:"tags"`
+	Base []string `json:"base"`
 }
 
 type serverTagsView struct {
@@ -80,7 +82,7 @@ func (a *API) handleSetServerTags(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.SetServerTags(r.Context(), name, tags); err != nil {
+	if err := a.Repo.SetServerTags(r.Context(), name, tags, body.Base); err != nil {
 		writeLookupError(w, r, err)
 		return
 	}

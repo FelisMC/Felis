@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/maintenance"
@@ -25,6 +27,28 @@ func gamePodOf(uid string, restarts int32) *corev1.Pod {
 		ObjectMeta: metav1.ObjectMeta{Name: "survival-0", Namespace: "minecraft", UID: types.UID(uid),
 			Labels: map[string]string{v1alpha1.LabelServer: "survival", v1alpha1.LabelComponent: gamePodComponent}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "server", RestartCount: restarts}}},
+	}
+}
+
+func TestAcquireLiveBackupTellsASilentConsoleFromABackupInProgress(t *testing.T) {
+	for _, c := range []struct {
+		held LiveFreeze
+		want error
+	}{
+		{LiveFreeze{Started: lockNow.Add(-time.Minute)}, ErrMaintenanceInProgress},
+		{LiveFreeze{Started: lockNow.Add(-10 * time.Minute)}, errLiveBackupConsole},
+		{LiveFreeze{Started: lockNow.Add(-10 * time.Minute), Job: "backup-survival-1"}, ErrMaintenanceInProgress},
+	} {
+		raw, err := json.Marshal(c.held)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := runningServer()
+		ms.Annotations = map[string]string{v1alpha1.AnnotationLiveBackup: string(raw)}
+		k, _ := lockCluster(t, ms, gamePodOf("pod-1", 0))
+		if _, err := k.AcquireLiveBackup(context.Background(), "survival"); !errors.Is(err, c.want) {
+			t.Errorf("held %s: %v, want %v", raw, err, c.want)
+		}
 	}
 }
 

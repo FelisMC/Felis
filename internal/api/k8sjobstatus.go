@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -74,7 +75,7 @@ func (k *K8sJobStatus) LatestJobs(ctx context.Context, serverName string) ([]Asy
 func (k *K8sJobStatus) explainFailures(ctx context.Context, serverName string, jobs []AsyncJob) {
 	failed := map[string]int{}
 	for i, j := range jobs {
-		if JobState(j.State) == JobStateFailed {
+		if JobState(j.State) == JobStateFailed && j.Dropped == "" {
 			failed[j.Name] = i
 		}
 	}
@@ -106,7 +107,7 @@ const outOfMemoryLine = "the job ran out of memory and the system stopped it (OO
 
 // lastTerminationLine prioritizes OOMKilled over stale output and caps the displayed line.
 func lastTerminationLine(pod *corev1.Pod) string {
-	for _, cs := range pod.Status.ContainerStatuses {
+	for _, cs := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		t := cs.State.Terminated
 		if t == nil || t.ExitCode == 0 {
 			continue
@@ -143,6 +144,11 @@ func jobToAsyncJob(j *batchv1.Job) (AsyncJob, bool) {
 		aj.RestoreRef = j.Annotations[jobRestoreRefAnnotation]
 	}
 	aj.Scheduled = aj.Kind == "backup" && j.Labels[jobBackupReasonLabel] == jobBackupReasonScheduled
+	aj.Replica = aj.Kind == "backup" && j.Labels[jobBackupReasonLabel] == jobBackupReasonReplica
+	if cause := j.Annotations[maintenance.AnnotationBackupDropped]; cause != "" && aj.State != string(JobStateSucceeded) {
+		aj.State, aj.Dropped = string(JobStateFailed), cause
+		aj.Message = cmp.Or(backupDroppedText[cause], cause)
+	}
 	return aj, true
 }
 
@@ -255,7 +261,7 @@ func jobOutcome(j *batchv1.Job) (AsyncJob, bool) {
 	default:
 		return AsyncJob{}, false
 	}
-	aj := AsyncJob{Name: j.Name, Kind: kind, State: string(JobStateRunning), StartedAt: j.CreationTimestamp.Time}
+	aj := AsyncJob{Name: j.Name, Kind: kind, Server: j.Labels[jobServerLabel], State: string(JobStateRunning), StartedAt: j.CreationTimestamp.Time}
 	if j.Status.StartTime != nil {
 		aj.StartedAt = j.Status.StartTime.Time
 	}

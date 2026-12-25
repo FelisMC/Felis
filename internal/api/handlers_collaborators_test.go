@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,9 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/fileedit"
+	"felis.lolicon.best/internal/maintenance"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 func seedCollaboratorFixture(t *testing.T, phase string, protected bool) (*API, *fakeRepo, *fakeCluster, *switchExternal) {
@@ -175,7 +179,6 @@ func TestProtectedServerIsolatesUnauthorizedAdminButNotItsOwner(t *testing.T) {
 		{"POST", "/api/v1/servers/survival/backup", "", nil},
 		{"POST", "/api/v1/servers/survival/restore-backup", `{"backup_id":"bk1"}`, jsonHeader},
 		{"DELETE", "/api/v1/backups/bk1", "", nil},
-		{"PUT", "/api/v1/servers/survival/retirement", `{"confirm":"survival","delete":true}`, jsonHeader},
 		{"POST", "/api/v1/servers/survival/migrations", `{"targetNode":"b"}`, jsonHeader},
 		{"GET", "/api/v1/servers/survival/collaborators", "", nil},
 		{"PUT", "/api/v1/servers/survival/collaborators/u-admin", `{"role":"manager"}`, jsonHeader},
@@ -191,17 +194,17 @@ func TestProtectedServerIsolatesUnauthorizedAdminButNotItsOwner(t *testing.T) {
 	ext.set(&Principal{UserID: "u-srv-owner", Role: "user"}, nil)
 	for _, tc := range []struct {
 		method, path, body string
-		refused            bool
+		want               int
 	}{
-		{"PATCH", "/api/v1/me/servers/survival", `{"displayName":"Renamed"}`, false},
-		{"POST", "/api/v1/servers/survival/wake", "", false},
-		{"PUT", "/api/v1/servers/survival/retirement", `{"confirm":"survival"}`, true},
-		{"PUT", "/api/v1/servers/survival/protection", `{"protected":false}`, true},
-		{"PUT", "/api/v1/servers/survival/collaborators/u-op", `{"role":"manager"}`, true},
+		{"PATCH", "/api/v1/me/servers/survival", `{"displayName":"Renamed"}`, http.StatusOK},
+		{"POST", "/api/v1/servers/survival/wake", "", http.StatusAccepted},
+		{"PUT", "/api/v1/servers/survival/retirement", `{"confirm":"survival"}`, http.StatusConflict},
+		{"PUT", "/api/v1/servers/survival/protection", `{"protected":false}`, http.StatusForbidden},
+		{"PUT", "/api/v1/servers/survival/collaborators/u-op", `{"role":"manager"}`, http.StatusForbidden},
 	} {
 		w := do(h, tc.method, tc.path, tc.body, jsonHeader)
-		if refused := w.Code == http.StatusForbidden; refused != tc.refused || (!refused && w.Code/100 != 2) {
-			t.Errorf("owner of the protected server %s %s: %d %s, want refused=%v", tc.method, tc.path, w.Code, w.Body.String(), tc.refused)
+		if w.Code != tc.want {
+			t.Errorf("owner of the protected server %s %s: %d %s, want %d", tc.method, tc.path, w.Code, w.Body.String(), tc.want)
 		}
 	}
 }
@@ -247,7 +250,7 @@ func TestCollaboratorManagementAndRoleBoundaries(t *testing.T) {
 		{"POST", "/api/v1/servers/survival/stop", "", nil, http.StatusAccepted},
 		{"DELETE", "/api/v1/servers/survival/stop", "", nil, http.StatusAccepted},
 		{"POST", "/api/v1/servers/survival/restart", "", nil, http.StatusAccepted},
-		{"POST", "/api/v1/servers/survival/kill", "", nil, http.StatusAccepted},
+		{"POST", "/api/v1/servers/survival/kill", "", nil, http.StatusForbidden},
 		{"GET", "/api/v1/servers/survival/console/history", "", nil, http.StatusOK},
 		{"GET", "/api/v1/servers/survival/usage", "", nil, http.StatusOK},
 		{"GET", "/api/v1/servers/survival/jobs", "", nil, http.StatusOK},
@@ -261,6 +264,7 @@ func TestCollaboratorManagementAndRoleBoundaries(t *testing.T) {
 		{"PATCH", "/api/v1/me/servers/survival", `{"displayName":"Op"}`, jsonHeader, http.StatusForbidden},
 		{"POST", "/api/v1/servers/survival/restore-backup", `{"backup_id":"bk1"}`, jsonHeader, http.StatusForbidden},
 		{"POST", "/api/v1/servers/survival/world/export", "", nil, http.StatusForbidden},
+		{"DELETE", "/api/v1/servers/survival/exports", "", nil, http.StatusForbidden},
 		{"POST", "/api/v1/servers/survival/backups/bk1/export", "", nil, http.StatusForbidden},
 		{"DELETE", "/api/v1/backups/bk1", "", nil, http.StatusNotFound},
 		{"PUT", "/api/v1/servers/survival/retirement", `{"confirm":"survival"}`, jsonHeader, http.StatusForbidden},
@@ -337,7 +341,7 @@ func TestStreamRevokedWhenProtectedOrCollaboratorRemoved(t *testing.T) {
 				return &Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true}
 			},
 			revoke: func(repo *fakeRepo) {
-				_ = repo.SetServerProtected(context.Background(), "survival", true)
+				_, _ = repo.SetServerProtected(context.Background(), "survival", true, "u-owner")
 			},
 		},
 		{
@@ -378,6 +382,68 @@ func TestStreamRevokedWhenProtectedOrCollaboratorRemoved(t *testing.T) {
 	}
 }
 
+func TestRemovedManagerLosesOpenTransfers(t *testing.T) {
+	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
+	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-mgr", CollabRoleManager, "u-srv-owner"); err != nil {
+		t.Fatal(err)
+	}
+	h := a.ExternalHandler()
+	manager := &Principal{UserID: "u-mgr", Role: "user"}
+
+	ext.set(manager, nil)
+	var export exportTicketView
+	w := do(h, "POST", "/api/v1/servers/survival/world/export", "", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &export); err != nil || w.Code != http.StatusAccepted {
+		t.Fatalf("world export = %d %s", w.Code, w.Body.String())
+	}
+	var upload struct {
+		ID string `json:"id"`
+	}
+	w = do(h, "POST", "/api/v1/servers/survival/files/uploads?path=plugins/a.jar", `{"size":3}`, jsonHeader)
+	if err := json.Unmarshal(w.Body.Bytes(), &upload); err != nil || w.Code != http.StatusCreated {
+		t.Fatalf("upload = %d %s", w.Code, w.Body.String())
+	}
+	status := "/api/v1/exports/" + export.Ticket
+	if w := do(h, "GET", status, "", nil); w.Code != http.StatusOK {
+		t.Fatalf("the manager's own export = %d %s", w.Code, w.Body.String())
+	}
+
+	ext.set(&Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true}, nil)
+	if w := do(h, "DELETE", "/api/v1/servers/survival/collaborators/u-mgr", "", nil); w.Code != http.StatusNoContent {
+		t.Fatalf("remove collaborator = %d %s", w.Code, w.Body.String())
+	}
+
+	ext.set(manager, nil)
+	for _, path := range []string{status, status + "/download"} {
+		if w := do(h, "GET", path, "", nil); w.Code != http.StatusForbidden {
+			t.Errorf("GET %s after the removal = %d %s, want 403", path, w.Code, w.Body.String())
+		}
+	}
+	if _, err := a.FileStage.Status("u-mgr", "survival", upload.ID); !errors.Is(err, fileedit.ErrNotStaged) {
+		t.Errorf("the removed manager's upload = %v, want %v", err, fileedit.ErrNotStaged)
+	}
+
+	ext.set(&Principal{UserID: "u-srv-owner", Role: "user"}, nil)
+	if w := do(h, "DELETE", "/api/v1/servers/survival/exports", "", nil); w.Code != http.StatusNoContent {
+		t.Fatalf("end exports = %d %s", w.Code, w.Body.String())
+	}
+	select {
+	case <-a.Exporter.(*fakeExporter).stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the abandoned export kept its Job on the world")
+	}
+}
+
+func TestPendingRestoreHoldsTheServerWithItsOwner(t *testing.T) {
+	a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", false)
+	cl.fileAccessErr = &MaintenanceBusyError{Kind: maintenance.KindRestore}
+	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
+	w := do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/assignment", `{"user_id":"u-stranger"}`, jsonHeader)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "maintenance_in_progress" || repo.owners["survival"].OwnerID != "u-srv-owner" {
+		t.Fatalf("assignment during a restore = %d %s, owner %q", w.Code, w.Body.String(), repo.owners["survival"].OwnerID)
+	}
+}
+
 func TestAPIKeysCannotChangeWhoRunsAServer(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
 	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-owner"); err != nil {
@@ -411,6 +477,29 @@ func TestCandidateEmailsAreMasked(t *testing.T) {
 	}
 }
 
+func TestOnlyTheOwnerSeesCollaboratorEmails(t *testing.T) {
+	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
+	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-mgr", CollabRoleManager, "u-owner"); err != nil {
+		t.Fatal(err)
+	}
+	h := a.ExternalHandler()
+	const path = "/api/v1/servers/survival/collaborators"
+	for _, tc := range []struct{ user, role, want string }{
+		{"u-owner", "owner", `"mgr@example.net"`},
+		{"u-admin", "admin", `"m***@example.net"`},
+	} {
+		ext.set(&Principal{UserID: tc.user, Role: tc.role, ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
+		for method, w := range map[string]*httptest.ResponseRecorder{
+			"GET": do(h, "GET", path, "", nil),
+			"PUT": do(h, "PUT", path+"/u-mgr", `{"role":"manager"}`, jsonHeader),
+		} {
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) {
+				t.Errorf("%s as %s = %d %s, want email %s", method, tc.role, w.Code, w.Body.String(), tc.want)
+			}
+		}
+	}
+}
+
 func TestAdminCannotRestoreAProtectedServersArchiveElsewhere(t *testing.T) {
 	a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", true)
 	repo.backups = append(repo.backups, fakeBackup{
@@ -433,6 +522,43 @@ func TestAdminCannotRestoreAProtectedServersArchiveElsewhere(t *testing.T) {
 	}
 }
 
+func TestManagerOnlyReducesAServerWithoutOwner(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"memory":"2Gi","cpu":"1","storage":"10Gi"}`, http.StatusOK},
+		{`{"memory":"8Gi"}`, http.StatusForbidden},
+		{`{"cpu":"4"}`, http.StatusForbidden},
+		{`{"cpu":""}`, http.StatusForbidden},
+		{`{"storage":"40Gi"}`, http.StatusForbidden},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", false)
+			a.DefaultMode = ModeTeam
+			repo.byName["survival"].OwnerID = ""
+			repo.collaborators["survival"] = map[string]string{"u-mgr": CollabRoleManager}
+			repo.serverResources["survival"] = ResourceSpec{CPUMilli: 2000, MemoryMB: 4096, StorageMB: 20480}
+			cl.byName["survival"].Resources.Limits = corev1.ResourceList{
+				corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi"),
+			}
+			ext.set(&Principal{UserID: "u-mgr", Email: "mgr@example.net", Role: "user"}, nil)
+
+			w := do(a.ExternalHandler(), "PATCH", "/api/v1/me/servers/survival", tc.body, jsonHeader)
+			if w.Code != tc.want {
+				t.Fatalf("status = %d %s, want %d", w.Code, w.Body.String(), tc.want)
+			}
+			_, patched := cl.patched["survival"]
+			if patched != (tc.want == http.StatusOK) {
+				t.Fatalf("patched = %v after status %d", patched, w.Code)
+			}
+			if tc.want == http.StatusForbidden && decodeErr(t, w) != "resize_admin_only" {
+				t.Fatalf("body = %s, want resize_admin_only", w.Body.String())
+			}
+		})
+	}
+}
+
 func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Running", false)
 	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-srv-owner")
@@ -445,7 +571,13 @@ func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 		return do(h, "POST", "/api/v1/servers/survival/command", string(body), jsonHeader)
 	}
 
-	for _, command := range []string{"say hi", "say ask an op to lp you", "give opuser stone"} {
+	for _, command := range []string{
+		"say hi",
+		"say ask an op to lp you",
+		"give opuser stone",
+		"whitelist add op",
+		"execute as @a run tp op ~ ~ ~",
+	} {
 		if w := send("u-op", command); w.Code != http.StatusOK {
 			t.Fatalf("operator %q = %d %s", command, w.Code, w.Body.String())
 		}
@@ -461,6 +593,8 @@ func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 		"sudo srvowner c:/op opuser",
 		`cmi sudo srvowner "lp user opuser permission set *"`,
 		"pex user opuser add *",
+		"execute if score run kill matches 1 run op opuser",
+		"execute run cmi op opuser run say hi",
 	} {
 		before := console.calls
 		if w := send("u-op", command); w.Code != http.StatusForbidden || decodeErr(t, w) != "permission_command_needs_manager" {

@@ -144,6 +144,7 @@ func TestAdminRevokeSessionChecksWhoseItIs(t *testing.T) {
 
 func TestRemovingAPasskeySignsOutOtherDevices(t *testing.T) {
 	f := newSessionsFixture(t)
+	f.api.Mailer = &captureMailer{}
 	f.repo.passkeyCreds["a"] = PasskeyCredential{ID: "a", UserID: "u1", CredentialID: "c-a", Domain: testPasskeyDomain, CreatedAt: frozenNow}
 
 	if w := do(f.eh, "DELETE", "/api/v1/account/passkey/credentials/a", "", asCookie(laptopTok)); w.Code != http.StatusNoContent {

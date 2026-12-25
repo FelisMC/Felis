@@ -314,14 +314,14 @@ func (a *API) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	if err := a.Repo.DeletePasskeyCredential(r.Context(), p.UserID, id, a.passkeyDomain()); err != nil {
+	if err := a.Repo.DeletePasskeyCredential(r.Context(), p.UserID, id, a.signInSupport(r.Context())); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found", "no such passkey"))
 			return
 		}
 		if errors.Is(err, ErrLastPasskey) {
 			writeError(w, r, newError(http.StatusConflict, "last_passkey",
-				"this is your only passkey and your email is not verified; add another passkey or verify an email first"))
+				"this is your only usable passkey; add another passkey, verify an email address or set up an authenticator first"))
 			return
 		}
 		writeError(w, r, err)

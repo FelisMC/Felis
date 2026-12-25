@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 )
 
 type fakeSnapshotter struct {
@@ -52,6 +55,32 @@ func (otherRestore) Error() string           { return "another restore" }
 func (otherRestore) RestoreInProgress() bool { return true }
 
 var _ RestoreSnapshotter = (*backupjob.Backuper)(nil)
+
+func TestOnlyASuccessfulRestoreReplacesTheRecordedWorld(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ends batchv1.JobConditionType
+		want []string
+	}{
+		{name: "still running"},
+		{name: "failed", ends: batchv1.JobFailed},
+		{name: "succeeded", ends: batchv1.JobComplete, want: []string{"survival<-/backups/survival/a.tar.gz"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := runningRestore(t)
+			if tc.ends != "" {
+				job.Status.Conditions = []batchv1.JobCondition{{Type: tc.ends, Status: corev1.ConditionTrue}}
+			}
+			_, c := lockCluster(t, stoppedServer(), job)
+			repo := newFakeRepo()
+			a := newTestAPI(repo, newFakeCluster())
+			a.JobStatus = NewK8sJobStatus(c, "minecraft")
+			if err := a.RecordRestores(context.Background()); err != nil || !slices.Equal(repo.restored, tc.want) {
+				t.Fatalf("recorded restores = %v, %v; want %v", repo.restored, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestRestoreStartsWithSafetySnapshot(t *testing.T) {
 	owner := &Principal{UserID: "owner1", Email: "owner1@example.net", Role: "user"}

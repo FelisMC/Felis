@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -57,7 +58,7 @@ type sessionProfile struct {
 	Properties []json.RawMessage `json:"properties"`
 }
 
-func normalizeHasJoinedProfile(ctx context.Context, sources []AuthSource, src AuthSource, prof *sessionProfile) (uuid.UUID, bool) {
+func (a *API) normalizeHasJoinedProfile(ctx context.Context, sources []AuthSource, src AuthSource, prof *sessionProfile) (uuid.UUID, bool) {
 	// Keep Mojang UUIDs unchanged and namespace third-party UUIDs before returning them downstream.
 	canonical, err := canonicalProfileUUID(src, prof.ID)
 	if err != nil {
@@ -68,17 +69,81 @@ func normalizeHasJoinedProfile(ctx context.Context, sources []AuthSource, src Au
 		if !mcUsernameRe.MatchString(prof.Name) {
 			return uuid.UUID{}, false
 		}
-		prof.Name = gameProfileName(ctx, sources, src, prof.Name)
+		prof.Name = a.thirdPartyName(ctx, sources, src, canonical.String(), prof.Name)
 	}
 	return canonical, true
 }
 
-// gameProfileName renames third-party collisions with official accounts only while Mojang login is active.
-func gameProfileName(ctx context.Context, sources []AuthSource, src AuthSource, name string) string {
-	if !src.Identity && hasIdentitySource(sources) && isPremiumName(ctx, name) {
-		return prefixedName(src.Prefix, name)
+// thirdPartyName keeps the in-game name last given to mcUUID under the same sources while a lookup that decides it fails.
+func (a *API) thirdPartyName(ctx context.Context, sources []AuthSource, src AuthSource, mcUUID, name string) string {
+	if src.Identity {
+		return name
 	}
-	return name
+	sourcesRevision := revisionOf(sources)
+	decided, known := decideProfileName(ctx, sources, src, name)
+	if known {
+		if err := a.Repo.SaveThirdPartyName(ctx, mcUUID, name, decided, sourcesRevision); err != nil {
+			log.Printf("api: remember the in-game name of %s: %v", mcUUID, err)
+		}
+		return decided
+	}
+	stored, err := a.Repo.ThirdPartyName(ctx, mcUUID, name, sourcesRevision)
+	if err == nil {
+		return stored
+	}
+	if !errors.Is(err, ErrNotFound) {
+		log.Printf("api: read the in-game name of %s: %v", mcUUID, err)
+	}
+	return decided
+}
+
+// decideProfileName renames a third-party player whose name belongs to an official account or to a third-party source listed earlier; known is false when a failed lookup decided.
+func decideProfileName(ctx context.Context, sources []AuthSource, src AuthSource, name string) (decided string, known bool) {
+	prefixed := prefixedName(src.Prefix, name)
+	lookupFailed := false
+	if hasIdentitySource(sources) {
+		taken, answered := isPremiumName(ctx, name)
+		if taken && answered {
+			return prefixed, true
+		}
+		lookupFailed = !answered
+	}
+	for _, earlier := range sources {
+		if earlier.Tag == src.Tag {
+			break
+		}
+		if earlier.Identity {
+			continue
+		}
+		taken, answered := sourceHoldsName(ctx, earlier, name)
+		if taken && answered {
+			return prefixed, true
+		}
+		lookupFailed = lookupFailed || !answered
+	}
+	if lookupFailed {
+		return prefixed, false
+	}
+	return name, true
+}
+
+// sourceHoldsName treats a source that cannot be asked as holding the name; known is false when the lookup failed.
+func sourceHoldsName(ctx context.Context, src AuthSource, name string) (taken, known bool) {
+	_, err := lookupSourceProfile(ctx, src, name)
+	if err == nil {
+		return true, true
+	}
+	var refused *apiError
+	if !errors.As(err, &refused) {
+		return true, false
+	}
+	switch refused.code {
+	case "minecraft_profile_not_found":
+		return false, true
+	case "auth_source_lookup_unsupported":
+		return true, true
+	}
+	return true, false
 }
 
 // handleHasJoined accepts the tokenless sessionserver protocol; rejected sessions return 204.
@@ -113,7 +178,7 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	canonical, ok := normalizeHasJoinedProfile(r.Context(), sources, src, prof)
+	canonical, ok := a.normalizeHasJoinedProfile(r.Context(), sources, src, prof)
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -139,7 +204,7 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	recentHasJoinedTTL = 10 * time.Minute
+	recentHasJoinedTTL = 65 * time.Minute // outlasts the longest login wait, during which bind codes are renewed
 	recentHasJoinedMax = 4096
 )
 
@@ -223,20 +288,20 @@ var premiumNames = struct {
 	m map[string]premiumEntry
 }{m: make(map[string]premiumEntry)}
 
-// isPremiumName treats lookup failures as taken, including after an expired free-name cache entry.
-func isPremiumName(ctx context.Context, username string) bool {
+// isPremiumName treats lookup failures as taken but not known, including after an expired free-name cache entry.
+func isPremiumName(ctx context.Context, username string) (taken, known bool) {
 	key := strings.ToLower(username)
 
 	premiumNames.Lock()
 	cached, hit := premiumNames.m[key]
 	premiumNames.Unlock()
 	if hit && time.Since(cached.at) < premiumTTL(cached.taken) {
-		return cached.taken
+		return cached.taken, true
 	}
 
 	taken, err := lookupPremiumName(ctx, username)
 	if err != nil {
-		return true
+		return true, false
 	}
 
 	premiumNames.Lock()
@@ -246,7 +311,7 @@ func isPremiumName(ctx context.Context, username string) bool {
 	}
 	premiumNames.m[key] = premiumEntry{taken: taken, at: time.Now()}
 	premiumNames.Unlock()
-	return taken
+	return taken, true
 }
 
 func premiumTTL(taken bool) time.Duration {

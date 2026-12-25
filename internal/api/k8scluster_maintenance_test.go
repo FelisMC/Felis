@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/restore"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,4 +66,35 @@ func annotations(t *testing.T, c client.Client) (map[string]string, v1alpha1.Des
 		t.Fatalf("get: %v", err)
 	}
 	return ms.Annotations, ms.Spec.DesiredState
+}
+
+func TestReleaseMaintenanceKeepsANewerLock(t *testing.T) {
+	ctx := context.Background()
+	k, c := lockCluster(t, stoppedServer())
+	acquire := func(kind string) string {
+		t.Helper()
+		lock, err := k.AcquireMaintenance(ctx, "survival", kind)
+		if err != nil {
+			t.Fatalf("acquire %s: %v", kind, err)
+		}
+		return lock
+	}
+
+	expired := acquire(maintenance.KindFileWrite)
+	k.now = func() time.Time { return lockNow.Add(maintenance.Grace + time.Second) }
+	current := acquire(maintenance.KindRestore)
+
+	if err := k.ReleaseMaintenance(ctx, "survival", expired); err != nil {
+		t.Fatalf("release the expired lock: %v", err)
+	}
+	if _, err := k.AcquireMaintenance(ctx, "survival", maintenance.KindBackup); !errors.Is(err, ErrMaintenanceInProgress) {
+		t.Fatalf("acquire while the restore holds the world: %v, want ErrMaintenanceInProgress", err)
+	}
+
+	if err := k.ReleaseMaintenance(ctx, "survival", current); err != nil {
+		t.Fatalf("release the current lock: %v", err)
+	}
+	if held, _ := annotations(t, c); held[maintenance.Annotation] != "" {
+		t.Fatalf("lock after its own release = %q, want none", held[maintenance.Annotation])
+	}
 }

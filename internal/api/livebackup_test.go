@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/maintenance"
+	batchv1 "k8s.io/api/batch/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // liveCluster records persistent freezes and the progress observed by recovery.
@@ -17,7 +21,7 @@ type liveCluster struct {
 	freezes             map[string]*LiveFreeze
 	progress            map[string]LiveProgress
 	acquireErr, saveErr error
-	deleted             []string
+	deleted, dropped    []string
 	deleteHasDeadline   []bool
 	released            []string
 	podUID              string
@@ -65,6 +69,10 @@ func (c *liveCluster) DeleteLiveBackupJob(ctx context.Context, name, job string)
 	c.deleteHasDeadline = append(c.deleteHasDeadline, ok)
 	return nil
 }
+func (c *liveCluster) DropLiveBackupJob(_ context.Context, job, cause string) error {
+	c.dropped = append(c.dropped, job+"/"+cause)
+	return nil
+}
 func (c *liveCluster) ReleaseLiveBackupWorld(_ context.Context, job string) error {
 	c.released = append(c.released, job)
 	return nil
@@ -105,6 +113,10 @@ func (b *liveBackuper) BackupLive(_ context.Context, name, _, reason string) (st
 	return "backup-" + name + "-live", nil
 }
 
+func (b *liveBackuper) BackupScheduled(ctx context.Context, name, formerOwner string) error {
+	return b.Backup(ctx, name, formerOwner)
+}
+
 type liveFixture struct {
 	a       *API
 	cl      *liveCluster
@@ -130,8 +142,8 @@ func TestLiveBackupFreezesCopiesAndThaws(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("backup of a running server = %d %s", w.Code, w.Body.String())
 	}
-	if got := strings.Join(f.console.got, ","); got != "save-off,save-all flush" {
-		t.Fatalf("console = %s, want save-off then save-all flush", got)
+	if got := strings.Join(f.console.got, ","); got != "save-off,version,save-all flush" {
+		t.Fatalf("console = %s, want saving off before the flush", got)
 	}
 	if len(f.backup.live) != 1 || f.backup.reasons[0] != "" || f.backup.calls != 0 {
 		t.Fatalf("jobs: live %v (reasons %v), stopped-server backups %d", f.backup.live, f.backup.reasons, f.backup.calls)
@@ -145,7 +157,7 @@ func TestLiveBackupFreezesCopiesAndThaws(t *testing.T) {
 	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if f.cl.freezes["survival"] == nil || len(f.console.got) != 2 || len(f.cl.released) != 0 {
+	if f.cl.freezes["survival"] == nil || slices.Contains(f.console.got, "save-on") || len(f.cl.released) != 0 {
 		t.Fatalf("saving or the world came back before the copy was done: console %v, released %v", f.console.got, f.cl.released)
 	}
 
@@ -217,8 +229,8 @@ func TestSettleLiveBackupDropsATornCopy(t *testing.T) {
 	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.cl.deleted) != 1 || f.cl.deleted[0] != "survival/j1" || f.cl.freezes["survival"] != nil || len(f.console.got) != 0 {
-		t.Fatalf("restarted game: deleted %v, freeze %+v, console %v", f.cl.deleted, f.cl.freezes["survival"], f.console.got)
+	if strings.Join(f.cl.dropped, ",") != "j1/server_stopped" || f.cl.freezes["survival"] != nil || len(f.console.got) != 0 {
+		t.Fatalf("restarted game: dropped %v, freeze %+v, console %v", f.cl.dropped, f.cl.freezes["survival"], f.console.got)
 	}
 
 	f = newLiveFixture()
@@ -227,8 +239,38 @@ func TestSettleLiveBackupDropsATornCopy(t *testing.T) {
 	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.cl.deleted) != 1 || f.cl.freezes["survival"] != nil || strings.Join(f.console.got, ",") != "save-on" {
-		t.Fatalf("a copy past the cap: deleted %v, freeze %+v, console %v", f.cl.deleted, f.cl.freezes["survival"], f.console.got)
+	if strings.Join(f.cl.dropped, ",") != "j2/copy_timeout" || f.cl.freezes["survival"] != nil || strings.Join(f.console.got, ",") != "save-on" {
+		t.Fatalf("a copy past the cap: dropped %v, freeze %+v, console %v", f.cl.dropped, f.cl.freezes["survival"], f.console.got)
+	}
+}
+
+func TestAbandonedBackupIsReportedAndCanBeRepeated(t *testing.T) {
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "backup-survival-1", Namespace: "minecraft",
+		Labels: map[string]string{maintenance.LabelServer: "survival", maintenance.LabelManagedBy: "felis-backup"}}}
+	k, c := lockCluster(t, stoppedServer(), job)
+	if err := k.DropLiveBackupJob(context.Background(), job.Name, maintenance.BackupDroppedServerStopped); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := NewK8sJobStatus(c, "minecraft").LatestJobs(context.Background(), "survival")
+	if err != nil || len(jobs) != 1 || jobs[0].State != string(JobStateFailed) || jobs[0].Message == "" {
+		t.Fatalf("jobs after the drop = %+v, %v; want one failed job with its reason", jobs, err)
+	}
+
+	f := newLiveFixture()
+	f.a.BackupCooldown = 10 * time.Minute
+	backup := func() int {
+		return do(f.a.ExternalHandler(), "POST", "/api/v1/servers/survival/backup", "", nil).Code
+	}
+	if code := backup(); code != http.StatusAccepted {
+		t.Fatalf("first backup = %d", code)
+	}
+	delete(f.cl.freezes, "survival")
+	if code := backup(); code != http.StatusTooManyRequests {
+		t.Fatalf("a second backup right after an accepted one = %d; want the cooldown", code)
+	}
+	f.a.JobStatus = &fakeJobStatus{jobs: []AsyncJob{{Kind: "backup", State: string(JobStateFailed), StartedAt: time.Now()}}}
+	if code := backup(); code != http.StatusAccepted {
+		t.Fatalf("a backup after the abandoned one = %d; want it accepted", code)
 	}
 }
 

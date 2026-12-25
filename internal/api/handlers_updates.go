@@ -9,7 +9,7 @@ import (
 	"felis.lolicon.best/internal/updates"
 )
 
-// Updates are applied explicitly, inside the global maintenance window when one is set; unreadable windows refuse even manual overrides.
+// The installer asks felis update --window-check, which refuses only while a set window has not opened yet.
 
 const updateWindowKey = "update_window"
 

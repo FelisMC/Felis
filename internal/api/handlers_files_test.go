@@ -1,9 +1,18 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
+	"testing"
 	"time"
 
 	"felis.lolicon.best/internal/fileedit"
@@ -161,3 +170,58 @@ func (f *fakeFileEditor) Ops(_ context.Context, server string) ([]fileedit.OpSta
 
 // testSum is a well-formed sha256 hex digest for the fake to hand out.
 var testSum = strings.Repeat("a", 64)
+
+// stalledBody reports each read and answers it only once stop is closed.
+type stalledBody struct {
+	reading chan<- struct{}
+	stop    <-chan struct{}
+}
+
+func (b stalledBody) Read([]byte) (int, error) {
+	b.reading <- struct{}{}
+	<-b.stop
+	return 0, io.ErrUnexpectedEOF
+}
+
+func saveRequest(ctx context.Context, body io.Reader) *http.Request {
+	r := httptest.NewRequest("PUT", "/api/v1/servers/survival/file?path=notes.txt", body).WithContext(ctx)
+	r.Header.Set("Content-Type", "application/json")
+	return r
+}
+
+func TestStalledSavesOfOneAccountLeaveRoomForOthers(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reading := make(chan struct{}, 4*fileContentSlots)
+	var saves sync.WaitGroup
+	defer saves.Wait()
+	defer cancel()
+	for range fileContentSlots {
+		a, _, _, ext := seedCollaboratorFixture(t, "Stopped", false)
+		ext.set(&Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
+		saves.Go(func() {
+			a.ExternalHandler().ServeHTTP(httptest.NewRecorder(), saveRequest(ctx, stalledBody{reading, ctx.Done()}))
+		})
+	}
+	for range fileContentPerUser {
+		select {
+		case <-reading:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stalled saves were not read")
+		}
+	}
+
+	content := []byte("motd")
+	sum := sha256.Sum256(content)
+	body, err := json.Marshal(writeFileRequest{Content: &content, ContentSHA256: hex.EncodeToString(sum[:])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, _, _ := seedCollaboratorFixture(t, "Stopped", false)
+	inTime, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	w := httptest.NewRecorder()
+	other.ExternalHandler().ServeHTTP(w, saveRequest(inTime, bytes.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("another account's save = %d %s, want 200", w.Code, w.Body)
+	}
+}

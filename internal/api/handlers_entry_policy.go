@@ -264,6 +264,12 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if persistLobbyEULA {
+		if err := a.Repo.SetSetting(r.Context(), lobbyEULAAcceptedKey, []byte("true")); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
 	if !a.NoLobby {
 		if err := a.syncLobbyServer(r.Context(), body.UseLobby); err != nil {
 			writeError(w, r, err)
@@ -272,14 +278,8 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := json.Marshal(body.entryPolicy)
 	if err = a.Repo.CompareAndSetSetting(r.Context(), entryPolicyKey, expected, raw); err != nil {
-		writeError(w, r, err)
+		writeLookupError(w, r, err)
 		return
-	}
-	if persistLobbyEULA {
-		if err := a.Repo.SetSetting(r.Context(), lobbyEULAAcceptedKey, []byte("true")); err != nil {
-			writeError(w, r, err)
-			return
-		}
 	}
 	a.audit(r, "platform.entry_policy", "platform")
 	a.handleGetEntryPolicy(w, r)

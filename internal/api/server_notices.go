@@ -17,6 +17,8 @@ const (
 	serverNoticeMaxAge = time.Hour
 	// crashMailHold lets a crash settle so the restart outcome lands in the same mail.
 	crashMailHold = 3 * time.Minute
+	// serverNoticeRetryEvery spaces the attempts for a server whose mail reached no recipient.
+	serverNoticeRetryEvery = 2 * time.Minute
 )
 
 var errMailBudget = errors.New("mail budget spent")
@@ -56,10 +58,13 @@ func (a *API) mailServerEvents(ctx context.Context, f *ServerEventFeed, now time
 		}
 	}
 	if len(mail) > 0 && !f.System {
-		if err := a.sendServerNotice(ctx, f, mail); err != nil {
-			if !errors.Is(err, errMailBudget) {
-				return err
-			}
+		retryKey := "notice:server:" + f.Name
+		if !a.otpLimiter().allowed(retryKey, serverNoticeRetryEvery) {
+			return nil
+		}
+		if err := a.sendServerNotice(ctx, f, mail); err != nil && !errors.Is(err, errMailBudget) {
+			a.otpLimiter().record(retryKey)
+			return err
 		}
 	}
 	return a.Cluster.MarkEventsMailed(ctx, f.Name, last.Seq)
@@ -85,6 +90,7 @@ func mailWorthy(n ServerNotify, batch []ServerEvent, i int) bool {
 	return n.Problems && isProblem(ev)
 }
 
+// sendServerNotice fails only when no recipient got the mail; only delivered mail spends the budgets.
 func (a *API) sendServerNotice(ctx context.Context, f *ServerEventFeed, events []ServerEvent) error {
 	to, err := a.Repo.ServerNoticeRecipients(ctx, f.Name)
 	if err != nil {
@@ -97,21 +103,36 @@ func (a *API) sendServerNotice(ctx context.Context, f *ServerEventFeed, events [
 	if !ok {
 		return nil
 	}
-	if ok, _ := a.serverNoticeGate().take(f.Name); !ok {
+	if ok, _ := a.serverNoticeGate().peek(f.Name); !ok {
 		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
 		return errMailBudget
 	}
 	subject, body := renderServerNotice(f, events, a.panelURL())
+	delivered := false
+	var failed error
 	for _, addr := range to {
-		if ok, _ := a.mailGate().take(serverNoticeGateKey); !ok {
+		if ok, _ := a.mailGate().peek(serverNoticeGateKey); !ok {
 			metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
-			return errMailBudget
+			if failed == nil {
+				failed = errMailBudget
+			}
+			break
 		}
 		if err := sender.SendNotice(ctx, addr, subject, body); err != nil {
 			metrics.MailTotal.WithLabelValues("notice", "failed").Inc()
-			return err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		metrics.MailTotal.WithLabelValues("notice", "sent").Inc()
+		a.mailGate().take(serverNoticeGateKey)
+		delivered = true
+	}
+	if !delivered {
+		return failed
+	}
+	a.serverNoticeGate().take(f.Name)
+	if failed != nil {
+		log.Printf("api: lifecycle mail for %s missed a recipient: %v", f.Name, failed)
 	}
 	return nil
 }
@@ -174,6 +195,9 @@ func eventHeadline(ev ServerEvent) (zh, en string) {
 	case v1alpha1.EventDiskWarning:
 		return "磁盘配额接近上限", "is nearing its disk quota"
 	case v1alpha1.EventDiskFull:
+		if ev.Reason == v1alpha1.DiskUnmeasured {
+			return "磁盘用量无法统计", "has disk usage that cannot be measured"
+		}
 		return "磁盘配额已满", "reached its disk quota"
 	case v1alpha1.EventStarted:
 		return "已启动", "started"
@@ -198,6 +222,12 @@ func eventLine(ev ServerEvent) (zh, en string) {
 	case v1alpha1.EventDiskWarning:
 		return "世界卷用量已达到磁盘配额的 90%，请及时清理文件。", "The world volume has used at least 90% of its disk quota; remove unneeded files."
 	case v1alpha1.EventDiskFull:
+		if ev.Reason == v1alpha1.DiskUnmeasured {
+			return "世界卷的磁盘用量连续三次统计失败，无法确认用量低于配额，启动和重启已受限制，运行中的服务器不受影响。请减少文件数量，统计成功后限制解除。",
+				"The disk usage of the world volume could not be measured three times in a row, so it cannot be confirmed to be below the quota. " +
+					"Starting and restarting are blocked; a running server is not affected. " +
+					"Reduce its number of files; a successful measurement removes the restriction."
+		}
 		if ev.Stopping {
 			return "世界卷已达到磁盘配额，正在正常停服。清理文件并等待成功采样后可重新启动。", "The world volume reached its disk quota and is stopping normally. Remove files and wait for a successful usage sample before starting again."
 		}
@@ -215,7 +245,7 @@ func eventLine(ev ServerEvent) (zh, en string) {
 		case v1alpha1.StopHostRestart:
 			return "服务器在主机重启后保持停止。", "The server stayed stopped after a host restart."
 		case v1alpha1.StopDiskFull:
-			return "服务器已因磁盘配额满而停止。", "The server stopped because its disk quota was full."
+			return "服务器已因磁盘配额限制而停止。", "The server was stopped by its disk quota."
 		}
 		return "服务器已停止。", "The server stopped."
 	case v1alpha1.EventStartFailed:

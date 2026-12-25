@@ -184,6 +184,84 @@ func TestWhitelistEditKeepsConcurrentChange(t *testing.T) {
 	}
 }
 
+// savingConsole lets the game write its own list over the file ahead of the first reload.
+type savingConsole struct {
+	fakeConsole
+	files map[string][]byte
+	own   []byte
+}
+
+func (c *savingConsole) RunCommand(ctx context.Context, name, command string) (string, error) {
+	if c.own != nil {
+		c.files["whitelist.json"], c.own = c.own, nil
+	}
+	return c.fakeConsole.RunCommand(ctx, name, command)
+}
+
+func TestWhitelistEditSurvivesTheGameSavingItsOwnList(t *testing.T) {
+	api, _, files := mkStoppedAccess(t)
+	api.Cluster.(*fakeCluster).byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}
+	alex := map[string]any{"uuid": alexUUID, "name": "Alex"}
+	own, _ := json.Marshal([]any{alex})
+	api.Console = &savingConsole{files: files.files, own: own}
+	api.External = staticExternal{p: accessOwner}
+
+	w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/whitelist",
+		`{"action":"add","player":"Steve","joined":true}`, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"applied":"live"`) {
+		t.Fatalf("code = %d body %s, want 200 applied live", w.Code, w.Body.String())
+	}
+	want := []map[string]any{alex, {"uuid": steveUUID, "name": "Steve"}}
+	if got := listFile(t, files, "whitelist.json"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("whitelist.json = %v, want the game's Alex kept and Steve added", got)
+	}
+}
+
+func TestBanUsesTheUUIDTheGameGivesThePlayer(t *testing.T) {
+	// A game without forwarded identities logged this UUID when Notch joined.
+	const offlineNotch = "b50ad385-829d-3141-a216-7e7d7539ba7f"
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":"069a79f444e94726a5befca90e38aaf5","name":"Notch"}]`))
+	}))
+	defer source.Close()
+	cases := []struct {
+		name    string
+		info    ServerInfo
+		cache   string
+		offline bool
+	}{
+		{"vanilla", ServerInfo{Software: &ServerSoftware{Type: "vanilla", Forwarding: "none"}}, "", true},
+		{"old Paper", ServerInfo{Software: &ServerSoftware{Type: "paper", Forwarding: "none"}}, "", true},
+		{"old Paper with legacy forwarding", ServerInfo{LegacyForwarding: true,
+			Software: &ServerSoftware{Type: "paper", Forwarding: "none"}}, "", false},
+		{"Paper", ServerInfo{Software: &ServerSoftware{Type: "paper", Forwarding: "velocity"}}, "", false},
+		{"custom jar", ServerInfo{Software: &ServerSoftware{Type: "custom", Forwarding: "none"}},
+			`[{"name":"Notch","uuid":"` + offlineNotch + `"}]`, true},
+		{"custom jar that forwards", ServerInfo{Software: &ServerSoftware{Type: "custom", Forwarding: "none"}},
+			`[{"name":"Steve","uuid":"` + steveUUID + `"}]`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api, _, files := mkStoppedAccess(t)
+			api.External = staticExternal{p: accessOwner}
+			api.AuthSources = []AuthSource{{Tag: "skins", APIURL: source.URL}}
+			tc.info.Name, tc.info.Phase, tc.info.DesiredState = "survival", "Stopped", "Stopped"
+			api.Cluster.(*fakeCluster).byName["survival"] = &tc.info
+			files.files["usercache.json"] = []byte(tc.cache)
+
+			w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/ban",
+				`{"action":"ban","player":"Notch","source":"skins"}`, nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("code = %d body %s", w.Code, w.Body.String())
+			}
+			rows := listFile(t, files, "banned-players.json")
+			if len(rows) != 1 || (rows[0]["uuid"] == offlineNotch) != tc.offline {
+				t.Fatalf("banned-players.json = %v, want the offline UUID %t", rows, tc.offline)
+			}
+		})
+	}
+}
+
 func TestWhitelistEditReachesGameAfterClientLeaves(t *testing.T) {
 	api, _, cl, console := mkAccess(t)
 	cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}

@@ -64,11 +64,19 @@ func (a *API) handleSetServerProtection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.SetServerProtected(r.Context(), name, body.Protected); err != nil {
+	withdrawn, err := a.Repo.SetServerProtected(r.Context(), name, body.Protected, p.UserID)
+	if errors.Is(err, ErrRemovalStarted) {
+		err = errRemovalStarted
+	}
+	if err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
-	a.auditDetail(r, "server.protection", name, map[string]any{"protected": body.Protected})
+	detail := map[string]any{"protected": body.Protected}
+	if withdrawn {
+		detail["removal_cancelled"] = true
+	}
+	a.auditDetail(r, "server.protection", name, detail)
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "protected": body.Protected})
 }
 
@@ -84,6 +92,10 @@ func (a *API) handleListCollaborators(w http.ResponseWriter, r *http.Request) {
 	}
 	if list == nil {
 		list = []CollaboratorRecord{}
+	}
+	p := principalFromContext(r.Context())
+	for i := range list {
+		list[i].Email = collaboratorEmail(p, list[i].Email)
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("query"))
 	candidates, err := a.Repo.CollaboratorCandidates(r.Context(), rec.Name, query, collaboratorCandidatesShown+1)
@@ -157,8 +169,20 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if body.Role != CollabRoleManager {
+		a.endUploads(rec.Name, func(user string) bool { return user == userID })
+	}
 	a.auditDetail(r, "server.collaborator.set", rec.Name, map[string]any{"user_id": userID, "role": body.Role})
+	saved.Email = collaboratorEmail(p, saved.Email)
 	writeJSON(w, http.StatusOK, saved)
+}
+
+// collaboratorEmail masks the address for everyone but the platform Owner.
+func collaboratorEmail(p *Principal, email string) string {
+	if email == "" || p.IsOwner() {
+		return email
+	}
+	return maskEmail(email)
 }
 
 func (a *API) handleRemoveCollaborator(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +206,14 @@ func (a *API) handleRemoveCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	a.endUploads(rec.Name, func(user string) bool { return user == userID })
 	a.auditDetail(r, "server.collaborator.remove", rec.Name, map[string]any{"user_id": userID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endUploads drops the unfinished uploads to server of accounts that lost their access to its files.
+func (a *API) endUploads(server string, lost func(user string) bool) {
+	if a.FileStage != nil {
+		a.FileStage.Revoke(server, lost)
+	}
 }

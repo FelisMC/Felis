@@ -39,12 +39,14 @@ func (p *PGRepo) ServerTags(ctx context.Context) (map[string][]string, error) {
 	return out, rows.Err()
 }
 
-func (p *PGRepo) SetServerTags(ctx context.Context, name string, tags []string) error {
+// SetServerTags also succeeds when the wanted tags are already stored, so a repeated save is no conflict.
+func (p *PGRepo) SetServerTags(ctx context.Context, name string, tags, base []string) error {
 	if tags == nil {
 		tags = []string{}
 	}
 	res, err := p.db.ExecContext(ctx,
-		`UPDATE servers SET tags = $2 WHERE name = $1 AND deleted_at IS NULL`, name, tags)
+		`UPDATE servers SET tags = $2
+		 WHERE name = $1 AND deleted_at IS NULL AND ($3::text[] IS NULL OR tags = $3 OR tags = $2)`, name, tags, base)
 	if err != nil {
 		return err
 	}
@@ -52,8 +54,16 @@ func (p *PGRepo) SetServerTags(ctx context.Context, name string, tags []string) 
 	if err != nil {
 		return err
 	}
-	if n == 0 {
-		return ErrNotFound
+	if n > 0 {
+		return nil
 	}
-	return nil
+	var live bool
+	if err := p.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM servers WHERE name = $1 AND deleted_at IS NULL)`, name).Scan(&live); err != nil {
+		return err
+	}
+	if live {
+		return ErrConflict
+	}
+	return ErrNotFound
 }

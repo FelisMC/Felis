@@ -16,8 +16,8 @@ import (
 
 type ImageBuilder interface {
 	Submit(ctx context.Context, req build.Request) (*build.Build, error)
-	// GetMany omits unknown IDs and reads without reconciliation; listing submissions must not touch the cluster.
-	GetMany(ctx context.Context, ids []string) (map[string]build.Build, error)
+	// LatestBuilds reads without reconciliation; listing submissions must not touch the cluster.
+	LatestBuilds(ctx context.Context, contextRefs []string) ([]build.Build, error)
 	// Sync reconciles against the Job and is idempotent for terminal builds.
 	Sync(ctx context.Context, id string) (*build.Build, error)
 	Cancel(ctx context.Context, id string) (*build.Build, error)
@@ -60,7 +60,7 @@ func (a *API) handleBuildImage(w http.ResponseWriter, r *http.Request) {
 		Dockerfile:  body.Dockerfile,
 		ContextRef:  body.ContextRef,
 		BaseImage:   body.BaseImage,
-		RequestedBy: p.Email,
+		RequestedBy: staffIdentity(p),
 	})
 	if err != nil {
 		writeBuildError(w, r, err)
@@ -253,6 +253,9 @@ func (a *API) handleListImages(w http.ResponseWriter, r *http.Request) {
 		writeBuildError(w, r, err)
 		return
 	}
+	if images == nil {
+		images = []build.Image{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"images": images})
 }
 
@@ -270,7 +273,7 @@ func (a *API) handleAddImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	img, err := a.Builder.AddExternalImage(r.Context(), body.ImageRef, p.Email)
+	img, err := a.Builder.AddExternalImage(r.Context(), body.ImageRef, staffIdentity(p))
 	if err != nil {
 		writeBuildError(w, r, err)
 		return

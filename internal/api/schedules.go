@@ -81,8 +81,10 @@ type Schedule struct {
 	// NextRunAt is nil while disabled.
 	NextRunAt *time.Time `json:"next_run_at"`
 	// RunState is the phase of step RunStep, empty when idle.
-	RunState   string     `json:"run_state"`
-	RunStep    int        `json:"run_step"`
+	RunState string `json:"run_state"`
+	RunStep  int    `json:"run_step"`
+	// RunResume is set while a run that stopped the server still has to start it again.
+	RunResume  bool       `json:"run_resume"`
 	LastRunAt  *time.Time `json:"last_run_at"`
 	LastResult string     `json:"last_result"`
 	LastDetail string     `json:"last_detail"`
@@ -97,7 +99,6 @@ type Schedule struct {
 	AuthorID string `json:"-"`
 
 	WarnedFor *time.Time `json:"-"`
-	RunResume bool       `json:"-"`
 	RunStepAt *time.Time `json:"-"`
 }
 
@@ -122,17 +123,23 @@ type ServerSchedules interface {
 	CreateSchedule(ctx context.Context, s *Schedule, limit int) error
 	// UpdateSchedule clears the warning marker and refuses changes during a run.
 	UpdateSchedule(ctx context.Context, s *Schedule) error
-	// DeleteSchedule refuses deletion during a run.
+	// DeleteSchedule refuses deletion during a run, except while it waits for its turn without having taken the server down.
 	DeleteSchedule(ctx context.Context, server string, id int64) error
 
 	// DueSchedules includes enabled live-server schedules due by horizon and all runs in progress.
 	DueSchedules(ctx context.Context, horizon time.Time) ([]DueSchedule, error)
+	// ScheduleToRun is GetSchedule with what decides whether a manual run may start.
+	ScheduleToRun(ctx context.Context, server string, id int64) (*DueSchedule, error)
+	// OtherRunWorking reports a run of another schedule of server that is past waiting for its turn or a delay.
+	OtherRunWorking(ctx context.Context, server string, id int64) (bool, error)
 	// ClaimScheduleRun advances next only for a due run, never past a one-time or MaxRuns limit; nil due starts a manual run.
 	ClaimScheduleRun(ctx context.Context, id int64, due, next *time.Time, now time.Time) (bool, error)
-	// AdvanceScheduleRun requires the run to be at from and records resume and any nonempty result.
+	// AdvanceScheduleRun requires the run to be at from and records resume and any nonempty result and detail.
 	AdvanceScheduleRun(ctx context.Context, id int64, from, to RunPos, resume bool, result, detail string, now time.Time) (bool, error)
 	// FinishScheduleRun applies only at from; it disables a used-up schedule and moves a passed next run to next.
 	FinishScheduleRun(ctx context.Context, id int64, from RunPos, result, detail string, next *time.Time, now time.Time) (bool, error)
+	// CallOffRestarts ends the runs that took server down and would start it again, as skipped unless they recorded a result.
+	CallOffRestarts(ctx context.Context, server, detail string) error
 	// MissScheduleRun records the expected due run and advances to next, disabling the schedule when next is nil.
 	MissScheduleRun(ctx context.Context, id int64, due time.Time, next *time.Time, detail string) (bool, error)
 	// WarnScheduleRun marks each due run at most once.
@@ -159,6 +166,14 @@ type scheduleInput struct {
 
 func badSchedule(format string, a ...any) error {
 	return newError(http.StatusBadRequest, "bad_schedule", format, a...)
+}
+
+// platformStep turns a bare restart command into a restart step.
+func platformStep(st ScheduleStep) ScheduleStep {
+	if st.Type == StepCommand && isBareCommand(st.Command, "restart") {
+		return ScheduleStep{Type: StepRestart}
+	}
+	return st
 }
 
 func parseSteps(in []ScheduleStep) ([]ScheduleStep, error) {
@@ -196,7 +211,7 @@ func parseSteps(in []ScheduleStep) ([]ScheduleStep, error) {
 		if st.Type == StepBackup {
 			backups++
 		}
-		out = append(out, ScheduleStep{Type: st.Type, Command: st.Command, Seconds: st.Seconds})
+		out = append(out, platformStep(ScheduleStep{Type: st.Type, Command: st.Command, Seconds: st.Seconds}))
 	}
 	if acts == 0 {
 		return nil, badSchedule("a schedule needs a step that is not a delay")
@@ -311,7 +326,6 @@ func (s *Schedule) upcoming(after time.Time) *time.Time {
 	return nil
 }
 
-// nextRun uses local wall time: skipped DST times run an hour early, repeated times run once at the first occurrence.
 func (s *Schedule) nextRun(after time.Time) time.Time {
 	if s.RunOnceAt != nil {
 		if s.RunOnceAt.After(after) {
@@ -338,12 +352,30 @@ func (s *Schedule) nextRun(after time.Time) time.Time {
 			minutes = []int{s.MinuteOfDay}
 		}
 		for _, at := range minutes {
-			if t := time.Date(y, m, day, at/60, at%60, 0, 0, loc); t.After(after) {
+			if t := wallTime(time.Date(y, m, day, at/60, at%60, 0, 0, time.UTC), loc); t.After(after) {
 				return t
 			}
 		}
 	}
 	return time.Time{}
+}
+
+// wallTime reads the clock time of clock in loc: before the gap when a clock change skips it, at its first occurrence when it repeats.
+func wallTime(clock time.Time, loc *time.Location) time.Time {
+	read := func(t time.Time) time.Time {
+		t = t.In(loc)
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+	}
+	t := time.Date(clock.Year(), clock.Month(), clock.Day(), clock.Hour(), clock.Minute(), 0, 0, loc)
+	if skipped := read(t).Sub(clock); skipped > 0 {
+		return t.Add(-skipped)
+	}
+	_, before := t.Add(-3 * time.Hour).Zone()
+	_, now := t.Zone()
+	if first := t.Add(-time.Duration(before-now) * time.Second); before > now && read(first).Equal(clock) {
+		return first
+	}
+	return t
 }
 
 func normalizeConsoleCommand(raw string) (string, error) {

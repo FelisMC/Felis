@@ -35,6 +35,12 @@ func scanSchedule(row rowScanner, extra ...any) (*Schedule, error) {
 	if err := json.Unmarshal(steps, &s.Steps); err != nil {
 		return nil, fmt.Errorf("schedule %d steps: %w", s.ID, err)
 	}
+	for i, st := range s.Steps {
+		s.Steps[i] = platformStep(st)
+	}
+	if s.EveryMinutes > 0 && s.EveryMinutes < minPowerEveryMinutes && s.powers() {
+		s.EveryMinutes = minPowerEveryMinutes
+	}
 	s.RunOnceAt, s.NextRunAt, s.WarnedFor = nullTimePtr(once), nullTimePtr(next), nullTimePtr(warned)
 	s.RunStepAt, s.LastRunAt = nullTimePtr(step), nullTimePtr(last)
 	return &s, nil
@@ -48,8 +54,11 @@ func nullTimePtr(t sql.NullTime) *time.Time {
 }
 
 func (p *PGRepo) ListSchedules(ctx context.Context, server string) ([]Schedule, error) {
-	rows, err := p.db.QueryContext(ctx,
-		`SELECT `+scheduleColumns+` FROM server_schedules s WHERE s.server_name = $1 ORDER BY s.id`, server)
+	return querySchedules(ctx, p.db, `s.server_name = $1 ORDER BY s.id`, server)
+}
+
+func querySchedules(ctx context.Context, q querier, where string, args ...any) ([]Schedule, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+scheduleColumns+` FROM server_schedules s WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +165,8 @@ func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 
 func (p *PGRepo) DeleteSchedule(ctx context.Context, server string, id int64) error {
 	res, err := p.db.ExecContext(ctx,
-		`DELETE FROM server_schedules WHERE id = $1 AND server_name = $2 AND run_state = ''`, id, server)
+		`DELETE FROM server_schedules WHERE id = $1 AND server_name = $2
+		   AND (run_state = '' OR (run_state = 'queued' AND NOT run_resume))`, id, server)
 	if err != nil {
 		return err
 	}
@@ -170,14 +180,42 @@ func (p *PGRepo) DeleteSchedule(ctx context.Context, server string, id int64) er
 }
 
 func (p *PGRepo) DueSchedules(ctx context.Context, horizon time.Time) ([]DueSchedule, error) {
-	rows, err := p.db.QueryContext(ctx,
+	return schedulesWithAccess(ctx, p.db, `s.run_state <> '' OR (s.enabled AND s.next_run_at <= $1)`, horizon)
+}
+
+func (p *PGRepo) ScheduleToRun(ctx context.Context, server string, id int64) (*DueSchedule, error) {
+	found, err := schedulesWithAccess(ctx, p.db, `s.server_name = $1 AND s.id = $2`, server, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, ErrNotFound
+	}
+	return &found[0], nil
+}
+
+func (p *PGRepo) OtherRunWorking(ctx context.Context, server string, id int64) (bool, error) {
+	var working bool
+	err := p.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM server_schedules
+		 WHERE server_name = $1 AND id <> $2 AND run_state NOT IN ('', 'queued', 'delaying'))`, server, id).Scan(&working)
+	return working, err
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// schedulesWithAccess reads the live servers' schedules matching where, runs in progress first.
+func schedulesWithAccess(ctx context.Context, q querier, where string, args ...any) ([]DueSchedule, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT `+scheduleColumns+`, COALESCE(v.owner_id, ''), v.protected, COALESCE(s.author_id, ''),
 		   COALESCE(u.role::text, ''), COALESCE(u.disabled OR u.deleted_at IS NOT NULL, false), COALESCE(c.role, '')
 		 FROM server_schedules s JOIN servers v ON v.name = s.server_name
 		 LEFT JOIN users u ON u.id = s.author_id
 		 LEFT JOIN server_collaborators c ON c.server_name = s.server_name AND c.user_id = s.author_id
-		 WHERE v.deleted_at IS NULL AND (s.run_state <> '' OR (s.enabled AND s.next_run_at <= $1))
-		 ORDER BY s.run_state = '', s.next_run_at, s.id`, horizon)
+		 WHERE v.deleted_at IS NULL AND (`+where+`)
+		 ORDER BY s.run_state = '', s.next_run_at, s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -231,20 +269,44 @@ func (p *PGRepo) AdvanceScheduleRun(ctx context.Context, id int64, from, to RunP
 	return p.execApplied(ctx,
 		`UPDATE server_schedules SET run_step = $4, run_state = $5, run_resume = $6, run_step_at = $9,
 		   last_result = CASE WHEN $7::text = '' THEN last_result ELSE $7::text END,
-		   last_detail = CASE WHEN $7::text = '' THEN last_detail ELSE $8::text END
+		   last_detail = CASE WHEN $8::text = '' THEN last_detail ELSE $8::text END
 		 WHERE id = $1 AND run_step = $2 AND run_state = $3`,
 		id, from.Step, from.Phase, to.Step, to.Phase, resume, result, detail, now)
 }
 
+const finishScheduleRun = `UPDATE server_schedules SET run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
+	   last_result = $4, last_detail = $5,
+	   enabled = enabled AND NOT ` + scheduleFinal + `,
+	   next_run_at = CASE WHEN ` + scheduleFinal + ` THEN NULL
+	     WHEN enabled AND next_run_at < $7 THEN $6::timestamptz ELSE next_run_at END
+	 WHERE id = $1 AND run_step = $2 AND run_state = $3::text AND $3::text <> ''`
+
 func (p *PGRepo) FinishScheduleRun(ctx context.Context, id int64, from RunPos, result, detail string, next *time.Time, now time.Time) (bool, error) {
-	return p.execApplied(ctx,
-		`UPDATE server_schedules SET run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
-		   last_result = $4, last_detail = $5,
-		   enabled = enabled AND NOT `+scheduleFinal+`,
-		   next_run_at = CASE WHEN `+scheduleFinal+` THEN NULL
-		     WHEN enabled AND next_run_at < $7 THEN $6::timestamptz ELSE next_run_at END
-		 WHERE id = $1 AND run_step = $2 AND run_state = $3::text AND $3::text <> ''`,
-		id, from.Step, from.Phase, result, detail, next, now)
+	return p.execApplied(ctx, finishScheduleRun, id, from.Step, from.Phase, result, detail, next, now)
+}
+
+func (p *PGRepo) CallOffRestarts(ctx context.Context, server, detail string) error {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	runs, err := querySchedules(ctx, tx, `s.server_name = $1 AND s.run_resume ORDER BY s.id FOR UPDATE`, server)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for i := range runs {
+		s := &runs[i]
+		result, why := ScheduleSkipped, detail
+		if s.LastResult != "" {
+			result, why = s.LastResult, truncateUTF8(s.LastDetail+stayedStoppedDetail+detail, maxScheduleDetail)
+		}
+		if _, err := tx.ExecContext(ctx, finishScheduleRun, s.ID, s.RunStep, s.RunState, result, why, s.upcoming(now), now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (p *PGRepo) MissScheduleRun(ctx context.Context, id int64, due time.Time, next *time.Time, detail string) (bool, error) {
@@ -268,24 +330,38 @@ func (p *PGRepo) DisableSchedule(ctx context.Context, id int64, detail string) (
 		 WHERE id = $1 AND run_state = '' AND enabled`, id, detail)
 }
 
+// switchOffSchedules ends their runs too; one that took its server down stays in returning until the server is started again.
+const switchOffSchedules = `UPDATE server_schedules
+	SET enabled = false, next_run_at = NULL, warned_for = NULL,
+	    run_state = CASE WHEN run_resume THEN 'returning' ELSE '' END,
+	    run_step = CASE WHEN run_resume THEN run_step ELSE 0 END,
+	    run_step_at = CASE WHEN run_resume THEN now() END,
+	    last_result = 'skipped', last_detail = $2, updated_at = now()
+	WHERE (enabled OR run_state NOT IN ('', 'returning')) AND `
+
 func disableServerSchedulesTx(ctx context.Context, tx *sql.Tx, server string) error {
-	_, err := tx.ExecContext(ctx,
-		`UPDATE server_schedules
-		 SET enabled = false, next_run_at = NULL, warned_for = NULL,
-		     run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
-		     last_result = 'skipped', last_detail = $2, updated_at = now()
-		 WHERE server_name = $1 AND (enabled OR run_state <> '')`, server, staleScheduleDetail)
+	_, err := tx.ExecContext(ctx, switchOffSchedules+`server_name = $1`, server, staleScheduleDetail)
 	return err
 }
 
-// disableAuthoredSchedulesTx stops the schedules userID last saved on server, or on every server when server is empty.
-func disableAuthoredSchedulesTx(ctx context.Context, tx *sql.Tx, userID, server string) error {
-	_, err := tx.ExecContext(ctx,
-		`UPDATE server_schedules
-		 SET enabled = false, next_run_at = NULL, warned_for = NULL,
-		     run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
-		     last_result = 'skipped', last_detail = $3, updated_at = now()
-		 WHERE author_id = $1 AND ($2 = '' OR server_name = $2) AND (enabled OR run_state <> '')`,
-		userID, server, authorGoneScheduleDetail)
+func disableAuthoredSchedulesTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	_, err := tx.ExecContext(ctx, switchOffSchedules+`author_id = $1`, userID, authorGoneScheduleDetail)
 	return err
+}
+
+// disableStrandedSchedulesTx stops the schedules userID last saved on servers the account can no longer manage.
+func disableStrandedSchedulesTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	authored, err := schedulesWithAccess(ctx, tx, `s.author_id = $1 AND (s.enabled OR s.run_state <> '')`, userID)
+	if err != nil {
+		return err
+	}
+	for _, s := range authored {
+		if !s.AuthorLostAccess {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, switchOffSchedules+`id = $1`, s.ID, authorGoneScheduleDetail); err != nil {
+			return err
+		}
+	}
+	return nil
 }
