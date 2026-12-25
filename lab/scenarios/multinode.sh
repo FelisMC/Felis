@@ -175,6 +175,21 @@ for target in w1 w2; do
 done
 check "the world is still whole" within 60 felis expect one marker.txt "moved once"
 
+say "the target stays away for longer than five minutes"
+check "start the migration" migrate one w1
+unplug w1
+check "the migration fails" migration_ends one failed 720
+op="$(felis api main GET /api/v1/servers/one/migrations | head -1 | jq -r .id)"
+check "a retry before the target is back is refused" within 60 felis refusal main POST "/api/v1/servers/one/migrations/$op/retry" "" 503 node_unavailable
+check "a start before a retry is refused" felis refusal main POST /api/v1/servers/one/wake "" 409 .
+plug w1
+check "w1 is back" within 240 node_is w1 "ready=true approved=true fenced=false"
+check "retry" within 120 felis api main POST "/api/v1/servers/one/migrations/$op/retry"
+check "the migration ends well" migration_ends one succeeded
+check "and back to w2" migrate one w2
+check "the migration ends well" migration_ends one succeeded
+check "the world is still whole" within 60 felis expect one marker.txt "moved once"
+
 say "worker reboots with a running server"
 check "a new server on w1" felis mksrv three paper 26.3 1Gi 2Gi w1
 never_idle three
