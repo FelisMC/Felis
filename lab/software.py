@@ -182,6 +182,17 @@ def running(name, secs="600"):
     watch(name, secs, lambda now: now.get("phase") == "Running" and now.get("ready"))
 
 
+def crashed_and_back(name, reason, secs):
+    """Waits for a crash that is newer than the last one on record and for the server to run again after it."""
+    before = (status(name).get("lastCrash") or {}).get("at")
+
+    def back(now):
+        crash = now.get("lastCrash") or {}
+        return crash.get("at") != before and crash.get("reason") == reason and now.get("phase") == "Running" and now.get("ready")
+
+    watch(name, secs, back)
+
+
 def up(name, secs="900"):
     must("POST", base(name) + "/wake", patience=180)
     running(name, secs)
@@ -1046,7 +1057,7 @@ def undo(name, player, kind, action, target, value="", world="", refusable=""):
 
 
 commands = {f.__name__: f for f in (
-    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, ended, folder, upload, log_has, log_lacks,
+    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, crashed_and_back, ended, folder, upload, log_has, log_lacks,
     backup, restore, run, typed, mark, marked, answers, protocol, listed, enter, refused, chat_key, bungeecord, identity, change, ban_needs_stop, ban_in_game,
     grant, visible, undo, entries)}
 if __name__ == "__main__":

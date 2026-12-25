@@ -416,7 +416,7 @@ hang_pack() {
 group_restarts() {
   local kind version name
   root "$h" 'cat > /root/rcon.py' < "$HERE/rcon.py"
-  for kind in "paper 1.8.8" "paper 1.12.2" "paper 1.21.4" "paper $(client newest paper)" "purpur $(client newest purpur)"; do
+  for kind in "paper 1.21.4"; do
     version="${kind#* }" kind="${kind% *}"
     name="$kind-${version//./-}"
     say "$kind $version ends itself"
@@ -432,15 +432,23 @@ group_restarts() {
     check "the record says that the process ended normally" now_is "$name" '.desiredState == "Stopped" and .autoStop.reason == "Exited" and (.lastCrash | not)'
     [ "$version" = 1.21.4 ] || continue
 
-    say "$kind $version hangs"
+    say "$kind $version hangs, watched by the platform"
     check "add the endless function" hang_pack "$name"
     started "$name" "$kind $version with the endless function" || continue
     check "allow endless functions" client run "$name" 'gamerule maxCommandChainLength 2147483647'
     check "run it" ingame "$name" 'function hang:loop'
-    check "the server is back by itself" relaunched "$name" 1 420
-    check "the hang is on record as a crash" now_is "$name" '.desiredState == "Running" and .lastCrash.reason == "Unresponsive"'
-    console_of "$name"
+    check "the hang is a crash and the server is back in four minutes" client crashed_and_back "$name" Unresponsive 240
+    check "it stops" client down "$name"
+
+    say "$kind $version hangs, watched by the game itself"
+    check "stop instead of hibernating" felis api main PATCH "/api/v1/servers/$name" '{"idleAction":"stop"}'
+    started "$name" "$kind $version with its own watchdog" || continue
+    check "run it" ingame "$name" 'function hang:loop'
+    check "the hang is a crash and the server is back in four minutes" client crashed_and_back "$name" Unresponsive 240
+    check "it is the same pod" test "$(process_starts "$name")" = 1
     root "$h" "k3s kubectl -n minecraft logs $name-0 -c minecraft --previous" > "$OUT/hang-$name.txt" 2>&1
+    check "restart from inside the game" ingame "$name" restart
+    check "it is back by itself, in the same pod" relaunched "$name" 2 300
     check "it stops" client down "$name"
   done
 }

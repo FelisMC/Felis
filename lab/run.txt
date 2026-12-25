@@ -1,3 +1,4 @@
 # "source:" names the branch to build and test, then one scenario per line
 source: hunt-fix
 software ubuntu2404 restarts
+multinode ubuntu2404 rocky10 debian13
