@@ -46,7 +46,7 @@ spec:
         app.kubernetes.io/part-of: felis-control-plane
     spec:
       serviceAccountName: felis-api
-      {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
+      {{- with include "felis.servicePlacement" . }}{{ . | nindent 6 }}{{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -113,6 +113,8 @@ spec:
               value: {{ include "felis.gameImage" (list . "login" .Values.velocity.loginImage) | quote }}
             - name: FELIS_LOBBY_IMAGE
               value: {{ include "felis.gameImage" (list . "lobby" .Values.velocity.lobbyImage) | quote }}
+            - name: FELIS_GAME_PORT
+              value: {{ .Values.velocity.gamePort | quote }}
             {{- if .Values.velocity.lobbyEula }}
             - name: FELIS_LOBBY_EULA
               value: "true"
@@ -188,13 +190,13 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: felis-uploads-s3
-                  key: access-key
+                  key: access_key_id
                   optional: true
             - name: FELIS_UPLOADS_S3_SECRET_KEY
               valueFrom:
                 secretKeyRef:
                   name: felis-uploads-s3
-                  key: secret-key
+                  key: secret_access_key
                   optional: true
             - name: FELIS_SMTP_PASSWORD
               valueFrom:
@@ -246,7 +248,7 @@ spec:
               memory: 64Mi
             limits:
               cpu: 500m
-              memory: 384Mi
+              memory: 512Mi
       volumes:
         - name: config
           secret:

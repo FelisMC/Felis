@@ -1,0 +1,125 @@
+{{- if include "felis.controllerHA" . }}
+# Every controller watches the others; one that lost power gives up its cluster services and replicated volumes, so they start on another controller.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-controller-watch
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller-watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: felis-controller-watch-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: felis-controller-watch-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: felis-controller-watch-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: felis-controller-watch
+    namespace: {{ .Release.Namespace }}
+{{- range $namespace := list "kube-system" "longhorn-system" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-controller-watch-{{ $.Release.Namespace }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "felis.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-controller-watch-{{ $.Release.Namespace }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "felis.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-controller-watch-{{ $.Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: felis-controller-watch
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: felis-controller-watch
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller-watch
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: felis
+      app.kubernetes.io/component: controller-watch
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: felis
+        app.kubernetes.io/component: controller-watch
+    spec:
+      serviceAccountName: felis-controller-watch
+      enableServiceLinks: false
+      {{- with include "felis.placement" (dict "root" . "withDatabase" false "failover" false "priority" "system-node-critical") }}{{ . | nindent 6 }}{{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller-watch
+          image: {{ include "felis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/felis", "controller-watch"]
+          env:
+            - name: FELIS_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            # The API server on its own controller answers while the Service address still leads to the lost one.
+            - name: KUBERNETES_SERVICE_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: KUBERNETES_SERVICE_PORT
+              value: "6443"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          securityContext:
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
+{{- end }}

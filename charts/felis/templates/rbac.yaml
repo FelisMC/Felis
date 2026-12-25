@@ -800,6 +800,12 @@ rules:
     resources: ["secrets"]
     resourceNames: ["felis-smtp"]
     verbs: ["get"]
+  {{- if include "felis.controllerHA" . }}
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["felis-watchdog-state"]
+    verbs: ["get", "update"]
+  {{- end }}
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
     resourceNames: ["felis-build-tools"]

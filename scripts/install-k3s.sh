@@ -5,6 +5,6 @@ set -euo pipefail
 eval "$(grep -E '^(DEFAULT_K3S_INSTALL_SHA256|K3S_VERSION)=' "$(dirname "$0")/../deploy/install.sh")"
 installer="$(mktemp)"
 trap 'rm -f "$installer"' EXIT
-curl -fsSL "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION//+/%2B}/install.sh" -o "$installer"
+curl -fsSL --retry 5 --retry-connrefused "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION//+/%2B}/install.sh" -o "$installer"
 echo "${DEFAULT_K3S_INSTALL_SHA256}  ${installer}" | sha256sum -c -
 INSTALL_K3S_VERSION="$K3S_VERSION" sh "$installer" "$@"

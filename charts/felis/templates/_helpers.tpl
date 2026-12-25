@@ -216,16 +216,26 @@ true
 {{- include "felis.placement" (dict "root" . "withDatabase" true "failover" true) -}}
 {{- end -}}
 
-{{/* felis.floatingPlacement places a control-plane pod that mounts no volume another pod shares. */}}
+{{/* felis.servicePlacement is felis.controlPlanePlacement for a service that must keep running when the node is short of memory. */}}
+{{- define "felis.servicePlacement" -}}
+{{- include "felis.placement" (dict "root" . "withDatabase" true "failover" true "priority" "system-node-critical") -}}
+{{- end -}}
+
+{{/* felis.floatingPlacement places a control-plane service that mounts no volume another pod shares. */}}
 {{- define "felis.floatingPlacement" -}}
-{{- include "felis.placement" (dict "root" . "withDatabase" false "failover" true) -}}
+{{- include "felis.placement" (dict "root" . "withDatabase" false "failover" true "priority" "system-node-critical") -}}
+{{- end -}}
+
+{{/* felis.watchdogPlacement prefers the database's node and runs on any other controller while that one is lost. */}}
+{{- define "felis.watchdogPlacement" -}}
+{{- include "felis.placement" (dict "root" . "withDatabase" false "nearDatabase" true "failover" true) -}}
 {{- end -}}
 
 {{/* With failover under controller high availability, pods leave an unreachable controller after 30 seconds. */}}
 {{- define "felis.placement" -}}
 {{- $root := .root -}}
 {{- $ha := include "felis.controllerHA" $root -}}
-{{- $parts := list "priorityClassName: system-cluster-critical" -}}
+{{- $parts := list (printf "priorityClassName: %s" (.priority | default "system-cluster-critical")) -}}
 {{- with $root.Values.controlPlane.nodeSelector -}}
 {{- $parts = append $parts (printf "nodeSelector:%s" (toYaml . | nindent 2)) -}}
 {{- end -}}
@@ -235,9 +245,11 @@ true
 {{- $controller := dict "matchExpressions" (list (dict "key" "felis.node-restriction.kubernetes.io/role" "operator" "In" "values" (list "controller"))) -}}
 {{- $_ := set $affinity "nodeAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (dict "nodeSelectorTerms" (list $controlPlane $controller))) -}}
 {{- end -}}
-{{- if and $ha .withDatabase -}}
 {{- $database := dict "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "felis" "app.kubernetes.io/component" "postgres")) "namespaces" (list $root.Release.Namespace) "topologyKey" "kubernetes.io/hostname" -}}
+{{- if and $ha .withDatabase -}}
 {{- $_ := set $affinity "podAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (list $database)) -}}
+{{- else if and $ha .nearDatabase -}}
+{{- $_ := set $affinity "podAffinity" (dict "preferredDuringSchedulingIgnoredDuringExecution" (list (dict "weight" 100 "podAffinityTerm" $database))) -}}
 {{- end -}}
 {{- with $affinity -}}
 {{- $parts = append $parts (printf "affinity:%s" (toYaml . | nindent 2)) -}}
@@ -388,12 +400,8 @@ spec:
       secret:
         secretName: felis-config
     - name: backups
-      {{- if $root.Values.backups.enabled }}
       persistentVolumeClaim:
         claimName: felis-backups
-      {{- else }}
-      emptyDir: {}
-      {{- end }}
     - name: tmp
       emptyDir: {}
 {{- end -}}
@@ -413,11 +421,9 @@ url = {{ printf "postgres://felis:%s@felis-postgres.%s.svc.cluster.local:5432/fe
 
 [k8s]
 namespace = {{ $root.Values.namespaces.minecraft | quote }}
-{{- if $root.Values.backups.enabled }}
 
 [archive]
 local_path = "/backups"
-{{- end }}
 
 [registry]
 url = {{ printf "registry.%s.svc:5000" $root.Release.Namespace | quote }}

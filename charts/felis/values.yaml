@@ -63,6 +63,8 @@ backups:
 artifacts:
   enabled: true
   storageGi: 10
+  # Space in GiB the cache may use, changeable at any time; empty uses storageGi.
+  cacheGi: ""
 
 # The player entry; empty images default to <image.repository>-velocity|-login|-lobby at the Felis image's tag.
 velocity:

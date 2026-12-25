@@ -19,13 +19,20 @@ K3S_STORAGE="${K3S_STORAGE:-/var/lib/rancher/k3s/storage}"
 K3S_CONFIG_DIR=/etc/rancher/k3s
 K3S_REGISTRIES="${K3S_CONFIG_DIR}/registries.yaml"
 K3S_ETCD_DIR="${K3S_ETCD_DIR:-/var/lib/rancher/k3s/server/db/etcd}"
+HA_CONFIG="${K3S_CONFIG_DIR}/config.yaml.d/20-felis-ha.yaml"
 NODE_NAME_FILE="${K3S_CONFIG_DIR}/config.yaml.d/05-node-name.yaml"
+KUBELET_KUBECONFIG="${KUBELET_KUBECONFIG:-/var/lib/rancher/k3s/agent/kubelet.kubeconfig}"
 LONGHORN_DIR="${LONGHORN_DIR:-/var/lib/longhorn}"
+LOCK_FILE=/run/felis-install.lock
+# The installer lists here which of its ports were open before the first install.
+PORTS_OPEN_BEFORE="${DATA_DIR}/ports-open-before"
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
 CONTROL_NS="${FELIS_NAMESPACE:-felis}"
 GAME_NS="minecraft"
 BUILD_NS="felis-build"
-FELIS_NAMESPACES=("$CONTROL_NS" "$GAME_NS" "$BUILD_NS")
+FELIS_NAMESPACES=()
+# Holds game namespaces outside FELIS_NAMESPACES too, which stay after a purge.
+GAME_NAMESPACES=()
 FELIS_CRD="minecraftservers.felis.lolicon.best"
 SERVER_SELECTOR="felis.lolicon.best/managed-by=felis-operator"
 POD_CIDR="10.42.0.0/16"
@@ -40,10 +47,13 @@ BACKUP=1
 ASSUME_YES=0
 RELEASE=0
 OTHERS=""
+SHARED=""
 CLUSTER=0
 HA=0
+SERVERS=""
 PEERS=""
 SELF=""
+PORTS_CLOSED=0
 
 log()  { printf '\033[1;36m[felis]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[ ok ]\033[0m %s\n' "$*"; }
@@ -70,28 +80,94 @@ k3s_server() { [ -x "${K3S_BIN_DIR}/k3s-uninstall.sh" ]; }
 k3s_agent() { [ -x "${K3S_BIN_DIR}/k3s-agent-uninstall.sh" ]; }
 k3s_present() { [ -x "${K3S_BIN_DIR}/k3s" ]; }
 
-# foreign_workloads prints what the cluster holds besides k3s and Felis, which includes Longhorn under high availability.
+# felis_release_of prints the namespace of the Felis release that created namespace $1, or nothing when Felis did not create it.
+felis_release_of() {
+  kube get namespace "$1" --ignore-not-found \
+    -o 'jsonpath={.metadata.annotations.meta\.helm\.sh/release-name} {.metadata.annotations.meta\.helm\.sh/release-namespace}' \
+    | awk '$1 == "felis" { print $2 }'
+}
+
+server_namespaces() {
+  local crd
+  crd="$(kube get crd "$FELIS_CRD" --ignore-not-found -o name)" || return 1
+  [ -n "$crd" ] || return 0
+  kube get minecraftservers -A -o 'jsonpath={range .items[*]}{.metadata.namespace}{"\n"}{end}' | awk 'NF && !seen[$0]++'
+}
+
+# find_felis lists the namespaces Felis created.
+find_felis() {
+  local ns owner release database servers=""
+  for ns in "$GAME_NS" "$BUILD_NS"; do
+    owner="$(felis_release_of "$ns")" || return 1
+    [ -n "$owner" ] || continue
+    [ -z "${FELIS_NAMESPACE:-}" ] || [ "$owner" = "$FELIS_NAMESPACE" ] \
+      || die "Felis is installed in the namespace ${owner}, and FELIS_NAMESPACE names ${FELIS_NAMESPACE}; nothing was changed"
+    CONTROL_NS="$owner"
+    FELIS_NAMESPACES+=("$ns")
+  done
+  release="$(kube -n "$CONTROL_NS" get secret -l owner=helm,name=felis -o name)" || return 1
+  database="$(kube -n "$CONTROL_NS" get pvc felis-postgres-data --ignore-not-found -o name)" || return 1
+  if [ -n "$release" ]; then
+    RELEASE=1
+    servers="$(server_namespaces)" || return 1
+  fi
+  if [ -n "${release}${database}" ]; then
+    FELIS_NAMESPACES+=("$CONTROL_NS")
+  fi
+  ! owned "$GAME_NS" || servers+=$'\n'"$GAME_NS"
+  mapfile -t GAME_NAMESPACES < <(awk 'NF && !seen[$0]++' <<< "$servers")
+}
+
+owned() { [[ " ${FELIS_NAMESPACES[*]} " == *" $1 "* ]]; }
+
+# foreign_game_namespaces prints the namespaces with servers that a purge leaves in place.
+foreign_game_namespaces() {
+  local ns
+  for ns in "${GAME_NAMESPACES[@]}"; do
+    owned "$ns" || printf '%s\n' "$ns"
+  done
+}
+
+# foreign_objects prints the workloads and volume claims in the control namespace that carry neither Felis's Helm release nor its labels.
+foreign_objects() {
+  owned "$CONTROL_NS" || return 0
+  kube -n "$CONTROL_NS" get deployments,statefulsets,daemonsets,cronjobs,persistentvolumeclaims \
+    -o 'jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\t"}{.metadata.annotations.meta\.helm\.sh/release-name}{"\t"}{.metadata.labels.app\.kubernetes\.io/name}{"\t"}{.metadata.labels.felis\.lolicon\.best/server}{"\n"}{end}' \
+    | awk -F '\t' -v ns="$CONTROL_NS" '$1 != "" && $2 != "felis" && $3 != "felis" && $4 == "" { print ns "/" tolower($1) }'
+}
+
+# foreign_workloads prints what the cluster holds besides k3s with its gateway-api-crd chart and Felis, which includes Longhorn and the other controllers under high availability.
 foreign_workloads() {
   local namespaces objects releases
   namespaces="$(kube get namespaces -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}')" || return 1
   objects="$(kube -n default get deployments,statefulsets,daemonsets,cronjobs,jobs,pods,persistentvolumeclaims,services,configmaps,secrets -o name)" || return 1
   releases="$(kube get secrets -A -l owner=helm -o 'jsonpath={range .items[*]}{.metadata.labels.name}{"\n"}{end}')" || return 1
-  awk -v c="$CONTROL_NS" -v g="$GAME_NS" -v b="$BUILD_NS" -v ha="$HA" \
-    '$0 != "" && $0 != "default" && $0 !~ /^kube-/ && $0 != c && $0 != g && $0 != b && !(ha && $0 == "longhorn-system") { print "namespace/" $0 }' <<< "$namespaces"
+  awk -v felis=" ${FELIS_NAMESPACES[*]} " -v ha="$HA" \
+    '$0 != "" && $0 != "default" && $0 !~ /^kube-/ && !index(felis, " " $0 " ") && !(ha && $0 == "longhorn-system") { print "namespace/" $0 }' <<< "$namespaces"
   awk '$0 != "" && $0 != "service/kubernetes" && $0 != "configmap/kube-root-ca.crt" { print "default/" $0 }' <<< "$objects"
-  awk -v ha="$HA" '$0 != "" && $0 != "felis" && !(ha && $0 == "longhorn") && !seen[$0]++ { print "helm-release/" $0 }' <<< "$releases"
+  awk -v ha="$HA" '$0 != "" && $0 != "felis" && $0 != "gateway-api-crd" && !(ha && $0 == "longhorn") && !seen[$0]++ { print "helm-release/" $0 }' <<< "$releases"
+  [ -z "$SHARED" ] || printf '%s\n' "$SHARED"
+  [ "$HA" = 1 ] || awk 'NF { print "node/" $0 }' <<< "$SERVERS"
 }
 
+# node_name prints this host's node name; without the installer's setting the running kubelet knows the name the user chose.
 node_name() {
   local name
   name="$(awk -F'"' '/^node-name:/ { print $2; exit }' "$NODE_NAME_FILE" 2>/dev/null || true)"
-  printf '%s\n' "${name:-$(hostname | tr '[:upper:]' '[:lower:]')}"
+  if [ -z "$name" ] && [ "$CLUSTER" = 1 ]; then
+    name="$(kube --kubeconfig "$KUBELET_KUBECONFIG" auth whoami -o 'jsonpath={.status.userInfo.username}' 2>/dev/null || true)"
+    name="${name#system:node:}"
+  fi
+  printf '%s\n' "${name:-$(uname -n | tr '[:upper:]' '[:lower:]')}"
 }
 
-controller_peers() {
-  kube get nodes -l felis.node-restriction.kubernetes.io/role=controller \
+# other_controllers prints the other controllers and whether each is Ready; without Felis's high availability every k3s server counts as one.
+other_controllers() {
+  local label=node-role.kubernetes.io/control-plane
+  [ "$HA" = 0 ] || label=felis.node-restriction.kubernetes.io/role=controller
+  kube get nodes -l "$label" \
     -o 'jsonpath={range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' \
-    | awk -v self="$SELF" '$1 != self && $2 == "True" { print $1 }'
+    | awk -v self="$SELF" 'NF && $1 != self'
 }
 
 # k3s_answers succeeds once the cluster answers; a stopped k3s server gets two minutes to start and is stopped again if it does not answer.
@@ -108,9 +184,10 @@ k3s_answers() {
   return 1
 }
 
-# k3s_fatal prints the last fatal error k3s logged in the past five minutes.
-k3s_fatal() {
-  { journalctl -u k3s --since -5min --no-pager -o cat 2>/dev/null || true; } | awk '/level=fatal/ { line = $0 } END { print line }'
+# k3s_fault prints the last fatal error k3s logged in the past five minutes, or the last error when none was fatal.
+k3s_fault() {
+  { journalctl -u k3s --since -5min --no-pager -o cat 2>/dev/null || true; } |
+    awk '/level=fatal/ { fatal = $0 } /level=error/ { error = $0 } END { print (fatal ? fatal : error) }'
 }
 
 # decide_k3s keeps k3s by default so the kept data stays usable; a purge also removes a k3s that ran only Felis.
@@ -123,18 +200,23 @@ decide_k3s() {
     [ "$K3S_MODE" = remove ] || die "this is a worker node: it cannot reach the cluster, so pass --remove-k3s"
     return 0
   fi
-  [ ! -d "$K3S_ETCD_DIR" ] || HA=1
-  if ! k3s_answers; then
-    local fatal
-    fatal="$(k3s_fatal)"
-    [ "$K3S_MODE" = remove ] || die "k3s does not answer${fatal:+ (k3s: ${fatal})}; see: journalctl -u k3s -n 50. Repair it, or pass --remove-k3s to remove it with everything in it"
+  if [ -d "$K3S_ETCD_DIR" ] && [ -f "$HA_CONFIG" ]; then
+    HA=1
+  fi
+  ! k3s_answers || CLUSTER=1
+  SELF="$(node_name)"
+  if [ "$CLUSTER" = 0 ]; then
+    local fault
+    fault="$(k3s_fault)"
+    [ "$K3S_MODE" = remove ] || die "k3s does not answer${fault:+ (k3s: ${fault})}; see: journalctl -u k3s -n 50. Repair it, or pass --remove-k3s to remove it with everything in it"
     return 0
   fi
-  CLUSTER=1
-  [ "$HA" = 0 ] || PEERS="$(controller_peers)" || die "k3s did not list the other controllers; nothing was changed, rerun once it answers"
-  if [ -n "$(kube -n "$CONTROL_NS" get secret -l owner=helm,name=felis -o name 2>/dev/null)" ]; then
-    RELEASE=1
-  fi
+  local controllers
+  controllers="$(other_controllers)" || die "k3s did not list the other controllers; nothing was changed, rerun once it answers"
+  SERVERS="$(awk 'NF { print $1 }' <<< "$controllers")"
+  PEERS="$(awk '$2 == "True" { print $1 }' <<< "$controllers")"
+  find_felis || die "k3s did not say which namespaces belong to Felis; nothing was changed, rerun once it answers"
+  SHARED="$(foreign_objects)" || die "k3s did not list what the namespace ${CONTROL_NS} holds; nothing was changed, rerun once it answers"
   OTHERS="$(foreign_workloads)" || die "k3s did not list what it holds; nothing was changed, rerun once it answers"
   [ "$K3S_MODE" = auto ] || return 0
   K3S_MODE=keep
@@ -146,13 +228,48 @@ decide_k3s() {
   fi
 }
 
+# cluster_purge succeeds when this run deletes Felis's namespaces through the cluster, which outlives k3s on this host if it has other controllers.
+cluster_purge() {
+  [ "$PURGE" = 1 ] && [ "$CLUSTER" = 1 ] || return 1
+  [ "$K3S_MODE" = keep ] || [ "$HA" = 1 ] || [ -n "$SERVERS" ]
+}
+
+# refuse_shared_purge stops a purge that would delete what somebody else keeps in Felis's control namespace.
+refuse_shared_purge() {
+  [ -n "$SHARED" ] && cluster_purge || return 0
+  die "the namespace ${CONTROL_NS} also holds what Felis did not create (${SHARED//$'\n'/ }), and --purge deletes the whole namespace; move it to another namespace first, or uninstall without --purge. Nothing was changed"
+}
+
+# detect_longhorn_volumes treats a cluster that keeps Felis's volumes on Longhorn as highly available, whoever set up its etcd.
+detect_longhorn_volumes() {
+  [ "$HA" = 0 ] && [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ] && [ "$CLUSTER" = 1 ] || return 0
+  local volumes
+  volumes="$(felis_volumes "${FELIS_NAMESPACES[@]}" "${GAME_NAMESPACES[@]}")" || die "k3s did not list the volumes; nothing was changed, rerun once it answers"
+  [[ "$volumes" != *" driver.longhorn.io"* ]] || HA=1
+}
+
+# refuse_stranded_replicas stops when removing the only online controller would leave Felis's volumes as bare Longhorn replicas.
+refuse_stranded_replicas() {
+  [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ] && [ "$CLUSTER" = 1 ] && [ -z "$PEERS" ] || return 0
+  die "no other controller of this cluster is online, and removing k3s here would leave the database and worlds as bare Longhorn replicas in ${LONGHORN_DIR}; uninstall without --remove-k3s to keep them in the cluster, or copy them off and pass --purge"
+}
+
 # leave_ha_cluster makes removing k3s without --purge take only this controller out, so Felis and its Longhorn volumes stay on the others.
 leave_ha_cluster() {
   [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ] || return 0
-  if [ "$CLUSTER" = 1 ] && [ -z "$PEERS" ]; then
-    die "no other controller of this high-availability cluster is online, and removing k3s here would leave the database and worlds as bare Longhorn replicas in ${LONGHORN_DIR}; uninstall without --remove-k3s to keep them in the cluster, or copy them off and pass --purge"
-  fi
   RELEASE=0
+}
+
+# require_retain_room stops before anything changes when the volumes have to be copied to another filesystem that cannot hold them.
+require_retain_room() {
+  [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ] && [ -d "$K3S_STORAGE" ] || return 0
+  local target="$DATA_DIR" need free
+  [ -d "$target" ] || target="${target%/*}"
+  [ "$(stat -c %d "$K3S_STORAGE")" != "$(stat -c %d "$target")" ] || return 0
+  need="$({ du -sm "$K3S_STORAGE" 2>/dev/null || true; } | awk 'END { print $1 }')"
+  free="$(df -P -m "$target" | awk 'NR == 2 { print $4 }')"
+  [ "$need" -lt "$free" ] \
+    || die "the volumes in ${K3S_STORAGE} take ${need} MiB and would be copied to ${target}, which has ${free} MiB free; make room there first, or pass --purge to delete them. Nothing was changed"
 }
 
 require_helm() {
@@ -173,26 +290,80 @@ confirm() {
   [ "$answer" = "$want" ] || die "not confirmed; nothing was changed"
 }
 
+# installer_ports prints the ports the installer opened in firewalld.
+installer_ports() {
+  local port
+  # An earlier uninstall that closed the ports removed both files.
+  [ -e "$PORTS_OPEN_BEFORE" ] || [ -e "$FELIS_CLI" ] || return 0
+  for port in "${PANEL_NODEPORT}/tcp" "${GAME_PORT}/tcp"; do
+    grep -qsxF "$port" "$PORTS_OPEN_BEFORE" || printf '%s\n' "$port"
+  done
+}
+
+# local_volumes prints the claims whose volumes are stored on this host, which local-path names <pv>_<namespace>_<claim>.
+local_volumes() {
+  local dir name
+  for dir in "$K3S_STORAGE"/*_*_*/; do
+    [ -d "$dir" ] || continue
+    name="${dir%/}"
+    name="${name##*/}"
+    name="${name#*_}"
+    printf '%s\n' "${name/_//}"
+  done
+}
+
+print_leave_plan() {
+  local volumes peers="${PEERS//$'\n'/ }"
+  volumes="$(local_volumes)"
+  log "  this controller leaves the high-availability cluster; Felis and its Longhorn volumes stay on ${peers:-the other controllers}"
+  if [ "$CLUSTER" = 1 ]; then
+    log "  the game servers on this host shut down and save their worlds; those on other nodes keep running"
+  else
+    log "  k3s here does not answer, so the rest of the cluster is not checked; the Longhorn replicas in ${LONGHORN_DIR} stay"
+    log "  game servers still running on this host are stopped without a save"
+  fi
+  [ -n "$volumes" ] || return 0
+  log "  the volumes stored on this host leave the cluster and move to ${RETAIN_DIR}/ for copying files out by hand: ${volumes//$'\n'/ }"
+  log "  to keep these servers in the cluster with their current worlds, migrate them to another node before this"
+}
+
 print_plan() {
+  local ports foreign_game
+  ports="$(installer_ports)"
+  foreign_game="$(foreign_game_namespaces)"
+  foreign_game="${foreign_game//$'\n'/ }"
   log "this will remove from $(uname -n):"
   log "  ${FELIS_CLI} and its link in /usr/bin, ${PROFILE_SCRIPT}, the installer's k3s node settings (${K3S_CONFIG_DIR}/config.yaml.d/10-felis-*.yaml)"
-  log "  and the firewalld openings for the panel (${PANEL_NODEPORT}/tcp) and the game port (${GAME_PORT}/tcp)"
+  [ -z "$ports" ] || log "  the firewalld openings for the panel and the game (${ports//$'\n'/, })"
   ! swap_present || log "  the swap file the installer created (${SWAP_FILE})"
   case "$K3S_MODE" in
     keep)
+      if [ "${#FELIS_NAMESPACES[@]}" = 0 ]; then
+        log "  no namespace in k3s, which holds none that Felis created"
+        [ "$PURGE" = 0 ] || log "  PURGE: the ${FELIS_CRD} CRD, unless servers still use it, and the installer's mirror in ${K3S_REGISTRIES}; k3s stays"
+        return 0
+      fi
       [ "$RELEASE" = 1 ] && log "  the Helm release felis: every Felis Pod stops, and game servers shut down and save their worlds"
       if [ "$PURGE" = 1 ]; then
         log "  PURGE: the namespaces ${FELIS_NAMESPACES[*]} with every volume in them (database, database bundles,"
-        log "  registry, uploads, worlds and world archives), the ${FELIS_CRD} CRD and the installer's mirror in ${K3S_REGISTRIES}; k3s stays"
+        log "  registry, uploads, worlds and world archives) and the installer's mirror in ${K3S_REGISTRIES}; k3s stays"
+        if [ -z "$foreign_game" ]; then
+          log "  PURGE: the ${FELIS_CRD} CRD, unless servers in other namespaces still use it"
+        else
+          log "  kept: the namespaces ${foreign_game} with their servers and volumes, which --purge leaves in place, and the ${FELIS_CRD} CRD"
+        fi
       else
         [ "$BACKUP" = 1 ] && [ "$RELEASE" = 1 ] && log "  after a final database bundle onto the felis-backups volume"
-        log "  kept in k3s: the namespaces ${FELIS_NAMESPACES[*]}, their volumes and Secrets, the servers and the CRD;"
+        log "  kept in k3s: the namespaces ${FELIS_NAMESPACES[*]}${foreign_game:+ ${foreign_game}}, their volumes and Secrets, the servers and the CRD;"
         log "  rerunning the installer brings the install back with them"
       fi
       ;;
     remove)
       if [ "$HA" = 1 ]; then
         log "  k3s on this host (${K3S_BIN_DIR}/k3s-uninstall.sh); the other controllers keep running theirs"
+      elif [ -n "$SERVERS" ]; then
+        log "  k3s on this host with the volumes stored here (${K3S_BIN_DIR}/k3s-uninstall.sh); the cluster stays on: ${SERVERS//$'\n'/ }"
+        [ "$RELEASE" = 0 ] || log "  the Helm release felis in the whole cluster: every Felis Pod stops, and game servers shut down and save their worlds"
       else
         log "  k3s, with everything in it (${K3S_BIN_DIR}/k3s-uninstall.sh or k3s-agent-uninstall.sh)"
         [ -z "$OTHERS" ] || log "  including what Felis did not create: ${OTHERS//$'\n'/ }"
@@ -201,13 +372,17 @@ print_plan() {
         log "  PURGE: Felis's namespaces with every volume in them across the whole cluster, including the Longhorn"
         log "  replicas on the other controllers, then ${DATA_DIR} and ${LONGHORN_DIR} on this host"
       elif [ "$HA" = 1 ]; then
-        log "  this controller leaves the high-availability cluster; Felis and its Longhorn volumes stay on: ${PEERS//$'\n'/ }"
-        [ "$CLUSTER" = 1 ] || log "  k3s here does not answer, so the rest of the cluster is not checked; the Longhorn replicas in ${LONGHORN_DIR} stay"
+        print_leave_plan
+      elif cluster_purge; then
+        log "  PURGE: Felis's namespaces with every volume in them across the whole cluster, then ${DATA_DIR} on this host"
       elif [ "$PURGE" = 1 ]; then
         log "  PURGE: every volume and ${DATA_DIR}"
       else
         [ "$BACKUP" = 1 ] && [ "$RELEASE" = 1 ] && log "  after a final database bundle onto the felis-backups volume"
         log "  kept: the volume directories move to ${RETAIN_DIR}/ for copying files out by hand"
+      fi
+      if [ -n "$foreign_game" ] && [ -n "$SERVERS" ] && cluster_purge; then
+        log "  kept on the other controllers: the namespaces ${foreign_game} with their servers, which --purge leaves in place"
       fi
       ;;
     absent) ;;
@@ -252,16 +427,17 @@ final_backup() {
 # retain_volumes keeps each Felis volume's directory even if its claim is deleted later.
 retain_volumes() {
   local pv
-  while IFS= read -r pv; do
+  while read -r pv _; do
     [ -n "$pv" ] || continue
     kube patch pv "$pv" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' >/dev/null
-  done < <(felis_volumes)
+  done < <(felis_volumes "${FELIS_NAMESPACES[@]}" "${GAME_NAMESPACES[@]}")
   ok "Felis's volumes set to Retain"
 }
 
+# felis_volumes prints each volume claimed from the namespaces given and its CSI driver, if it has one.
 felis_volumes() {
-  kube get pv -o 'jsonpath={range .items[*]}{.metadata.name} {.spec.claimRef.namespace}{"\n"}{end}' \
-    | awk -v c="$CONTROL_NS" -v g="$GAME_NS" -v b="$BUILD_NS" '$2 == c || $2 == g || $2 == b { print $1 }'
+  kube get pv -o 'jsonpath={range .items[*]}{.metadata.name} {.spec.claimRef.namespace} {.spec.csi.driver}{"\n"}{end}' \
+    | awk -v felis=" $* " '$2 != "" && index(felis, " " $2 " ") { print $1, $3 }'
 }
 
 uninstall_release() {
@@ -274,24 +450,42 @@ uninstall_release() {
 
 # stop_game_servers shuts the servers down once the operator is gone; a reinstalled operator starts the running ones again.
 stop_game_servers() {
-  kube get namespace "$GAME_NS" >/dev/null 2>&1 || return 0
-  kube -n "$GAME_NS" scale statefulset --all --replicas=0 >/dev/null 2>&1 || true
-  kube -n "$BUILD_NS" delete jobs --all --ignore-not-found >/dev/null 2>&1 || true
-  if kube -n "$GAME_NS" wait --for=delete pod -l "$SERVER_SELECTOR" --timeout=300s >/dev/null 2>&1; then
-    ok "game servers stopped"
-  else
-    warn "some game servers did not stop within 5 minutes; check: k3s kubectl -n ${GAME_NS} get pods"
-  fi
+  ! owned "$BUILD_NS" || kube -n "$BUILD_NS" delete jobs --all --ignore-not-found >/dev/null 2>&1 || true
+  local ns
+  for ns in "${GAME_NAMESPACES[@]}"; do
+    kube -n "$ns" scale statefulset -l "$SERVER_SELECTOR" --replicas=0 >/dev/null 2>&1 || true
+    if kube -n "$ns" wait --for=delete pod -l "$SERVER_SELECTOR" --timeout=300s >/dev/null 2>&1; then
+      ok "game servers in ${ns} stopped"
+    else
+      warn "some game servers did not stop within 5 minutes; check: k3s kubectl -n ${ns} get pods"
+    fi
+  done
 }
 
-purge_from_cluster() {
-  log "deleting Felis's namespaces, volumes and CRD"
+# stop_local_servers saves and stops the game servers on a controller that leaves the cluster; those on other nodes keep running.
+stop_local_servers() {
+  [ "$HA" = 1 ] && [ "$PURGE" = 0 ] && [ "$CLUSTER" = 1 ] || return 0
+  local here=(-A -l "$SERVER_SELECTOR" --field-selector "spec.nodeName=${SELF}") grace
+  # The cordon keeps the StatefulSets from starting these Pods here again.
+  kube cordon "$SELF" >/dev/null || die "k3s did not close ${SELF} to new Pods, so nothing was removed; rerun once it answers"
+  grace="$(kube get pods "${here[@]}" -o 'jsonpath={range .items[*]}{.spec.terminationGracePeriodSeconds}{"\n"}{end}' | sort -n | tail -n 1)" \
+    || die "k3s did not list the game servers on this host, so nothing was removed; rerun once it answers"
+  [ -n "$grace" ] || return 0
+  log "stopping the game servers on this host"
+  kube delete pods "${here[@]}" --timeout="$((grace + 60))s" >/dev/null \
+    || die "game servers on this host are still running, so nothing was removed; check: sudo k3s kubectl get pods -A --field-selector spec.nodeName=${SELF}, then rerun, or keep this controller with: sudo k3s kubectl uncordon ${SELF}"
+  ok "game servers on this host stopped"
+}
+
+# purge_namespaces deletes the namespaces Felis created with every volume in them.
+purge_namespaces() {
+  log "deleting Felis's namespaces and volumes"
   local s pv
   # Volumes kept by an earlier uninstall are reclaimed too, so local-path deletes their directories.
-  while IFS= read -r pv; do
+  while read -r pv _; do
     [ -n "$pv" ] || continue
     kube patch pv "$pv" -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}' >/dev/null || true
-  done < <(felis_volumes)
+  done < <(felis_volumes "${FELIS_NAMESPACES[@]}")
   # Without the operator nothing clears a MinecraftServer finalizer, and the namespace would stay Terminating.
   while IFS= read -r s; do
     [ -n "$s" ] || continue
@@ -299,8 +493,27 @@ purge_from_cluster() {
   done < <(kube -n "$GAME_NS" get minecraftservers -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
   kube delete namespace "${FELIS_NAMESPACES[@]}" --ignore-not-found --wait=true --timeout=300s >/dev/null \
     || warn "a namespace is still terminating; check: k3s kubectl get namespaces"
+}
+
+# purge_crd deletes the CRD only when no server is left in the cluster.
+purge_crd() {
+  local holders
+  if ! holders="$(server_namespaces)"; then
+    warn "k3s did not list the servers, so the ${FELIS_CRD} CRD stays; run this uninstall again to delete it"
+    return 0
+  fi
+  if [ -n "$holders" ]; then
+    warn "the ${FELIS_CRD} CRD stays, because these namespaces still hold servers: ${holders//$'\n'/ }"
+    return 0
+  fi
   kube delete crd "$FELIS_CRD" --ignore-not-found >/dev/null || true
-  if [ -f "$K3S_REGISTRIES" ] && grep -q "registry\.${CONTROL_NS}\.svc" "$K3S_REGISTRIES"; then
+}
+
+# purge_from_cluster also finishes a purge that was interrupted after its namespaces were gone.
+purge_from_cluster() {
+  [ "${#FELIS_NAMESPACES[@]}" = 0 ] || purge_namespaces
+  purge_crd
+  if [ "$K3S_MODE" = keep ] && grep -qs "registry\.${CONTROL_NS}\.svc" "$K3S_REGISTRIES"; then
     # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
     if [ "$(wc -l < "$K3S_REGISTRIES")" = 4 ]; then
       rm -f "$K3S_REGISTRIES"
@@ -309,7 +522,7 @@ purge_from_cluster() {
       warn "${K3S_REGISTRIES} also holds other mirrors and stays; remove its registry.${CONTROL_NS}.svc:5000 entry by hand"
     fi
   fi
-  ok "Felis removed from the cluster; k3s stays"
+  ok "Felis removed from the cluster"
 }
 
 remove_k3s() {
@@ -340,12 +553,12 @@ remove_firewalld_rules() {
   command -v firewall-cmd >/dev/null 2>&1 || return 0
   systemctl is-active --quiet firewalld || return 0
   local port cidr rule changed=0
-  for port in "${PANEL_NODEPORT}/tcp" "${GAME_PORT}/tcp"; do
-    if firewall-cmd --permanent --query-port="$port" >/dev/null 2>&1; then
+  while IFS= read -r port; do
+    if [ -n "$port" ] && firewall-cmd --permanent --query-port="$port" >/dev/null 2>&1; then
       firewall-cmd --permanent --remove-port="$port" >/dev/null
       changed=1
     fi
-  done
+  done < <(installer_ports)
   if [ "$K3S_MODE" = remove ]; then
     for cidr in "$POD_CIDR" "$SERVICE_CIDR"; do
       if firewall-cmd --permanent --zone=trusted --query-source="$cidr" >/dev/null 2>&1; then
@@ -366,6 +579,7 @@ remove_firewalld_rules() {
     firewall-cmd --reload >/dev/null
     ok "firewalld openings removed"
   fi
+  PORTS_CLOSED=1
 }
 
 # swap_present also finds a swap file whose unit an interrupted install never wrote.
@@ -395,6 +609,8 @@ remove_host_files() {
     "${K3S_CONFIG_DIR}/config.yaml.d/10-felis-controller.yaml" \
     "${K3S_CONFIG_DIR}/config.yaml.d/10-felis-worker.yaml" \
     "${K3S_CONFIG_DIR}/felis-worker-token"
+  # The next install records the open ports afresh.
+  [ "$PORTS_CLOSED" = 0 ] || rm -f "$PORTS_OPEN_BEFORE"
   local name
   for name in felis k3s; do
     if [ "$(readlink "/usr/bin/${name}")" = "/usr/local/bin/${name}" ] && [ ! -e "/usr/bin/${name}" ]; then
@@ -414,10 +630,15 @@ main() {
   [ "$(id -u)" = 0 ] || die "run as root: sudo bash $0"
   k3s_present || [ -e "$FELIS_CLI" ] || [ -e "$PROFILE_SCRIPT" ] || swap_present \
     || die "no Felis install here (${K3S_BIN_DIR}/k3s, ${FELIS_CLI} and ${PROFILE_SCRIPT} are all absent)"
-  SELF="$(node_name)"
+  exec 9>"$LOCK_FILE"
+  flock -n 9 || die "another run of the Felis installer or uninstaller is in progress on this host; wait for it to finish"
   decide_k3s
+  refuse_shared_purge
+  detect_longhorn_volumes
+  refuse_stranded_replicas
   leave_ha_cluster
   require_helm
+  require_retain_room
   print_plan
   confirm
   final_backup
@@ -434,10 +655,11 @@ main() {
         uninstall_release
         stop_game_servers
       fi
-      # Removing k3s here leaves the Longhorn volumes on the other controllers, so a purge deletes them through the cluster first.
-      if [ "$HA" = 1 ] && [ "$PURGE" = 1 ] && [ "$CLUSTER" = 1 ]; then
+      # Removing k3s here leaves the volumes on the other controllers, so a purge deletes them through the cluster first.
+      if cluster_purge; then
         purge_from_cluster
       fi
+      stop_local_servers
       remove_k3s
       if [ "$HA" = 1 ] && [ "$PURGE" = 1 ]; then
         rm -rf "$LONGHORN_DIR"
@@ -451,6 +673,7 @@ main() {
 
   if [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ]; then
     ok "this controller has left the high-availability cluster"
+    [ ! -d "$RETAIN_DIR" ] || log "the volumes that were stored on this host are in ${RETAIN_DIR}"
     log "delete its node on another controller: sudo k3s kubectl delete node ${SELF}"
     log "then take back its openings on every remaining controller: sudo felis node revoke-controller <this host's address>"
   elif [ "$PURGE" = 1 ]; then
@@ -458,13 +681,16 @@ main() {
     if [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ -n "$PEERS" ]; then
       log "remove k3s from the other controllers by running this uninstall with --purge on each: ${PEERS//$'\n'/ }"
     fi
-  elif [ "$K3S_MODE" = keep ]; then
+  elif [ "$K3S_MODE" = keep ] && [ "${#FELIS_NAMESPACES[@]}" -gt 0 ]; then
     ok "Felis is removed; its volumes, Secrets, namespaces and servers stay in k3s"
     log "rerunning the installer brings the install back with them: https://docs.felismc.com/en/operations/uninstall#reinstall"
   elif [ "$K3S_MODE" = remove ] && [ -d "$RETAIN_DIR" ]; then
     ok "Felis and k3s are removed; the volume directories stay in ${RETAIN_DIR}"
   else
     ok "Felis is removed from this host"
+  fi
+  if [ "$HA" = 0 ] && [ "$K3S_MODE" = remove ] && [ -n "$SERVERS" ]; then
+    log "delete this host's node on another k3s server: sudo k3s kubectl delete node ${SELF}"
   fi
 }
 

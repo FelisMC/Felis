@@ -113,7 +113,16 @@ groups:
   - name: felis.jobs.rules
     rules:
       - alert: FelisWorldJobFailed
-        expr: kube_job_failed{namespace="minecraft",condition="true"} == 1
+        # A failed run counts until its CronJob has completed a run after it.
+        expr: >-
+          kube_job_failed{namespace="minecraft",condition="true"} == 1
+          unless on(namespace, job_name) (
+          max by (namespace, job_name) (kube_job_created{namespace="minecraft"})
+          * on(namespace, job_name) group_left(cronjob)
+          max by (namespace, job_name, cronjob) (label_replace(kube_job_owner{namespace="minecraft",owner_kind="CronJob"}, "cronjob", "$1", "owner_name", "(.+)"))
+          < on(namespace, cronjob) group_left()
+          max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace="minecraft"})
+          )
         labels:
           severity: warning
         annotations:
@@ -159,7 +168,8 @@ groups:
           summary: "kubelet reports DiskPressure on {{ $labels.node }}"
           description: >-
             The eviction chain is in progress: control-plane pods hold
-            system-cluster-critical and survive, game pods do not. Free disk now
+            system-node-critical or system-cluster-critical and are evicted
+            last, game pods go first. Free disk now
             (https://docs.felismc.com/en/operations/troubleshooting#disk-full-symptoms).
       - alert: FelisNodeMemoryLow
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
@@ -174,7 +184,10 @@ groups:
   - name: felis.backup.rules
     rules:
       - alert: FelisDBBackupStale
-        expr: time() - max(felis_db_backup_last_success_timestamp_seconds{label="daily"}) > 26 * 3600
+        # The first daily backup is due 26 hours after the install.
+        expr: >-
+          time() - max(felis_db_backup_last_success_timestamp_seconds{label="daily"}) > 26 * 3600
+          unless on() (time() - max(kube_deployment_created{namespace="felis",deployment="felis-postgres"}) <= 26 * 3600)
         for: 10m
         labels:
           severity: critical
@@ -186,7 +199,9 @@ groups:
             shows why, and `kubectl -n felis create job felis-db-backup-now --from=cronjob/felis-db-backup`
             takes one now (https://docs.felismc.com/en/operations/troubleshooting#database-backup-overdue).
       - alert: FelisDBBackupMetricMissing
-        expr: absent(felis_db_backup_last_success_timestamp_seconds{label="daily"})
+        expr: >-
+          absent(felis_db_backup_last_success_timestamp_seconds{label="daily"})
+          unless on() (time() - max(kube_deployment_created{namespace="felis",deployment="felis-postgres"}) <= 26 * 3600)
         for: 2h
         labels:
           severity: warning

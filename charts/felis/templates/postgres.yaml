@@ -362,19 +362,19 @@ spec:
               containerPort: 5432
           startupProbe:
             exec:
-              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"]
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432", "-U", "felis", "-d", "felis"]
             periodSeconds: 5
             timeoutSeconds: 5
             failureThreshold: 120
           readinessProbe:
             exec:
-              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"]
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432", "-U", "felis", "-d", "felis"]
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
           livenessProbe:
             exec:
-              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"]
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432", "-U", "felis", "-d", "felis"]
             periodSeconds: 30
             timeoutSeconds: 10
             failureThreshold: 6

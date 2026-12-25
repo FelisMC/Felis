@@ -55,14 +55,14 @@ spec:
           image: {{ include "felis.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/felis", "artifact-cache"]
-          # Local-path volumes do not enforce their size, so the cache evicts at 90% of it.
+          # Local-path volumes do not enforce their size, so the cache evicts at 90% of the space it may use.
           args:
             - "--listen"
             - ":8090"
             - "--dir"
             - "/cache"
             - "--max-bytes"
-            - {{ div (mul .Values.artifacts.storageGi 1073741824 9) 10 | quote }}
+            - {{ div (mul (.Values.artifacts.cacheGi | default .Values.artifacts.storageGi) 1073741824 9) 10 | quote }}
           ports:
             - name: http
               containerPort: 8090

@@ -58,8 +58,9 @@ metadata:
     {{- with .Values.metrics.prometheusRule.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-{{- /* The bundled rules name the default game namespace. */}}
-{{- $alerts := .Files.Get "files/felis-alerts.yaml" | replace "namespace=\"minecraft\"" (printf "namespace=%q" .Values.namespaces.minecraft) }}
+{{- /* The bundled rules name the default control and game namespaces. */}}
+{{- $alerts := .Files.Get "files/felis-alerts.yaml" | replace "namespace=\"felis\"" (printf "namespace=%q" .Release.Namespace) }}
+{{- $alerts = $alerts | replace "namespace=\"minecraft\"" (printf "namespace=%q" .Values.namespaces.minecraft) }}
 spec:
   {{- $alerts | replace "-n minecraft " (printf "-n %s " .Values.namespaces.minecraft) | nindent 2 }}
 {{- end }}

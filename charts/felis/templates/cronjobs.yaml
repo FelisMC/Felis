@@ -39,7 +39,7 @@ spec:
 ---
 {{- end }}
 {{- end }}
-{{- if .Values.cronjobs.dbBackup.enabled }}
+{{- if and .Values.cronjobs.dbBackup.enabled .Values.backups.enabled }}
 {{- $schedule := .Values.cronjobs.dbBackup.schedule }}
 {{- $fromPanel := false }}
 {{- /* A time set in the panel is kept from felis-host-settings, or else from the CronJob it was set on. */}}
@@ -80,7 +80,8 @@ spec:
       template:
         {{- include "felis.dbBackupPod" (dict "root" . "label" "daily") | nindent 8 }}
 ---
-{{- if .Values.backups.enabled }}
+{{- /* The upgrade that first turns on backups has no account or volume for the snapshot yet. */}}
+{{- if and (lookup "v1" "ServiceAccount" .Release.Namespace "felis-db-backup") (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "felis-backups") }}
 # A failed snapshot fails the upgrade before the new release migrates the database.
 apiVersion: batch/v1
 kind: Job
@@ -101,7 +102,22 @@ spec:
 {{- end }}
 {{- end }}
 {{- if .Values.cronjobs.watchdog.enabled }}
+{{- $ha := include "felis.controllerHA" . }}
 # Each run reads what earlier runs saw and mailed, so alerts wait out their delay and are mailed once.
+{{- if $ha }}
+# The state caches the relay password, and a Secret stays readable while the controller that ran the last check is lost.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: felis-watchdog-state
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    "helm.sh/resource-policy": keep
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: watchdog
+type: Opaque
+{{- else }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -120,6 +136,7 @@ spec:
   resources:
     requests:
       storage: 64Mi
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -145,7 +162,7 @@ spec:
             app.kubernetes.io/part-of: felis-control-plane
         spec:
           serviceAccountName: felis-watchdog
-          {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 10 }}{{- end }}
+          {{- with include "felis.watchdogPlacement" . }}{{ . | nindent 10 }}{{- end }}
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true
@@ -166,7 +183,11 @@ spec:
                 - /etc/felis/felis.toml
                 - -state
                 - /var/lib/felis/watchdog/state.json
-                {{- if .Values.cronjobs.dbBackup.enabled }}
+                {{- if $ha }}
+                - -state-secret
+                - felis-watchdog-state
+                {{- end }}
+                {{- if and .Values.cronjobs.dbBackup.enabled .Values.backups.enabled }}
                 - -db-backup-record
                 {{- end }}
                 - -build-tools-status
@@ -182,6 +203,10 @@ spec:
                 - felis-offsite-status
                 {{- end }}
               env:
+                - name: FELIS_NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
                 - name: FELIS_SMTP_PASSWORD
                   valueFrom:
                     secretKeyRef:
@@ -208,8 +233,12 @@ spec:
             - name: tmp
               emptyDir: {}
             - name: state
+              {{- if $ha }}
+              emptyDir: {}
+              {{- else }}
               persistentVolumeClaim:
                 claimName: felis-watchdog
+              {{- end }}
             # The panel keeps the ignored alerts and the quiet window in this ConfigMap.
             - name: owner-choices
               configMap:
