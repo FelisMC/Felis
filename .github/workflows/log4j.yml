@@ -1,0 +1,33 @@
+name: log4j
+
+on:
+  push:
+    branches: [lab-hunt]
+    paths: [lab/log4j.sh, .github/workflows/log4j.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        servers:
+          - paper:1.12::flag,filter paper:1.12.1::filter paper:1.12.2:1500:flag,filter paper:1.12.2::filter paper:1.13::filter paper:1.13.1::filter
+          - paper:1.13.2:600:filter paper:1.13.2::filter paper:1.14::filter paper:1.14.1::filter paper:1.14.2::filter paper:1.14.3::filter paper:1.14.4::filter
+          - paper:1.15::filter paper:1.15.1::flag,filter paper:1.15.2::filter paper:1.16.1::filter paper:1.16.2::filter paper:1.16.3::filter
+          - paper:1.16.4::flag,filter paper:1.16.5:500:filter paper:1.16.5::filter purpur:1.14.1::filter purpur:1.14.4::filter purpur:1.15.2::filter purpur:1.16.1::filter
+          - purpur:1.16.5::flag,filter purpur:1.16.3::filter forge:1.12.2:14.23.5.2847:flag,forgefilter forge:1.12.2:14.23.5.2860:forgefilter
+          - vanilla:13w39a::flag,mojang17 vanilla:16w20a::mojang17 vanilla:17w14a::mojang17 vanilla:17w15a::flag,mojang112 vanilla:18w22a::mojang112 vanilla:20w14infinite::mojang112 vanilla:21w20a::flag,mojang112 vanilla:21w37a::none,flag
+    name: ${{ matrix.servers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          SERVERS: ${{ matrix.servers }}
+        # shellcheck disable=SC2086
+        run: bash lab/log4j.sh $SERVERS

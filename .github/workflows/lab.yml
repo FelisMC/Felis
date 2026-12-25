@@ -3,6 +3,7 @@ name: lab
 on:
   push:
     branches: [lab-hunt]
+    paths: [lab/run.txt]
 
 permissions:
   contents: read
