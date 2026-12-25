@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows how much of LuckPerms' answers arrives over RCON on real servers.
+# Lets the platform's own code read and change LuckPerms entries on real servers; LP_TEST is the compiled test.
 # usage: luckperms.sh <paper|fabric>:<version>...
 set -u
 specs=("$@")
@@ -36,8 +36,11 @@ for spec in "${specs[@]}"; do
   echo eula=true > "$dir/eula.txt"
   printf 'online-mode=false\nenable-rcon=true\nrcon.port=25575\nrcon.password=lab\nmax-tick-time=60000\n' > "$dir/server.properties"
   start "$dir" "$java"
-  python3 "$here/luckperms_rcon.py" 127.0.0.1 25575 lab 4eea3d86-263e-3c61-af11-0ca429d0f524
-  grep -i luckperms "$dir/console.txt" | head -n 20 | cut -c1-300
+  plain=""
+  [ "$type" != fabric ] || plain=1
+  LP_RCON=127.0.0.1:25575 LP_PLAIN="$plain" "$LP_TEST" -test.run TestRealLuckPerms -test.v || failed=1
+  grep -i luckperms "$dir/console.txt" | head -n 5 | cut -c1-300
   stop "$dir" "$java"
   rm -rf "$dir"
 done
+exit "${failed:-0}"

@@ -3,7 +3,7 @@ name: jars
 on:
   push:
     branches: [lab-hunt]
-    paths: [lab/luckperms.sh, lab/luckperms_rcon.py, lab/stop.sh, .github/workflows/log4j.yml]
+    paths: [lab/luckperms.sh, lab/luckperms_real_test.go, lab/stop.sh, .github/workflows/log4j.yml]
 
 permissions:
   contents: read
@@ -18,15 +18,28 @@ jobs:
         include:
           - { script: luckperms, servers: "paper:26.3" }
           - { script: luckperms, servers: "fabric:26.3" }
-          - { script: luckperms, servers: "paper:1.21.11 paper:1.20.4" }
+          - { script: luckperms, servers: "paper:1.21.11 paper:1.12.2" }
     name: ${{ matrix.script }} ${{ matrix.servers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: hunt-fix
+          path: src
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - run: |
+          cp lab/luckperms_real_test.go src/internal/api/
+          cd src && go test -c -o /tmp/lp.test ./internal/api
       - env:
           SCRIPT: ${{ matrix.script }}
           SERVERS: ${{ matrix.servers }}
+          LP_TEST: /tmp/lp.test
         run: |
           read -ra servers <<< "$SERVERS"
           bash "lab/$SCRIPT.sh" "${servers[@]}"

@@ -1108,8 +1108,10 @@ def expected(op, who, server, mode, autostart):
     level = LEVEL.get(op) or ("manage" if path.startswith(MANAGE_PREFIX) else "operate")
     if level == "user":
         return "pass"
+    if op == RETIRE and server == "prot":
+        return "pass" if role == "platform" and mode == "team" else "deny"  # attempt() deletes in team mode and gives up otherwise
     if level == "release" and server == "prot":
-        return "pass" if role == "platform" or role == "owner" and op != RETIRE else "deny"
+        return "pass" if role in ("platform", "owner") else "deny"
     if op == RETIRE and mode == "team" and role == "owner":
         return "deny"
     if op == "POST /api/v1/servers/{name}/wake" and autostart == "public" and server != "prot":
