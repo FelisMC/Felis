@@ -3,7 +3,7 @@ name: jars
 on:
   push:
     branches: [lab-hunt]
-    paths: [lab/difficulty.sh, lab/settle.sh, lab/stop.sh, lab/rcon.py, .github/workflows/log4j.yml]
+    paths: [lab/luckperms.sh, lab/luckperms_rcon.py, lab/stop.sh, .github/workflows/log4j.yml]
 
 permissions:
   contents: read
@@ -16,8 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { script: settle, servers: "paper:1.8.8 paper:1.9.4" }
-          - { script: settle, servers: "paper:1.10.2 paper:1.21.11 purpur:26.4.1" }
+          - { script: luckperms, servers: "paper:26.3" }
+          - { script: luckperms, servers: "fabric:26.3" }
+          - { script: luckperms, servers: "paper:1.21.11 paper:1.20.4" }
     name: ${{ matrix.script }} ${{ matrix.servers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
