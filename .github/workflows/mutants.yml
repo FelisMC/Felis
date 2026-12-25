@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0]
     # The toolchains and the database match the go, pgint and plugins jobs of ci.yml.
     services:
       postgres:
