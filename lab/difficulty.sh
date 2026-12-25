@@ -35,6 +35,29 @@ run() { # dir label command...
   echo "$label: $(grep -h 'difficulty' "$dir/console.txt" | tail -n 3 | tr '\n' '|') file: $(grep '^difficulty' "$dir/server.properties")"
 }
 
+rewrites() { # dir command...
+  local dir="$1" command i=0 pid fd
+  shift
+  rm -f "$dir/in"
+  mkfifo "$dir/in"
+  (cd "$dir" && exec "$java" -Xmx1500M -jar server.jar nogui < in > console.txt 2>&1) &
+  pid=$!
+  exec {fd}> "$dir/in"
+  while [ $i -lt 300 ] && kill -0 $pid 2>/dev/null && ! grep -qs 'Done (' "$dir/console.txt"; do sleep 1; i=$((i + 1)); done
+  for command in "$@"; do
+    sed -i 's/^motd=.*/motd=edited by hand/' "$dir/server.properties"
+    echo "$command" >&"$fd"
+    sleep 3
+    if grep -qx 'motd=edited by hand' "$dir/server.properties"; then
+      echo "$command: the file keeps the edit"
+    else
+      echo "$command: THE FILE IS WRITTEN AGAIN with $(grep '^motd' "$dir/server.properties")"
+    fi
+  done
+  exec {fd}>&-
+  wait $pid
+}
+
 for spec in "$@"; do
   type="${spec%%:*}" version="${spec#*:}"
   dir="$work/$type-$version"
@@ -50,4 +73,5 @@ for spec in "$@"; do
   run "$dir" "started again" difficulty
   sed -i 's/^difficulty=.*/difficulty=peaceful/' "$dir/server.properties"
   run "$dir" "file set to peaceful" difficulty
+  rewrites "$dir" "difficulty normal" "defaultgamemode creative" "gamerule doDaylightCycle false" "whitelist on" "whitelist off" "setidletimeout 5" "op Notch" "save-all" "reload confirm" stop
 done

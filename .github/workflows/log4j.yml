@@ -1,9 +1,9 @@
-name: difficulty
+name: jars
 
 on:
   push:
     branches: [lab-hunt]
-    paths: [lab/difficulty.sh, .github/workflows/log4j.yml]
+    paths: [lab/difficulty.sh, lab/stop.sh, lab/rcon.py, .github/workflows/log4j.yml]
 
 permissions:
   contents: read
@@ -11,16 +11,27 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        server: ["paper:26.3", "vanilla:26.3", "vanilla:26.4.1", "paper:1.21.11", "vanilla:1.21.4"]
-    name: ${{ matrix.server }}
+        include:
+          - { script: difficulty, servers: "paper:26.3 vanilla:26.4.1" }
+          - { script: difficulty, servers: "paper:1.21.11 vanilla:1.21.4" }
+          - { script: stop, servers: "paper:1.8.8 paper:1.9.4" }
+          - { script: stop, servers: "paper:1.10.2 paper:1.11.2 paper:1.12.2" }
+          - { script: stop, servers: "paper:1.13.2 paper:1.14.4 paper:1.15.2" }
+          - { script: stop, servers: "purpur:1.14.1 purpur:1.14.4" }
+          - { script: stop, servers: "purpur:1.15.2 purpur:1.16.5 paper:1.16.5" }
+          - { script: stop, servers: "vanilla:1.8 vanilla:1.8.9 vanilla:1.9.4 vanilla:1.12.2" }
+    name: ${{ matrix.script }} ${{ matrix.servers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - env:
-          SERVER: ${{ matrix.server }}
-        run: bash lab/difficulty.sh "$SERVER"
+          SCRIPT: ${{ matrix.script }}
+          SERVERS: ${{ matrix.servers }}
+        run: |
+          read -ra servers <<< "$SERVERS"
+          bash "lab/$SCRIPT.sh" "${servers[@]}"
