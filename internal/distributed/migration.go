@@ -10,6 +10,8 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/archivetransfer"
+	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/randid"
@@ -43,8 +45,25 @@ const (
 )
 
 // Admission errors keep HTTP policy in the API layer.
-var ErrBusy = errors.New("server must be fully stopped with no maintenance operation")
-var ErrNotFound = errors.New("migration not found")
+var (
+	ErrBusy          = errors.New("another migration or failover of this server is unfinished")
+	ErrSettled       = errors.New("this migration or failover has already ended")
+	ErrSystemServer  = errors.New("a system server cannot be moved to another node")
+	ErrNotQuiet      = errors.New("the server is not fully stopped, or a job still uses its world")
+	ErrNotFound      = errors.New("migration not found")
+	ErrSameNode      = errors.New("the server is already on that node")
+	ErrTargetOffline = errors.New("the target node cannot take the world now")
+	ErrNoWorld       = errors.New("the server has no world volume yet; start it once to create it, then retry")
+	// ErrAttemptEnding refuses a retry that would write the target world together with the attempt before it.
+	ErrAttemptEnding = errors.New("a job of the previous attempt is still running; retry once it has ended")
+	// ErrArchiveDamaged leaves aborting as the only way on.
+	ErrArchiveDamaged = errors.New("the archive of the world is damaged and the source world cannot be archived again")
+)
+
+// HeldError names the maintenance that holds the world.
+type HeldError struct{ Kind string }
+
+func (e *HeldError) Error() string { return "world maintenance in progress: " + e.Kind }
 
 type Node struct {
 	Name         string   `json:"name"`
@@ -135,6 +154,20 @@ func (o Operation) Settled() bool {
 	return o.State == OpStateSucceeded || o.State == OpStateAborted
 }
 
+// retry returns a failed operation to the step it failed in, with new Job names.
+func (o *Operation) retry() {
+	o.State = o.Stage
+	o.Error = ""
+	o.Attempt++
+}
+
+// restoreDesired returns the server to the state a failover stopped it from.
+func (o *Operation) restoreDesired(s *v1alpha1.MinecraftServer) {
+	if o.Resume != "" {
+		s.Spec.DesiredState = v1alpha1.DesiredState(o.Resume)
+	}
+}
+
 func readOperation(s *v1alpha1.MinecraftServer) (Operation, error) {
 	var stored persistedOperation
 	if s.Annotations[MigrationAnnotation] == "" {
@@ -161,7 +194,7 @@ func (m *Manager) Migration(ctx context.Context, server, id string) (Operation, 
 
 func (m *Manager) quiet(ctx context.Context, s *v1alpha1.MinecraftServer, own ...string) error {
 	if s.Spec.DesiredState != v1alpha1.DesiredStopped || s.Status.Phase != v1alpha1.PhaseStopped || s.Status.Ready {
-		return ErrBusy
+		return ErrNotQuiet
 	}
 	var pods corev1.PodList
 	if err := m.Client.List(ctx, &pods, client.InNamespace(m.Namespace), client.MatchingLabels{v1alpha1.LabelServer: s.Name}); err != nil {
@@ -171,7 +204,7 @@ func (m *Manager) quiet(ctx context.Context, s *v1alpha1.MinecraftServer, own ..
 	for _, p := range pods.Items {
 		allowed := len(own) > 0 && p.Labels[MigrationAnnotation] == own[0]
 		if p.Labels[v1alpha1.LabelComponent] == "server" || (!allowed && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed) {
-			return ErrBusy
+			return ErrNotQuiet
 		}
 	}
 	return nil
@@ -197,17 +230,17 @@ func (m *Manager) BeginMigration(ctx context.Context, server, target, owner stri
 			return err
 		}
 		if s.Spec.ReaperExempt || s.Labels[v1alpha1.LabelSystemRole] != "" {
-			return ErrBusy
-		}
-		if err := m.quiet(ctx, &s); err != nil {
-			return err
+			return ErrSystemServer
 		}
 		var jobs batchv1.JobList
 		if err := m.Client.List(ctx, &jobs, client.InNamespace(m.Namespace), client.MatchingLabels{maintenance.LabelServer: server}); err != nil {
 			return err
 		}
-		if _, held := maintenance.Holder(server, s.Annotations, jobs.Items, time.Now()); held {
-			return ErrBusy
+		if kind, held := maintenance.Holder(server, s.Annotations, jobs.Items, time.Now()); held {
+			return &HeldError{Kind: kind}
+		}
+		if err := m.quiet(ctx, &s); err != nil {
+			return err
 		}
 		world, err := m.Resolve(ctx, server)
 		if err != nil {
@@ -218,15 +251,16 @@ func (m *Manager) BeginMigration(ctx context.Context, server, target, owner stri
 			source = m.Controller
 		}
 		if source == target {
-			return errors.New("source and target nodes are identical")
+			return ErrSameNode
 		}
 		// Bound local-path worlds have a physical node; reject a guessed or mismatched source.
 		var pvc corev1.PersistentVolumeClaim
-		if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: world.Claim}, &pvc); err != nil {
-			return err
+		err = m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: world.Claim}, &pvc)
+		if apierrors.IsNotFound(err) || (err == nil && pvc.Spec.VolumeName == "") {
+			return ErrNoWorld
 		}
-		if pvc.Spec.VolumeName == "" {
-			return errors.New("source world is not bound")
+		if err != nil {
+			return err
 		}
 		if err := m.volumeOnNode(ctx, pvc.Spec.VolumeName, source); err != nil {
 			return err
@@ -316,21 +350,77 @@ func (m *Manager) RetryMigration(ctx context.Context, server, id string) (Operat
 		if op.ID != id {
 			return ErrNotFound
 		}
+		if op.Settled() {
+			return ErrSettled
+		}
 		if op.State != OpStateFailed {
 			return ErrBusy
 		}
-		if err := m.quiet(ctx, &s); err != nil {
+		if err := m.quiet(ctx, &s, op.ID); err != nil {
+			return err
+		}
+		if err := m.quiet(ctx, &s); errors.Is(err, ErrNotQuiet) {
+			return ErrAttemptEnding
+		} else if err != nil {
 			return err
 		}
 		if err := m.ValidateNode(ctx, op.TargetNode); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrTargetOffline, err)
 		}
-		op.State = op.Stage
-		op.Error = ""
-		op.Attempt++
+		if op.Stage == OpStateRestoring && op.Backup.Ref == "" {
+			if err := m.canArchiveAgain(ctx, &s, op); err != nil {
+				return fmt.Errorf("%w: %w", ErrArchiveDamaged, err)
+			}
+			op.Stage = OpStateBackingUp
+		}
+		op.retry()
 		return m.save(ctx, &s, op, true)
 	})
 	return op, err
+}
+
+// dropArchive forgets a damaged archive once it is no longer offered as a restore point.
+func (m *Manager) dropArchive(ctx context.Context, op *Operation) error {
+	if m.Damaged != nil {
+		if err := m.Damaged(ctx, op.Backup.Ref); err != nil {
+			return err
+		}
+	}
+	op.Backup = archivetransfer.Receipt{}
+	return nil
+}
+
+func (m *Manager) canArchiveAgain(ctx context.Context, s *v1alpha1.MinecraftServer, op Operation) error {
+	if op.Kind == KindFailover {
+		return errors.New("a failover has no source world to read, choose another backup")
+	}
+	if err := m.sourceInPlace(ctx, s, op); err != nil {
+		return err
+	}
+	var pvc corev1.PersistentVolumeClaim
+	if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.SourcePVC}, &pvc); err != nil {
+		return err
+	}
+	return m.volumeOnNode(ctx, pvc.Spec.VolumeName, op.SourceNode)
+}
+
+// sourceInPlace requires the server to be on its source world, and that world's node to be online.
+func (m *Manager) sourceInPlace(ctx context.Context, s *v1alpha1.MinecraftServer, op Operation) error {
+	if s.WorldPVC() != op.SourcePVC || (s.Spec.NodeName != "" && s.Spec.NodeName != op.SourceNode) {
+		return errors.New("source placement changed during migration")
+	}
+	// A failover's source is lost by definition; its world comes from a backup.
+	if op.Kind == KindFailover {
+		return nil
+	}
+	var source corev1.Node
+	if err := m.Client.Get(ctx, types.NamespacedName{Name: op.SourceNode}, &source); err != nil {
+		return err
+	}
+	if !placement.Online(&source) {
+		return errors.New("source node is offline")
+	}
+	return nil
 }
 
 // AbortMigration removes an uncommitted target and releases its lock without requiring the target node online.
@@ -349,6 +439,9 @@ func (m *Manager) AbortMigration(ctx context.Context, server, id string) (Operat
 		if op.ID != id {
 			return ErrNotFound
 		}
+		if op.Settled() {
+			return ErrSettled
+		}
 		if op.State != OpStateFailed || op.Switched {
 			return ErrBusy
 		}
@@ -358,9 +451,11 @@ func (m *Manager) AbortMigration(ctx context.Context, server, id string) (Operat
 		if err := m.discard(ctx, op); err != nil {
 			return err
 		}
+		before := s.DeepCopy()
 		op.State = OpStateAborted
 		op.Error = ""
-		return m.save(ctx, &s, op, false)
+		op.restoreDesired(&s)
+		return m.saveFrom(ctx, before, &s, op, false)
 	})
 	return op, err
 }
@@ -420,6 +515,9 @@ func (m *Manager) ReconcileMigrations(ctx context.Context) error {
 			if apierrors.IsConflict(err) {
 				continue
 			}
+			if errors.Is(err, backup.ErrCorrupt) {
+				errs = append(errs, m.dropArchive(ctx, &op))
+			}
 			op.Stage = op.State
 			op.State = OpStateFailed
 			op.Error = err.Error()
@@ -435,7 +533,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 	var j batchv1.Job
 	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-backup"}, &j)
 	if apierrors.IsNotFound(err) {
-		job, t, secretName, token, err := m.uploadJob(op.Server, op.SourcePVC, op.SourceNode, name+"-backup")
+		job, t, secretName, token, err := m.uploadJob(op.Server, op.SourcePVC, op.SourceNode, name+"-backup", worldexport.HalfRestoredRefuse)
 		if err != nil {
 			return err
 		}
@@ -472,7 +570,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 	if m.Record == nil {
 		return errors.New("backup recorder unavailable")
 	}
-	if err = m.Record(ctx, Backup{ID: t.ID, Server: op.Server, Owner: op.Owner, Reason: "pre_restore", Receipt: rec}); err != nil {
+	if err = m.Record(ctx, Backup{ID: t.ID, Server: op.Server, Owner: op.Owner, Reason: backupjob.ReasonMigration, TakenAt: j.CreationTimestamp.Time, Receipt: rec}); err != nil {
 		return err
 	}
 	op.Backup = rec
@@ -488,7 +586,11 @@ func (m *Manager) advanceRestoring(ctx context.Context, s *v1alpha1.MinecraftSer
 	var j batchv1.Job
 	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-restore"}, &j)
 	if apierrors.IsNotFound(err) {
-		p := restore.JobParams{Server: op.Server, WorldPVC: op.TargetPVC, BackupRef: op.Backup.Ref, ArchiveStore: "tarLocal", Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image, WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: 2 * time.Hour}
+		p := restore.JobParams{
+			Server: op.Server, WorldPVC: op.TargetPVC, BackupRef: op.Backup.Ref, SHA256: op.Backup.SHA256,
+			ArchiveStore: "tarLocal", Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image,
+			WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: 2 * time.Hour,
+		}
 		p, err = m.restoreParams(ctx, p)
 		if err != nil {
 			return err
@@ -497,9 +599,6 @@ func (m *Manager) advanceRestoring(ctx context.Context, s *v1alpha1.MinecraftSer
 		if op.Kind == KindFailover && op.Backup.SHA256 == "" {
 			op.Backup.SHA256 = p.SHA256
 			return m.save(ctx, s, *op, true)
-		}
-		if p.SHA256 != op.Backup.SHA256 {
-			return errors.New("migration archive digest changed")
 		}
 		job, err := restore.RestoreJob(p)
 		if err != nil {
@@ -544,7 +643,7 @@ func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftSer
 	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: s.Name}, &sts)
 	if err == nil {
 		if sts.Spec.Replicas != nil && *sts.Spec.Replicas != 0 {
-			return ErrBusy
+			return ErrNotQuiet
 		}
 		if sts.Status.Replicas != 0 {
 			return nil
@@ -563,9 +662,7 @@ func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftSer
 	committed := *op
 	target.Spec.NodeName = op.TargetNode
 	target.Spec.Storage.ClaimName = op.TargetPVC
-	if op.Resume != "" {
-		target.Spec.DesiredState = v1alpha1.DesiredState(op.Resume)
-	}
+	op.restoreDesired(target)
 	committed.Switched = true
 	committed.State = OpStateSucceeded
 	committed.Stage = OpStateSucceeded
@@ -583,7 +680,31 @@ func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftSer
 	return nil
 }
 
+// nodePatience is how long an operation waits for a node that went offline; Kubernetes keeps its pods as long.
+const nodePatience = 5 * time.Minute
+
+// awaitsNode reports whether a node the operation needs went offline within nodePatience.
+func (m *Manager) awaitsNode(ctx context.Context, op *Operation) (bool, error) {
+	needed := []string{op.TargetNode}
+	if op.Kind != KindFailover {
+		needed = append(needed, op.SourceNode)
+	}
+	for _, name := range needed {
+		var n corev1.Node
+		if err := m.Client.Get(ctx, types.NamespacedName{Name: name}, &n); client.IgnoreNotFound(err) != nil {
+			return false, err
+		}
+		if lost := lostSince(&n); lost != nil && time.Since(*lost) < nodePatience {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
+	if waits, err := m.awaitsNode(ctx, op); waits || err != nil {
+		return err
+	}
 	if op.Kind == KindFailover && op.State == OpStateFencing {
 		return m.fence(ctx, s, op)
 	}
@@ -596,17 +717,9 @@ func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *
 	if err := m.ValidateNode(ctx, op.TargetNode); err != nil {
 		return err
 	}
-	if !op.Switched && (s.WorldPVC() != op.SourcePVC || (s.Spec.NodeName != "" && s.Spec.NodeName != op.SourceNode)) {
-		return errors.New("source placement changed during migration")
-	}
-	// A failover's source is lost by definition; its world comes from a backup.
-	if !op.Switched && op.Kind != KindFailover {
-		var source corev1.Node
-		if err := m.Client.Get(ctx, types.NamespacedName{Name: op.SourceNode}, &source); err != nil {
+	if !op.Switched {
+		if err := m.sourceInPlace(ctx, s, *op); err != nil {
 			return err
-		}
-		if !placement.Online(&source) {
-			return errors.New("source node is offline")
 		}
 	}
 	name := fmt.Sprintf("migration-%s-%d", op.ID[:16], op.Attempt)

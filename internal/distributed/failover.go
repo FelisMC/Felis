@@ -28,7 +28,7 @@ const (
 	AnnotationFenced  = "felis.lolicon.best/fenced"
 )
 
-var ErrNodeNotLost = errors.New("only an offline worker can be failed over")
+var ErrNodeNotLost = errors.New("only an offline worker, or an offline controller while another one is online, can be failed over")
 
 func Fenced(n *corev1.Node) bool {
 	return n.Spec.Unschedulable && n.Labels[placement.LabelApproved] != "true" && slices.ContainsFunc(n.Spec.Taints, isOutOfService)
@@ -79,7 +79,7 @@ func (m *Manager) placedOn(s *v1alpha1.MinecraftServer) string {
 	return m.Controller
 }
 
-// LostNode accepts offline workers, or controllers when HA leaves another controller online.
+// LostNode accepts offline workers, or controllers when HA leaves another controller online; a node removed from the cluster is returned without a UID.
 func (m *Manager) LostNode(ctx context.Context, name string) (*corev1.Node, error) {
 	var nodes corev1.NodeList
 	if err := m.Client.List(ctx, &nodes); err != nil {
@@ -147,6 +147,8 @@ type PlacedServer struct {
 	Name         string
 	DesiredState string
 	Operation    *Operation
+	// AbandonedAt is when a failover away from this node was last given up; zero when none was.
+	AbandonedAt time.Time
 }
 
 func (m *Manager) ServersOn(ctx context.Context, node string) ([]PlacedServer, error) {
@@ -163,6 +165,8 @@ func (m *Manager) ServersOn(ctx context.Context, node string) ([]PlacedServer, e
 		p := PlacedServer{Name: s.Name, DesiredState: string(s.Spec.DesiredState)}
 		if op, err := readOperation(s); err == nil && !op.Settled() {
 			p.Operation = &op
+		} else if err == nil && op.Kind == KindFailover && op.State == OpStateAborted && op.SourceNode == node {
+			p.AbandonedAt = op.Updated
 		}
 		out = append(out, p)
 	}
@@ -170,7 +174,7 @@ func (m *Manager) ServersOn(ctx context.Context, node string) ([]PlacedServer, e
 	return out, nil
 }
 
-// BeginFailover is idempotent for the same target; failed operations may retry on another target.
+// BeginFailover is idempotent for the same target; a failed operation is retried, or replaced when the target or backup differs.
 func (m *Manager) BeginFailover(ctx context.Context, server, target, owner string, backup archivetransfer.Receipt) (Operation, error) {
 	if backup.Ref == "" {
 		return Operation{}, errors.New("a failover needs a backup to restore")
@@ -185,21 +189,30 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 			return err
 		}
 		if s.Labels[v1alpha1.LabelSystemRole] != "" {
-			return ErrBusy
+			return ErrSystemServer
 		}
 		source := m.placedOn(&s)
 		if _, err := m.LostNode(ctx, source); err != nil {
 			return err
 		}
 		previous, err := readOperation(&s)
+		resume := ""
 		switch {
 		case err == nil && !previous.Settled():
-			if previous.Kind == KindFailover && previous.TargetNode == target {
-				op = previous
-				return nil
-			}
-			if previous.Kind == KindFailover && previous.State != OpStateFailed {
-				return ErrBusy
+			if previous.Kind == KindFailover {
+				same := previous.TargetNode == target
+				switch {
+				case previous.State != OpStateFailed && !same:
+					return ErrBusy
+				case previous.State != OpStateFailed:
+					op = previous
+					return nil
+				case same && previous.Backup.Ref == backup.Ref:
+					op = previous
+					op.retry()
+					return m.save(ctx, &s, op, true)
+				}
+				resume = previous.Resume
 			}
 			// Discard unfinished work that depends on the lost source or a failed target.
 			if err := m.discard(ctx, previous); err != nil {
@@ -210,7 +223,11 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 		}
 		id := randid.Hex(16)
 		now := time.Now().UTC()
-		op = Operation{ID: id, Kind: KindFailover, Server: server, State: OpStateFencing, Stage: OpStateFencing, SourceNode: source, TargetNode: target, SourcePVC: s.WorldPVC(), TargetPVC: "world-" + server + "-f" + id[:12], Backup: backup, Owner: owner, Started: now, Updated: now}
+		op = Operation{
+			ID: id, Kind: KindFailover, Server: server, State: OpStateFencing, Stage: OpStateFencing,
+			SourceNode: source, TargetNode: target, SourcePVC: s.WorldPVC(), TargetPVC: "world-" + server + "-f" + id[:12],
+			Backup: backup, Owner: owner, Started: now, Updated: now, Resume: resume,
+		}
 		if s.Spec.DesiredState == v1alpha1.DesiredRunning {
 			op.Resume = string(v1alpha1.DesiredRunning)
 		}
@@ -223,6 +240,28 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 	return op, err
 }
 
+// KeepStopped makes an unfinished failover leave the server stopped when it ends.
+func (m *Manager) KeepStopped(ctx context.Context, server string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var s v1alpha1.MinecraftServer
+		if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: server}, &s); err != nil {
+			return err
+		}
+		op, err := readOperation(&s)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if op.Settled() || op.Resume == "" {
+			return nil
+		}
+		op.Resume = ""
+		return m.save(ctx, &s, op, true)
+	})
+}
+
 // fence removes unfinished maintenance Jobs and waits for node fencing and Pod removal.
 func (m *Manager) fence(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
 	if s.Annotations[maintenance.Annotation] != maintenance.LockValue(maintenance.KindMigration, op.Started) {
@@ -230,6 +269,15 @@ func (m *Manager) fence(ctx context.Context, s *v1alpha1.MinecraftServer, op *Op
 	}
 	if s.Spec.DesiredState != v1alpha1.DesiredStopped {
 		return errors.New("the server was started during the failover")
+	}
+	var node corev1.Node
+	err := m.Client.Get(ctx, types.NamespacedName{Name: op.SourceNode}, &node)
+	if client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	present := err == nil
+	if present && placement.Online(&node) && !Fenced(&node) {
+		return m.giveUp(ctx, s, op, "the node came back online before it was fenced")
 	}
 	if err := m.ValidateNode(ctx, op.TargetNode); err != nil {
 		return err
@@ -248,13 +296,10 @@ func (m *Manager) fence(ctx context.Context, s *v1alpha1.MinecraftServer, op *Op
 			return err
 		}
 	}
-	var node corev1.Node
-	if err := m.Client.Get(ctx, types.NamespacedName{Name: op.SourceNode}, &node); client.IgnoreNotFound(err) != nil {
-		return err
-	} else if err == nil && !Fenced(&node) {
+	if present && !Fenced(&node) {
 		return nil
 	}
-	if err := m.quiet(ctx, s, op.ID); errors.Is(err, ErrBusy) {
+	if err := m.quiet(ctx, s, op.ID); errors.Is(err, ErrNotQuiet) {
 		return nil
 	} else if err != nil {
 		return err
@@ -262,6 +307,15 @@ func (m *Manager) fence(ctx context.Context, s *v1alpha1.MinecraftServer, op *Op
 	op.State = OpStateRestoring
 	op.Stage = op.State
 	return m.save(ctx, s, *op, true)
+}
+
+// giveUp ends a failover that has not touched the world and lets the server run on its own node again.
+func (m *Manager) giveUp(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, why string) error {
+	before := s.DeepCopy()
+	op.State = OpStateAborted
+	op.Error = why
+	op.restoreDesired(s)
+	return m.saveFrom(ctx, before, s, *op, false)
 }
 
 // FencePending includes nodes with remaining server Pods even if they are already fenced.
@@ -346,12 +400,19 @@ func (m *Manager) FailoverTarget(ctx context.Context) (string, error) {
 	return candidates[0], nil
 }
 
-func (m *Manager) LostNodes(ctx context.Context) (lost map[string]time.Time, controllerOnline bool, err error) {
+// Loss describes a node whose worlds are out of reach; Since is zero when the cluster has no record of the moment.
+type Loss struct {
+	Since   time.Time
+	Removed bool
+}
+
+// LostNodes lists unfenced offline nodes and removed nodes that servers are still placed on.
+func (m *Manager) LostNodes(ctx context.Context) (lost map[string]Loss, controllerOnline bool, err error) {
 	var nodes corev1.NodeList
 	if err := m.Client.List(ctx, &nodes); err != nil {
 		return nil, false, err
 	}
-	lost = map[string]time.Time{}
+	lost = map[string]Loss{}
 	for i := range nodes.Items {
 		n := &nodes.Items[i]
 		controller := n.Name == m.Controller || n.Labels[placement.LabelRole] == placement.RoleController
@@ -366,37 +427,45 @@ func (m *Manager) LostNodes(ctx context.Context) (lost map[string]time.Time, con
 		if t := lostSince(n); t != nil {
 			since = *t
 		}
-		lost[n.Name] = since
+		lost[n.Name] = Loss{Since: since}
 	}
 	removed, err := m.removedNodes(ctx, nodes.Items)
 	if err != nil {
 		return nil, false, err
 	}
 	for _, name := range removed {
-		lost[name] = time.Time{}
+		lost[name] = Loss{Removed: true}
 	}
 	return lost, controllerOnline, nil
 }
 
-func (m *Manager) ReplicaCandidates(ctx context.Context) ([]string, error) {
+// ReplicaCandidate is a server whose world would be lost with its node; Live says that it runs and needs a live copy.
+type ReplicaCandidate struct {
+	Name string
+	Live bool
+}
+
+func (m *Manager) ReplicaCandidates(ctx context.Context) ([]ReplicaCandidate, error) {
 	var list v1alpha1.MinecraftServerList
 	if err := m.Client.List(ctx, &list, client.InNamespace(m.Namespace)); err != nil {
 		return nil, err
 	}
-	var out []string
+	var out []ReplicaCandidate
 	for i := range list.Items {
 		s := &list.Items[i]
 		if s.Labels[v1alpha1.LabelSystemRole] != "" || (m.placedOn(s) == m.Controller && !m.HA) {
 			continue
 		}
-		if s.Spec.DesiredState != v1alpha1.DesiredRunning || s.Status.Phase != v1alpha1.PhaseRunning || !s.Status.Ready {
+		live := s.Spec.DesiredState == v1alpha1.DesiredRunning && s.Status.Phase == v1alpha1.PhaseRunning && s.Status.Ready
+		atRest := s.Status.Phase == v1alpha1.PhaseStopped || s.Status.Phase == v1alpha1.PhaseHibernated
+		if !live && !atRest {
 			continue
 		}
 		if op, err := readOperation(s); err == nil && !op.Settled() {
 			continue
 		}
-		out = append(out, s.Name)
+		out = append(out, ReplicaCandidate{Name: s.Name, Live: live})
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }

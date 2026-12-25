@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -113,7 +114,7 @@ var actions = map[Action]action{
 	ActionRestoreHost: {blocking: true, confirm: true, timeout: 12 * time.Hour, params: []string{"bundle", "takeOver", "force"},
 		check: checkRestoreHost},
 
-	ActionBackupNow: {timeout: 6 * time.Hour, params: []string{"stop", "servers"},
+	ActionBackupNow: {timeout: 6 * time.Hour, params: []string{"stop", "servers", "all"},
 		confirmIf: func(r Request) bool { return r.Params["stop"] == "true" }, check: checkBackupNow},
 
 	ActionRotateToken: {blocking: true, confirm: true, timeout: 30 * time.Minute, params: []string{"kind"},
@@ -305,7 +306,7 @@ func checkUpdate(r Request) error {
 
 func oneOf(v string, allowed []string, what string) error {
 	if !slices.Contains(allowed, v) {
-		return fmt.Errorf("unsupported %s %q", what, v)
+		return fmt.Errorf("unsupported %s %q, expected one of: %s", what, v, strings.Join(allowed, ", "))
 	}
 	return nil
 }
@@ -313,6 +314,13 @@ func oneOf(v string, allowed []string, what string) error {
 func checkEndpoint(raw string) error {
 	if !strings.HasPrefix(raw, "https://") && !strings.HasPrefix(raw, "http://") || len(raw) > 512 || strings.ContainsAny(raw, " \"'\\\n") {
 		return errors.New("the endpoint must be an http(s) URL")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("the endpoint must be an http(s) URL")
+	}
+	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("the endpoint is http(s)://host[:port] with no path; the bucket goes in its own field")
 	}
 	return nil
 }
@@ -325,7 +333,7 @@ func checkOffsite(r Request) error {
 	if !bucketPattern.MatchString(p["bucket"]) {
 		return errors.New("invalid bucket name")
 	}
-	if !regionPattern.MatchString(p["region"]) || !prefixPattern.MatchString(p["prefix"]) {
+	if !regionPattern.MatchString(p["region"]) || !prefixPattern.MatchString(p["prefix"]) || strings.Contains(p["prefix"], "..") {
 		return errors.New("invalid region or key prefix")
 	}
 	if v := p["dbKeep"]; v != "" {
@@ -344,18 +352,23 @@ func checkRestoreHost(r Request) error {
 }
 
 func checkBackupNow(r Request) error {
-	if err := boolParam(r, "stop"); err != nil {
+	if err := boolParam(r, "stop", "all"); err != nil {
 		return err
 	}
-	if s := r.Params["servers"]; s != "" {
-		names := strings.Split(s, ",")
-		if len(names) > 500 {
-			return errors.New("too many servers")
-		}
-		for _, n := range names {
-			if !serverPattern.MatchString(n) {
-				return fmt.Errorf("invalid server name %q", n)
-			}
+	servers, all := r.Params["servers"], r.Params["all"] == "true"
+	if (servers != "") == all {
+		return errors.New(`name the servers to back up in "servers", or set "all" to "true"`)
+	}
+	if all {
+		return nil
+	}
+	names := strings.Split(servers, ",")
+	if len(names) > 500 {
+		return errors.New("too many servers")
+	}
+	for _, n := range names {
+		if !serverPattern.MatchString(n) {
+			return fmt.Errorf("invalid server name %q", n)
 		}
 	}
 	return nil
