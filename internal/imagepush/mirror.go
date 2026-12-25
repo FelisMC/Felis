@@ -426,6 +426,19 @@ func WriteMirrorStatus(path string, st MirrorStatus) error {
 	return os.Rename(tmp, path)
 }
 
+// Resolve returns the digest a public reference points at now.
+func (s *Source) Resolve(ctx context.Context, ref string) (string, error) {
+	r, err := ParseSourceRef(ref)
+	if err != nil {
+		return "", err
+	}
+	body, _, err := s.manifest(ctx, r, r.reference())
+	if err != nil {
+		return "", fmt.Errorf("imagepush: %s: %w", r, err)
+	}
+	return digestOf(body), nil
+}
+
 func (s *Source) Manifest(ctx context.Context, host, repo, reference string) ([]byte, string, error) {
 	return s.manifest(ctx, SourceRef{Host: host, Repo: repo}, reference)
 }

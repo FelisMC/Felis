@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"felis.lolicon.best/internal/build"
 	"felis.lolicon.best/internal/randid"
@@ -36,7 +37,7 @@ var (
 	// ErrContextChanged refuses approval after a re-upload changed the reviewed digest.
 	ErrContextChanged = errors.New("submit: the build context changed since it was reviewed")
 	ErrBlobNotFound   = errors.New("submit: context blob not found")
-	// ErrStoreUnavailable means budget checks failed before writing; the upload can retry.
+	// ErrStoreUnavailable means the same request can be sent again.
 	ErrStoreUnavailable = errors.New("submit: the uploads store did not answer")
 )
 
@@ -90,6 +91,22 @@ type Submission struct {
 	ContextUploadedAt *time.Time `json:"context_uploaded_at,omitempty"`
 	// ReviewedSHA256 is the listing reviewer's latest downloaded digest, filled only when ListOpts.Reviewer is set.
 	ReviewedSHA256 string `json:"reviewed_sha256,omitempty"`
+	// SubmitterName and SubmitterState are filled only when ListOpts.Reviewer is set.
+	SubmitterName  string         `json:"submitter_name,omitempty"`
+	SubmitterState SubmitterState `json:"submitter_state,omitempty"`
+}
+
+type SubmitterState string
+
+const (
+	SubmitterActive   SubmitterState = "active"
+	SubmitterDisabled SubmitterState = "disabled"
+	SubmitterDeleted  SubmitterState = "deleted"
+)
+
+type Submitter struct {
+	Name  string
+	State SubmitterState
 }
 
 // Reviewer keys context downloads by account ID and shows Name as reviewed_by.
@@ -134,6 +151,8 @@ type Store interface {
 	RecordReviewDownload(ctx context.Context, id, reviewerID, digest string, at time.Time) error
 	// LatestReviewDownloads maps each listed submission the reviewer downloaded to the digest downloaded last.
 	LatestReviewDownloads(ctx context.Context, reviewerID string, ids []string) (map[string]string, error)
+	// Submitters maps each known user ID to its account.
+	Submitters(ctx context.Context, userIDs []string) (map[string]Submitter, error)
 	// RejectSubmission atomically records the verdict and reports whether this call won.
 	RejectSubmission(ctx context.Context, id, reviewedBy, reason string, at time.Time) (won bool, err error)
 	// LinkBuild runs after Submit; a missing build ID can still mean a build is running if linkage failed.
@@ -183,6 +202,10 @@ type Manager struct {
 	// sizes caches blob sizes to avoid scanning the store before every upload part.
 	sizesMu sync.Mutex
 	sizes   map[string]knownSize
+
+	// commits counts the uploads per submission that are replacing the stored context.
+	commitsMu sync.Mutex
+	commits   map[string]int
 }
 
 type knownSize struct {
@@ -284,7 +307,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*Submission, e
 	switch {
 	case name == "":
 		return nil, invalidf("display name is required")
-	case len(name) > maxDisplayName:
+	case utf8.RuneCountInString(name) > maxDisplayName:
 		return nil, invalidf("display name exceeds %d characters", maxDisplayName)
 	case !displayNameRE.MatchString(name):
 		return nil, invalidf("display name contains unsupported characters")
@@ -311,7 +334,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*Submission, e
 	return s, nil
 }
 
-// UploadContext permits only owned pending submissions and atomically stores a capped gzip context plus its approval digest.
+// UploadContext permits only owned pending submissions and atomically stores a capped, fully checked archive plus its approval digest.
 func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r io.Reader) (*Submission, error) {
 	if strings.TrimSpace(submittedBy) == "" {
 		return nil, invalidf("submitter identity is required")
@@ -338,8 +361,23 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 			return nil, err
 		}
 	}
+	endCommit := func() {}
+	defer func() { endCommit() }()
 	h := sha256.New()
-	n, err := m.Blobs.Put(ctx, id, io.TeeReader(&cappedReader{r: br, left: limit, over: over}, h))
+	archive := newContextCheck(io.TeeReader(&cappedReader{r: br, left: limit, over: over}, h))
+	defer archive.Close()
+	n, err := m.Blobs.Put(ctx, id, &pendingReader{
+		r: archive,
+		check: func() error {
+			end := m.beginCommit(id)
+			if _, err := m.ownPending(ctx, id, submittedBy); err != nil {
+				end()
+				return err
+			}
+			endCommit = end
+			return nil
+		},
+	})
 	if err != nil {
 		m.forgetSize(id)
 		return nil, err
@@ -347,7 +385,10 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 	m.noteSize(id, n)
 	digest := hex.EncodeToString(h.Sum(nil))
 	uploadedAt := m.now()
-	won, err := m.Store.SetContextDigest(ctx, id, digest, uploadedAt)
+	// The archive is replaced already, so its digest is recorded even after the client has disconnected.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	won, err := m.Store.SetContextDigest(recordCtx, id, digest, uploadedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -364,6 +405,53 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 	sub.ContextSHA256 = digest
 	sub.ContextUploadedAt = &uploadedAt
 	return sub, nil
+}
+
+// pendingReader fails the final read once the submission has left review, so stores roll back instead of replacing an approved archive.
+type pendingReader struct {
+	r       io.Reader
+	check   func() error
+	checked bool
+}
+
+func (p *pendingReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if p.checked || !errors.Is(err, io.EOF) {
+		return n, err
+	}
+	if cerr := p.check(); cerr != nil {
+		return n, cerr
+	}
+	p.checked = true
+	return n, err
+}
+
+// beginCommit makes approve refuse id until the returned function runs.
+func (m *Manager) beginCommit(id string) (end func()) {
+	m.commitsMu.Lock()
+	defer m.commitsMu.Unlock()
+	if m.commits == nil {
+		m.commits = map[string]int{}
+	}
+	m.commits[id]++
+	return func() {
+		m.commitsMu.Lock()
+		defer m.commitsMu.Unlock()
+		m.commits[id]--
+		if m.commits[id] == 0 {
+			delete(m.commits, id)
+		}
+	}
+}
+
+// approve holds commitsMu through the compare-and-set, so an upload that begins its commit afterwards sees the verdict.
+func (m *Manager) approve(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (bool, error) {
+	m.commitsMu.Lock()
+	defer m.commitsMu.Unlock()
+	if m.commits[id] > 0 {
+		return false, ErrContextChanged
+	}
+	return m.Store.ApproveSubmission(ctx, id, reviewedBy, imageRef, digest, at)
 }
 
 // ownPending hides other users' IDs as ErrNotFound and rejects reviewed submissions.
@@ -461,7 +549,7 @@ func (m *Manager) UploadPart(ctx context.Context, id, submittedBy string, offset
 	return UploadProgress{Received: n, PartMaxBytes: m.partMaxBytes(), MaxContextBytes: m.maxContextBytes()}, nil
 }
 
-// CompleteUpload uses all UploadContext checks and retains staged bytes after failure for retry or stale-part cleanup.
+// CompleteUpload keeps the staged bytes after a failure, because clients read their absence as success.
 func (m *Manager) CompleteUpload(ctx context.Context, id, submittedBy string) (*Submission, error) {
 	if err := m.chunked(ctx, id, submittedBy); err != nil {
 		return nil, err
@@ -533,6 +621,9 @@ func (m *Manager) blobSize(ctx context.Context, id string, fresh bool) (int64, e
 		}
 	}
 	n, _, err := m.Blobs.Size(ctx, id)
+	if errors.Is(err, context.Canceled) {
+		return 0, err
+	}
 	if err != nil {
 		return 0, fmt.Errorf("%w: size of the context of %s: %w", ErrStoreUnavailable, id, err)
 	}
@@ -677,7 +768,7 @@ func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, exp
 	}
 
 	now := m.now()
-	won, err := m.Store.ApproveSubmission(ctx, id, reviewedBy, imageRef, sub.ContextSHA256, now)
+	won, err := m.approve(ctx, id, reviewedBy, imageRef, sub.ContextSHA256, now)
 	if err != nil {
 		return nil, err
 	}
@@ -715,7 +806,7 @@ func (m *Manager) Reject(ctx context.Context, id, reviewedBy, reason string) (*S
 	switch {
 	case reason == "":
 		return nil, invalidf("a reject reason is required")
-	case len(reason) > maxRejectReason:
+	case utf8.RuneCountInString(reason) > maxRejectReason:
 		return nil, invalidf("reject reason exceeds %d characters", maxRejectReason)
 	}
 
@@ -840,15 +931,22 @@ func (m *Manager) page(ctx context.Context, opts ListOpts) (Page, error) {
 		return page, err
 	}
 	ids := make([]string, len(page.Submissions))
+	submitters := make([]string, len(page.Submissions))
 	for i, s := range page.Submissions {
-		ids[i] = s.ID
+		ids[i], submitters[i] = s.ID, s.SubmittedBy
 	}
 	latest, err := m.Store.LatestReviewDownloads(ctx, opts.Reviewer, ids)
 	if err != nil {
 		return Page{}, err
 	}
+	accounts, err := m.Store.Submitters(ctx, submitters)
+	if err != nil {
+		return Page{}, err
+	}
 	for i := range page.Submissions {
-		page.Submissions[i].ReviewedSHA256 = latest[page.Submissions[i].ID]
+		s := &page.Submissions[i]
+		s.ReviewedSHA256 = latest[s.ID]
+		s.SubmitterName, s.SubmitterState = accounts[s.SubmittedBy].Name, accounts[s.SubmittedBy].State
 	}
 	return page, nil
 }

@@ -1,4 +1,4 @@
-// Package imagepin pins platform registry images by digest to prevent mutable tags from upgrading worlds on wake.
+// Package imagepin pins images by digest to prevent mutable tags from upgrading worlds on wake.
 package imagepin
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -30,23 +31,26 @@ const maxManifestBytes = 4 << 20
 
 func Pinned(ref string) bool { return strings.Contains(ref, "@") }
 
+const resolveTimeout = 10 * time.Second
+
 type Resolver struct {
-	// References outside Registry are left unchanged.
 	Registry string
 	// Endpoint defaults to Registry; host commands may use its loopback port.
 	Endpoint string
-	// Nil Client uses a 10s timeout.
+	// Nil Client uses resolveTimeout.
 	Client *http.Client
+	// External resolves references outside Registry to a digest; nil leaves them unchanged.
+	External func(ctx context.Context, ref string) (string, error)
 }
 
 func (r Resolver) Covers(ref string) bool {
 	return r.Registry != "" && strings.HasPrefix(ref, r.Registry+"/")
 }
 
-// Pin resolves local tags and checks existing pinned manifests; external references remain unchanged.
+// Pin resolves tags to digests and checks existing pinned manifests of Registry.
 func (r Resolver) Pin(ctx context.Context, ref string) (string, error) {
 	if !r.Covers(ref) {
-		return ref, nil
+		return r.pinExternal(ctx, ref), nil
 	}
 	if name, pinned, ok := strings.Cut(ref, "@"); ok {
 		repo, _ := splitTag(strings.TrimPrefix(name, r.Registry+"/"))
@@ -66,10 +70,22 @@ func (r Resolver) Pin(ctx context.Context, ref string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("imagepin: resolve %s: %w", ref, err)
 	}
-	if !strings.Contains(ref[strings.LastIndex(ref, "/")+1:], ":") {
-		ref += ":" + tag
+	return r.Registry + "/" + repo + ":" + tag + "@" + digest, nil
+}
+
+// pinExternal keeps the tag when the registry gives no digest.
+func (r Resolver) pinExternal(ctx context.Context, ref string) string {
+	if r.External == nil || Pinned(ref) {
+		return ref
 	}
-	return ref + "@" + digest, nil
+	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	defer cancel()
+	digest, err := r.External(ctx, ref)
+	if err != nil {
+		log.Printf("imagepin: %s stays on its tag: %v", ref, err)
+		return ref
+	}
+	return ref + "@" + digest
 }
 
 func splitTag(path string) (repo, tag string) {
@@ -88,7 +104,7 @@ func (r Resolver) digest(ctx context.Context, repo, tag string) (string, error) 
 	url := "http://" + endpoint + "/v2/" + repo + "/manifests/" + tag
 	client := r.Client
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: resolveTimeout}
 	}
 	// Use HEAD for the digest, falling back to GET and hashing when the header is absent.
 	for _, method := range []string{http.MethodHead, http.MethodGet} {

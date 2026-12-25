@@ -2,9 +2,12 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +16,7 @@ import (
 	"felis.lolicon.best/internal/metrics"
 	"felis.lolicon.best/internal/randid"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 type Status string
@@ -49,8 +53,6 @@ const (
 const (
 	SourceBuilt    = "built"
 	SourceExternal = "external"
-	// Recommended is display metadata only; enabled controls admission and forwarding support controls joinability.
-	SourceRecommended = "recommended"
 )
 
 var ErrNotFound = errors.New("build: not found")
@@ -113,16 +115,17 @@ type Store interface {
 	CreateBuild(ctx context.Context, b *Build) error
 	// GetBuild returns ErrNotFound for an unknown id.
 	GetBuild(ctx context.Context, id string) (*Build, error)
-	// GetBuilds returns the builds among ids that exist, unordered and without their Dockerfile.
-	GetBuilds(ctx context.Context, ids []string) ([]Build, error)
+	// LatestBuilds returns the newest build of each context and image reference, without their Dockerfile.
+	LatestBuilds(ctx context.Context, contextRefs []string) ([]Build, error)
 	SetBuildJob(ctx context.Context, id, jobName string) error
+	// FinishBuild records a failed or cancelled build and returns ErrAlreadyTerminal when another writer finished it first.
 	FinishBuild(ctx context.Context, id string, status Status, errMsg string, at time.Time) error
+	// AdmitBuild marks img.BuildID succeeded and upserts its enabled source=built whitelist row together; an already finished build admits nothing and returns ErrAlreadyTerminal.
+	AdmitBuild(ctx context.Context, img Image) error
 	// ListUnfinishedBuilds returns pending and building builds, oldest first.
 	ListUnfinishedBuilds(ctx context.Context) ([]Build, error)
 	// ListBuilds returns one page, newest first, and the total match count; rows omit the Dockerfile.
 	ListBuilds(ctx context.Context, opts ListOpts) ([]Build, int, error)
-	// AdmitBuiltImage upserts an enabled source=built whitelist row.
-	AdmitBuiltImage(ctx context.Context, img Image) error
 	// SaveScan replaces any earlier scan record of the build.
 	SaveScan(ctx context.Context, s Scan) error
 	// GetScan returns ErrNotFound when the build has no scan.
@@ -141,12 +144,15 @@ type Jobs interface {
 	CancelBuildJob(ctx context.Context, jobName string) error
 }
 
-// JobOutcomes reads what a finished build pod left behind; a nil JobOutcomes keeps Sync to the Job phase alone.
+// JobOutcomes reads what a build pod left behind; a nil JobOutcomes keeps Sync to the Job phase alone.
 type JobOutcomes interface {
 	Outcome(ctx context.Context, buildID string) (Outcome, error)
+	// PushedBeforeStop waits until the pod of a deleted Job can no longer push and reports whether its image was published.
+	PushedBeforeStop(ctx context.Context, buildID string) bool
 }
 
 type Outcome struct {
+	Pushed           bool   // the image is in the registry, even while the Job still counts as running
 	FailedStep       string // container whose non-zero exit ended the pod; "" when none did
 	ExitCode         int32
 	Message          string // termination message
@@ -292,7 +298,7 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// startMu serializes Job starts and cancellations, so two submissions cannot take the last free slot and no build starts while it is being cancelled.
+// startMu serializes Job starts, settlements and cancellations, so two submissions cannot take the last free slot and no build starts or fails while it is being cancelled.
 type Builder struct {
 	Store  Store
 	Jobs   Jobs
@@ -312,7 +318,7 @@ func (b *Builder) now() time.Time {
 	return time.Now()
 }
 
-// Queue builds beyond concurrency limits; failed Job creation marks them failed.
+// Submit returns a pending build when the concurrency limit is reached or its Job cannot be created right now.
 func (b *Builder) Submit(ctx context.Context, req Request) (*Build, error) {
 	cfg := b.Config.withDefaults()
 	if err := Validate(req, cfg); err != nil {
@@ -342,7 +348,12 @@ func (b *Builder) Submit(ctx context.Context, req Request) (*Build, error) {
 	if err != nil || !decided || running >= cfg.MaxConcurrent {
 		return bld, nil // queued; SyncAll retries the start
 	}
-	return b.start(ctx, bld, cfg)
+	started, err := b.start(ctx, bld, cfg)
+	if err != nil && bld.Status == StatusPending {
+		log.Printf("build: %s stays queued: %v", bld.ID, err)
+		return bld, nil
+	}
+	return started, err
 }
 
 func (b *Builder) running(ctx context.Context) (int, error) {
@@ -359,12 +370,15 @@ func (b *Builder) running(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// start requires the caller to hold startMu.
+// start requires the caller to hold startMu; the build stays pending when the cluster cannot answer right now.
 func (b *Builder) start(ctx context.Context, bld *Build, cfg Config) (*Build, error) {
 	jobName, err := b.Jobs.CreateBuildJob(ctx, buildJobParams(bld, cfg))
+	if transientJobError(err) {
+		return nil, fmt.Errorf("build: create job: %w", err)
+	}
 	if err != nil {
 		_ = b.Store.FinishBuild(ctx, bld.ID, StatusFailed, "job creation failed: "+err.Error(), b.now())
-		// Counted here because this path bypasses finishAt; the FinishBuild error is ignored.
+		// Counted here because this path bypasses finish; the FinishBuild error is ignored.
 		metrics.ImageBuildFailuresTotal.Inc()
 		bld.Status = StatusFailed
 		bld.Error = "job creation failed: " + err.Error()
@@ -377,6 +391,18 @@ func (b *Builder) start(ctx context.Context, bld *Build, cfg Config) (*Build, er
 	bld.JobName = jobName
 	bld.Status = StatusBuilding
 	return bld, nil
+}
+
+func transientJobError(err error) bool {
+	if apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) || apierrors.IsServiceUnavailable(err) ||
+		apierrors.IsTooManyRequests(err) || apierrors.IsInternalError(err) {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
 }
 
 func buildJobParams(bld *Build, cfg Config) JobParams {
@@ -416,20 +442,8 @@ func (b *Builder) Get(ctx context.Context, id string) (*Build, error) {
 	return b.Store.GetBuild(ctx, id)
 }
 
-// GetMany returns the builds among ids that exist, keyed by id, as stored and without their Dockerfile.
-func (b *Builder) GetMany(ctx context.Context, ids []string) (map[string]Build, error) {
-	out := make(map[string]Build, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	builds, err := b.Store.GetBuilds(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	for _, bld := range builds {
-		out[bld.ID] = bld
-	}
-	return out, nil
+func (b *Builder) LatestBuilds(ctx context.Context, contextRefs []string) ([]Build, error) {
+	return b.Store.LatestBuilds(ctx, contextRefs)
 }
 
 func (b *Builder) ListBuilds(ctx context.Context, opts ListOpts) ([]Build, int, error) {
@@ -444,14 +458,20 @@ func (b *Builder) ListBuilds(ctx context.Context, opts ListOpts) ([]Build, int, 
 
 // Sync settles a build whose Job has ended and returns the stored build when another caller settled it first.
 func (b *Builder) Sync(ctx context.Context, id string) (*Build, error) {
-	bld, err := b.settle(ctx, id)
+	bld, err := b.Store.GetBuild(ctx, id)
+	if err != nil || bld.Status.terminal() {
+		return bld, err
+	}
+	b.startMu.Lock()
+	defer b.startMu.Unlock()
+	bld, err = b.settle(ctx, id)
 	if errors.Is(err, ErrAlreadyTerminal) {
 		return b.Store.GetBuild(ctx, id)
 	}
 	return bld, err
 }
 
-// settle stores scan results before it finishes a build; success admits the image and failures retain their reasons.
+// settle requires the caller to hold startMu and stores scan results before it finishes a build; success admits the image and failures retain their reasons.
 func (b *Builder) settle(ctx context.Context, id string) (*Build, error) {
 	bld, err := b.Store.GetBuild(ctx, id)
 	if err != nil {
@@ -474,41 +494,55 @@ func (b *Builder) settle(ctx context.Context, id string) (*Build, error) {
 	if phase != JobSucceeded && phase != JobFailed && phase != JobUnknown {
 		return bld, nil // JobPending / JobRunning
 	}
-	var out Outcome
-	if b.Outcomes != nil && phase != JobUnknown {
-		if out, err = b.Outcomes.Outcome(ctx, bld.ID); err != nil {
-			return nil, err
-		}
-	}
-	if out.Scan != nil {
-		scan, err := newScan(bld.ID, out.Scan, b.now())
-		if err != nil {
-			return nil, err
-		}
-		if err := b.Store.SaveScan(ctx, scan); err != nil {
-			return nil, err
-		}
-	}
-	switch phase {
-	case JobSucceeded:
-		now := b.now()
-		// Admit before marking succeeded so a succeeded build always has its whitelist row.
-		if err := b.Store.AdmitBuiltImage(ctx, Image{
-			ImageRef: bld.ImageRef,
-			Source:   SourceBuilt,
-			BuildID:  bld.ID,
-			AddedBy:  bld.RequestedBy,
-			Enabled:  true,
-			AddedAt:  now,
-		}); err != nil {
-			return nil, err
-		}
-		return b.finishAt(ctx, bld, StatusSucceeded, "", now)
-	case JobUnknown:
+	if phase == JobUnknown {
 		return b.finish(ctx, bld, StatusFailed, "the build job is gone: it was deleted before it finished")
-	default:
-		return b.finish(ctx, bld, StatusFailed, b.failureReason(out))
 	}
+	out, err := b.outcome(ctx, bld.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.saveScan(ctx, bld.ID, out.Scan); err != nil {
+		return nil, err
+	}
+	if phase == JobSucceeded {
+		return b.admit(ctx, bld)
+	}
+	return b.finish(ctx, bld, StatusFailed, b.failureReason(out))
+}
+
+func (b *Builder) outcome(ctx context.Context, id string) (Outcome, error) {
+	if b.Outcomes == nil {
+		return Outcome{}, nil
+	}
+	return b.Outcomes.Outcome(ctx, id)
+}
+
+func (b *Builder) saveScan(ctx context.Context, id string, env *ScanEnvelope) error {
+	if env == nil {
+		return nil
+	}
+	scan, err := newScan(id, env, b.now())
+	if err != nil {
+		return err
+	}
+	return b.Store.SaveScan(ctx, scan)
+}
+
+// admit finishes a build whose image is in the registry.
+func (b *Builder) admit(ctx context.Context, bld *Build) (*Build, error) {
+	now := b.now()
+	if err := b.Store.AdmitBuild(ctx, Image{
+		ImageRef: bld.ImageRef,
+		Source:   SourceBuilt,
+		BuildID:  bld.ID,
+		AddedBy:  bld.RequestedBy,
+		Enabled:  true,
+		AddedAt:  now,
+	}); err != nil {
+		return nil, err
+	}
+	bld.Status, bld.Error, bld.FinishedAt = StatusSucceeded, "", &now
+	return bld, nil
 }
 
 var stepNames = map[string]string{
@@ -547,11 +581,11 @@ func (b *Builder) failureReason(out Outcome) string {
 	return msg
 }
 
-// messageTail joins the last three non-empty lines of m on one line with control characters removed, capped at maxFailureMessage bytes.
+// messageTail joins the last three lines of m that hold text on one line with control characters removed, capped at maxFailureMessage bytes.
 func messageTail(m string) string {
 	var lines []string
 	for _, l := range strings.Split(m, "\n") {
-		if l = strings.TrimSpace(Printable(strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))); l != "" {
+		if l = strings.TrimSpace(Printable(strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))); strings.Trim(l, "-") != "" {
 			lines = append(lines, l)
 		}
 	}
@@ -636,7 +670,7 @@ func (b *Builder) startQueued(ctx context.Context) (int, error) {
 	return failed, errors.Join(errs...)
 }
 
-// Cancel deletes the build's Job and marks it cancelled; a finished build returns ErrAlreadyTerminal.
+// Cancel deletes the build's Job and marks it cancelled; a build that finished or published its image first returns ErrAlreadyTerminal.
 func (b *Builder) Cancel(ctx context.Context, id string) (*Build, error) {
 	b.startMu.Lock()
 	defer b.startMu.Unlock()
@@ -644,22 +678,49 @@ func (b *Builder) Cancel(ctx context.Context, id string) (*Build, error) {
 	if err != nil {
 		return nil, err
 	}
-	if bld.Status.terminal() {
-		return nil, ErrAlreadyTerminal
-	}
-	if bld.JobName != "" {
-		if err := b.Jobs.CancelBuildJob(ctx, bld.JobName); err != nil {
+	if bld.JobName != "" && !bld.Status.terminal() {
+		// A Job that ended since the last sync may already have pushed its image.
+		if bld, err = b.settle(ctx, id); err != nil {
 			return nil, err
 		}
 	}
-	return b.finish(ctx, bld, StatusCancelled, "cancelled by administrator")
+	if bld.Status.terminal() {
+		return nil, ErrAlreadyTerminal
+	}
+	out, err := b.outcome(ctx, bld.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !out.Pushed {
+		// A deleted Job cannot be settled later, so a client that disconnects must not interrupt the rest.
+		ctx = context.WithoutCancel(ctx)
+		if out.Pushed, err = b.stop(ctx, bld); err != nil {
+			return nil, err
+		}
+	}
+	if !out.Pushed {
+		return b.finish(ctx, bld, StatusCancelled, "cancelled by administrator")
+	}
+	if err := b.saveScan(ctx, bld.ID, out.Scan); err != nil {
+		return nil, err
+	}
+	if _, err := b.admit(ctx, bld); err != nil {
+		return nil, err
+	}
+	return nil, ErrAlreadyTerminal
+}
+
+// stop deletes the build's Job and reports whether its push had already succeeded.
+func (b *Builder) stop(ctx context.Context, bld *Build) (pushed bool, err error) {
+	// A queued build can have a Job whose creation was never confirmed.
+	if err := b.Jobs.CancelBuildJob(ctx, cmp.Or(bld.JobName, BuildJobName(bld.ID))); err != nil {
+		return false, err
+	}
+	return b.Outcomes != nil && b.Outcomes.PushedBeforeStop(ctx, bld.ID), nil
 }
 
 func (b *Builder) finish(ctx context.Context, bld *Build, status Status, msg string) (*Build, error) {
-	return b.finishAt(ctx, bld, status, msg, b.now())
-}
-
-func (b *Builder) finishAt(ctx context.Context, bld *Build, status Status, msg string, at time.Time) (*Build, error) {
+	at := b.now()
 	if err := b.Store.FinishBuild(ctx, bld.ID, status, msg, at); err != nil {
 		return nil, err
 	}
@@ -669,8 +730,7 @@ func (b *Builder) finishAt(ctx context.Context, bld *Build, status Status, msg s
 	}
 	bld.Status = status
 	bld.Error = msg
-	finished := at
-	bld.FinishedAt = &finished
+	bld.FinishedAt = &at
 	return bld, nil
 }
 
@@ -701,9 +761,8 @@ func (b *Builder) RemoveImage(ctx context.Context, imageRef string) error {
 	return b.Store.RemoveImage(ctx, imageRef)
 }
 
-// Enabled wildcard tags admit matching references; digest pins are checked against their name:tag.
+// ImageAdmitted requires an enabled whitelist entry that matches the reference.
 func (b *Builder) ImageAdmitted(ctx context.Context, imageRef string) (bool, error) {
-	imageRef, _, _ = strings.Cut(imageRef, "@")
 	if strings.TrimSpace(imageRef) == "" {
 		return false, nil
 	}

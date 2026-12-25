@@ -57,6 +57,10 @@ const (
 	reportsMountPath = "/reports"
 	trivyReportPath  = reportsMountPath + "/trivy.json"
 	sbomPath         = reportsMountPath + "/sbom.cdx.json"
+
+	// trivyCacheVolume holds Trivy's databases for the life of the Pod.
+	trivyCacheVolume    = "trivy-cache"
+	trivyCacheMountPath = "/trivy-cache"
 )
 
 var reportsSizeLimit = resource.MustParse("512Mi")
@@ -259,7 +263,8 @@ func buildBuildKitContainer(p JobParams, limits corev1.ResourceList, disk diskBo
 
 func buildScanContainers(p JobParams, limits corev1.ResourceList, baseSec, gateSec *corev1.SecurityContext) []corev1.Container {
 	// The full report (no severity filter) is also the SBOM source; trivy exits 0 on findings and scan-gate applies the policy.
-	trivyArgs := []string{"image", "--input", imageTarPath, "--format", "json", "--output", trivyReportPath, "--no-progress", "--insecure"}
+	trivyArgs := []string{"image", "--input", imageTarPath, "--format", "json", "--output", trivyReportPath,
+		"--cache-dir", trivyCacheMountPath, "--no-progress", "--insecure"}
 	// The default DB source is denied by the build egress lock, so an install must mirror the DB; the scan fails closed otherwise.
 	if p.TrivyDBRepository != "" {
 		trivyArgs = append(trivyArgs, "--db-repository", p.TrivyDBRepository)
@@ -274,6 +279,7 @@ func buildScanContainers(p JobParams, limits corev1.ResourceList, baseSec, gateS
 		Args:  trivyArgs,
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: imageVolume, MountPath: imageMountPath, ReadOnly: true},
+			{Name: trivyCacheVolume, MountPath: trivyCacheMountPath},
 			reportsMount,
 		},
 		Resources:                withDisk(limits, trivyDisk),
@@ -389,6 +395,7 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 			emptyDirVolume(stateVolume, diskLimit),
 			emptyDirVolume(imageVolume, imageSizeLimit),
 			emptyDirVolume(reportsVolume, reportsSizeLimit),
+			emptyDirVolume(trivyCacheVolume, trivyDisk.limit),
 		},
 	}
 	placePod(&podSpec, p.NodeSelector, p.Tolerations)

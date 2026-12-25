@@ -37,10 +37,11 @@ func (s *PGStore) GetBuild(ctx context.Context, id string) (*Build, error) {
 	return b, err
 }
 
-func (s *PGStore) GetBuilds(ctx context.Context, ids []string) ([]Build, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, image_ref, status, '', context_ref, base_image,
+func (s *PGStore) LatestBuilds(ctx context.Context, contextRefs []string) ([]Build, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ON (context_ref, image_ref) id, image_ref, status, '', context_ref, base_image,
 			requested_by, job_name, log_ref, error, created_at, finished_at, context_digest
-		FROM image_builds WHERE id = ANY($1::text[])`, ids)
+		FROM image_builds WHERE context_ref = ANY($1::text[])
+		ORDER BY context_ref, image_ref, created_at DESC, id DESC`, contextRefs)
 	if err != nil {
 		return nil, err
 	}
@@ -140,18 +141,27 @@ func scanBuilds(rows *sql.Rows) ([]Build, error) {
 	return out, rows.Err()
 }
 
-// AdmitBuiltImage re-enables a removed ref and keeps a 'recommended' source, so a rebuild does not demote a curated tag.
-func (s *PGStore) AdmitBuiltImage(ctx context.Context, img Image) error {
-	const q = `INSERT INTO image_whitelist
+// AdmitBuild re-enables a removed ref.
+func (s *PGStore) AdmitBuild(ctx context.Context, img Image) error {
+	const q = `WITH done AS (
+			UPDATE image_builds SET status = 'succeeded', error = NULL, finished_at = $4::timestamptz
+			WHERE id = $2::text AND status IN ('pending', 'building')
+			RETURNING id
+		)
+		INSERT INTO image_whitelist
 		(image_ref, source, build_id, added_by, enabled, added_at)
-		VALUES ($1, 'built', NULLIF($2, ''), $3, true, $4)
+		SELECT $1::text, 'built', id, $3::text, true, $4::timestamptz FROM done
 		ON CONFLICT (image_ref) DO UPDATE
-		SET source = CASE WHEN image_whitelist.source = 'recommended'
-			THEN 'recommended' ELSE 'built' END,
-			build_id = EXCLUDED.build_id, added_by = EXCLUDED.added_by,
+		SET source = 'built', build_id = EXCLUDED.build_id, added_by = EXCLUDED.added_by,
 			enabled = true, added_at = EXCLUDED.added_at`
-	_, err := s.db.ExecContext(ctx, q, img.ImageRef, img.BuildID, img.AddedBy, img.AddedAt)
-	return err
+	res, err := s.db.ExecContext(ctx, q, img.ImageRef, img.BuildID, img.AddedBy, img.AddedAt)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrAlreadyTerminal
+	}
+	return nil
 }
 
 func (s *PGStore) ListImages(ctx context.Context) ([]Image, error) {
@@ -178,7 +188,6 @@ func (s *PGStore) ListImages(ctx context.Context) ([]Image, error) {
 	return out, rows.Err()
 }
 
-// Manual readmission intentionally changes a recommended image's source to external.
 func (s *PGStore) AddExternalImage(ctx context.Context, img Image) error {
 	const q = `INSERT INTO image_whitelist
 		(image_ref, source, added_by, enabled, added_at)

@@ -1,14 +1,17 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -37,15 +40,11 @@ func (k *K8sOutcomes) Outcome(ctx context.Context, buildID string) (Outcome, err
 	default:
 		out.DeadlineExceeded = jobDeadlineExceeded(job)
 	}
-	pods, err := k.cs.CoreV1().Pods(k.namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelBuildID + "=" + buildID})
-	if err != nil {
+	pod, err := k.buildPod(ctx, buildID)
+	if err != nil || pod == nil {
 		return out, err
 	}
-	if len(pods.Items) == 0 {
-		return out, nil
-	}
-	// backoffLimit 0 and restartPolicy Never: the Job makes at most one pod.
-	pod := &pods.Items[0]
+	out.Pushed, _ = pushResult(pod)
 	gateRan := false
 	for _, st := range append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...) {
 		t := st.State.Terminated
@@ -58,6 +57,10 @@ func (k *K8sOutcomes) Outcome(ctx context.Context, buildID string) (Outcome, err
 		if t.ExitCode != 0 && out.FailedStep == "" {
 			out.FailedStep, out.ExitCode, out.Message = st.Name, t.ExitCode, t.Message
 		}
+	}
+	// The scan gate writes its own termination message.
+	if out.FailedStep != "" && out.FailedStep != ContainerScanGate {
+		out.Message = cmp.Or(k.logTail(ctx, pod.Name, out.FailedStep), out.Message)
 	}
 	if !gateRan {
 		return out, nil
@@ -81,6 +84,70 @@ func (k *K8sOutcomes) Outcome(ctx context.Context, buildID string) (Outcome, err
 		out.Scan = env
 	}
 	return out, nil
+}
+
+// buildPod returns nil when the build has no pod.
+func (k *K8sOutcomes) buildPod(ctx context.Context, buildID string) (*corev1.Pod, error) {
+	pods, err := k.cs.CoreV1().Pods(k.namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelBuildID + "=" + buildID})
+	if err != nil || len(pods.Items) == 0 {
+		return nil, err
+	}
+	// backoffLimit 0 and restartPolicy Never: the Job makes at most one pod.
+	return &pods.Items[0], nil
+}
+
+const (
+	podStopPoll    = 200 * time.Millisecond
+	podStopTimeout = 10 * time.Second
+)
+
+func (k *K8sOutcomes) PushedBeforeStop(ctx context.Context, buildID string) bool {
+	pushed := false
+	_ = wait.PollUntilContextTimeout(ctx, podStopPoll, podStopTimeout, true, func(ctx context.Context) (bool, error) {
+		pod, err := k.buildPod(ctx, buildID)
+		if err != nil {
+			return false, nil
+		}
+		if pod == nil {
+			return true, nil
+		}
+		var final bool
+		pushed, final = pushResult(pod)
+		return final, nil
+	})
+	return pushed
+}
+
+// pushResult reports whether the pod published its image, and whether that is final; the kubelet starts no container in a pod that is being deleted.
+func pushResult(pod *corev1.Pod) (pushed, final bool) {
+	if push := containerState(pod.Status.ContainerStatuses, ContainerPush); push.Terminated != nil {
+		return push.Terminated.ExitCode == 0, true
+	}
+	gate := containerState(pod.Status.InitContainerStatuses, ContainerScanGate)
+	if gate.Terminated != nil {
+		return false, gate.Terminated.ExitCode != 0
+	}
+	return false, gate.Running == nil && pod.DeletionTimestamp != nil
+}
+
+func containerState(statuses []corev1.ContainerStatus, name string) corev1.ContainerState {
+	for _, st := range statuses {
+		if st.Name == name {
+			return st.State
+		}
+	}
+	return corev1.ContainerState{}
+}
+
+// logTail returns the last lines of a container's log, or "" when it cannot be read; the kubelet cuts the end off long termination messages.
+func (k *K8sOutcomes) logTail(ctx context.Context, pod, container string) string {
+	tail, err := k.cs.CoreV1().Pods(k.namespace).GetLogs(pod, &corev1.PodLogOptions{
+		Container: container, TailLines: new(int64(20)), LimitBytes: new(int64(64 << 10)),
+	}).DoRaw(ctx)
+	if err != nil {
+		return ""
+	}
+	return string(tail)
 }
 
 // jobDeadlineExceeded reports a Job failed for exceeding activeDeadlineSeconds; the pod is deleted, so only the Job says so.

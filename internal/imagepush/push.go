@@ -114,7 +114,11 @@ func (p *Pusher) Push(ctx context.Context, tarPath, ref string) (string, error) 
 	}
 	var digest string
 	err = p.retry(ctx, func() error {
-		d, err := p.putManifest(ctx, r, m.MediaType, body)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// A stop signal must not cut a manifest that the registry may already have accepted.
+		d, err := p.putManifest(context.WithoutCancel(ctx), r, m.MediaType, body)
 		digest = d
 		return err
 	})

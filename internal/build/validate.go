@@ -76,7 +76,7 @@ func IsSHA256Hex(s string) bool {
 	return true
 }
 
-// ValidateImageRef strips a trailing ":*" first, a wildcard only imageMatches compares.
+// ValidateImageRef also admits a trailing ":*", a wildcard only imageMatches compares, or a digest.
 func ValidateImageRef(ref string) error {
 	if ref == "" {
 		return invalidf("image reference is required")
@@ -85,11 +85,15 @@ func ValidateImageRef(ref string) error {
 	if !ok {
 		return invalidf("image reference %q must be host-qualified (host/path:tag)", ref)
 	}
-	if repo, isWildcard := strings.CutSuffix(rest, ":*"); isWildcard {
-		rest = repo
+	name, digest, pinned := strings.Cut(rest, "@")
+	if hex, ok := strings.CutPrefix(digest, "sha256:"); pinned && (!ok || !IsSHA256Hex(hex)) {
+		return invalidf("invalid image digest %q", digest)
 	}
-	if !imageNameRE.MatchString(rest) {
-		return invalidf("invalid image path/tag %q", rest)
+	if repo, isWildcard := strings.CutSuffix(name, ":*"); isWildcard && !pinned {
+		name = repo
+	}
+	if !imageNameRE.MatchString(name) {
+		return invalidf("invalid image path/tag %q", name)
 	}
 	return nil
 }
@@ -104,17 +108,17 @@ func splitTag(ref string) (repo, tag string) {
 	return ref, ""
 }
 
-// imageMatches reports whether ref equals pattern or pattern is "repo:*" and ref has a non-empty tag on that repo.
+var tagRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+
+// imageMatches compares ref, or its part before a digest, with pattern, where "repo:*" admits every tag of repo.
 func imageMatches(ref, pattern string) bool {
-	if ref == pattern {
-		return true
+	name, _, _ := strings.Cut(ref, "@")
+	prefix, wildcard := strings.CutSuffix(pattern, ":*")
+	if !wildcard {
+		return ref == pattern || name == pattern
 	}
-	prefix, ok := strings.CutSuffix(pattern, ":*")
-	if !ok {
-		return false
-	}
-	repo, tag := splitTag(ref)
-	return repo == prefix && tag != ""
+	repo, tag := splitTag(name)
+	return repo == prefix && tagRE.MatchString(tag)
 }
 
 // validateRegistryTarget requires a build to push to the configured registry host; an empty registryURL skips the host check.

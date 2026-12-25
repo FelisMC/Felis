@@ -77,29 +77,38 @@ func CheckS3Access(ctx context.Context, cfg S3StoreConfig) error {
 	if err != nil {
 		return err
 	}
-	return checkBucketAccess(ctx, store.client, store.bucket)
+	return store.checkAccess(ctx)
 }
 
-// checkBucketAccess probes an absent object with HEAD because object-scoped keys may not permit bucket-level listing.
-func checkBucketAccess(ctx context.Context, client s3Client, bucket string) error {
-	const probe = "felis-access-probe/does-not-exist"
-	if _, err := client.StatObject(ctx, bucket, probe, minio.StatObjectOptions{}); err != nil {
-		resp := minio.ToErrorResponse(err)
-		switch resp.Code {
-		case "NoSuchKey", "NotFound":
-			return nil
-		case "NoSuchBucket":
-			return fmt.Errorf("submit: bucket %q not found", bucket)
-		case "AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId":
-			return fmt.Errorf("submit: s3 credentials rejected: %w", err)
-		default:
-			if resp.StatusCode == http.StatusNotFound {
-				return nil
-			}
-			return fmt.Errorf("submit: cannot reach s3 (endpoint unreachable or credentials rejected): %w", err)
-		}
+const accessProbeID = "felis-access-probe"
+
+// checkAccess reads, writes and deletes a small object under the configured prefix the way uploads do.
+func (s *S3ContextStore) checkAccess(ctx context.Context) error {
+	key, err := s.keyFor(accessProbeID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.client.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{}); err != nil && !isS3NotFound(err) {
+		return s.accessError("read from", err)
+	}
+	if _, err := s.putObject(ctx, key, strings.NewReader("felis\n")); err != nil {
+		return s.accessError("write to", err)
+	}
+	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
+		return s.accessError("delete from", err)
 	}
 	return nil
+}
+
+func (s *S3ContextStore) accessError(action string, err error) error {
+	switch minio.ToErrorResponse(err).Code {
+	case "NoSuchBucket":
+		return fmt.Errorf("submit: bucket %q not found", s.bucket)
+	case "AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId":
+		return fmt.Errorf("submit: the s3 credentials cannot %s bucket %q: %w", action, s.bucket, err)
+	default:
+		return fmt.Errorf("submit: cannot %s bucket %q (endpoint unreachable or credentials rejected): %w", action, s.bucket, err)
+	}
 }
 
 func (s *S3ContextStore) keyFor(id string) (string, error) {
@@ -120,12 +129,16 @@ func (s *S3ContextStore) Put(ctx context.Context, id string, r io.Reader) (int64
 	if err != nil {
 		return 0, err
 	}
-	info, err := s.client.PutObject(ctx, s.bucket, key, r, -1, minio.PutObjectOptions{ContentType: "application/gzip", PartSize: s3PartSize})
+	src := &sourceReader{r: r}
+	info, err := s.putObject(ctx, key, src)
+	if err != nil && src.err != nil {
+		return 0, fmt.Errorf("submit: read context: %w", src.err)
+	}
 	if err != nil {
-		return 0, fmt.Errorf("submit: put context blob: %w", err)
+		return 0, storeError(ctx, "put", err)
 	}
 	var probe [1]byte
-	n, rerr := io.ReadFull(r, probe[:])
+	n, rerr := io.ReadFull(src, probe[:])
 	if n == 0 && errors.Is(rerr, io.EOF) {
 		return info.Size, nil
 	}
@@ -133,12 +146,44 @@ func (s *S3ContextStore) Put(ctx context.Context, id string, r io.Reader) (int64
 	if n > 0 {
 		rerr = fmt.Errorf("submit: context blob exceeds the %d-byte multipart limit", int64(s3MaxObject))
 	} else {
-		rerr = fmt.Errorf("submit: put context blob: %w", rerr)
+		rerr = fmt.Errorf("submit: read context: %w", src.err)
 	}
 	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
 		return 0, fmt.Errorf("%w (removing the truncated object also failed: %w)", rerr, err)
 	}
 	return 0, rerr
+}
+
+func (s *S3ContextStore) putObject(ctx context.Context, key string, r io.Reader) (minio.UploadInfo, error) {
+	return s.client.PutObject(ctx, s.bucket, key, r, -1, minio.PutObjectOptions{ContentType: "application/gzip", PartSize: s3PartSize})
+}
+
+var errSourceFailed = errors.New("submit: the upload source failed")
+
+// sourceReader keeps a read error in err and reports errSourceFailed, because minio stores the bytes before an io.ErrUnexpectedEOF as a complete object.
+type sourceReader struct {
+	r   io.Reader
+	err error
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, errSourceFailed
+	}
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+		return n, errSourceFailed
+	}
+	return n, err
+}
+
+// storeError marks a fault of the store as ErrStoreUnavailable and keeps the cancellation of a request its client ended.
+func storeError(ctx context.Context, action string, err error) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return fmt.Errorf("submit: %s context blob: %w", action, ctx.Err())
+	}
+	return fmt.Errorf("%w: %s context blob: %w", ErrStoreUnavailable, action, err)
 }
 
 func (s *S3ContextStore) Exists(ctx context.Context, id string) (bool, error) {
@@ -150,7 +195,7 @@ func (s *S3ContextStore) Exists(ctx context.Context, id string) (bool, error) {
 		if isS3NotFound(err) {
 			return false, nil
 		}
-		return false, fmt.Errorf("submit: stat context blob: %w", err)
+		return false, storeError(ctx, "stat", err)
 	}
 	return true, nil
 }
@@ -166,7 +211,7 @@ func (s *S3ContextStore) Size(ctx context.Context, id string) (int64, bool, erro
 		if isS3NotFound(err) {
 			return 0, false, nil
 		}
-		return 0, false, fmt.Errorf("submit: stat context blob: %w", err)
+		return 0, false, storeError(ctx, "stat", err)
 	}
 	return info.Size, true, nil
 }
@@ -192,7 +237,7 @@ func (s *S3ContextStore) Open(ctx context.Context, id string) (io.ReadCloser, er
 		if isS3NotFound(err) {
 			return nil, fmt.Errorf("%w: %w", ErrBlobNotFound, err)
 		}
-		return nil, fmt.Errorf("submit: open context blob: %w", err)
+		return nil, storeError(ctx, "open", err)
 	}
 	// Stat the lazy object before returning it so missing keys map to ErrBlobNotFound before the first caller read.
 	if _, err := obj.Stat(); err != nil {
@@ -200,15 +245,15 @@ func (s *S3ContextStore) Open(ctx context.Context, id string) (io.ReadCloser, er
 		if isS3NotFound(err) {
 			return nil, fmt.Errorf("%w: %w", ErrBlobNotFound, err)
 		}
-		return nil, fmt.Errorf("submit: open context blob: %w", err)
+		return nil, storeError(ctx, "open", err)
 	}
 	return obj, nil
 }
 
-// isS3NotFound accepts NoSuchKey and bare object-HEAD 404 responses.
+// isS3NotFound accepts NoSuchKey and bare object-HEAD 404 responses; a missing bucket is a fault of the store.
 func isS3NotFound(err error) bool {
 	resp := minio.ToErrorResponse(err)
-	return resp.Code == "NoSuchKey" || resp.StatusCode == http.StatusNotFound
+	return resp.Code == "NoSuchKey" || resp.StatusCode == http.StatusNotFound && resp.Code != "NoSuchBucket"
 }
 
 // splitS3Endpoint defaults bare hosts to TLS; explicit http opts into plaintext.

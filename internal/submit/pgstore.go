@@ -79,6 +79,8 @@ func (s *PGStore) PageSubmissions(ctx context.Context, opts ListOpts) (Page, err
 		AND ($2::text = '' OR status::text = $2::text)
 		AND ($3::text = '' OR strpos(lower(id), lower($3::text)) > 0
 			OR strpos(lower(submitted_by), lower($3::text)) > 0
+			OR EXISTS (SELECT 1 FROM users u WHERE u.id = submitted_by AND $1::text = ''
+				AND strpos(lower(u.username), lower($3::text)) > 0)
 			OR strpos(lower(display_name), lower($3::text)) > 0)`
 	args := []any{opts.SubmittedBy, string(opts.Status), opts.Query}
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM image_submissions`+match, args...).Scan(&page.Total); err != nil {
@@ -140,6 +142,26 @@ func (s *PGStore) LatestReviewDownloads(ctx context.Context, reviewerID string, 
 		latest[id] = digest
 	}
 	return latest, rows.Err()
+}
+
+func (s *PGStore) Submitters(ctx context.Context, userIDs []string) (map[string]Submitter, error) {
+	const q = `SELECT id, username, CASE WHEN deleted_at IS NOT NULL THEN $2::text WHEN disabled THEN $3::text ELSE $4::text END
+		FROM users WHERE id = ANY($1::text[])`
+	rows, err := s.db.QueryContext(ctx, q, userIDs, SubmitterDeleted, SubmitterDisabled, SubmitterActive)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	accounts := map[string]Submitter{}
+	for rows.Next() {
+		var id string
+		var a Submitter
+		if err := rows.Scan(&id, &a.Name, &a.State); err != nil {
+			return nil, err
+		}
+		accounts[id] = a
+	}
+	return accounts, rows.Err()
 }
 
 func (s *PGStore) RejectSubmission(ctx context.Context, id, reviewedBy, reason string, at time.Time) (bool, error) {
