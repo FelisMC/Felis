@@ -17,7 +17,6 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/metrics"
-	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/randid"
 	appsv1 "k8s.io/api/apps/v1"
@@ -120,7 +119,7 @@ type Reconciler struct {
 	// probeFailures and stalls are process-local and reset on success, stop or deletion.
 	probeMu       sync.Mutex
 	probeFailures map[types.NamespacedName]int
-	stalls        map[types.NamespacedName]time.Time
+	stalls        map[types.NamespacedName]stall
 }
 
 func (r *Reconciler) now() metav1.Time {
@@ -158,7 +157,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var server v1alpha1.MinecraftServer
 	if err := r.Get(ctx, req.NamespacedName, &server); err != nil {
 		if apierrors.IsNotFound(err) {
-			r.clearProbeFailures(req.NamespacedName)
+			r.forgetProbes(req.NamespacedName)
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -172,8 +171,10 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	prevPhase, prevRestarts := server.Status.Phase, server.Status.AutoRestarts
 	prevGaveUp := v1alpha1.StartGaveUp(&server.Status)
-	if _, killing := server.Annotations[v1alpha1.AnnotationKill]; killing {
-		if err := r.takeKillRequest(ctx, &server, desired); err != nil {
+	killing := false
+	if _, asked := server.Annotations[v1alpha1.AnnotationKill]; asked {
+		var err error
+		if killing, err = r.takeKillRequest(ctx, &server, desired); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
@@ -181,6 +182,9 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	} else if blocked && desired == v1alpha1.DesiredRunning {
 		return ctrl.Result{RequeueAfter: requeueStopping}, nil
+	}
+	if err := r.pinFrozenRestart(ctx, &server); err != nil {
+		return ctrl.Result{}, err
 	}
 	for _, annotation := range []string{v1alpha1.AnnotationStartRetry, v1alpha1.AnnotationRestart} {
 		if _, ok := server.Annotations[annotation]; ok && server.Status.Hibernation == nil {
@@ -192,8 +196,12 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	var res ctrl.Result
 	var err error
 	switch {
+	case killing:
+		r.forgetProbes(req.NamespacedName)
+		r.markStopping(&server)
+		res, err = ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, &server)
 	case desired == v1alpha1.DesiredStopped:
-		r.clearProbeFailures(req.NamespacedName)
+		r.forgetProbes(req.NamespacedName)
 		res, err = r.reconcileStopped(ctx, &server)
 	case server.Status.Hibernation != nil:
 		res, err = r.reconcileHibernation(ctx, &server, desired)
@@ -210,7 +218,9 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	if extraErr := r.reconcileExtraPorts(ctx, &server); extraErr != nil {
-		log.FromContext(ctx).Error(extraErr, "could not synchronize extra ports")
+		if !apierrors.IsConflict(extraErr) {
+			log.FromContext(ctx).Error(extraErr, "could not synchronize extra ports")
+		}
 		if res.RequeueAfter == 0 || res.RequeueAfter > extraPortsRetry {
 			res.RequeueAfter = extraPortsRetry
 		}
@@ -240,35 +250,55 @@ func (r *Reconciler) recordTransition(ctx context.Context, server *v1alpha1.Mine
 	r.event(server, eventType, reason, fmt.Sprintf("%s → %s: %s", from, phase, msg))
 }
 
-func (r *Reconciler) takeKillRequest(ctx context.Context, server *v1alpha1.MinecraftServer, desired v1alpha1.DesiredState) error {
-	if desired == v1alpha1.DesiredStopped {
-		var sts appsv1.StatefulSet
-		err := r.Get(ctx, client.ObjectKeyFromObject(server), &sts)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-		// Scale down before deletion so the StatefulSet cannot replace the killed pod.
-		if err == nil && (sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0) {
-			zero := int32(0)
-			sts.Spec.Replicas = &zero
-			if err := r.Update(ctx, &sts); err != nil {
-				return err
-			}
-		}
-		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: server.Name + "-0", Namespace: server.Namespace}}
-		if err := r.Delete(ctx, pod, client.GracePeriodSeconds(0)); client.IgnoreNotFound(err) != nil {
-			return err
-		}
-		if server.Status.StopNoticeAt != nil {
-			server.Status.StopNoticeAt = nil
-			if err := r.patchStatus(ctx, server); err != nil {
-				return err
-			}
+// takeKillRequest keeps the request, and with it the refusal to start, until the pod is gone; killing reports it is not.
+func (r *Reconciler) takeKillRequest(ctx context.Context, server *v1alpha1.MinecraftServer, desired v1alpha1.DesiredState) (killing bool, err error) {
+	// reconcileStopped ends a hibernated server from the node by itself.
+	if desired == v1alpha1.DesiredStopped && server.Status.Hibernation == nil {
+		killing, err = r.killGame(ctx, server)
+		if err != nil || killing {
+			return killing, err
 		}
 	}
 	patch := client.MergeFromWithOptions(server.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	delete(server.Annotations, v1alpha1.AnnotationKill)
-	return r.Patch(ctx, server, patch)
+	return false, r.Patch(ctx, server, patch)
+}
+
+// killGame ends the game process from the node without its grace period.
+func (r *Reconciler) killGame(ctx context.Context, server *v1alpha1.MinecraftServer) (killing bool, err error) {
+	var sts appsv1.StatefulSet
+	err = r.Get(ctx, client.ObjectKeyFromObject(server), &sts)
+	if client.IgnoreNotFound(err) != nil {
+		return false, err
+	}
+	// Scale down before deletion so the StatefulSet cannot replace the killed pod.
+	if err == nil && (sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0) {
+		sts.Spec.Replicas = new(int32(0))
+		if err := r.Update(ctx, &sts); err != nil {
+			return false, err
+		}
+	}
+	pod, err := r.gamePod(ctx, server)
+	if err != nil || pod == nil {
+		return false, err
+	}
+	if pod.DeletionTimestamp == nil {
+		if err := r.Delete(ctx, pod); client.IgnoreNotFound(err) != nil {
+			return false, err
+		}
+	}
+	container := gameContainerID(pod)
+	if container == "" || r.HibernateNamespace == "" || r.FelisImage == "" {
+		return true, nil
+	}
+	asked, err := time.Parse(time.RFC3339Nano, server.Annotations[v1alpha1.AnnotationKill])
+	if err != nil {
+		asked = pod.CreationTimestamp.Time
+	}
+	// The time of the request names the Job, so later passes find it instead of starting another.
+	target := &v1alpha1.HibernationStatus{Job: hibernateJobName("kill", server.Name, asked), Node: pod.Spec.NodeName, Container: container}
+	err = r.Create(ctx, hibernateJob(r.HibernateNamespace, r.FelisImage, server.Name, target, "kill"))
+	return true, client.IgnoreAlreadyExists(err)
 }
 
 // maxEventNote is the API server's limit; it rejects an Event with a longer note.
@@ -321,7 +351,15 @@ func (r *Reconciler) checkExecutionNodeOnline(ctx context.Context, server *v1alp
 	return ctrl.Result{RequeueAfter: 10 * time.Second}, true, r.patchStatus(ctx, server)
 }
 
-func (r *Reconciler) reconcilePodNotReady(ctx context.Context, server *v1alpha1.MinecraftServer, current *appsv1.StatefulSet) (ctrl.Result, error) {
+// podEndMargin is how long past its grace period an old pod may linger before the start timer runs anyway.
+const podEndMargin = 30 * time.Second
+
+func (r *Reconciler) reconcilePodNotReady(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, current *appsv1.StatefulSet) (ctrl.Result, error) {
+	if pod != nil && pod.DeletionTimestamp != nil && r.now().Time.Before(pod.DeletionTimestamp.Add(podEndMargin)) {
+		r.markStarting(server, "PodNotReady", "waiting for the previous process to end")
+		server.Status.StartRequestedAt = nil
+		return ctrl.Result{RequeueAfter: requeueStarting}, r.patchStatus(ctx, server)
+	}
 	if replaced, err := r.replaceStalePod(ctx, server, current); err != nil {
 		return ctrl.Result{}, err
 	} else if replaced {
@@ -333,7 +371,15 @@ func (r *Reconciler) reconcilePodNotReady(ctx context.Context, server *v1alpha1.
 		}
 		return ctrl.Result{RequeueAfter: requeueStarting}, nil
 	}
+	closed, limit := portClosed(server, pod, r.now().Time), closedPortLimit(server)
+	if r.noteStall(client.ObjectKeyFromObject(server), gameContainerID(pod), closed) >= limit {
+		return ctrl.Result{}, r.restartHung(ctx, server, pod, limit)
+	}
 	r.markStarting(server, "PodNotReady", "waiting for pod TCP readiness")
+	if closed {
+		// Whichever process follows this one gets the full start time.
+		server.Status.StartRequestedAt = nil
+	}
 	if r.startupTimedOut(server) {
 		r.markFailed(server, v1alpha1.ReasonStartupTimeout, "pod did not become ready within startup timeout")
 		if err := r.recoverFailedStart(ctx, server, startupTimeout(server)); err != nil {
@@ -358,7 +404,14 @@ func (r *Reconciler) probeRunningServer(ctx context.Context, server *v1alpha1.Mi
 		}
 		return PlayerCount{}, ctrl.Result{RequeueAfter: requeueSecret}, true, nil
 	}
-	pc, err := r.Prober.Probe(ctx, rconAddress(server), password)
+	addr := rconAddress(server, pod)
+	pc, err := r.Prober.Probe(ctx, addr, password)
+	// Only a pod that hibernates runs without the game's own watchdog, so elsewhere an unanswered list is left to that one.
+	hung := pc.Stalled && pod != nil && server.Status.Run.Ready && (err != nil || podHibernates(pod)) &&
+		!liveBackupFreezing(server, r.now().Time)
+	if r.noteStall(client.ObjectKeyFromObject(server), gameContainerID(pod), hung) >= stallLimit {
+		return PlayerCount{}, ctrl.Result{}, true, r.restartHung(ctx, server, pod, stallLimit)
+	}
 	if err != nil {
 		// Require consecutive probe misses before demoting a Running server.
 		if server.Status.Phase == v1alpha1.PhaseRunning && r.noteProbeFailure(client.ObjectKeyFromObject(server)) < runningProbeMissesBeforeDegrade {
@@ -381,9 +434,8 @@ func (r *Reconciler) probeRunningServer(ctx context.Context, server *v1alpha1.Mi
 		return PlayerCount{}, ctrl.Result{RequeueAfter: r.startingRequeue(server, readinessTimeout(server))}, true, nil
 	}
 	r.clearProbeFailures(client.ObjectKeyFromObject(server))
-	// With the game's own watchdog off for hibernation, an unanswered list is how a hang shows.
-	if podHibernates(pod) && r.noteStall(client.ObjectKeyFromObject(server), pc.Stalled) >= stallLimit {
-		return PlayerCount{}, ctrl.Result{}, true, r.restartHung(ctx, server, pod)
+	if server.Status.SavingOff && !pc.Stalled && !liveBackupFreezing(server, r.now().Time) {
+		r.resumeSaving(ctx, server, addr, password)
 	}
 	if pc.Known {
 		r.setCondition(server, v1alpha1.ConditionPlayersCounted, metav1.ConditionTrue, "Counted", "RCON list reply read")
@@ -432,7 +484,7 @@ func (r *Reconciler) reconcileIdleTimer(ctx context.Context, server *v1alpha1.Mi
 func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.MinecraftServer) (ctrl.Result, error) {
 	if a := server.Status.AutoStop; a != nil {
 		if server.Generation < a.Generation {
-			return ctrl.Result{}, r.applyAutoStop(ctx, server)
+			return ctrl.Result{}, r.setDesiredState(ctx, server, v1alpha1.DesiredStopped)
 		}
 		server.Status.AutoStop = nil
 		server.Status.Crashes = 0
@@ -505,7 +557,9 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if err := controllerutil.SetControllerReference(server, desired, r.Scheme); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.applyStatefulSet(ctx, desired, pod != nil && pod.DeletionTimestamp == nil && podReady(pod)); err != nil {
+	// The login space holds no world, so its changed template takes effect at once.
+	keepPod := !isLoginSpace(server) && pod != nil && pod.DeletionTimestamp == nil && podReady(pod)
+	if err := r.applyStatefulSet(ctx, desired, keepPod); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -514,7 +568,7 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 		return ctrl.Result{}, err
 	}
 	if current.Status.ReadyReplicas < 1 || (pod != nil && pod.DeletionTimestamp != nil) {
-		return r.reconcilePodNotReady(ctx, server, &current)
+		return r.reconcilePodNotReady(ctx, server, pod, &current)
 	}
 	if endpointAddress == "" {
 		r.markStarting(server, "ServiceAddressPending", "waiting for the client Service ClusterIP")
@@ -536,7 +590,11 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if err := r.patchStatus(ctx, server); err != nil {
 		return ctrl.Result{}, err
 	}
-	return ctrl.Result{RequeueAfter: nextRunningRequeue(server, r.now().Time)}, nil
+	requeue := nextRunningRequeue(server, r.now().Time)
+	if players.Stalled || server.Status.SavingOff {
+		requeue = min(requeue, requeueProbeRetry)
+	}
+	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
 func resolveExecutionNode(server *v1alpha1.MinecraftServer, pod *corev1.Pod, controllerNode string) string {
@@ -573,7 +631,7 @@ func requiredBaselineNetworkPolicies(server *v1alpha1.MinecraftServer) []string 
 		"felis-allow-game-from-velocity",
 		ServerEgressPolicy,
 	}
-	if server.Name == naming.SystemLoginServer && server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLoginServer {
+	if isLoginSpace(server) {
 		req = append(req, "felis-login-to-internal-api")
 	}
 	return req
@@ -712,11 +770,10 @@ func (r *Reconciler) noticeStop(ctx context.Context, server *v1alpha1.MinecraftS
 	if server.Status.Phase == v1alpha1.PhaseStopping || !server.Spec.Rcon.Enabled || sts.Status.ReadyReplicas == 0 {
 		return 0, nil
 	}
-	password, err := r.rconPassword(ctx, server)
+	addr, password, err := r.rconTarget(ctx, server)
 	if err != nil {
 		return 0, nil
 	}
-	addr := rconAddress(server)
 	players, err := r.Prober.Probe(ctx, addr, password)
 	if err != nil || (players.Known && players.Online == 0) {
 		return 0, nil
@@ -745,11 +802,11 @@ func (r *Reconciler) broadcast(ctx context.Context, server *v1alpha1.MinecraftSe
 	if !server.Spec.Rcon.Enabled {
 		return
 	}
-	password, err := r.rconPassword(ctx, server)
+	addr, password, err := r.rconTarget(ctx, server)
 	if err != nil {
 		return
 	}
-	if err := r.Prober.Broadcast(ctx, rconAddress(server), password, text); err != nil {
+	if err := r.Prober.Broadcast(ctx, addr, password, text); err != nil {
 		ctrl.LoggerFrom(ctx).Info("player broadcast failed", "error", err.Error())
 	}
 }
@@ -759,13 +816,13 @@ func (r *Reconciler) saveBeforeStop(ctx context.Context, server *v1alpha1.Minecr
 		return
 	}
 	logger := ctrl.LoggerFrom(ctx)
-	password, err := r.rconPassword(ctx, server)
+	addr, password, err := r.rconTarget(ctx, server)
 	if err != nil {
-		logger.Info("skipping pre-stop world save: RCON password unavailable")
+		logger.Info("skipping pre-stop world save: RCON password or pod unavailable")
 		return
 	}
 	start := time.Now()
-	if err := r.Prober.Save(ctx, rconAddress(server), password); err != nil {
+	if err := r.Prober.Save(ctx, addr, password); err != nil {
 		logger.Info("pre-stop world save failed; stopping anyway, the server saves again on SIGTERM",
 			"elapsed", time.Since(start).Round(time.Millisecond).String())
 	} else {
@@ -775,7 +832,7 @@ func (r *Reconciler) saveBeforeStop(ctx context.Context, server *v1alpha1.Minecr
 		return
 	}
 	start = time.Now()
-	if err := r.Prober.Commands(ctx, rconAddress(server), password, server.Spec.Lifecycle.StopCommands); err != nil {
+	if err := r.Prober.Commands(ctx, addr, password, server.Spec.Lifecycle.StopCommands); err != nil {
 		logger.Info("pre-stop commands failed; stopping anyway", "count", len(server.Spec.Lifecycle.StopCommands),
 			"elapsed", time.Since(start).Round(time.Millisecond).String())
 	}
@@ -932,6 +989,17 @@ func podReady(pod *corev1.Pod) bool {
 	return false
 }
 
+func (r *Reconciler) rconTarget(ctx context.Context, server *v1alpha1.MinecraftServer) (addr, password string, err error) {
+	if password, err = r.rconPassword(ctx, server); err != nil {
+		return "", "", err
+	}
+	pod, err := r.gamePod(ctx, server)
+	if err != nil {
+		return "", "", err
+	}
+	return rconAddress(server, pod), password, nil
+}
+
 func (r *Reconciler) rconPassword(ctx context.Context, server *v1alpha1.MinecraftServer) (string, error) {
 	ref := server.Spec.Rcon.SecretRef
 	if ref.Name == "" || ref.Key == "" {
@@ -948,8 +1016,8 @@ func (r *Reconciler) rconPassword(ctx context.Context, server *v1alpha1.Minecraf
 	return string(b), nil
 }
 
-// A serving pod keeps its template until the next start unless its RCON password was reprovisioned.
-func (r *Reconciler) applyStatefulSet(ctx context.Context, desired *appsv1.StatefulSet, serving bool) error {
+// applyStatefulSet holds back a changed template under keepPod until the next start unless the RCON password was reprovisioned.
+func (r *Reconciler) applyStatefulSet(ctx context.Context, desired *appsv1.StatefulSet, keepPod bool) error {
 	stamp, err := podTemplateStamp(&desired.Spec.Template, r.FelisImage)
 	if err != nil {
 		return err
@@ -971,7 +1039,7 @@ func (r *Reconciler) applyStatefulSet(ctx context.Context, desired *appsv1.State
 	existing.Labels = desired.Labels
 	existing.Spec.Replicas = desired.Spec.Replicas
 	sameRcon := existing.Spec.Template.Annotations[RconSecretAnnotation] == desired.Spec.Template.Annotations[RconSecretAnnotation]
-	if running && (existing.Annotations[PodTemplateAnnotation] == stamp || serving && sameRcon) {
+	if running && (existing.Annotations[PodTemplateAnnotation] == stamp || keepPod && sameRcon) {
 		return r.Update(ctx, &existing)
 	}
 	existing.Spec.Template = desired.Spec.Template
@@ -1026,6 +1094,7 @@ func (r *Reconciler) markRunningReady(server *v1alpha1.MinecraftServer, players 
 	server.Status.AutoRestarts = 0
 	server.Status.Phase = v1alpha1.PhaseRunning
 	server.Status.Ready = true
+	server.Status.Run.Ready = true
 	server.Status.ObservedGeneration = server.Generation
 	// Retain the last displayed count when sampling fails.
 	if players.Known {
@@ -1071,6 +1140,7 @@ func (r *Reconciler) markStopped(server *v1alpha1.MinecraftServer) {
 	server.Status.StartRequestedAt = nil
 	server.Status.EmptySince = nil
 	server.Status.Players = v1alpha1.PlayersStatus{}
+	server.Status.SavingOff = false
 	server.Status.Endpoint = v1alpha1.EndpointStatus{Mode: v1alpha1.EndpointFallback, Address: server.Spec.FallbackServer}
 	server.Status.LiveMotd = server.Spec.Motd.Stopped
 	r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "Stopped", "desiredState is Stopped")
@@ -1145,6 +1215,11 @@ func (r *Reconciler) clearProbeFailures(key types.NamespacedName) {
 	r.probeMu.Lock()
 	defer r.probeMu.Unlock()
 	delete(r.probeFailures, key)
+}
+
+func (r *Reconciler) forgetProbes(key types.NamespacedName) {
+	r.clearProbeFailures(key)
+	r.noteStall(key, "", false)
 }
 
 // recoverFailedStart uses bounded exponential backoff and reanchors timeouts; exhausted attempts wait for explicit recovery.

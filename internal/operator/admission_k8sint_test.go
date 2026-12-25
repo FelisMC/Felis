@@ -29,8 +29,11 @@ func TestAdmissionLetsTheOperatorRunOnlyItsHibernateJob(t *testing.T) {
 		}
 	}
 	operator := k8sint.AsServiceAccount(t, "felis-operator")
-	h := &v1alpha1.HibernationStatus{Node: "worker-1", Container: strings.Repeat("0f", 32)}
-	job := func() *batchv1.Job { return hibernateJob(ns, image, "survival", h, "freeze", 1<<30, time.Now()) }
+	h := &v1alpha1.HibernationStatus{
+		Job: hibernateJobName("freeze", "survival", time.Now()), Node: "worker-1",
+		Container: strings.Repeat("0f", 32), SwappedBytes: 1 << 30,
+	}
+	job := func() *batchv1.Job { return hibernateJob(ns, image, "survival", h, "freeze") }
 
 	if err := operator.Create(ctx, job()); err != nil {
 		t.Errorf("hibernate Job: %v", err)

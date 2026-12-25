@@ -32,6 +32,15 @@ const (
 	AnnotationRestoreBackupID   = "felis.lolicon.best/restore-backup-id"
 	AnnotationRestoreSHA256     = "felis.lolicon.best/restore-sha256"
 	AnnotationThenRestoreReason = "felis.lolicon.best/then-restore-reason"
+
+	// AnnotationBackupDropped names why a live backup's unusable copy was abandoned.
+	AnnotationBackupDropped = "felis.lolicon.best/backup-dropped"
+)
+
+// Values of AnnotationBackupDropped.
+const (
+	BackupDroppedServerStopped = "server_stopped"
+	BackupDroppedCopyTimeout   = "copy_timeout"
 )
 
 const (

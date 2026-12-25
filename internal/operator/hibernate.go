@@ -31,7 +31,9 @@ const (
 	frozenMemory = "128Mi"
 	frozenCPU    = "10m"
 	// stallLimit is how long RCON may go unanswered before a server whose own watchdog is off counts as hung.
-	stallLimit           = 90 * time.Second
+	stallLimit = 90 * time.Second
+	// minClosedPortLimit is how long the kubelet's liveness probe gives servers that do not hibernate.
+	minClosedPortLimit   = 2 * time.Minute
 	requeueHibernateStep = 2 * time.Second
 	requeueWakeBlocked   = 15 * time.Second
 	requeueHibernated    = 5 * time.Minute
@@ -65,6 +67,9 @@ func podHibernates(pod *corev1.Pod) bool {
 }
 
 func gameContainerID(pod *corev1.Pod) string {
+	if pod == nil {
+		return ""
+	}
 	for _, s := range pod.Status.ContainerStatuses {
 		if s.Name == containerName && s.State.Running != nil {
 			if _, id, ok := strings.Cut(s.ContainerID, "://"); ok {
@@ -80,11 +85,15 @@ func (r *Reconciler) canHibernate(server *v1alpha1.MinecraftServer, pod *corev1.
 		pod.Spec.NodeName != "" && gameContainerID(pod) != ""
 }
 
-// beginHibernate stops world saving, flushes the world and starts the freeze; any failure before the freeze stops the server instead.
+// beginHibernate stops world saving, flushes the world and records the freeze; any failure before that stops the server instead.
 func (r *Reconciler) beginHibernate(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, error) {
+	server.Status.SavingOff = true
+	if err := r.patchStatus(ctx, server); err != nil {
+		return ctrl.Result{}, err
+	}
+	addr := rconAddress(server, pod)
 	password, err := r.rconPassword(ctx, server)
 	if err == nil {
-		addr := rconAddress(server)
 		if err = r.Prober.Commands(ctx, addr, password, []string{"save-off"}); err == nil {
 			err = r.Prober.Save(ctx, addr, password)
 		}
@@ -93,14 +102,21 @@ func (r *Reconciler) beginHibernate(ctx context.Context, server *v1alpha1.Minecr
 		r.event(server, corev1.EventTypeWarning, "HibernateSkipped", "could not save the world before freezing; stopping instead: "+err.Error())
 		return ctrl.Result{}, r.stopFor(ctx, server, v1alpha1.StopIdle)
 	}
+	// Flushing a large world takes long enough for somebody to join.
+	if players, err := r.Prober.Probe(ctx, addr, password); err == nil && players.Known && players.Online > 0 {
+		server.Status.EmptySince = nil
+		return ctrl.Result{RequeueAfter: requeueHibernateStep}, r.patchStatus(ctx, server)
+	}
 	var game corev1.Container
 	for _, c := range pod.Spec.Containers {
 		if c.Name == containerName {
 			game = c
 		}
 	}
-	h := &v1alpha1.HibernationStatus{
+	job := hibernateJobName("freeze", server.Name, r.now().Time)
+	server.Status.Hibernation = &v1alpha1.HibernationStatus{
 		Stage:         v1alpha1.HibernationFreezing,
+		Job:           job,
 		Since:         r.now(),
 		Node:          pod.Spec.NodeName,
 		Container:     gameContainerID(pod),
@@ -108,20 +124,11 @@ func (r *Reconciler) beginHibernate(ctx context.Context, server *v1alpha1.Minecr
 		MemoryLimit:   quantityString(game.Resources.Limits, corev1.ResourceMemory),
 		CPURequest:    quantityString(game.Resources.Requests, corev1.ResourceCPU),
 	}
-	job, err := r.createHibernateJob(ctx, server, h, "freeze", 0)
-	if err != nil {
-		r.thawWorldSaving(ctx, server)
-		return ctrl.Result{}, err
-	}
-	h.Job = job
-	server.Status.Hibernation = h
 	r.markHibernating(server, "Freezing", "saving is off and the world is flushed; freezing the process")
 	if err := r.patchStatus(ctx, server); err != nil {
 		return ctrl.Result{}, err
 	}
-	patch := client.MergeFrom(server.DeepCopy())
-	server.Spec.DesiredState = v1alpha1.DesiredHibernated
-	if err := r.Patch(ctx, server, patch); err != nil {
+	if err := r.setDesiredState(ctx, server, v1alpha1.DesiredHibernated); err != nil {
 		return ctrl.Result{}, err
 	}
 	log.FromContext(ctx).Info("idle hibernate", "emptySeconds", server.Spec.Idle.EmptySecondsBeforeStop, "job", job)
@@ -130,16 +137,12 @@ func (r *Reconciler) beginHibernate(ctx context.Context, server *v1alpha1.Minecr
 
 func (r *Reconciler) reconcileHibernationFreezing(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, desired v1alpha1.DesiredState) (ctrl.Result, error) {
 	h := server.Status.Hibernation
-	done, result, err := r.hibernateJobResult(ctx, h.Job)
+	done, result, err := r.runHibernateJob(ctx, server, "freeze")
 	if err != nil || !done {
 		return ctrl.Result{RequeueAfter: requeueHibernateStep}, err
 	}
 	if !result.OK {
-		// The node Job resumes the process before refusing, so the server runs on and stops the ordinary way.
-		server.Status.Hibernation = nil
-		r.thawWorldSaving(ctx, server)
-		r.event(server, corev1.EventTypeWarning, "HibernateFailed", "could not hibernate ("+string(result.Code)+": "+result.Message+"); stopping instead")
-		return ctrl.Result{}, r.stopFor(ctx, server, v1alpha1.StopIdle)
+		return r.freezeFailed(ctx, server, desired, result)
 	}
 	if err := r.resize(ctx, pod, frozenResources(h)); err != nil {
 		return ctrl.Result{}, err
@@ -150,12 +153,34 @@ func (r *Reconciler) reconcileHibernationFreezing(ctx context.Context, server *v
 	return ctrl.Result{RequeueAfter: hibernatedRequeue(desired)}, r.patchStatus(ctx, server)
 }
 
+// freezeFailed stops the server instead, unless somebody woke it meanwhile.
+func (r *Reconciler) freezeFailed(ctx context.Context, server *v1alpha1.MinecraftServer, desired v1alpha1.DesiredState, result hibernate.Result) (ctrl.Result, error) {
+	what := "could not hibernate (" + string(result.Code) + ": " + result.Message + ")"
+	if !result.Code.Resumed() && desired == v1alpha1.DesiredRunning {
+		r.event(server, corev1.EventTypeWarning, "HibernateFailed", what+"; resuming the process")
+		r.recordHibernateJob(server, v1alpha1.HibernationThawing, "thaw")
+		return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
+	}
+	if result.Code.Resumed() {
+		server.Status.Hibernation = nil
+		server.Status.SavingOff = true
+	}
+	if desired == v1alpha1.DesiredRunning {
+		r.event(server, corev1.EventTypeWarning, "HibernateFailed", what+"; the server runs on")
+		r.markStarting(server, "HibernateFailed", what)
+		return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
+	}
+	// A record that stays makes the stop end the possibly frozen process from the node.
+	r.event(server, corev1.EventTypeWarning, "HibernateFailed", what+"; stopping instead")
+	return ctrl.Result{}, r.stopFor(ctx, server, v1alpha1.StopIdle)
+}
+
 func (r *Reconciler) reconcileHibernationGrowing(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, error) {
 	h := server.Status.Hibernation
 	if blocked, msg := resizeBlocked(pod); blocked {
 		if h.Message != msg {
 			h.Message = msg
-			r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "WakeWaitingForMemory", msg)
+			r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "WakeWaitingForResources", msg)
 			if err := r.patchStatus(ctx, server); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -165,17 +190,13 @@ func (r *Reconciler) reconcileHibernationGrowing(ctx context.Context, server *v1
 	if !resized(pod, originalResources(h)) {
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
-	job, err := r.createHibernateJob(ctx, server, h, "thaw", h.SwappedBytes)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	h.Stage, h.Job, h.Message = v1alpha1.HibernationThawing, job, ""
+	r.recordHibernateJob(server, v1alpha1.HibernationThawing, "thaw")
 	return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
 }
 
 func (r *Reconciler) reconcileHibernationThawing(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, error) {
 	h := server.Status.Hibernation
-	done, result, err := r.hibernateJobResult(ctx, h.Job)
+	done, result, err := r.runHibernateJob(ctx, server, "thaw")
 	if err != nil || !done {
 		return ctrl.Result{RequeueAfter: time.Second}, err
 	}
@@ -192,7 +213,7 @@ func (r *Reconciler) reconcileHibernationThawing(ctx context.Context, server *v1
 		return ctrl.Result{RequeueAfter: time.Second}, err
 	}
 	server.Status.Hibernation = nil
-	r.thawWorldSaving(ctx, server)
+	server.Status.SavingOff = true
 	r.event(server, corev1.EventTypeNormal, "Woke", "resumed the frozen process where it stopped")
 	r.markStarting(server, "Woke", "resumed from hibernation")
 	return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
@@ -215,7 +236,7 @@ func (r *Reconciler) reconcileHibernation(ctx context.Context, server *v1alpha1.
 		return ctrl.Result{}, err
 	}
 	if pod == nil || pod.DeletionTimestamp != nil || gameContainerID(pod) != h.Container {
-		return r.hibernationLost(ctx, server, desired)
+		return r.hibernationLost(ctx, server, pod, desired)
 	}
 	switch h.Stage {
 	case v1alpha1.HibernationFreezing:
@@ -242,20 +263,15 @@ func (r *Reconciler) reconcileHibernation(ctx context.Context, server *v1alpha1.
 
 // killFrozen ends a frozen pod from the node, since its preStop hook freezes too; done reports the kill over.
 func (r *Reconciler) killFrozen(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (bool, error) {
-	h := server.Status.Hibernation
-	if h.Stage != v1alpha1.HibernationKilling {
+	if server.Status.Hibernation.Stage != v1alpha1.HibernationKilling {
 		// Deleting first leaves the pod terminating, so the kubelet does not restart the container the kill ends.
 		if err := r.Delete(ctx, pod); client.IgnoreNotFound(err) != nil {
 			return false, err
 		}
-		job, err := r.createHibernateJob(ctx, server, h, "kill", 0)
-		if err != nil {
-			return false, err
-		}
-		h.Stage, h.Job, h.Message = v1alpha1.HibernationKilling, job, ""
+		r.recordHibernateJob(server, v1alpha1.HibernationKilling, "kill")
 		return false, r.patchStatus(ctx, server)
 	}
-	done, result, err := r.hibernateJobResult(ctx, h.Job)
+	done, result, err := r.runHibernateJob(ctx, server, "kill")
 	if err != nil || !done {
 		return false, err
 	}
@@ -273,7 +289,13 @@ func hibernatedRequeue(desired v1alpha1.DesiredState) time.Duration {
 }
 
 // hibernationLost handles a frozen pod that is gone, as after a node restart: the flushed world is what remains.
-func (r *Reconciler) hibernationLost(ctx context.Context, server *v1alpha1.MinecraftServer, desired v1alpha1.DesiredState) (ctrl.Result, error) {
+func (r *Reconciler) hibernationLost(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, desired v1alpha1.DesiredState) (ctrl.Result, error) {
+	// A container restarted in the same pod runs with the little memory the freeze left it.
+	if desired == v1alpha1.DesiredRunning && pod != nil && pod.DeletionTimestamp == nil {
+		if err := r.Delete(ctx, pod); client.IgnoreNotFound(err) != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	server.Status.Hibernation = nil
 	r.event(server, corev1.EventTypeWarning, "HibernationLost", "the frozen process is gone; the world saved before the freeze is kept")
 	r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventStopped, Reason: v1alpha1.ReasonHibernationLost})
@@ -284,15 +306,13 @@ func (r *Reconciler) hibernationLost(ctx context.Context, server *v1alpha1.Minec
 	return ctrl.Result{}, r.stopFor(ctx, server, v1alpha1.StopIdle)
 }
 
-// thawWorldSaving turns world saving back on after a freeze is called off or undone.
-func (r *Reconciler) thawWorldSaving(ctx context.Context, server *v1alpha1.MinecraftServer) {
-	password, err := r.rconPassword(ctx, server)
-	if err == nil {
-		err = r.Prober.Commands(ctx, rconAddress(server), password, []string{"save-on"})
+// resumeSaving turns world saving back on after a freeze; SavingOff stays set until the server took the command.
+func (r *Reconciler) resumeSaving(ctx context.Context, server *v1alpha1.MinecraftServer, addr, password string) {
+	if err := r.Prober.Commands(ctx, addr, password, []string{"save-on"}); err != nil {
+		log.FromContext(ctx).Info("could not turn world saving back on; trying again at the next probe", "error", err.Error())
+		return
 	}
-	if err != nil {
-		log.FromContext(ctx).Info("could not turn world saving back on", "error", err.Error())
-	}
+	server.Status.SavingOff = false
 }
 
 func (r *Reconciler) markHibernating(server *v1alpha1.MinecraftServer, reason, msg string) {
@@ -365,7 +385,7 @@ const podResizePending corev1.PodConditionType = "PodResizePending"
 func resizeBlocked(pod *corev1.Pod) (bool, string) {
 	for _, c := range pod.Status.Conditions {
 		if c.Type == podResizePending && c.Status == corev1.ConditionTrue {
-			return true, strings.TrimSpace("the node cannot grant the server's memory yet: " + c.Reason + " " + c.Message)
+			return true, strings.TrimSpace("the node cannot give the server its resources back yet: " + c.Reason + " " + c.Message)
 		}
 	}
 	return false, ""
@@ -386,13 +406,15 @@ func resized(pod *corev1.Pod, want corev1.ResourceRequirements) bool {
 	return false
 }
 
-// createHibernateJob starts the node Job that freezes or thaws the server's container.
-func (r *Reconciler) createHibernateJob(ctx context.Context, server *v1alpha1.MinecraftServer, h *v1alpha1.HibernationStatus, action string, expect int64) (string, error) {
-	job := hibernateJob(r.HibernateNamespace, r.FelisImage, server.Name, h, action, expect, r.now().Time)
-	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
-		return "", err
-	}
-	return job.Name, nil
+// recordHibernateJob names the node Job of the next stage; runHibernateJob creates it once the record is stored.
+func (r *Reconciler) recordHibernateJob(server *v1alpha1.MinecraftServer, stage v1alpha1.HibernationStage, action string) {
+	h := server.Status.Hibernation
+	h.Stage, h.Job, h.Message = stage, hibernateJobName(action, server.Name, r.now().Time), ""
+}
+
+func hibernateJobName(action, server string, at time.Time) string {
+	name := fmt.Sprintf("%s-%s-%s", action, server, strconv.FormatInt(at.Unix(), 36))
+	return name[:min(len(name), 63)]
 }
 
 func hibernateContainer(image, action, containerID string, expect int64) corev1.Container {
@@ -423,11 +445,7 @@ func hibernateContainer(image, action, containerID string, expect int64) corev1.
 	}
 }
 
-func hibernateJob(namespace, image, server string, h *v1alpha1.HibernationStatus, action string, expect int64, now time.Time) *batchv1.Job {
-	name := fmt.Sprintf("%s-%s-%s", action, server, strconv.FormatInt(now.Unix(), 36))
-	if len(name) > 63 {
-		name = name[:63]
-	}
+func hibernateJob(namespace, image, server string, h *v1alpha1.HibernationStatus, action string) *batchv1.Job {
 	zero, deadline, ttl, no := int32(0), int64(300), int32(600), false
 	labels := map[string]string{LabelHibernateJob: action, v1alpha1.LabelServer: server}
 	cgroupVol := corev1.Volume{
@@ -440,11 +458,11 @@ func hibernateJob(namespace, image, server string, h *v1alpha1.HibernationStatus
 		RestartPolicy:                corev1.RestartPolicyNever,
 		AutomountServiceAccountToken: &no,
 		Tolerations:                  []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
-		Containers:                   []corev1.Container{hibernateContainer(image, action, h.Container, expect)},
+		Containers:                   []corev1.Container{hibernateContainer(image, action, h.Container, h.SwappedBytes)},
 		Volumes:                      []corev1.Volume{cgroupVol},
 	}
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: h.Job, Namespace: namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &zero,
 			ActiveDeadlineSeconds:   &deadline,
@@ -457,13 +475,17 @@ func hibernateJob(namespace, image, server string, h *v1alpha1.HibernationStatus
 	}
 }
 
-// hibernateJobResult reads the node Job's verdict from its pod's termination message.
-func (r *Reconciler) hibernateJobResult(ctx context.Context, name string) (bool, hibernate.Result, error) {
+// runHibernateJob creates the recorded node Job when it is missing and reads its verdict from its pod's termination message.
+func (r *Reconciler) runHibernateJob(ctx context.Context, server *v1alpha1.MinecraftServer, action string) (bool, hibernate.Result, error) {
+	h := server.Status.Hibernation
+	name := h.Job
 	var job batchv1.Job
-	if err := r.jobReader().Get(ctx, types.NamespacedName{Namespace: r.HibernateNamespace, Name: name}, &job); err != nil {
-		if apierrors.IsNotFound(err) {
-			return true, hibernate.Result{Code: hibernate.CodeFailed, Message: "the node job is gone"}, nil
-		}
+	err := r.jobReader().Get(ctx, types.NamespacedName{Namespace: r.HibernateNamespace, Name: name}, &job)
+	if apierrors.IsNotFound(err) {
+		err = r.Create(ctx, hibernateJob(r.HibernateNamespace, r.FelisImage, server.Name, h, action))
+		return false, hibernate.Result{}, client.IgnoreAlreadyExists(err)
+	}
+	if err != nil {
 		return false, hibernate.Result{}, err
 	}
 	if job.Status.Succeeded == 0 && job.Status.Failed == 0 {
@@ -493,51 +515,57 @@ func (r *Reconciler) jobReader() client.Reader {
 	return r.Client
 }
 
-// noteStall reports how long the server's RCON list has gone unanswered, or zero once it answers.
-func (r *Reconciler) noteStall(key types.NamespacedName, stalled bool) time.Duration {
+// stall is a run of unanswered probes of one game process.
+type stall struct {
+	container   string
+	since, seen time.Time
+}
+
+// noteStall reports how long the server's process has gone without an answer, or zero once it answers.
+func (r *Reconciler) noteStall(key types.NamespacedName, container string, stalled bool) time.Duration {
 	r.probeMu.Lock()
 	defer r.probeMu.Unlock()
 	if !stalled {
 		delete(r.stalls, key)
 		return 0
 	}
+	now := r.now().Time
+	s, ok := r.stalls[key]
+	// Another process, or a while in which nobody looked, starts the run over.
+	if !ok || s.container != container || now.Sub(s.seen) > stallLimit {
+		s = stall{container: container, since: now}
+	}
+	s.seen = now
 	if r.stalls == nil {
-		r.stalls = map[types.NamespacedName]time.Time{}
+		r.stalls = map[types.NamespacedName]stall{}
 	}
-	first, ok := r.stalls[key]
-	if !ok {
-		r.stalls[key] = r.now().Time
-		return 0
-	}
-	return r.now().Time.Sub(first)
+	r.stalls[key] = s
+	return now.Sub(s.since)
 }
 
-// restartHung counts a hung server as a crash, since its own watchdog is off, and restarts or stops it by the crash policy.
-func (r *Reconciler) restartHung(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) error {
-	r.noteStall(client.ObjectKeyFromObject(server), false)
-	now := r.now()
-	if last := server.Status.LastCrash; last == nil || now.Sub(last.At.Time) > v1alpha1.CrashWindow {
-		server.Status.Crashes = 0
-	}
-	server.Status.Crashes++
-	server.Status.LastCrash = &v1alpha1.CrashRecord{At: now, Reason: "Unresponsive"}
-	limit := server.Spec.Recovery.CrashRestartLimit()
-	stop := server.Status.Crashes > limit
-	r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventCrashed, Reason: "Unresponsive", Crashes: server.Status.Crashes, Limit: limit, Stopping: stop})
-	msg := fmt.Sprintf("the server answered nothing for %s; crash %d in a row", stallLimit, server.Status.Crashes)
-	if stop {
-		r.event(server, corev1.EventTypeWarning, v1alpha1.EventCrashed, msg+", stopping the server")
-		reason := v1alpha1.StopCrashLimit
-		if limit == 0 {
-			reason = v1alpha1.StopCrashed
-		}
+// portClosed reports a process that served players and still runs although its pod is not ready, which the kubelet leaves alone.
+func portClosed(server *v1alpha1.MinecraftServer, pod *corev1.Pod, now time.Time) bool {
+	return server.Status.Run.Ready && podHibernates(pod) && pod.DeletionTimestamp == nil &&
+		gameContainerID(pod) != "" && !liveBackupFreezing(server, now)
+}
+
+// closedPortLimit leaves an in-game stop, which closes the port first, the grace period for saving.
+func closedPortLimit(server *v1alpha1.MinecraftServer) time.Duration {
+	return max(minClosedPortLimit, time.Duration(graceSeconds(server))*time.Second)
+}
+
+// restartHung counts a server silent for limit as a crash and restarts or stops it by the crash policy.
+func (r *Reconciler) restartHung(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, limit time.Duration) error {
+	r.noteStall(client.ObjectKeyFromObject(server), "", false)
+	msg := fmt.Sprintf("the server answered nothing for %s", limit)
+	if reason := r.noteCrash(server, v1alpha1.CrashRecord{At: r.now(), Reason: "Unresponsive"}, 1, msg); reason != "" {
 		return r.stopFor(ctx, server, reason)
 	}
-	r.event(server, corev1.EventTypeWarning, v1alpha1.EventCrashed, msg+", restarted")
 	// The usual grace period keeps the replacement from starting while the hung process still holds the world lock.
 	if err := r.Delete(ctx, pod); client.IgnoreNotFound(err) != nil {
 		return err
 	}
+	server.Status.StartRequestedAt = nil
 	r.markStarting(server, "Unresponsive", msg)
 	return r.patchStatus(ctx, server)
 }

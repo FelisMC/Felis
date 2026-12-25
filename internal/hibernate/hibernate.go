@@ -20,8 +20,7 @@ const (
 	swapMargin = 64 * mib
 	// residentAllowance is anonymous memory a freeze may leave behind and still count as done.
 	residentAllowance = 32 * mib
-	// reclaimChunk bounds one memory.reclaim write, which the kernel retries for as long as it makes any progress.
-	reclaimChunk = 256 * mib
+	reclaimChunk      = 256 * mib
 )
 
 // Code names a refusal the operator acts on.
@@ -35,7 +34,17 @@ const (
 	CodeFailed             Code = "failed"
 )
 
-// Error is a refusal that leaves the container running unfrozen.
+// Resumed reports a refusal after which the processes run on; any other failure may have left them frozen.
+func (c Code) Resumed() bool {
+	switch c {
+	case CodeInsufficientSwap, CodeIncomplete:
+		return true
+	default:
+		return false
+	}
+}
+
+// Error is a refusal or a failure; its Code tells whether the container runs on.
 type Error struct {
 	Code Code
 	Msg  string
@@ -109,29 +118,44 @@ func (h Host) Freeze(cg string) (Result, error) {
 		return Result{}, err
 	}
 	allowed := max(residentAllowance, anon/50)
+	if left := h.swapOut(cg, anon, allowed); left > allowed {
+		if err := h.release(cg); err != nil {
+			return Result{}, err
+		}
+		return Result{}, &Error{CodeIncomplete, fmt.Sprintf("%d MiB stayed in memory", left/mib)}
+	}
+	swapped, _ := readInt(cg, "memory.swap.current")
+	resident, _ := readInt(cg, "memory.current")
+	return Result{OK: true, SwappedBytes: swapped, ResidentBytes: resident}, nil
+}
+
+// swapOut moves anonymous memory to swap until at most allowed bytes stay or nothing moves any more, and returns what stayed.
+func (h Host) swapOut(cg string, anon, allowed int64) int64 {
+	// The kernel may keep one write busy long after the memory has moved, so nothing waits for it.
+	idle := make(chan struct{}, 1)
+	idle <- struct{}{}
 	deadline := time.Now().Add(h.timeout())
 	left, progressed := anon, time.Now()
-	for time.Since(progressed) < 50*h.poll() && time.Now().Before(deadline) {
-		reclaimAnon(cg, min(left, reclaimChunk))
+	for left > allowed && time.Since(progressed) < 500*h.poll() && time.Now().Before(deadline) {
+		select {
+		case <-idle:
+			n := min(left, reclaimChunk)
+			go func() {
+				reclaimAnon(cg, n)
+				idle <- struct{}{}
+			}()
+		default:
+		}
 		time.Sleep(h.poll())
 		now, err := statValue(cg, "anon")
 		if err != nil {
 			break
 		}
-		if now <= allowed {
-			swapped, _ := readInt(cg, "memory.swap.current")
-			resident, _ := readInt(cg, "memory.current")
-			return Result{OK: true, SwappedBytes: swapped, ResidentBytes: resident}, nil
-		}
 		if now < left {
 			left, progressed = now, time.Now()
 		}
 	}
-	left, _ = statValue(cg, "anon")
-	if err := h.release(cg); err != nil {
-		return Result{}, err
-	}
-	return Result{}, &Error{CodeIncomplete, fmt.Sprintf("%d MiB stayed in memory", left/mib)}
+	return left
 }
 
 // Thaw reads the swapped memory back in while the processes are still frozen, then resumes them.

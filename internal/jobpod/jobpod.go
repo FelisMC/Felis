@@ -1,8 +1,9 @@
-// Package jobpod builds the pod settings shared by the build, backup, restore, export and file Jobs.
+// Package jobpod builds the pod settings shared by the game servers and the build, backup, restore, export and file Jobs.
 package jobpod
 
 import (
 	"fmt"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -29,6 +30,19 @@ func Requests(limits corev1.ResourceList, cpu, mem string) corev1.ResourceList {
 		}
 	}
 	return requests
+}
+
+// Literal keeps Kubernetes from expanding $(NAME) and $$ in a container argument or environment value.
+func Literal(value string) string {
+	return strings.ReplaceAll(value, "$", "$$")
+}
+
+func LiteralArgs(args []string) []string {
+	literal := make([]string, len(args))
+	for i, arg := range args {
+		literal[i] = Literal(arg)
+	}
+	return literal
 }
 
 // SecurityContext permits root, which reads private game files, and omits a zero fsGroup because setting one re-owns the whole volume.

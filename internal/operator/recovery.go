@@ -2,6 +2,7 @@ package operator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -69,6 +70,7 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	switch {
 	case prev.PodUID == run.PodUID:
 		exits = run.Restarts - prev.Restarts
+		run.Ready = prev.Ready && exits == 0
 	case prev.PodUID != "":
 		exits = run.Restarts
 	}
@@ -105,7 +107,8 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	if exits <= 0 {
 		return false, nil
 	}
-	if !system && exitedCleanly(game) {
+	servedPlayers := prev.PodUID == run.PodUID && prev.Ready
+	if !system && servedPlayers && exitedCleanly(game) {
 		r.event(server, corev1.EventTypeNormal, "ProcessExited", "the server process exited with code 0; stopping the server")
 		return true, r.stopFor(ctx, server, v1alpha1.StopExited)
 	}
@@ -118,11 +121,21 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 			crash.At = t.FinishedAt
 		}
 	}
+	msg := fmt.Sprintf("the server process exited (%s, exit code %d)", crash.Reason, crash.ExitCode)
+	if reason := r.noteCrash(server, crash, exits, msg); reason != "" {
+		return true, r.stopFor(ctx, server, reason)
+	}
+	return false, r.patchStatus(ctx, server)
+}
+
+// noteCrash counts exits crashes and returns why they stop the server, or nothing when it restarts; system servers always do.
+func (r *Reconciler) noteCrash(server *v1alpha1.MinecraftServer, crash v1alpha1.CrashRecord, exits int32, what string) string {
 	if last := server.Status.LastCrash; last == nil || crash.At.Sub(last.At.Time) > v1alpha1.CrashWindow {
 		server.Status.Crashes = 0
 	}
 	server.Status.Crashes += exits
 	server.Status.LastCrash = &crash
+	system := server.Labels[v1alpha1.LabelSystemRole] != ""
 	limit := server.Spec.Recovery.CrashRestartLimit()
 	if system {
 		limit = 0
@@ -132,17 +145,16 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 		Type: v1alpha1.EventCrashed, Reason: crash.Reason, ExitCode: crash.ExitCode,
 		Crashes: server.Status.Crashes, Limit: limit, Stopping: stop,
 	})
-	msg := fmt.Sprintf("the server process exited (%s, exit code %d); crash %d in a row", crash.Reason, crash.ExitCode, server.Status.Crashes)
+	msg := fmt.Sprintf("%s; crash %d in a row", what, server.Status.Crashes)
 	if !stop {
 		r.event(server, corev1.EventTypeWarning, v1alpha1.EventCrashed, msg+", restarted")
-		return false, r.patchStatus(ctx, server)
-	}
-	reason := v1alpha1.StopCrashLimit
-	if limit == 0 {
-		reason = v1alpha1.StopCrashed
+		return ""
 	}
 	r.event(server, corev1.EventTypeWarning, v1alpha1.EventCrashed, msg+", stopping the server")
-	return true, r.stopFor(ctx, server, reason)
+	if limit == 0 {
+		return v1alpha1.StopCrashed
+	}
+	return v1alpha1.StopCrashLimit
 }
 
 func exitedCleanly(game *corev1.ContainerStatus) bool {
@@ -158,13 +170,19 @@ func (r *Reconciler) stopFor(ctx context.Context, server *v1alpha1.MinecraftServ
 	if err := r.patchStatus(ctx, server); err != nil {
 		return err
 	}
-	return r.applyAutoStop(ctx, server)
+	return r.setDesiredState(ctx, server, v1alpha1.DesiredStopped)
 }
 
-func (r *Reconciler) applyAutoStop(ctx context.Context, server *v1alpha1.MinecraftServer) error {
-	patch := client.MergeFrom(server.DeepCopy())
-	server.Spec.DesiredState = v1alpha1.DesiredStopped
-	return r.Patch(ctx, server, patch)
+// setDesiredState changes desiredState only while it still holds the value the decision was based on.
+func (r *Reconciler) setDesiredState(ctx context.Context, server *v1alpha1.MinecraftServer, state v1alpha1.DesiredState) error {
+	body, err := json.Marshal([]map[string]any{
+		{"op": "test", "path": "/spec/desiredState", "value": server.Spec.DesiredState},
+		{"op": "replace", "path": "/spec/desiredState", "value": state},
+	})
+	if err != nil {
+		return err
+	}
+	return r.Patch(ctx, server, client.RawPatch(types.JSONPatchType, body))
 }
 
 func (r *Reconciler) addEvent(server *v1alpha1.MinecraftServer, ev v1alpha1.ServerEvent) {

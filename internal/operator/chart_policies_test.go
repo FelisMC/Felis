@@ -8,7 +8,9 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/platform"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
@@ -40,6 +42,22 @@ func RenderChartPolicies(t *testing.T, sets ...string) map[string]networkingv1.N
 		}
 	}
 	return policies
+}
+
+func TestSwitchingTheAccessMethodAdmitsTheSameCallersAsTheChart(t *testing.T) {
+	for mode, switched := range map[string]*networkingv1.NetworkPolicy{
+		"local":      platform.APIInternalIngressPolicy(platform.Params{}),
+		"cloudflare": platform.APICloudflaredIngressPolicy(platform.Params{}),
+	} {
+		installed, ok := RenderChartPolicies(t, "access.mode="+mode)[switched.Name]
+		if !ok {
+			t.Errorf("the chart renders no %s in %s mode", switched.Name, mode)
+			continue
+		}
+		if !equality.Semantic.DeepEqual(switched.Spec, installed.Spec) {
+			t.Errorf("%s after a switch = %+v, the chart installs %+v", switched.Name, switched.Spec, installed.Spec)
+		}
+	}
 }
 
 func TestChartGamePoliciesSelectOperatorPods(t *testing.T) {

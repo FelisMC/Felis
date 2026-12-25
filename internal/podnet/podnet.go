@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	// admitWindow covers the delay before the network policy admits a newly started pod.
-	admitWindow    = 30 * time.Second
+	// admitWindow covers the delay before the network policy admits a newly started pod on either end.
+	admitWindow    = time.Minute
 	redialInterval = 500 * time.Millisecond
 )
 

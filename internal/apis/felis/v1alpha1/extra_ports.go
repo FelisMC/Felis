@@ -2,9 +2,11 @@ package v1alpha1
 
 import (
 	"errors"
+	"slices"
 
 	"felis.lolicon.best/internal/software"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 )
 
 const MaxExtraPorts = 5
@@ -29,29 +31,23 @@ type AllocatedExtraPort struct {
 	NodePort int32 `json:"nodePort"`
 }
 
+// ClearOwnerSettings removes what the former owner chose for the server and reports whether anything changed.
 func ClearOwnerSettings(spec *MinecraftServerSpec) bool {
-	var kept []EnvVar
-	for _, entry := range spec.Env {
-		if software.IsReservedEnv(entry.Name) {
-			kept = append(kept, entry)
-		}
-	}
-	dirty := len(spec.ExtraPorts) > 0 ||
-		len(spec.JavaFlags) > 0 ||
-		len(spec.Args) > 0 ||
-		len(kept) != len(spec.Env) ||
-		len(spec.Lifecycle.StopCommands) > 0 ||
-		(spec.AutostartPolicy != "" && spec.AutostartPolicy != AutostartOwnerOnly)
-	if !dirty {
-		return false
-	}
+	before := spec.DeepCopy()
+	spec.Env = slices.DeleteFunc(spec.Env, func(e EnvVar) bool { return !software.IsReservedEnv(e.Name) })
 	spec.ExtraPorts = nil
 	spec.JavaFlags = nil
 	spec.Args = nil
-	spec.Env = kept
 	spec.Lifecycle.StopCommands = nil
-	spec.AutostartPolicy = AutostartOwnerOnly
-	return true
+	spec.DisplayName = ""
+	spec.Notify = NotifySpec{}
+	if spec.Idle != (IdleSpec{}) {
+		spec.Idle = DefaultIdle()
+	}
+	if spec.AutostartPolicy != "" {
+		spec.AutostartPolicy = AutostartOwnerOnly
+	}
+	return !equality.Semantic.DeepEqual(before, spec)
 }
 
 func ValidateExtraPorts(spec MinecraftServerSpec) error {

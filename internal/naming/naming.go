@@ -78,12 +78,15 @@ func ValidateServerName(name string) error {
 	return nil
 }
 
-// ValidateNewServerName also refuses the admin console label a Cloudflare Tunnel uses, which an existing server may already hold.
+// platformPrefix starts the names of the platform's own volumes, Secrets and Services.
+const platformPrefix = "felis-"
+
+// ValidateNewServerName also refuses platform names that an existing server may already hold.
 func ValidateNewServerName(name string) error {
 	if err := ValidateServerName(name); err != nil {
 		return err
 	}
-	if name+"." == TunnelAdminHostPrefix {
+	if name+"." == TunnelAdminHostPrefix || strings.HasPrefix(name, platformPrefix) {
 		return fmt.Errorf("naming: server name %q is reserved", name)
 	}
 	return nil

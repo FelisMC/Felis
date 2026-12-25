@@ -38,10 +38,14 @@ func (r *Reconciler) reconcileDiskQuota(ctx context.Context, server *v1alpha1.Mi
 	full := reason == v1alpha1.StopDiskFull
 	status := metav1.ConditionTrue
 	message := "the world volume is below its disk quota"
-	if full {
+	switch reason {
+	case v1alpha1.StopDiskFull:
 		status = metav1.ConditionFalse
 		message = "the world volume reached its disk quota; remove files before starting again"
-	} else if reason == v1alpha1.DiskLow {
+	case v1alpha1.DiskUnmeasured:
+		status = metav1.ConditionFalse
+		message = "the usage of the world volume could not be measured; reduce its number of files before starting again"
+	case v1alpha1.DiskLow:
 		message = "the world volume has used at least 90% of its disk quota"
 	}
 	previous := meta.FindStatusCondition(server.Status.Conditions, v1alpha1.ConditionDiskSpaceAvailable)
@@ -49,11 +53,12 @@ func (r *Reconciler) reconcileDiskQuota(ctx context.Context, server *v1alpha1.Mi
 	if changed {
 		meta.SetStatusCondition(&server.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionDiskSpaceAvailable,
 			Status: status, Reason: reason, Message: message, ObservedGeneration: server.Generation, LastTransitionTime: now})
-		if reason == v1alpha1.DiskLow {
+		switch reason {
+		case v1alpha1.DiskLow:
 			r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventDiskWarning, Reason: reason})
 			r.event(server, corev1.EventTypeWarning, v1alpha1.EventDiskWarning, message)
-		} else if full {
-			r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventDiskFull, Reason: reason, Stopping: server.Spec.DesiredState == v1alpha1.DesiredRunning})
+		case v1alpha1.StopDiskFull, v1alpha1.DiskUnmeasured:
+			r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventDiskFull, Reason: reason, Stopping: full && server.Spec.DesiredState == v1alpha1.DesiredRunning})
 			r.event(server, corev1.EventTypeWarning, v1alpha1.EventDiskFull, message)
 		}
 	}

@@ -55,21 +55,37 @@ func (r *Reconciler) resolveRestartTarget(ctx context.Context, server *v1alpha1.
 	if server.Status.Phase != v1alpha1.PhaseFailed && (!explicit || server.Status.Phase != v1alpha1.PhaseRunning) {
 		return restartTarget{}, false, r.clearRestartRequest(ctx, server, annotation)
 	}
-	if len(raw) > 256 {
-		return restartTarget{}, false, errors.New("restart request is too large")
-	}
-	pod, err := r.gamePod(ctx, server)
+	target, err := r.pinRestart(ctx, server, annotation, raw)
 	if err != nil {
 		return restartTarget{}, false, err
 	}
-	target.Request = raw
+	return target, true, nil
+}
+
+// pinRestart binds a restart request to the current pod, so it holds in every phase and never ends a later pod.
+func (r *Reconciler) pinRestart(ctx context.Context, server *v1alpha1.MinecraftServer, annotation, raw string) (restartTarget, error) {
+	if len(raw) > 256 {
+		return restartTarget{}, errors.New("restart request is too large")
+	}
+	pod, err := r.gamePod(ctx, server)
+	if err != nil {
+		return restartTarget{}, err
+	}
+	target := restartTarget{Request: raw}
 	if pod != nil {
 		target.PodUID = pod.UID
 	}
-	if err := r.persistRestartTarget(ctx, server, annotation, target); err != nil {
-		return restartTarget{}, false, err
+	return target, r.persistRestartTarget(ctx, server, annotation, target)
+}
+
+// pinFrozenRestart keeps a restart asked for during hibernation until the server is awake again.
+func (r *Reconciler) pinFrozenRestart(ctx context.Context, server *v1alpha1.MinecraftServer) error {
+	raw := server.Annotations[v1alpha1.AnnotationRestart]
+	if server.Status.Hibernation == nil || raw == "" || strings.HasPrefix(raw, "{") {
+		return nil
 	}
-	return target, true, nil
+	_, err := r.pinRestart(ctx, server, v1alpha1.AnnotationRestart, raw)
+	return err
 }
 
 func (r *Reconciler) syncRestartStatefulSet(ctx context.Context, server *v1alpha1.MinecraftServer, workload *appsv1.StatefulSet, stamp, annotation string, explicit bool, target *restartTarget) (appsv1.StatefulSet, error) {

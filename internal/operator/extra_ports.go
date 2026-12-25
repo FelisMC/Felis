@@ -32,10 +32,6 @@ func extraPortsName(server *v1alpha1.MinecraftServer) string {
 	return "extras-" + hex.EncodeToString(sum[:8])
 }
 
-func extraPortsSelector(server *v1alpha1.MinecraftServer) map[string]string {
-	return map[string]string{v1alpha1.LabelServer: server.Name, v1alpha1.LabelComponent: ComponentValue}
-}
-
 func controlsExtraResource(server *v1alpha1.MinecraftServer, object client.Object) bool {
 	owner := metav1.GetControllerOf(object)
 	return owner != nil && owner.UID == server.UID && owner.Name == server.Name && owner.Kind == "MinecraftServer" && owner.APIVersion == v1alpha1.GroupVersion.String()
@@ -50,7 +46,7 @@ func (r *Reconciler) extraResources() client.Reader {
 
 func buildExtraService(server *v1alpha1.MinecraftServer, existing *corev1.Service) *corev1.Service {
 	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: extraPortsName(server), Namespace: server.Namespace, Labels: labelsFor(server)},
-		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Selector: extraPortsSelector(server), ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal}}
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Selector: gamePodSelector(server), ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal}}
 	for _, port := range server.Spec.ExtraPorts {
 		nodePort := int32(0)
 		if existing != nil {
@@ -69,8 +65,13 @@ func buildExtraService(server *v1alpha1.MinecraftServer, existing *corev1.Servic
 }
 
 func buildExtraPolicy(server *v1alpha1.MinecraftServer) *networkingv1.NetworkPolicy {
-	policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: extraPortsName(server), Namespace: server.Namespace, Labels: labelsFor(server)},
-		Spec: networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{MatchLabels: extraPortsSelector(server)}, PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}}}
+	policy := &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: extraPortsName(server), Namespace: server.Namespace, Labels: labelsFor(server)},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: gamePodSelector(server)},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+		},
+	}
 	ports := make([]networkingv1.NetworkPolicyPort, 0, len(server.Spec.ExtraPorts))
 	for _, requested := range server.Spec.ExtraPorts {
 		protocol, port := requested.Protocol, intstr.FromInt32(requested.Port)

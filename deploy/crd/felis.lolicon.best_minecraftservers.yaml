@@ -701,11 +701,19 @@ spec:
                     type: string
                   podUID:
                     type: string
+                  ready:
+                    description: Ready records that this process once served players,
+                      so its exit code 0 means someone stopped it.
+                    type: boolean
                   restarts:
                     description: Restarts is the container restart count of PodUID.
                     format: int32
                     type: integer
                 type: object
+              savingOff:
+                description: SavingOff is set while the operator has the game's automatic
+                  saving switched off.
+                type: boolean
               startRequestedAt:
                 description: Persist the start timestamp across reconcile passes for
                   duration metrics; clear it on stop.

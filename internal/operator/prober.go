@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,7 +19,7 @@ type PlayerCount struct {
 	Online int32
 	Max    int32
 	Known  bool
-	// Stalled means RCON took the command but the server never answered, as when its main thread hangs.
+	// Stalled means the process is there but does not answer, as when its main thread or all of it hangs.
 	Stalled bool
 }
 
@@ -89,22 +87,28 @@ func (p RconProber) Probe(ctx context.Context, addr, password string) (PlayerCou
 		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 			return err
 		}
-		reply, err := conn.Execute("list")
+		players, reply, read, err := rcon.ListPlayers(conn.Execute)
 		if err != nil {
 			var timeout net.Error
-			pc.Stalled = errors.As(err, &timeout) && timeout.Timeout()
+			pc.Stalled = reply == "" && errors.As(err, &timeout) && timeout.Timeout()
 			return err
 		}
-		pc, _ = parseListReply(reply)
+		pc = PlayerCount{Online: players.Online, Max: players.Max, Known: read}
 		return nil
 	})
 	if errors.Is(err, rcon.ErrDial) {
-		return PlayerCount{}, err
+		return PlayerCount{Stalled: unresponsive(err)}, err
 	}
 	if err != nil {
 		return PlayerCount{Stalled: pc.Stalled}, nil
 	}
 	return pc, nil
+}
+
+// unresponsive tells a process that refuses or ignores a session from a network that never reached it.
+func unresponsive(err error) bool {
+	var op *net.OpError
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.As(err, &op) && op.Op == "read" && op.Timeout()
 }
 
 // probeFailureMessage names the kind of failure in a stable sentence.
@@ -125,11 +129,12 @@ func probeFailureMessage(err error) (string, bool) {
 // Save accepts any reply because loader-specific wording differs; a response marks completion on the server thread.
 func (p RconProber) Save(ctx context.Context, addr, password string) error {
 	return p.session(ctx, addr, password, true, func(conn *rcon.Conn) error {
+		// A stop may follow, and Minecraft 1.14 and 1.15 never exit while a session is open.
+		defer conn.Close()
 		if err := conn.SetDeadline(time.Now().Add(boundTimeout(ctx, p.SaveTimeout, defaultSaveTimeout))); err != nil {
 			return err
 		}
-		_, err := conn.Execute("save-all flush")
-		return err
+		return rcon.SaveWorld(ctx, conn.Execute)
 	})
 }
 
@@ -140,6 +145,8 @@ func (p RconProber) Commands(ctx context.Context, addr, password string, command
 	ctx, cancel := context.WithTimeout(ctx, stopCommandsTimeout)
 	defer cancel()
 	return p.session(ctx, addr, password, false, func(conn *rcon.Conn) error {
+		// Closed for the same reason as in Save.
+		defer conn.Close()
 		deadline, _ := ctx.Deadline()
 		if err := conn.SetDeadline(deadline); err != nil {
 			return err
@@ -181,40 +188,4 @@ func tellrawCommand(text string) string {
 		}
 	}
 	return b.String()
-}
-
-// listReplyPatterns are unanchored and capture online, hidden and maximum counts; hidden players count as online.
-var listReplyPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`There are (\d+)() of a max(?:imum)? of (\d+) players online`),
-	regexp.MustCompile(`There are (\d+)(?:/(\d+))? out of (?:a )?maximum (?:of )?(\d+) players online`),
-	regexp.MustCompile(`There are (\d+)()/(\d+) players online`),
-}
-
-var colorCode = regexp.MustCompile(`(?i)§[0-9a-fk-orx]`)
-
-func parseListReply(reply string) (PlayerCount, bool) {
-	plain := colorCode.ReplaceAllString(reply, "")
-	for _, re := range listReplyPatterns {
-		m := re.FindStringSubmatch(plain)
-		if m == nil {
-			continue
-		}
-		online, err := strconv.ParseInt(m[1], 10, 32)
-		if err != nil {
-			return PlayerCount{}, false
-		}
-		if m[2] != "" {
-			hidden, err := strconv.ParseInt(m[2], 10, 32)
-			if err != nil {
-				return PlayerCount{}, false
-			}
-			online += hidden
-		}
-		max, err := strconv.ParseInt(m[3], 10, 32)
-		if err != nil {
-			return PlayerCount{}, false
-		}
-		return PlayerCount{Online: int32(online), Max: int32(max), Known: true}, true
-	}
-	return PlayerCount{}, false
 }

@@ -12,7 +12,7 @@ import (
 
 // Label and annotation keys owned by the operator; all are scoped under the API group.
 const (
-	// LabelServer marks every operator-managed object with its MinecraftServer and is the StatefulSet, Service and PVC selector.
+	// LabelServer marks every object of a MinecraftServer, including the Pods of its backup and file Jobs.
 	LabelServer = GroupName + "/server"
 	// LabelManagedBy marks objects reconciled by felis-operator.
 	LabelManagedBy = GroupName + "/managed-by"
@@ -26,11 +26,18 @@ const (
 	AnnotationStartRetry = GroupName + "/start-retry"
 	// AnnotationRestart requests one pod recreation while keeping desiredState Running.
 	AnnotationRestart = GroupName + "/restart"
-	// AnnotationKill requests immediate pod deletion without saving or termination grace.
+	// AnnotationKill requests the end of the game process without saving; it stays until the pod is gone.
 	AnnotationKill = GroupName + "/kill"
 	// AnnotationLiveBackup holds the Job and frozen Pod identity; defer idle stop and scale-down while saving is disabled.
 	AnnotationLiveBackup = GroupName + "/live-backup"
+	// AnnotationWorldLost carries WorldLostValue of the deletion request whose world may be deleted without an archive.
+	AnnotationWorldLost = GroupName + "/world-lost"
 )
+
+// WorldLostValue binds a confirmation to one deletion request, so it is void after a cancellation.
+func WorldLostValue(requestedAt time.Time) string {
+	return requestedAt.UTC().Format(time.RFC3339Nano)
+}
 
 const ForwardingLegacy = "legacy"
 
@@ -445,6 +452,8 @@ type RunStatus struct {
 	Node     string `json:"node,omitempty"`
 	// BootID is the boot ID of Node, which changes when the host restarts.
 	BootID string `json:"bootID,omitempty"`
+	// Ready records that this process once served players, so its exit code 0 means someone stopped it.
+	Ready bool `json:"ready,omitempty"`
 }
 
 type CrashRecord struct {
@@ -519,6 +528,8 @@ type MinecraftServerStatus struct {
 	AutoStop  *AutoStop    `json:"autoStop,omitempty"`
 	// Hibernation tracks a frozen process; nil when the server is not hibernating.
 	Hibernation *HibernationStatus `json:"hibernation,omitempty"`
+	// SavingOff is set while the operator has the game's automatic saving switched off.
+	SavingOff bool `json:"savingOff,omitempty"`
 	// Events are oldest first, at most MaxServerEvents.
 	// +kubebuilder:validation:MaxItems=20
 	Events []ServerEvent `json:"events,omitempty"`
@@ -540,6 +551,12 @@ type EndpointStatus struct {
 type PlayersStatus struct {
 	Online int32 `json:"online"`
 	Max    int32 `json:"max"`
+}
+
+// Frozen reports a hibernated server whose world was flushed before its process stopped, so the volume can be read.
+func (s *MinecraftServer) Frozen() bool {
+	return s.Spec.DesiredState == DesiredHibernated && s.Status.Phase == PhaseHibernated &&
+		s.Status.Hibernation != nil && s.Status.Hibernation.Stage == HibernationFrozen
 }
 
 // WorldPVC resolves the active world, including servers created before migration support.

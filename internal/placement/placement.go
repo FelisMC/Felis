@@ -3,13 +3,18 @@ package placement
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// ErrNodeLost marks a world on a node that is offline or was removed from the cluster.
+var ErrNodeLost = errors.New("the node holding the world is lost")
 
 const (
 	LabelRole      = "felis.node-restriction.kubernetes.io/role"
@@ -146,18 +151,30 @@ func Resolve(r client.Reader, namespace string, controller ...string) Resolver {
 			node = controller[0]
 		}
 		if node != "" {
-			var n corev1.Node
-			if err := r.Get(ctx, types.NamespacedName{Name: node}, &n); err != nil {
-				return World{}, err
-			}
 			a := ""
 			if len(controller) > 0 {
 				a = controller[0]
 			}
-			if !Admitted(&n, a) {
-				return World{}, fmt.Errorf("node %q is offline", node)
+			if err := usable(ctx, r, node, a); err != nil {
+				return World{}, err
 			}
 		}
 		return World{Claim: s.WorldPVC(), Node: node}, nil
 	}
+}
+
+func usable(ctx context.Context, r client.Reader, node, controller string) error {
+	var n corev1.Node
+	err := r.Get(ctx, types.NamespacedName{Name: node}, &n)
+	switch {
+	case apierrors.IsNotFound(err):
+		return fmt.Errorf("%w: node %q was removed: %w", ErrNodeLost, node, err)
+	case err != nil:
+		return err
+	case !Online(&n):
+		return fmt.Errorf("%w: node %q is offline", ErrNodeLost, node)
+	case !Admitted(&n, controller):
+		return fmt.Errorf("node %q is not approved", node)
+	}
+	return nil
 }

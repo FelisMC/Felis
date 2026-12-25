@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/jobpod"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/software"
@@ -48,6 +50,11 @@ func selectorFor(server *v1alpha1.MinecraftServer) map[string]string {
 	return map[string]string{v1alpha1.LabelServer: server.Name}
 }
 
+// gamePodSelector leaves out backup and file Jobs, whose Pods also carry the server label.
+func gamePodSelector(server *v1alpha1.MinecraftServer) map[string]string {
+	return map[string]string{v1alpha1.LabelServer: server.Name, v1alpha1.LabelComponent: ComponentValue}
+}
+
 func labelsFor(server *v1alpha1.MinecraftServer) map[string]string {
 	return map[string]string{
 		v1alpha1.LabelServer:    server.Name,
@@ -81,8 +88,13 @@ func graceSeconds(server *v1alpha1.MinecraftServer) int64 {
 	return defaultGraceSeconds
 }
 
-func rconAddress(server *v1alpha1.MinecraftServer) string {
-	return fmt.Sprintf("%s.%s.svc.cluster.local:%d", server.Name, server.Namespace, rconPort(server))
+// rconAddress prefers the pod's own address over the Service.
+func rconAddress(server *v1alpha1.MinecraftServer, pod *corev1.Pod) string {
+	host := fmt.Sprintf("%s.%s.svc.cluster.local", server.Name, server.Namespace)
+	if pod != nil && pod.Status.PodIP != "" {
+		host = pod.Status.PodIP
+	}
+	return net.JoinHostPort(host, strconv.Itoa(int(rconPort(server))))
 }
 
 func buildHeadlessService(server *v1alpha1.MinecraftServer) *corev1.Service {
@@ -94,7 +106,7 @@ func buildHeadlessService(server *v1alpha1.MinecraftServer) *corev1.Service {
 		},
 		Spec: corev1.ServiceSpec{
 			ClusterIP: corev1.ClusterIPNone,
-			Selector:  selectorFor(server),
+			Selector:  gamePodSelector(server),
 			Ports:     servicePorts(server),
 		},
 	}
@@ -109,7 +121,7 @@ func buildClientService(server *v1alpha1.MinecraftServer) *corev1.Service {
 			Labels:    labelsFor(server),
 		},
 		Spec: corev1.ServiceSpec{
-			Selector: selectorFor(server),
+			Selector: gamePodSelector(server),
 			Ports:    servicePorts(server),
 		},
 	}
@@ -203,7 +215,7 @@ func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, o podOpt
 		Name:      containerName,
 		Image:     server.Spec.Image,
 		Stdin:     true,
-		Resources: server.Spec.Resources,
+		Resources: gameResources(server.Spec.Resources),
 		Env:       buildEnv(server),
 		Ports: []corev1.ContainerPort{
 			{Name: "game", ContainerPort: GamePort, Protocol: corev1.ProtocolTCP},
@@ -224,7 +236,7 @@ func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, o podOpt
 		})
 	}
 	if len(server.Spec.Args) > 0 {
-		container.Args = append([]string(nil), server.Spec.Args...)
+		container.Args = jobpod.LiteralArgs(server.Spec.Args)
 	}
 	if server.Spec.Rcon.Enabled {
 		container.Ports = append(container.Ports, corev1.ContainerPort{
@@ -359,7 +371,7 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 		WorkingDir:               dataMountPath,
 		VolumeMounts:             []corev1.VolumeMount{data, binRO, {Name: installTmp, MountPath: "/tmp"}},
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
-		Resources:                server.Spec.Resources,
+		Resources:                gameResources(server.Spec.Resources),
 		SecurityContext:          hardenedContainerSecurityContext(true),
 	}
 	forwarding := forwardingInitContainer(o.FelisImage, server)
@@ -385,8 +397,30 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 		// A frozen process cannot answer the kubelet, so the operator's RCON checks stand in for the liveness probe.
 		main.LivenessProbe = nil
 	}
+	if software.HangsOnStop(server.Spec.Software.MinecraftVersion) {
+		quit := &corev1.ExecAction{Command: []string{felisBinCopy, "quit-game"}}
+		main.Lifecycle = &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{Exec: quit}}
+	}
 	main.VolumeMounts = append(main.VolumeMounts, binRO)
 	return nil
+}
+
+// gameResources asks for a small CPU share when only a limit is set.
+func gameResources(spec corev1.ResourceRequirements) corev1.ResourceRequirements {
+	limit, limited := spec.Limits[corev1.ResourceCPU]
+	if _, asked := spec.Requests[corev1.ResourceCPU]; asked || !limited {
+		return spec
+	}
+	share := resource.MustParse("100m")
+	if limit.Cmp(share) < 0 {
+		share = limit
+	}
+	out := *spec.DeepCopy()
+	if out.Requests == nil {
+		out.Requests = corev1.ResourceList{}
+	}
+	out.Requests[corev1.ResourceCPU] = share
+	return out
 }
 
 func buildEnv(server *v1alpha1.MinecraftServer) []corev1.EnvVar {
@@ -395,10 +429,10 @@ func buildEnv(server *v1alpha1.MinecraftServer) []corev1.EnvVar {
 		env = append(env, corev1.EnvVar{Name: "JAVA_MEMORY", Value: mem})
 	}
 	if len(server.Spec.JavaFlags) > 0 {
-		env = append(env, corev1.EnvVar{Name: "JAVA_FLAGS", Value: strings.Join(server.Spec.JavaFlags, " ")})
+		env = append(env, corev1.EnvVar{Name: "JAVA_FLAGS", Value: jobpod.Literal(strings.Join(server.Spec.JavaFlags, " "))})
 	}
 	for _, e := range server.Spec.Env {
-		env = append(env, corev1.EnvVar{Name: e.Name, Value: e.Value})
+		env = append(env, corev1.EnvVar{Name: e.Name, Value: jobpod.Literal(e.Value)})
 	}
 	if server.Spec.Rcon.Enabled && server.Spec.Rcon.SecretRef.Name != "" {
 		env = append(env,
@@ -411,9 +445,7 @@ func buildEnv(server *v1alpha1.MinecraftServer) []corev1.EnvVar {
 			}},
 		)
 	}
-	// The internal token requires both reserved login name and setup-owned role label so a legacy user server cannot receive it.
-	if server.Name == naming.SystemLoginServer &&
-		server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLoginServer {
+	if isLoginSpace(server) {
 		env = append(env, corev1.EnvVar{
 			Name: envServiceToken,
 			ValueFrom: &corev1.EnvVarSource{
@@ -428,6 +460,11 @@ func buildEnv(server *v1alpha1.MinecraftServer) []corev1.EnvVar {
 		env = append(env, forwardingSecretEnvVar())
 	}
 	return env
+}
+
+// isLoginSpace requires the setup-owned role label because a legacy user server may carry the reserved name.
+func isLoginSpace(server *v1alpha1.MinecraftServer) bool {
+	return server.Name == naming.SystemLoginServer && server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLoginServer
 }
 
 func needsForwardingSecret(server *v1alpha1.MinecraftServer) bool {
