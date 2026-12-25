@@ -27,6 +27,8 @@ check() {
   fi
 }
 
+refused() { ! "$@"; }
+
 ip_of() { awk -v n="$NET" '{ print n "." $4 }' "$LAB/$1.conf"; }
 
 # on MACHINE COMMAND runs a command line as an ordinary sudo user in a login shell, the way a reader pastes it.

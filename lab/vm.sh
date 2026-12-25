@@ -43,8 +43,9 @@ net_up() {
     --pid-file="$LAB/dnsmasq.pid" --log-facility="$LAB/dnsmasq.log" --log-dhcp
 }
 
-# create NAME IMAGE LAST_OCTET MEMORY_MB CPUS DISK
+# create NAME IMAGE LAST_OCTET MEMORY_MB CPUS DISK [SECOND_DISK]
 create() {
+  [ -z "${7:-}" ] || qemu-img create -q -f qcow2 "$LAB/$1.extra.qcow2" "$7"
   local name="$1" image="$2" octet="$3" mem="$4" cpus="$5" disk="$6"
   local base="$LAB/images/$image" mac
   mac="$(printf '52:54:00:77:00:%02x' "$octet")"
@@ -76,13 +77,14 @@ EOF
 }
 
 start() {
-  local name="$1" mac mem cpus octet
+  local name="$1" mac mem cpus octet extra=()
   read -r mac mem cpus octet < "$LAB/$name.conf"
+  [ ! -e "$LAB/$name.extra.qcow2" ] || extra=(-drive "file=$LAB/$name.extra.qcow2,if=virtio,cache=unsafe,discard=unmap")
   ip link show "tap-$name" >/dev/null 2>&1 || { ip tuntap add "tap-$name" mode tap; ip link set "tap-$name" master "$BR"; }
   ip link set "tap-$name" up
   qemu-system-x86_64 -name "$name" -machine q35,accel=kvm -cpu host -smp "$cpus" -m "$mem" \
     -drive "file=$LAB/$name.qcow2,if=virtio,cache=unsafe,discard=unmap" \
-    -drive "file=$LAB/$name.seed,if=virtio,format=raw,readonly=on" \
+    -drive "file=$LAB/$name.seed,if=virtio,format=raw,readonly=on" "${extra[@]}" \
     -netdev "tap,id=n0,ifname=tap-$name,script=no,downscript=no" -device "virtio-net-pci,netdev=n0,mac=$mac" \
     -device virtio-rng-pci -display none -serial "file:$LAB/$name.console" \
     -monitor "unix:$LAB/$name.mon,server,nowait" -pidfile "$LAB/$name.pid" -daemonize

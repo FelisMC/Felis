@@ -1,13 +1,22 @@
 # one scenario per line
-distro debian13
-distro debian12
-distro ubuntu2204
-distro ubuntu2604
-distro alma10
-distro centos10
-distro fedora45
-distro leap16
-distro arch
-multinode rocky10 ubuntu2404 rocky9
-ha rocky10 rocky10 rocky10
-ha ubuntu2404 ubuntu2404 debian13
+upgrade ubuntu2404
+upgrade rocky9
+access rocky9 nginx
+access ubuntu2404 caddy
+offsite rocky9 ubuntu2404
+ops rocky9
+ops debian13
+nano ubuntu2404
+nano rocky9
+chaos ubuntu2404
+chaos rocky9
+dirty rocky9 busy
+dirty ubuntu2404 ports
+dirty rocky9 mine
+dirty ubuntu2404 etcd
+dirty ubuntu2404 broken
+dirty rocky9 killed
+dirty ubuntu2404 twice
+dirty ubuntu2404 renamed
+dirty ubuntu2404 namespace
+dirty ubuntu2404 small

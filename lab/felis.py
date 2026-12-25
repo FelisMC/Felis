@@ -86,7 +86,18 @@ def mksrv(name, kind="paper", mc="26.3", memory="1Gi", storage="2Gi", node=None)
             "software": {"type": kind, "minecraftVersion": mc}}
     if node:
         body["nodeName"] = node
-    print(json.dumps(must("main", "POST", "/api/v1/servers", body), ensure_ascii=False))
+    end, waited = time.time() + 900, False
+    while True:
+        status, text, _ = call("main", "POST", "/api/v1/servers", json.dumps(body))
+        if status != 503 or "runtime_unavailable" not in text or time.time() > end:
+            break
+        waited = True
+        time.sleep(5)
+    if waited:
+        print("waited for the runtime image")
+    if status not in (200, 201, 202):
+        sys.exit(f"HTTP {status}\n{text}")
+    print(text)
 
 
 def wait(server, phase, secs="300"):
