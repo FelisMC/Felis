@@ -443,6 +443,7 @@ group_restarts() {
     say "$kind $version hangs, watched by the game itself"
     check "stop instead of hibernating" felis api main PATCH "/api/v1/servers/$name" '{"idleAction":"stop"}'
     started "$name" "$kind $version with its own watchdog" || continue
+    check "allow endless functions again" client run "$name" 'gamerule maxCommandChainLength 2147483647'
     check "run it" ingame "$name" 'function hang:loop'
     check "the hang is a crash and the server is back in four minutes" client crashed_and_back "$name" Unresponsive 240
     check "it is the same pod" test "$(process_starts "$name")" = 1
