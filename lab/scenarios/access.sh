@@ -97,12 +97,12 @@ console_stream() {
   timeout 15 curl -skN -b "$HUNT_ROOT/jars/main.jar" "$FELIS_BASE/api/v1/servers/alpha/console" > "$OUT/stream.txt" &
   local stream=$!
   sleep 4
-  felis api main POST /api/v1/servers/alpha/command '{"command":"list"}'
+  felis api main POST /api/v1/servers/alpha/command '{"command":"say lab stream line"}'
   wait "$stream"
   head -c 600 "$OUT/stream.txt"
-  grep '^data:.*players online' "$OUT/stream.txt"
+  grep '^data:.*lab stream line' "$OUT/stream.txt"
 }
-check "the console stream through the proxy shows the answer to a command" console_stream
+check "the console stream through the proxy shows what a command writes" console_stream
 big_upload() {
   head -c 33554432 /dev/urandom > "$LAB/big.bin"
   curl -sk -m 120 -b "$HUNT_ROOT/jars/main.jar" -T "$LAB/big.bin" -H "Content-Digest: sha-256=:$(openssl dgst -sha256 -binary "$LAB/big.bin" | base64):" \

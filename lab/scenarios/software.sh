@@ -223,7 +223,7 @@ group_paper() {
 
 group_vanilla() {
   local jar=4707d00eb834b446575d89a61a11b5d548d8c001
-  catalogue vanilla 1.7.10
+  catalogue vanilla 1.8
   lists vanilla-new
 
   say "custom jar"
@@ -540,7 +540,7 @@ platform() {
   must "install" install_felis "$h" install-1 || return
   check "panel answers" panel_up 300
   must "first run" first_run install-1 || return
-  check "set the domain" on "$h" 'sudo felis domain set -yes play.test'
+  check "set the domain" on "$h" 'sudo felis domain set -yes play.test || [ $? = 137 ]'  # the command says that the restart can end it
   export FELIS_BASE=https://op.console.play.test:30443
   check "panel at the new address" panel_up 420
   must "sign in at the new address" felis owner || return

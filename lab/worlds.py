@@ -148,7 +148,9 @@ def run(server, command, want="", secs="90"):
     end = time.time() + float(secs)
     while True:
         code, answer = call("main", "POST", base(server) + "/command", {"command": command})
-        if code == 200:
+        # The console input takes a command while RCON is still out of reach, but returns no output.
+        unread = want and code == 200 and answer.get("transport") == "stdin" and command != "save-on"
+        if code == 200 and (not unread or time.time() > end):
             break
         # A repeated save-on would report the state that the lost first one left behind.
         if code in (400, 403, 404) or (code == 502 and command == "save-on") or time.time() > end:

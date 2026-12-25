@@ -170,7 +170,7 @@ check "panel answers" panel_up 300
 watch_pods > /dev/null 2>&1 &
 watcher=$!
 check "first run" first_run install-1
-check "set the domain" on "$h" 'sudo felis domain set -yes play.test'
+check "set the domain" on "$h" 'sudo felis domain set -yes play.test || [ $? = 137 ]'  # the command says that the restart can end it
 export FELIS_BASE=https://op.console.play.test:30443
 check "the panel answers under the domain" panel_up 420
 check "the Owner signs in under the domain" signed_in 420

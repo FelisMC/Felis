@@ -1109,7 +1109,7 @@ def expected(op, who, server, mode, autostart):
     if level == "user":
         return "pass"
     if level == "release" and server == "prot":
-        return "pass" if role == "platform" else "deny"
+        return "pass" if role == "platform" or role == "owner" and op != RETIRE else "deny"
     if op == RETIRE and mode == "team" and role == "owner":
         return "deny"
     if op == "POST /api/v1/servers/{name}/wake" and autostart == "public" and server != "prot":
@@ -1117,12 +1117,14 @@ def expected(op, who, server, mode, autostart):
     return "pass" if role in GRANTS[level] else "deny"
 
 
-def observed(answer):
+def observed(op, answer):
     if answer.status == 0 or answer.status >= 500 and answer.status not in (501, 503):
         return "error"
     if answer.status == 401:
         return "401"
     if answer.status == 403 or answer.status == 400 and "is reserved" in answer.error.get("message", ""):
+        return "deny"
+    if op.endswith("/retirement") and answer.code == "server_protected":
         return "deny"
     return "pass"
 
@@ -1179,7 +1181,7 @@ def matrix(mode):
                     pause(answer, 60)
                     answer = attempt(op, who, server, mode)
                 calls += 1
-                if observed(answer) not in (want, "error"):
+                if observed(op, answer) not in (want, "error"):
                     fault("access", op, f"{who}@{server}" if server else who, f"documented: {want}, answered: {answer.status} {answer.code}")
     print(f"{calls} calls in {mode} mode")
     for server in ("main", "prot"):
@@ -1635,7 +1637,8 @@ def pod_uid():
 
 
 def jobs(name):
-    return {row["name"]: row for row in must("own", f"GET /servers/{name}/jobs").data["jobs"]}
+    """Every restore of a server has the same job name, so the start time tells them apart."""
+    return {(row["name"], row.get("started_at")): row for row in must("own", f"GET /servers/{name}/jobs").data["jobs"]}
 
 
 @contextlib.contextmanager
@@ -1799,6 +1802,10 @@ def files():
         verify("b.txt" in json.dumps(must(me, f"GET {base}/files/search?path={box}/out&q=b.txt").data["entries"]), "the archive did not contain the file")
         landed(me, f"POST {base}/files/from-url", {"url": plugin_url(), "path": f"{box}/plugin.jar", "overwrite": True})
         verify("plugin.jar" in names(box), "the file from the address is missing")
+        op = must(me, f"POST {base}/files/from-url", {"url": plugin_url(), "path": f"{box}/cancelled.jar"}).data["op"]["id"]
+        must(me, f"DELETE {base}/files/ops/{op}")
+        rows = until(lambda: [r for r in must(me, f"GET {base}/files/ops").data["ops"] if r["id"] == op and r["state"] != "running"], 60, "the cancelled download ends")
+        verify(rows[0]["error"]["code"] == "download_cancelled" and "cancelled.jar" not in names(box), f"the cancelled download ended as {rows[0]}")
         got = fetch(me, f"POST {base}/files/download", {"paths": [f"{box}/b.txt", f"{box}/out"]})
         verify(got.size > len(blob) // 2 and got.body[:2] in (b"\x1f\x8b", b"PK"), f"several files come as {got.size} bytes of {got.kind}")
     with part("delete a file"):

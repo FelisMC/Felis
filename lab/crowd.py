@@ -1854,14 +1854,16 @@ def cycle():
 
 
 def restore_one(owner, backup):
-    server, before = backup["server_name"], {j["name"] for j in owner.must("GET", f"/servers/{backup['server_name']}/jobs").get("jobs") or []}
+    server = backup["server_name"]
+    # Every restore of a server has the same job name.
+    before = {(j["name"], j.get("started_at")) for j in owner.must("GET", f"/servers/{server}/jobs").get("jobs") or []}
     owner.must("POST", f"/servers/{server}/restore-backup", {"backup_id": backup["id"], "safety_snapshot": False}, tries=24,
                codes=("maintenance_in_progress", "restore_in_progress", "not_stopped"))
     until, job = time.time() + 420, None
     while time.time() < until and (job is None or job["state"] not in ("succeeded", "failed")):
         time.sleep(3)
         jobs = owner.must("GET", f"/servers/{server}/jobs", tries=5, codes=(0,)).get("jobs") or []
-        job = next((j for j in jobs if j["kind"] == "restore" and j["name"] not in before), None)
+        job = next((j for j in jobs if j["kind"] == "restore" and (j["name"], j.get("started_at")) not in before), None)
     if job is None or job["state"] != "succeeded":
         return f"backup {backup['id']} was not restored: {json.dumps(job)}"
     if server == "ash":

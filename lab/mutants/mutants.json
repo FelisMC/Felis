@@ -1152,7 +1152,7 @@
     "new": "\t\tif !confirmed && isOwnerRole(source.Role) {"
   },
   {
-    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0060_world_changes_permissions.sql",
+    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0060_world_changes_permissions.sql: permissions",
     "kind": "pgint",
     "package": "internal/pgint",
     "test": "TestPlayerListEditOutdatesTheReaperArchive",
@@ -1476,13 +1476,22 @@
     "new": "return nil"
   },
   {
-    "name": "TestUploadCredentialsMustWriteAndDelete in s3store.go",
+    "name": "TestAServerStoppedByHandDuringATickStaysStopped in schedulerunner.go",
     "kind": "go",
-    "package": "internal/submit",
-    "test": "TestUploadCredentialsMustWriteAndDelete",
-    "file": "internal/submit/s3store.go",
-    "old": "return s.accessError(\"write to\", err)",
-    "new": "return nil"
+    "package": "internal/api",
+    "test": "TestAServerStoppedByHandDuringATickStaysStopped",
+    "file": "internal/api/schedulerunner.go",
+    "old": "return current.RunState != s.RunState || current.RunStep != s.RunStep, nil",
+    "new": "return current == nil, nil"
+  },
+  {
+    "name": "TestAnUnreadableArchiveIsNotReportedAsCorrupt in tarlocal.go",
+    "kind": "go",
+    "package": "internal/backup",
+    "test": "TestAnUnreadableArchiveIsNotReportedAsCorrupt",
+    "file": "internal/backup/tarlocal.go",
+    "old": "\t\tif src.err != nil {\n\t\t\treturn 0, \"\", fmt.Errorf(\"backup: read archive: %w\", src.err)",
+    "new": "\t\tif false {\n\t\t\treturn 0, \"\", fmt.Errorf(\"backup: read archive: %w\", src.err)"
   },
   {
     "name": "TestACutOffUploadKeepsTheStoredObject in s3store.go",

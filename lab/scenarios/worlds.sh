@@ -203,7 +203,8 @@ say "gamma's disk usage can no longer be measured"
 check "gamma: saved mark" mark gamma 301
 check "gamma is filled to 93% of its quota" fill gamma 1997159792
 check "the panel shows the usage above 90%" worlds usage gamma 1932735283 300
-root "$h" "cd $(vol gamma) && mkdir lab-mount && mount -t tmpfs -o size=1m tmpfs lab-mount"
+# A measurement goes no deeper than 2048 folders.
+root "$h" "cd $(vol gamma) && python3 -c 'import os; [(os.mkdir(\"lab-deep\"), os.chdir(\"lab-deep\")) for _ in range(2100)]'"
 unmeasured="$(uid gamma)"
 
 say "a backup of a running server is interrupted by a force stop"
@@ -218,7 +219,8 @@ check "the server is stopped within three minutes" felis wait beta Stopped 180
 [ -z "$held" ] || root "$h" "kill -CONT $held" 2>/dev/null
 check "the interrupted backup is shown as failed because the server was stopped" worlds job beta backup failed "server stopped"
 check "the interrupted backup is not listed as a copy" worlds archive-count beta 0
-check "alpha hibernates with nobody online" felis wait alpha Hibernated 120
+# The first three minutes after a start never count as idle.
+check "alpha hibernates with nobody online" felis wait alpha Hibernated 300
 check "beta starts again after the interrupted backup" worlds up beta
 check "beta has its saved world after the interrupted backup" kept beta
 check "the backup can be repeated" worlds backup beta
@@ -295,12 +297,11 @@ say "gamma's disk reaches its quota"
 check "the measurement of gamma keeps failing" failed_scans gamma 4 600
 check "failed measurements do not stop a running server" felis wait gamma Running 5
 check "failed measurements do not restart a running server" same gamma "$unmeasured"
-root "$h" "cd $(vol gamma) && umount -l lab-mount && rmdir lab-mount"
-# 3.3 GB starts with a 3 in every unit, the quota of 2 GiB with a 2.
+root "$h" "rm -rf $(vol gamma)/lab-deep"
 check "gamma is filled beyond its quota" fill gamma 3300000000
 check "a server beyond its quota is stopped for that reason" worlds auto-stopped gamma DiskFull 480
 check "the panel shows the real usage" worlds usage gamma 3221225472 60
-check "the refused start names the real usage" worlds refusal main POST "$api/gamma/wake" - 409 disk_full '(^|[^0-9.,])3[0-9.,]* ?(bytes|[KMG]i?B?\b)'
+check "the refused start names the real usage" worlds refusal main POST "$api/gamma/wake" - 409 disk_full 'last measured usage: 3[0-9]{9} of 2147483648 bytes'
 root "$h" "rm -f $(vol gamma)/lab-fill.bin"
 check "gamma starts once there is room again" worlds up gamma 600
 check "gamma has its saved world after the full disk" kept gamma

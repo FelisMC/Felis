@@ -28,7 +28,15 @@ check() {
     FAIL=$((FAIL + 1))
     note "FAIL ($((SECONDS - start))s, rc $rc) $title"
     tail -n 25 "$OUT/last.txt" | sed 's/^/      /' | tee -a "$OUT/results.txt"
+    api_errors $((SECONDS - start + 10)) | sed 's/^/      api: /' | tee -a "$OUT/results.txt"
   fi
+}
+
+# api_errors SECONDS prints what felis-api logged as an error in the last seconds, where the scenario has one machine with an API.
+api_errors() {
+  [ -e "$LAB/${h:-host1}.conf" ] || return 0
+  timeout 20 "${SSH[@]}" "root@$(ip_of "${h:-host1}")" \
+    "k3s kubectl -n felis logs deploy/felis-api --all-containers --since=$1s 2>/dev/null | grep -E 'unmapped|level=ERROR|status=5|file Job ended' | tail -n 5 | cut -c1-400" 2>/dev/null || true
 }
 
 refused() { ! "$@"; }

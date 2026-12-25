@@ -4,6 +4,8 @@ import base64, hashlib, hmac, http.client, http.cookiejar, json, os, re, ssl, st
 
 ROOT = os.environ["HUNT_ROOT"]
 BASE = os.environ["FELIS_BASE"]
+# Ordinary users are refused on the address of the admin console.
+USER_BASE = os.environ.get("FELIS_USER_BASE", BASE)
 PASSWORD = "lab-owner-password-1"
 OWNER = {"email": "owner", "password": PASSWORD}
 TASKS = "/api/v1/settings/node-control/tasks"
@@ -20,7 +22,8 @@ def call(jar, method, url, body=None):
         cookies.load(ignore_discard=True, ignore_expires=True)
     ctx = ssl._create_unverified_context()
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(cookies))
-    req = urllib.request.Request(BASE + url, method=method, data=None if body is None else body.encode())
+    base = BASE if jar == "main" else USER_BASE
+    req = urllib.request.Request(base + url, method=method, data=None if body is None else body.encode())
     if body is not None:
         req.add_header("Content-Type", "application/json")
     start = time.time()

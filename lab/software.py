@@ -206,8 +206,14 @@ def ended(name):
         sys.exit(f"a crash is on record: {now.get('lastCrash')}")
     if not events or events[-1]["type"] != "Stopped":
         sys.exit("the stop is not on record")
-    if b"saving worlds" not in read(name, "logs/latest.log").lower():
-        sys.exit("the log does not say that the worlds were saved")
+    if b"saving worlds" in read(name, "logs/latest.log").lower():
+        return
+    # Log4j of old versions stops writing as soon as the game is told to end.
+    started = [e["at"] for e in events if e["type"] == "Started"][-1][:19]
+    saved = next(e["mod_time"] for e in must("GET", f"{base(name)}/files?path=world", patience=90)["entries"] if e["name"] == "level.dat")[:19]
+    print(f"started {started}, level.dat written {saved}")
+    if saved <= started:
+        sys.exit("neither the log nor the world says that the worlds were saved")
 
 
 # Files
@@ -475,8 +481,8 @@ def java_hash(data):
 
 def selftest():
     """Published vectors for the parts of the login that the standard library lacks."""
-    assert x25519(bytes.fromhex("77076d0a7318a57d3c16c17251b26645df4c2f99ebc0992ac177fba51db92c2a")).hex() \
-        == "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+    assert x25519(bytes.fromhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")).hex() \
+        == "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
     assert java_random(0, 4).hex() == "60b420bb"
     assert str(offline_id("Notch")) == "b50ad385-829d-3141-a216-7e7d7539ba7f"
     key, iv = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c"), bytes(range(16))
@@ -898,7 +904,8 @@ def identity(name, player):
     want = derived if forwarding == "none" else forwarded
     found = [row["uuid"] for row in json.loads(read(name, "usercache.json")) if row["name"] == given]
     print(f"forwarding {forwarding}, {given}: {found}, expected {want}")
-    if found != [want]:
+    # The newest entry comes first; an id from before a change of the forwarding stays behind it.
+    if found[:1] != [want]:
         sys.exit(1)
 
 

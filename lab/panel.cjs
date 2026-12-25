@@ -960,22 +960,23 @@ async function flowSettings(desk) {
       await until(async () => (await desk.page.locator("#edit-server-memory").inputValue()) === "2", 15, "the memory field showing 2");
       ok((await desk.status(FLOW)).memory === "2Gi", `the API reports ${(await desk.status(FLOW)).memory}`);
     });
-    await need(desk, "the form for server.properties saves the message and the difficulty", async () => {
+    await need(desk, "the form for server.properties saves the message, the difficulty and the player limit", async () => {
       await desk.go(`/servers/${FLOW}/files`);
       await desk.click("button", { key: "files:open_file", vars: { name: "server.properties" } });
       const box = await desk.dialog(/server\.properties/);
       await desk.click("radio", "files:properties_form", { within: box });
       await box.locator("#property-motd").fill("Lab panel flow");
       await desk.choose(box.locator("#property-difficulty"), "files:properties_option_hard");
+      await box.locator("#property-max-players").fill("17");
       await fit(desk, /^server\.properties$/);
       await desk.click("button", "files:save", { within: box });
       await desk.see({ key: "files:saved", vars: { path: "server.properties" } });
       const stored = await desk.stored(FLOW, "server.properties");
-      ok(/^difficulty=hard$/m.test(stored) && /^motd=Lab panel flow$/m.test(stored), "the stored file misses the new values");
+      ok(/^difficulty=hard$/m.test(stored) && /^motd=Lab panel flow$/m.test(stored) && /^max-players=17$/m.test(stored), "the stored file misses the new values");
     });
-    await step(desk, "after a restart by clicking the server runs with the new difficulty", async () => {
+    await step(desk, "after a restart by clicking the server runs with the new player limit", async () => {
       await restart(desk, FLOW);
-      await say(desk, FLOW, "difficulty", /difficulty is Hard/i);
+      await say(desk, FLOW, "list", /max of 17 players/i);
     });
     await step(desk, "a new name and a tag appear in the server list, and the tag goes away again", async () => {
       await desk.go(settings);
@@ -1154,6 +1155,8 @@ async function flowBackups(desk) {
 
 async function flowWhitelist(desk) {
   const player = "jeb_";
+  // The message goes on with whether the running server has the change already.
+  const applied = (key) => new RegExp(`(?:${desk.words.source({ key, vars: { player } })}).+`);
   await section("whitelist", async () => {
     await need(desk, "a player is added to the whitelist and the server knows the name", async () => {
       await desk.go(`/servers/${FLOW}/players`);
@@ -1162,7 +1165,7 @@ async function flowWhitelist(desk) {
       if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
       await desk.page.getByPlaceholder(desk.words.exact("servers:access_player_placeholder")).filter({ visible: true }).first().fill(player);
       await desk.click("button", "servers:access_whitelist_add");
-      await desk.see({ key: "servers:access_whitelist_added", vars: { player } }, { secs: 30 });
+      await desk.see(applied("servers:access_whitelist_added"), { secs: 30 });
       await desk.find("button", { key: "servers:access_whitelist_remove", vars: { player } }).waitFor();
       await say(desk, FLOW, "whitelist list", /whitelisted player[^\n]*jeb_/);
     });
@@ -1173,7 +1176,7 @@ async function flowWhitelist(desk) {
       if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
       await desk.click("button", { key: "servers:access_whitelist_remove", vars: { player } });
       await desk.click("button", "servers:access_remove");
-      await desk.see({ key: "servers:access_whitelist_removed", vars: { player } }, { secs: 30 });
+      await desk.see(applied("servers:access_whitelist_removed"), { secs: 30 });
       await desk.see("servers:access_whitelist_empty");
     });
   });

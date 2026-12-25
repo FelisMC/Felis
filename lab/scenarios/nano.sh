@@ -28,14 +28,15 @@ root "$h" 'cd /opt/felis-nano && openssl req -x509 -newkey rsa:2048 -nodes -days
 check "ownership" on "$h" 'cd /opt/felis-nano && sudo chown 65532:65532 felis.toml certs/tls.key && sudo chmod 600 felis.toml certs/tls.key .env'
 check "up" compose up -d
 sudo tee -a /etc/hosts >/dev/null <<< "$NET.11 console.play.test op.console.play.test"
-export FELIS_BASE=https://op.console.play.test:8443
+export FELIS_BASE=https://op.console.play.test:8443 FELIS_USER_BASE=https://console.play.test:8443
 check "panel" panel_up 120
 compose ps -a
 check "setup link" compose exec -u 0 -T felis-nano felis nano setup
 cp "$OUT/last.txt" "$OUT/setup.log"
 check "the Owner signs in through the link and sets a password" first_run setup
 check "a second setup call prints the address" compose exec -u 0 -T felis-nano felis nano setup
-check "the address comes without a link" bash -c "grep 'https://op.console.play.test:8443' '$OUT/last.txt' && ! grep 'token=' '$OUT/last.txt'"
+cp "$OUT/last.txt" "$OUT/setup-again.log"
+check "the address comes without a link" bash -c "grep 'https://op.console.play.test:8443' '$OUT/setup-again.log' && ! grep 'token=' '$OUT/setup-again.log'"
 check "the user list" felis api main GET /api/v1/users
 check "sources" felis api main GET /api/v1/settings/auth-sources
 check "audit" felis api main GET /api/v1/platform/audit
