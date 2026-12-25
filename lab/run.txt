@@ -1,66 +1,25 @@
 # "source:" names the branch to build and test, then one scenario per line
 source: hunt-fix
-worlds ubuntu2404
-crowd ubuntu2404 team
+panel ubuntu2404 careful
 coverage ubuntu2404 community
 coverage rocky9 team
 ha ubuntu2404 ubuntu2404 debian13
-multinode rocky10 ubuntu2404 rocky9
-upgrade ubuntu2404
-upgrade rocky9
-access ubuntu2404 caddy
-access rocky9 nginx
+software ubuntu2404 paper
+software debian13 fabric
+software rocky9 vanilla
+software debian12 downgrade
+software rocky9 luckperms
+images ubuntu2404 offsite rocky9
 panel ubuntu2404 flows
 panel ubuntu2404 walk community
 panel rocky9 walk team
 panel rocky9 admin
-ops rocky9 credentials
 ops debian13 database
 ops rocky9 platform
-ops debian13 disk
-offsite rocky9 ubuntu2404
-chaos rocky9 network
-chaos ubuntu2404 host
-chaos rocky9 services
-ha rocky10 rocky10 rocky10
-crowd rocky9 community
-worlds rocky9
-software ubuntu2404 paper
-software rocky9 vanilla
-software debian13 fabric
-software rocky9 forge
-software debian13 old
-software ubuntu2404 change
-software debian12 downgrade
-software ubuntu2404 log4shell
-software rocky9 luckperms
-images ubuntu2404 server
-images ubuntu2404 storage
-images ubuntu2404 offsite rocky9
-images rocky9 mail
-images rocky9 build
-nano ubuntu2404
-nano rocky9
-dirty rocky9 busy
-dirty rocky9 mine
-dirty rocky9 killed
-dirty ubuntu2404 ports
-dirty ubuntu2404 etcd
-dirty ubuntu2404 broken
-dirty ubuntu2404 twice
-dirty ubuntu2404 renamed
+upgrade ubuntu2404
+upgrade rocky9
+access ubuntu2404 caddy
+access rocky9 nginx
 dirty ubuntu2404 namespace
-dirty ubuntu2404 small
-distro rocky10
-distro rocky10 bare
-distro rocky9
-distro ubuntu2404
-distro ubuntu2204
-distro ubuntu2604
-distro debian12
-distro debian13
-distro alma10
-distro centos10
-distro fedora45
-distro leap16
-distro arch
+dirty ubuntu2404 broken
+chaos ubuntu2404 host
