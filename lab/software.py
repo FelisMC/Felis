@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Helpers of software.sh: panel calls, an account server and a Minecraft client for every protocol from 1.7 to 26.4."""
 import base64, ctypes, ctypes.util, gzip, hashlib, hmac, http.client, http.cookiejar, http.server, json, os, re, socket, ssl
-import struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
+import struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid, zlib
 
 ACCOUNTS = "http://10.77.0.1:8000/lab"
 HAS_JOINED = ACCOUNTS + "/sessionserver/session/minecraft/hasJoined"
@@ -862,14 +862,40 @@ def refused(name, player, number, port, want):
         sys.exit(f"expected a reason that matches {want!r}")
 
 
+def chat_key(name, player, want, port=None):
+    """A 1.21.4 player sends a chat key signed for another id, like that of an online account; want is kept or closed."""
+    guest = visit(name, player, 769, port)
+    arrive(name, guest)
+    pair = subprocess.run(["openssl", "genrsa", "2048"], check=True, capture_output=True).stdout
+    key = subprocess.run(["openssl", "rsa", "-pubout", "-outform", "DER"], input=pair, check=True, capture_output=True).stdout
+    until = struct.pack(">q", int(time.time() + 86400) * 1000)
+    guest.send(8, uuid.uuid4().bytes + until + varint(len(key)) + key + varint(512) + bytes(512))
+    kept = guest.stay(6)
+    print("still in the game" if kept else guest.reason)
+    if kept != (want == "kept"):
+        sys.exit(f"expected the connection to be {want}")
+
+
+def bungeecord(name):
+    """Makes the server trust the identity in the handshake, as the documentation asks of its owner."""
+    text = read(name, "spigot.yml").decode()
+    if text.count("bungeecord: false") != 1:
+        sys.exit(f"spigot.yml holds {text[:2000]}")
+    data = text.replace("bungeecord: false", "bungeecord: true").encode()
+    must("PUT", f"{base(name)}/file?path=spigot.yml",
+         {"content": base64.b64encode(data).decode(), "content_sha256": hashlib.sha256(data).hexdigest()}, patience=90)
+    print("saved")
+
+
 def identity(name, player):
     """The game knows the player by the id the panel promises: the proxy's, or the one derived from the name."""
     given, forwarded = guests()[1][f"{name}/{player}"]
-    forwarding = status(name)["software"]["forwarding"]
+    now = status(name)
+    forwarding = "legacy" if now.get("legacyForwarding") else now["software"]["forwarding"]
     derived = str(offline_id(given))
-    if forwarding == "velocity" and forwarded == derived:
+    if forwarding != "none" and forwarded == derived:
         sys.exit("the proxy handed out an offline id")
-    want = forwarded if forwarding == "velocity" else derived
+    want = derived if forwarding == "none" else forwarded
     found = [row["uuid"] for row in json.loads(read(name, "usercache.json")) if row["name"] == given]
     print(f"forwarding {forwarding}, {given}: {found}, expected {want}")
     if found != [want]:
@@ -998,7 +1024,7 @@ def undo(name, player, kind, action, target, value="", world="", refusable=""):
 
 commands = {f.__name__: f for f in (
     selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, ended, folder, upload, log_has, log_lacks,
-    backup, restore, run, typed, mark, marked, answers, protocol, listed, enter, refused, identity, change, ban_needs_stop, ban_in_game,
+    backup, restore, run, typed, mark, marked, answers, protocol, listed, enter, refused, chat_key, bungeecord, identity, change, ban_needs_stop, ban_in_game,
     grant, visible, undo, entries)}
 if __name__ == "__main__":
     commands[sys.argv[1]](*sys.argv[2:])

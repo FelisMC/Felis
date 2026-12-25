@@ -7,6 +7,8 @@ crowd ubuntu2404 team
 panel ubuntu2404 flows
 worlds ubuntu2404
 software ubuntu2404 paper
+software rocky9 vanilla
+software debian13 old
 images rocky9 build
 ops rocky9 credentials
 chaos ubuntu2404 services

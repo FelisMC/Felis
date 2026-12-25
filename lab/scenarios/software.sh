@@ -232,6 +232,24 @@ group_vanilla() {
   must "create a server with a custom jar" client make own custom - jar=server.jar java=21 || return
   must "upload the jar" client upload own server.jar "$LAB/custom.jar" || return
   life own custom 1.21.4
+
+  say "the chat key of an online account"
+  started own "the custom jar" || return
+  check "control: the server itself throws out a player whose chat key belongs to another id" client chat_key own LabBoris closed "$port"
+  check "through the proxy the same player stays" client chat_key own LabAnna kept
+  check "the custom jar stops" client down own
+}
+
+# legacy SERVER hands the identity over in the handshake, the way of BungeeCord.
+legacy() {
+  say "BungeeCord forwarding on $1"
+  check "switch bungeecord on in spigot.yml" client bungeecord "$1"
+  must "switch legacy forwarding on" felis task '{"action":"server-forwarding","name":"'"$1"'","params":{"server":"'"$1"'","legacy":"true"},"secrets":{},"confirmMaintenance":true}' || return
+  started "$1" "$1 with BungeeCord forwarding" || return
+  check "a player enters through the proxy" client enter "$1" LabAnna 340
+  check "the server itself refuses a player who passes by the proxy" client refused "$1" LabBoris 340 "$port" bungeecord
+  must "$1 stops" client down "$1" || return
+  check "the server knows the player by the account's id" client identity "$1" LabAnna
 }
 
 group_fabric() {
@@ -253,6 +271,7 @@ group_old() {
   one paper-c paper 1.12.2 "build=$first"
   one paper-d paper 1.12.2 "build=$last"
   lists paper-d
+  legacy paper-d
 }
 
 group_change() {
