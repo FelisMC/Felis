@@ -46,6 +46,8 @@ type ownerStore interface {
 		tokenHash string, tokenExpiresAt time.Time) (userID, username string, err error)
 	CreateSetupToken(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error
 	SetSetting(ctx context.Context, key string, value []byte) error
+	// CallOffRestarts ends the scheduled runs that would start server again, recording detail as their outcome.
+	CallOffRestarts(ctx context.Context, server, detail string) error
 	// Audit records the break-glass accountability row.
 	Audit(ctx context.Context, e api.AuditEntry) error
 }
@@ -54,6 +56,7 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("break-glass", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
+	osUser := fs.String("os-user", accountableOSUser(), "host account the audit log names; the felis command on the host passes the account that ran sudo")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -100,10 +103,10 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 			return nil, err
 		}
 		return mailsettings.Parse(raw)
-	}, hostRecoveryMailer(cfg.SMTP, hostSMTPPasswordPath, platform.DefaultControlNamespace)), host: host,
+	}, hostRecoveryMailer(cfg.SMTP, hostSMTPPasswordPath, platform.ControlNamespace())), host: host,
 		console: setupPanelURL(cfg, "")}
 
-	res, err := runBreakGlassTUI(newRootModel(ctx, repo, cfg.K8s.Namespace, accountableOSUser(), adminExists, recovery))
+	res, err := runBreakGlassTUI(newRootModel(ctx, repo, cfg.K8s.Namespace, *osUser, adminExists, recovery))
 	if err != nil {
 		fmt.Fprintf(stderr, "felis break-glass: %v\n", err)
 		return 1
@@ -133,7 +136,7 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 			fmt.Fprintf(stdout, "Open this one-time sign-in link within %s, then add a passkey, an authenticator app or an email:\n\n    %s\n\n", setupTokenTTL, res.setupTokenURL)
 		}
 		if !res.isOperator && res.mode != modeBootstrap {
-			fmt.Fprintln(stdout, "The Owner's authenticator app was removed; enroll it again after signing in.")
+			fmt.Fprintln(stdout, "The Owner's authenticator app was removed; enroll it again after signing in. All sessions, API keys and remembered devices of the Owner were revoked.")
 		}
 		if res.auditWarning != "" {
 			fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %s\n", res.auditWarning)
@@ -154,6 +157,9 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 		}
 		if res.haltAuditWarning != "" {
 			fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %s\n", res.haltAuditWarning)
+		}
+		if res.haltScheduleWarning != "" {
+			fmt.Fprintf(stdout, "WARNING: a scheduled run in progress may start %q again: %s\n", res.haltServer, res.haltScheduleWarning)
 		}
 		fmt.Fprintf(stdout, "Restart it from the panel, or set the MinecraftServer's spec.desiredState back to Running.\n")
 	}
@@ -393,20 +399,35 @@ type breakGlassResult struct {
 	setupTokenURL string // non-empty when setup minted a one-time first-login URL
 	auditWarning  string
 
-	halted             bool
-	haltServer         string
-	haltNamespace      string
-	haltAlreadyStopped bool
-	haltSystemServer   bool
-	haltAuditWarning   string
+	halted              bool
+	haltServer          string
+	haltNamespace       string
+	haltAlreadyStopped  bool
+	haltSystemServer    bool
+	haltAuditWarning    string
+	haltScheduleWarning string
 
 	backedUp     bool
 	backupServer string
 	backupStatus string
 }
 
+const breakGlassIdleLimit = 30 * time.Minute
+
+var errConsoleIdle = errors.New("closed after 30 minutes without a key press; the audit log lists what this run changed")
+
 func runBreakGlassTUI(rm *rootModel) (breakGlassResult, error) {
-	final, err := tea.NewProgram(rm).Run()
+	p := tea.NewProgram(rm)
+	quit := time.AfterFunc(breakGlassIdleLimit, func() { p.Send(consoleIdleMsg{}) })
+	defer quit.Stop()
+	// Writing to a terminal that is gone can block the program, which then never handles the quit message.
+	exit := time.AfterFunc(breakGlassIdleLimit+10*time.Second, func() { os.Exit(1) })
+	defer exit.Stop()
+	rm.onKey = func() {
+		quit.Reset(breakGlassIdleLimit)
+		exit.Reset(breakGlassIdleLimit + 10*time.Second)
+	}
+	final, err := p.Run()
 	if err != nil {
 		return breakGlassResult{}, err
 	}

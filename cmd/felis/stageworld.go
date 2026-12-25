@@ -8,9 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
+	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/safeopen"
 )
 
@@ -58,15 +58,11 @@ func stageWorld(from, to string) (stageStats, error) {
 	if len(present) > 0 {
 		return st, fmt.Errorf("%s is not empty", to)
 	}
-	need, err := treeSize(src.FS())
-	if err != nil {
+	if err := backup.CheckRoom(to, from, backup.MinFreeAfter); err != nil {
 		return st, err
 	}
-	if free, err := freeBytes(to); err == nil && free < need {
-		return st, fmt.Errorf("the scratch space has %d bytes free and the world holds %d", free, need)
-	}
 	var dirs []stagedDir
-	err = fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+	err = safeopen.Walk(src, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err == nil {
 			err = stageEntry(src, rel, filepath.Join(to, filepath.FromSlash(rel)), d, &st, &dirs)
 		}
@@ -139,33 +135,4 @@ func stageFile(src *os.Root, rel, dest string, st *stageStats) error {
 	st.files++
 	st.bytes += n
 	return os.Chtimes(dest, info.ModTime(), info.ModTime())
-}
-
-// treeSize is the bytes of every regular file in the tree.
-func treeSize(tree fs.FS) (int64, error) {
-	var total int64
-	err := fs.WalkDir(tree, ".", func(_ string, d fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if d.Type().IsRegular() {
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
-			}
-		}
-		return nil
-	})
-	return total, err
-}
-
-// freeBytes is the space an unprivileged writer may still use under dir.
-func freeBytes(dir string) (int64, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return 0, err
-	}
-	return int64(st.Bavail) * int64(st.Bsize), nil
 }

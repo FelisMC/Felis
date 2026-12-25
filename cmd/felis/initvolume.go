@@ -7,10 +7,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
 	"syscall"
 
 	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/safeopen"
 )
 
 // Use os.Root/lchown for hostPath ownership; report and skip individual failures.
@@ -34,6 +38,12 @@ func cmdInitVolume(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	res, err := chownTree(root, int(*uid), int(*gid), root.Lchown)
+	if err == nil && len(res.staging) > 0 {
+		for _, dir := range res.staging {
+			fileedit.SweepStaging(root, dir)
+		}
+		res, err = chownTree(root, int(*uid), int(*gid), root.Lchown)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "felis init-volume: %v\n", err)
 		return 1
@@ -51,6 +61,7 @@ type chownResult struct {
 	checked  int
 	changed  int
 	failures []string
+	staging  []string // folders holding temporary entries of a file operation
 }
 
 const maxReportedChownFailures = 20
@@ -65,7 +76,7 @@ func chownTree(root *os.Root, uid, gid int, chown func(name string, uid, gid int
 			res.failures = append(res.failures, "further failures not listed")
 		}
 	}
-	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+	err := safeopen.Walk(root, ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if name == "." {
 				return walkErr
@@ -78,6 +89,9 @@ func chownTree(root *os.Root, uid, gid int, chown func(name string, uid, gid int
 			return nil
 		}
 		res.checked++
+		if dir := path.Dir(name); fileedit.IsTemporary(d.Name()) && !slices.Contains(res.staging, dir) {
+			res.staging = append(res.staging, dir)
+		}
 		info, err := d.Info()
 		if err != nil {
 			fail(name, err)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/spinner"
@@ -16,6 +17,7 @@ type pickStep int
 const (
 	pickLoading pickStep = iota // building the cluster client and listing servers
 	pickChoosing
+	pickConfirming
 	pickWorking
 	pickDone // outcome card, or the empty or failed note
 )
@@ -28,6 +30,7 @@ type pickAction[O any] struct {
 
 	list    func(context.Context, client.Client) ([]haltableServer, error)
 	label   func(haltableServer) string
+	confirm func(haltableServer) *huh.Confirm // asked before perform; nil asks nothing
 	perform func(ctx context.Context, cl client.Client, name string) (O, error)
 	report  func(O) (headline, card string)
 }
@@ -55,13 +58,14 @@ type pickModel[O any] struct {
 	ctx    context.Context
 	action pickAction[O]
 
-	step    pickStep
-	sp      spinner.Model
-	cl      client.Client
-	servers []haltableServer
-	pick    string // huh-bound selected server name
-	outcome O
-	err     error
+	step      pickStep
+	sp        spinner.Model
+	cl        client.Client
+	servers   []haltableServer
+	pick      string // huh-bound selected server name
+	confirmed bool   // huh-bound answer to action.confirm
+	outcome   O
+	err       error
 }
 
 func newPickModel[O any](ctx context.Context, action pickAction[O]) *pickModel[O] {
@@ -90,8 +94,7 @@ func (m *pickModel[O]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.step = pickDone
 			return m, nil
 		}
-		m.step = pickChoosing
-		return m, m.show(m.buildForm())
+		return m, m.choose()
 	case pickPerformedMsg[O]:
 		m.step, m.outcome, m.err = pickDone, msg.outcome, msg.err
 		return m, nil
@@ -103,25 +106,46 @@ func (m *pickModel[O]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sp, cmd = m.sp.Update(msg)
 		return m, cmd
 	case tea.KeyPressMsg:
-		if handled, cmd := m.handleKey(msg.String()); handled {
+		if handled, cmd := m.handleKey(msg); handled {
 			return m, cmd
 		}
 	}
-	if m.step != pickChoosing {
+	if m.step != pickChoosing && m.step != pickConfirming {
 		return m, nil
 	}
 	state, cmd := m.drive(msg)
 	switch state {
 	case huh.StateCompleted:
-		m.step = pickWorking
-		return m, tea.Batch(m.sp.Tick, m.performCmd())
+		return m, m.submitted()
 	case huh.StateAborted:
 		return m, tea.Quit
 	}
 	return m, cmd
 }
 
-func (m *pickModel[O]) handleKey(key string) (bool, tea.Cmd) {
+func (m *pickModel[O]) choose() tea.Cmd {
+	m.step = pickChoosing
+	return m.show(m.buildForm())
+}
+
+func (m *pickModel[O]) submitted() tea.Cmd {
+	if m.step == pickChoosing && m.action.confirm != nil {
+		m.step, m.confirmed = pickConfirming, false
+		return m.show(newFelisForm(huh.NewGroup(m.action.confirm(m.picked()).Value(&m.confirmed))))
+	}
+	if m.step == pickConfirming && !m.confirmed {
+		return m.choose()
+	}
+	m.step = pickWorking
+	return tea.Batch(m.sp.Tick, m.performCmd())
+}
+
+func (m *pickModel[O]) picked() haltableServer {
+	return m.servers[slices.IndexFunc(m.servers, func(s haltableServer) bool { return s.name == m.pick })]
+}
+
+func (m *pickModel[O]) handleKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
+	key := msg.String()
 	switch m.step {
 	case pickDone:
 		if key == "ctrl+c" || key == "esc" || key == "enter" {
@@ -129,8 +153,13 @@ func (m *pickModel[O]) handleKey(key string) (bool, tea.Cmd) {
 		}
 		return true, nil
 	case pickChoosing:
-		if key == "ctrl+c" || key == "esc" {
+		if m.leaves(msg) {
 			return true, tea.Quit
+		}
+		return false, nil
+	case pickConfirming:
+		if key == "esc" {
+			return true, m.choose()
 		}
 		return false, nil
 	default:

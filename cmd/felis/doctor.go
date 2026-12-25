@@ -14,6 +14,7 @@ import (
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/heartbeatsettings"
 	"felis.lolicon.best/internal/mailsettings"
+	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/watchdog"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -53,7 +54,7 @@ func podWatchdogCronJob(ctx context.Context) (*batchv1.CronJob, error) {
 		return nil, err
 	}
 	var cj batchv1.CronJob
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: podNamespace(), Name: watchdogCronJobName}, &cj); err != nil {
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.ControlNamespace(), Name: watchdogCronJobName}, &cj); err != nil {
 		return nil, err
 	}
 	return &cj, nil
@@ -178,13 +179,13 @@ func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.R
 	if apierrors.IsNotFound(err) {
 		report.Findings = append(report.Findings, cronJobFinding(
 			fmt.Sprintf("the %s CronJob is not installed: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName),
-			helmUpgradeHint(podNamespace())+" --set cronjobs.watchdog.enabled=true"))
+			reinstallHint+"; it installs the CronJob unless cronjobs.watchdog.enabled is false in the chart values"))
 		return w, defaults
 	}
 	if err != nil {
 		report.Findings = append(report.Findings, cronJobFinding(
 			fmt.Sprintf("cannot read the %s CronJob: %v", watchdogCronJobName, err),
-			fmt.Sprintf("sudo k3s kubectl -n %s get cronjob %s", podNamespace(), watchdogCronJobName)))
+			fmt.Sprintf("sudo k3s kubectl -n %s get cronjob %s", platform.ControlNamespace(), watchdogCronJobName)))
 		return w, defaults
 	}
 	var args []string
@@ -197,7 +198,7 @@ func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.R
 	if err := fs.Parse(args); err != nil {
 		report.Findings = append(report.Findings, cronJobFinding(
 			fmt.Sprintf("cannot read the %s CronJob's settings: %v", watchdogCronJobName, err),
-			helmUpgradeHint(cj.Namespace)+", which rewrites the CronJob"))
+			reinstallHint+", which rewrites the CronJob"))
 		return w, defaults
 	}
 	if f := watchdogCronJobFinding(cj, env.now); f != nil {
@@ -241,11 +242,7 @@ const (
 	watchdogCronJobNeverRanAfter = 2 * time.Hour
 )
 
-// helmUpgradeHint re-applies the installed chart with its current values.
-func helmUpgradeHint(ns string) string {
-	return fmt.Sprintf("helm upgrade felis oci://ghcr.io/felismc/charts/felis --version %s -n %s --reuse-values",
-		strings.TrimPrefix(version, "v"), ns)
-}
+const reinstallHint = "run the install command again (https://docs.felismc.com/en/operations/upgrade#update)"
 
 func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFlags, report *watchdog.Report, skip map[string]string) bool {
 	cfg, cfgErr := config.Load(w.cfgPath)
@@ -253,7 +250,7 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 		report.Findings = append(report.Findings, watchdog.Finding{
 			Key: "config", Severity: watchdog.Critical,
 			SummaryEN: cfgErr.Error(),
-			Hint:      "the chart's felis-config Secret holds it; " + helmUpgradeHint(podNamespace()) + " writes it again",
+			Hint:      "the chart's felis-config Secret holds it; " + reinstallHint + ", which writes it again",
 		})
 		for _, a := range doctorAreas {
 			if a.key != "config" {
@@ -263,13 +260,25 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 		return false
 	}
 	// PostgreSQL's own finding says why the panel's settings could not be read.
+	var panelErr error
 	panelRelay, panelBeat := false, false
 	if env.panel != nil {
-		relay, beat, _ := env.panel(ctx, cfg.Database.URL)
-		panelRelay, panelBeat = relay != nil, beat != nil
+		relay, beat, err := env.panel(ctx, cfg.Database.URL)
+		panelRelay, panelBeat, panelErr = relay != nil, beat != nil, err
 	}
 	cl, owners, ownersErr := watchdogProbes(ctx, w, cfg, env.now, report)
-	report.Findings = append(report.Findings, alertReachFindings(cfg, panelRelay, owners, ownersErr)...)
+	switch {
+	case cfg.SMTP.Host == "" && !panelRelay && panelErr != nil:
+		skip["alerts"] = "the panel's mail settings could not be read"
+	case cfg.SMTP.Host == "" && !panelRelay:
+		skip["alerts"] = "no mail relay is configured, so the watchdog logs its alerts and mails no one; set one in the Web panel (Platform settings → Mail delivery)"
+	case ownersErr == nil && len(owners) == 0:
+		report.Findings = append(report.Findings, watchdog.Finding{
+			Key: "alerts/recipients", Severity: watchdog.Warning,
+			SummaryEN: "no owner account has a verified email: the watchdog's alerts reach no one",
+			Hint:      "an owner verifies an address in the panel's account settings",
+		})
+	}
 	if !w.backupRecord {
 		skip["db-backup"] = "database backups are off"
 	}
@@ -355,24 +364,4 @@ func findingArea(key string) string {
 		return "alerts"
 	}
 	return head
-}
-
-// alertReachFindings reports what leaves the watchdog's alerts without a reader: no relay, or no owner with a verified address.
-func alertReachFindings(cfg *config.Config, panelRelay bool, owners []string, ownersErr error) []watchdog.Finding {
-	var out []watchdog.Finding
-	if cfg.SMTP.Host == "" && !panelRelay {
-		out = append(out, watchdog.Finding{
-			Key: "alerts/relay", Severity: watchdog.Warning,
-			SummaryEN: "no mail relay is configured, in the panel or in [smtp]: the watchdog logs its alerts and mails no one",
-			Hint:      "configure a relay in the Web panel (Platform settings → Mail delivery)",
-		})
-	}
-	if ownersErr == nil && len(owners) == 0 {
-		out = append(out, watchdog.Finding{
-			Key: "alerts/recipients", Severity: watchdog.Warning,
-			SummaryEN: "no owner account has a verified email: the watchdog's alerts reach no one",
-			Hint:      "an owner verifies an address in the panel's account settings",
-		})
-	}
-	return out
 }

@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/platform"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -41,11 +44,12 @@ func planRegistryMirror(existing []byte, found bool, ns, ip string) (string, err
 }
 
 // mirrorClusterRegistry lets this worker's containerd pull server images from the controller's registry.
-func mirrorClusterRegistry(ctx context.Context, ns string, stdout, stderr io.Writer) error {
-	ip, err := waitRegistryClusterIP(ctx, ns)
+func mirrorClusterRegistry(ctx context.Context, controlNS string, stdout, stderr io.Writer) error {
+	registry, err := waitRegistryService(ctx, controlNS)
 	if err != nil {
 		return err
 	}
+	ns, ip := registry.Namespace, registry.Spec.ClusterIP
 	existing, err := os.ReadFile(k3sRegistriesFile)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -64,37 +68,43 @@ func mirrorClusterRegistry(ctx context.Context, ns string, stdout, stderr io.Wri
 	return cmd.Run()
 }
 
-func waitRegistryClusterIP(ctx context.Context, ns string) (string, error) {
+func waitRegistryService(ctx context.Context, controlNS string) (*corev1.Service, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	for {
-		ip, err := registryClusterIP(ctx, ns)
+		svc, err := registryService(ctx, controlNS)
 		if err == nil {
-			return ip, nil
+			return svc, nil
 		}
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("read the registry Service address through the agent: %w", err)
+			return nil, fmt.Errorf("read the registry Service address through the agent: %w", err)
 		case <-time.After(3 * time.Second):
 		}
 	}
 }
 
-func registryClusterIP(ctx context.Context, ns string) (string, error) {
+// registryService finds the platform registry in controlNS, or in the whole cluster when controlNS is empty.
+func registryService(ctx context.Context, controlNS string) (*corev1.Service, error) {
 	cfg, err := clientcmd.BuildConfigFromFlags("", agentKubeconfig)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	svc, err := cs.CoreV1().Services(ns).Get(ctx, "registry", metav1.GetOptions{})
+	registry := labels.Set{platform.LabelName: "felis", platform.LabelComponent: "registry"}
+	found, err := cs.CoreV1().Services(controlNS).List(ctx, metav1.ListOptions{LabelSelector: registry.String()})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	if len(found.Items) != 1 {
+		return nil, fmt.Errorf("the cluster has %d Felis registry Services, want one; name the installation with --control-namespace", len(found.Items))
+	}
+	svc := &found.Items[0]
 	if net.ParseIP(svc.Spec.ClusterIP) == nil {
-		return "", fmt.Errorf("registry Service has no cluster address")
+		return nil, fmt.Errorf("registry Service has no cluster address")
 	}
-	return svc.Spec.ClusterIP, nil
+	return svc, nil
 }

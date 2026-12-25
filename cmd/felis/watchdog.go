@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +49,12 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis watchdog: %v\n", err)
 		return 1
 	}
+	if w.stateSecret != "" {
+		if err := pullWatchdogState(w.stateSecret, w.statePath); err != nil {
+			fmt.Fprintf(stderr, "felis watchdog: %v\n", err)
+			return 1
+		}
+	}
 	loadPath := watchdog.NewestState(w.statePath, w.fallbackState)
 	state, aside, err := watchdog.RecoverState(loadPath, now)
 	if err != nil {
@@ -82,7 +89,10 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 	}
 
 	plan := state.Observe(report, now)
-	host, _ := os.Hostname()
+	host := os.Getenv("FELIS_NODE_NAME")
+	if host == "" {
+		host, _ = os.Hostname()
+	}
 	subject, body := plan.Message(host, now)
 	beat := heartbeat{
 		standby: standsBy(cfg.Offsite.Enabled(), w.offsiteStatus),
@@ -101,17 +111,21 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	unheard, mailFailed := m.deliver(ctx, state, plan, subject, body, mailHold(w.quietPath, cfg.Offsite.Enabled(), w.offsiteStatus, now), now, stdout, stderr)
+	unheard, mailFailed := m.deliver(ctx, state, report, plan, subject, body, mailHold(w.quietPath, cfg.Offsite.Enabled(), w.offsiteStatus, now), now, stdout, stderr)
 	saveErr := watchdog.SaveStateOr(w.statePath, w.fallbackState, state)
+	if saveErr == nil && w.stateSecret != "" {
+		saveErr = pushWatchdogState(w.stateSecret, w.statePath)
+	}
 	if saveErr != nil {
 		fmt.Fprintf(stderr, "felis watchdog: save state: %v\n", saveErr)
 	}
 	if w.alertsConfigMap != "" && cl != nil {
-		if err := publishWatchdogAlerts(ctx, cl, w.controlNS, w.alertsConfigMap, state.Alerts); err != nil {
-			fmt.Fprintf(stderr, "felis watchdog: leave the alerts for the panel: %v\n", err)
+		usage := watchdog.MeasureHost(splitList(w.diskPaths), "/proc/meminfo", now)
+		if err := publishWatchdogRun(ctx, cl, w.controlNS, w.alertsConfigMap, state.Alerts, usage); err != nil {
+			fmt.Fprintf(stderr, "felis watchdog: leave the alerts and host figures for the panel: %v\n", err)
 		}
 	}
-	beat.report = failureReport(unheard, mailFailed, saveErr, state.Open(), report)
+	beat.report = failureReport(unheard, mailFailed, saveErr, state.Open(now), report)
 	beat.fail = beat.report != ""
 	beat.send(hbClient, stdout, stderr)
 	if mailFailed || saveErr != nil {
@@ -127,19 +141,20 @@ type watchdogFlags struct {
 	cfgPath, statePath, fallbackState, quietPath, ignorePath string
 	diskPaths, controlNS                                     string
 	offsiteStatus, toolsStatus, alertsConfigMap              string
-	offsiteStatusCM                                          string
+	offsiteStatusCM, stateSecret                             string
 	dryRun, backupRecord                                     bool
 }
 
 func (w *watchdogFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&w.cfgPath, "config", "/etc/felis/felis.toml", "path to felis.toml")
 	fs.StringVar(&w.statePath, "state", "/var/lib/felis/watchdog/state.json", "state kept between runs (it caches the relay password)")
+	fs.StringVar(&w.stateSecret, "state-secret", "", "Secret in this pod's namespace that keeps the state between runs, with -state as its working copy (\"\" keeps the file alone)")
 	fs.StringVar(&w.fallbackState, "fallback-state", watchdog.FallbackStatePath, "where a run keeps its state while -state cannot be written, so what it mailed is not mailed again (\"\" keeps none)")
 	fs.StringVar(&w.quietPath, "quiet-file", "/run/felis/watchdog-quiet-until", "Unix time before which nothing is mailed; the panel's quiet window writes it")
 	fs.StringVar(&w.ignorePath, "ignore-file", defaultIgnoreFile, "JSON list of alert keys the owner ignores: still checked, never mailed")
 	fs.BoolVar(&w.backupRecord, "db-backup-record", false, "check the database backups' freshness from the record each backup leaves in the database")
 	fs.StringVar(&w.diskPaths, "disk-paths", "/,/var/lib/rancher/k3s,/var/lib/felis", "comma-separated paths whose filesystems must keep free space")
-	fs.StringVar(&w.controlNS, "control-namespace", platform.DefaultControlNamespace, "namespace of the control plane")
+	fs.StringVar(&w.controlNS, "control-namespace", platform.ControlNamespace(), "namespace of the control plane")
 	fs.StringVar(&w.offsiteStatus, "offsite-status", offsite.DefaultStatusFile, "the record `felis offsite sync` leaves, checked when [offsite] is configured")
 	fs.StringVar(&w.offsiteStatusCM, "offsite-status-configmap", "", `ConfigMap in this pod's namespace holding that record, in place of -offsite-status ("" reads the file)`)
 	fs.StringVar(&w.toolsStatus, "build-tools-status", defaultBuildToolsStatus, "the record `felis mirror-build-tools` leaves, checked when builds scan against the registry's DB copy (empty reads the felis-build-tools CronJob instead)")
@@ -193,7 +208,8 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 	}
 
 	if w.backupRecord {
-		add(recordedBackupFinding(ctx, cfg.Database.URL, now))
+		installed := watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS}.InstalledAt(ctx)
+		add(recordedBackupFinding(ctx, cfg.Database.URL, installed, now))
 	}
 	if cfg.Offsite.Enabled() {
 		add(watchdog.OffsiteFinding(w.offsiteStatus, now))
@@ -248,8 +264,11 @@ type mailer struct {
 	send     func(*mail.SMTP) alertSender
 }
 
-// Commit delivered or intentionally logged alerts; leave mail failures pending for retry.
-func (m mailer) deliver(ctx context.Context, state *watchdog.State, plan watchdog.Plan, subject, body, hold string, now time.Time, stdout, stderr io.Writer) (unheard string, mailFailed bool) {
+// deliver commits only what was mailed; the rest stays pending, except what ended while nobody could be mailed.
+func (m mailer) deliver(
+	ctx context.Context, state *watchdog.State, report watchdog.Report, plan watchdog.Plan,
+	subject, body, hold string, now time.Time, stdout, stderr io.Writer,
+) (unheard string, mailFailed bool) {
 	switch {
 	case m.relay == nil:
 		unheard = "no [smtp] relay is configured"
@@ -261,8 +280,8 @@ func (m mailer) deliver(ctx context.Context, state *watchdog.State, plan watchdo
 	case hold != "":
 		fmt.Fprintf(stdout, "felis watchdog: %s; holding this mail: %s\n", hold, subject)
 	case unheard != "":
-		fmt.Fprintf(stdout, "felis watchdog: %s, so this is logged only: %s\n", unheard, subject)
-		state.Commit(plan, now)
+		fmt.Fprintf(stdout, "felis watchdog: %s, so this is not mailed: %s\n", unheard, subject)
+		forgetEnded(state, report, plan)
 	default:
 		relay := &mail.SMTP{Host: m.relay.Host, Port: m.relay.Port, From: m.relay.From, Username: m.relay.Username, Password: m.password, RequireTLS: m.relay.RequireTLS}
 		if err := sendAlert(ctx, m.send(relay), state.Recipients, subject, body); err != nil {
@@ -273,6 +292,18 @@ func (m mailer) deliver(ctx context.Context, state *watchdog.State, plan watchdo
 		state.Commit(plan, now)
 	}
 	return unheard, false
+}
+
+// forgetEnded drops resolved alerts and unmailed events that are no longer found.
+func forgetEnded(state *watchdog.State, report watchdog.Report, plan watchdog.Plan) {
+	for _, a := range plan.Resolved {
+		delete(state.Alerts, a.Key)
+	}
+	for _, a := range plan.Firing {
+		if !slices.ContainsFunc(report.Findings, func(f watchdog.Finding) bool { return f.Key == a.Key }) {
+			delete(state.Alerts, a.Key)
+		}
+	}
 }
 
 // configMailer reaches the owners through the relay felis.toml configures.
@@ -362,7 +393,7 @@ func ownerEmails(ctx context.Context, url string) ([]string, error) {
 }
 
 // recordedBackupFinding is nil while the record cannot be read; the postgres check reports an unreachable database.
-func recordedBackupFinding(ctx context.Context, url string, now time.Time) *watchdog.Finding {
+func recordedBackupFinding(ctx context.Context, url string, installed, now time.Time) *watchdog.Finding {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	drv, err := store.Open(ctx, url)
@@ -374,7 +405,7 @@ func recordedBackupFinding(ctx context.Context, url string, now time.Time) *watc
 	if err != nil {
 		return nil
 	}
-	return watchdog.RecordedBackupFinding(st, now)
+	return watchdog.RecordedBackupFinding(st, installed, now)
 }
 
 // alertSender mails one alert; smtpSender is the real one.

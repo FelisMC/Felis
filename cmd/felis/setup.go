@@ -31,6 +31,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
 	newLink := fs.Bool("new-link", false, "mint a fresh one-time Web setup URL even if an Owner already exists")
 	publicHost := fs.String("public-host", "", "fallback IP or hostname for the printed setup link when root_domain is unset")
+	osUser := fs.String("os-user", accountableOSUser(), "host account the audit log names; the felis command on the host passes the account that ran sudo")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -48,7 +49,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 
 	provisionSystemServers(ctx, setup.cfg, stdout)
 	panelURL := setupPanelURL(setup.cfg, *publicHost)
-	if err := runHeadlessSetup(ctx, setup.repo, panelURL, accountableOSUser(), setup.adminExists, *newLink, stdout); err != nil {
+	if err := runHeadlessSetup(ctx, setup.repo, panelURL, *osUser, setup.adminExists, *newLink, stdout); err != nil {
 		fmt.Fprintf(stderr, "felis setup: %v\n", err)
 		return 1
 	}
@@ -148,7 +149,7 @@ func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writ
 		return
 	}
 	// Secret references are namespace-local, so the login token is replicated before any workload Pod starts.
-	controlNS := platform.DefaultControlNamespace
+	controlNS := platform.ControlNamespace()
 	apiBaseURL := platform.InternalAPIBaseURL(controlNS)
 	// Create namespace-local Secrets before workloads; an empty build namespace selects the compiled default.
 	buildNS := cfg.Registry.BuildNamespace

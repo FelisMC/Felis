@@ -61,7 +61,7 @@ func volumeWorld(cl client.Reader, namespace string) placement.Resolver {
 				}
 			}
 		}
-		return world, fmt.Errorf("the node holding %s (%v) is offline", world.Claim, hosts)
+		return world, fmt.Errorf("%w: volume %s is on %v", placement.ErrNodeLost, world.Claim, hosts)
 	}
 }
 

@@ -12,9 +12,10 @@ import (
 
 // Host overview data must not contain secrets.
 type hostOverview struct {
-	Host    string    `json:"host"`
-	At      time.Time `json:"at"`
-	Version string    `json:"version"`
+	Host      string    `json:"host"`
+	Namespace string    `json:"namespace"`
+	At        time.Time `json:"at"`
+	Version   string    `json:"version"`
 
 	Disks  []hostDisk  `json:"disks"`
 	Memory *hostMemory `json:"memory,omitempty"`
@@ -83,6 +84,7 @@ type hostOffsite struct {
 	DBKeep     int    `json:"dbKeep,omitempty"`
 	// KeyKept says the cluster holds the key that seals the copies.
 	KeyKept bool            `json:"keyKept"`
+	Syncing bool            `json:"syncing,omitempty"`
 	Status  *offsite.Status `json:"status,omitempty"`
 	Error   string          `json:"error,omitempty"`
 }

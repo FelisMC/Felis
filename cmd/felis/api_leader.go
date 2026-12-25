@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/platform"
@@ -61,13 +60,4 @@ func leadLoops(ctx context.Context, cs kubernetes.Interface, namespace string, l
 func leaseIdentity() string {
 	host, _ := os.Hostname()
 	return host + "-" + randid.Hex(4)
-}
-
-// podNamespace reads the service account mount, else falls back to the control namespace.
-func podNamespace() string {
-	raw, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-	if ns := strings.TrimSpace(string(raw)); err == nil && ns != "" {
-		return ns
-	}
-	return platform.DefaultControlNamespace
 }

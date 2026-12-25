@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -20,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/podnet"
@@ -41,6 +43,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 	fs.Func("select", "files: selected path; repeat for each item", func(value string) error { selected = append(selected, value); return nil })
 	path := fs.String("path", "", "files only: the file or folder to send, relative to the world root")
 	rawArchive := fs.Bool("archive-raw", false, "internal archive transfer: preserve the complete world")
+	unfinished := fs.String("half-restored", string(worldexport.HalfRestoredRefuse), "archive-raw only: refuse, skip or keep a world whose last restore never finished")
 	dir := fs.Bool("dir", false, "files only: the path is a folder, sent as a zip")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -64,7 +67,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 		err = exportBackup(ctx, *target, token, *ref, *backupRoot, *sum, stdout)
 	case worldexport.ModeWorld:
 		if *rawArchive {
-			err = streamExport(ctx, *target, token, archiveType, -1, func(w io.Writer) error { _, _, err := backup.WriteTarGz(ctx, w, *worldsRoot, nil); return err })
+			err = exportArchive(ctx, *target, token, *worldsRoot, *server, worldexport.HalfRestored(*unfinished))
 		} else {
 			err = exportWorld(ctx, *target, token, *worldsRoot, stdout)
 		}
@@ -88,6 +91,9 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case err != nil:
 		fmt.Fprintf(stderr, "felis export: %v\n", err)
+		if errors.Is(err, errBackupDigest) {
+			return api.ExitCorruptArchive
+		}
 		return 1
 	}
 	fmt.Fprintf(stdout, "felis export: server=%s mode=%s downloaded\n", *server, *mode)
@@ -128,6 +134,32 @@ func exportBackup(ctx context.Context, target, token, ref, root, want string, st
 	}
 	reportWithheld(stdout, len(withheld))
 	return err
+}
+
+// exportArchive sends the world complete, secrets included, to the platform's own archive service.
+func exportArchive(ctx context.Context, target, token, root, server string, unfinished worldexport.HalfRestored) error {
+	if halfRestored(root) {
+		switch unfinished {
+		case worldexport.HalfRestoredKeep:
+		case worldexport.HalfRestoredSkip:
+			return declineArchive(ctx, target, token)
+		default:
+			return halfRestoredError(server)
+		}
+	}
+	return streamExport(ctx, target, token, archiveType, -1, func(w io.Writer) error {
+		_, _, err := backup.WriteTarGz(ctx, w, root, nil)
+		return err
+	})
+}
+
+func declineArchive(ctx context.Context, target, token string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(worldexport.DeclinedHeader, "half-restored")
+	return sendExport(req, token)
 }
 
 // exportWorld streams the archive into the request body, so a world of any size needs no scratch space.
@@ -255,8 +287,12 @@ func putExport(ctx context.Context, target, token, contentType string, body io.R
 	if size >= 0 {
 		req.Header.Set(worldexport.LengthHeader, strconv.FormatInt(size, 10))
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", contentType)
+	return sendExport(req, token)
+}
+
+func sendExport(req *http.Request, token string) error {
+	req.Header.Set("Authorization", "Bearer "+token)
 	client := podnet.Client(10 * time.Minute)
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
@@ -273,11 +309,12 @@ func putExport(ctx context.Context, target, token, contentType string, body io.R
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&e) == nil && e.Error.Message != "" {
-		if e.Error.Code == "export_abandoned" {
-			return fmt.Errorf("%w: %s", errExportAbandoned, e.Error.Message)
-		}
-		return fmt.Errorf("felis-api answered %s: %s", resp.Status, e.Error.Message)
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	if json.Unmarshal(raw, &e) != nil || e.Error.Message == "" {
+		return fmt.Errorf("the platform answered %s: %s", resp.Status, bytes.TrimSpace(raw))
 	}
-	return fmt.Errorf("felis-api answered %s", resp.Status)
+	if e.Error.Code == "export_abandoned" {
+		return fmt.Errorf("%w: %s", errExportAbandoned, e.Error.Message)
+	}
+	return fmt.Errorf("felis-api answered %s: %s", resp.Status, e.Error.Message)
 }

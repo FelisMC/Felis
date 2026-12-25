@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/offsite"
+	"felis.lolicon.best/internal/platform"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -42,7 +43,7 @@ func offsiteStatusPath(file, configMap string) (string, func(save bool) error, e
 	if err != nil {
 		return "", nil, err
 	}
-	path, finish, err := pullOffsiteStatus(ctx, cl, client.ObjectKey{Namespace: podNamespace(), Name: configMap}, dir)
+	path, finish, err := pullOffsiteStatus(ctx, cl, client.ObjectKey{Namespace: platform.ControlNamespace(), Name: configMap}, dir)
 	if err != nil {
 		os.RemoveAll(dir)
 	}

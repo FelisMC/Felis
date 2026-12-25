@@ -30,10 +30,15 @@ func (c *inClusterNodeControl) setForwarding(ctx context.Context, server string,
 	} else {
 		delete(ms.Labels, v1alpha1.LabelForwarding)
 	}
-	// A running server keeps its launch settings until a restart, so the switch asks for one.
-	if ms.Spec.DesiredState == v1alpha1.DesiredRunning && ms.Status.Phase == v1alpha1.PhaseRunning && ms.Annotations[v1alpha1.AnnotationRestart] == "" {
+	// A process keeps its launch settings until a restart, so the switch asks for one; the operator holds it back while the server is frozen.
+	running := ms.Spec.DesiredState == v1alpha1.DesiredRunning && ms.Status.Phase == v1alpha1.PhaseRunning
+	frozen := ms.Status.Hibernation != nil
+	if (running || frozen) && ms.Annotations[v1alpha1.AnnotationRestart] == "" {
 		metav1.SetMetaDataAnnotation(&ms.ObjectMeta, v1alpha1.AnnotationRestart, time.Now().UTC().Format(time.RFC3339Nano))
 		done += "; the server restarts to apply it"
+		if frozen {
+			done += " as soon as it wakes from hibernation"
+		}
 	}
 	if err := c.cl.Patch(ctx, &ms, patch); err != nil {
 		return fmt.Errorf("server %s: %w", server, err)

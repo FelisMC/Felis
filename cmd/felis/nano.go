@@ -44,6 +44,9 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 	tlsCert := fs.String("tls-cert", "/etc/felis/panel-tls.crt", "panel TLS certificate")
 	tlsKey := fs.String("tls-key", "/etc/felis/panel-tls.key", "panel TLS private key")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if *publicPort == 0 {
@@ -106,7 +109,7 @@ func loadNanoConfig(path string) (*config.Config, error) {
 	cfg, err := config.Load(path)
 	if err != nil {
 		if raw, rerr := config.LoadNano(path); rerr == nil && raw.Database.URL == "" {
-			return nil, fmt.Errorf("%s has no [database]: Felis-nano keeps accounts in PostgreSQL now; rerun the installer with FELIS_INSTALL_MODE=nano to set it up (your [[auth_source]] entries carry over)", path)
+			return nil, fmt.Errorf("%s has no [database]: Felis-nano keeps accounts in PostgreSQL; set it up as in https://docs.felismc.com/en/guide/nano#install and carry your [[auth_source]] entries over", path)
 		}
 		return nil, err
 	}
@@ -215,6 +218,9 @@ func cmdNanoSetup(args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
 	publicPort := fs.Int("public-port", nanoDefaultPanelPort, "port in the panel's public address (443 behind a reverse proxy)")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if os.Geteuid() != 0 {

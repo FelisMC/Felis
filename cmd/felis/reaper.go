@@ -24,6 +24,7 @@ import (
 	"felis.lolicon.best/internal/mailsettings"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/reaper"
+	"felis.lolicon.best/internal/watchdog"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -40,6 +41,9 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 	worldsRoot := fs.String("worlds-root", "/worlds", "mount root under which world PVCs are visible (tarLocal: <root>/<pvc>, else the stock local-path <root>/<pv-name>_<ns>_<pvc-name>)")
 	retentionOnly := fs.Bool("retention-only", false, "only expire, read back and sweep the archive store: no server is evaluated and no world is read or deleted, so neither the worlds root nor the Kubernetes API is needed")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 
@@ -99,13 +103,19 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 	rcfg.KeepIdle = err != nil || mode == config.ModeTeam
 
 	r := &reaper.Reaper{
-		Cfg:      rcfg,
-		Store:    reaper.NewPGStore(drv.DB()),
-		Archiver: archiver,
+		Cfg:           rcfg,
+		Store:         reaper.NewPGStore(drv.DB()),
+		Archiver:      archiver,
+		ClockUnsynced: watchdog.ClockUnsynced,
 	}
 	if *retentionOnly {
 		fmt.Fprintln(stderr, "felis reaper: retention only — no worlds root is configured, so idle worlds are neither archived nor released")
-		return reportReaperRun(r.RunRetention(ctx), stdout, stderr)
+		sum, err := r.RunRetention(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "felis reaper: %v\n", err)
+			return 1
+		}
+		return reportReaperRun(sum, stdout, stderr)
 	}
 	r.Cluster = reaper.NewK8sCluster(cl, cfg.K8s.Namespace).WithDistributed(os.Getenv("FELIS_DISTRIBUTED") == "true")
 	r.Warner = newReaperWarner(ctx, drv.DB(), cfg.SMTP, stderr)
@@ -184,8 +194,9 @@ func newReaperWarner(ctx context.Context, db *sql.DB, smtp config.SMTPConfig, st
 
 // Exit unsuccessfully on incomplete work so Job failure alerts expose unreaped worlds.
 func reportReaperRun(sum reaper.Summary, stdout, stderr io.Writer) int {
-	fmt.Fprintf(stdout, "felis reaper: evaluated=%d reaped=%d released=%d deleted=%d awaiting_offsite=%d awaiting_stop=%d warned=%d skipped=%d store_full=%d evicted=%d expired=%d expire_failed=%d verified=%d corrupt=%d verify_failed=%d swept=%d orphan_archives=%d\n",
-		sum.Evaluated, sum.WorldsReaped, sum.Released, sum.ServersDeleted, sum.AwaitingOffsite, sum.AwaitingStop, sum.Warned, sum.Skipped, sum.StoreFull,
+	fmt.Fprintf(stdout, "felis reaper: evaluated=%d reaped=%d released=%d deleted=%d awaiting_offsite=%d awaiting_stop=%d awaiting_node=%d "+
+		"warned=%d skipped=%d store_full=%d evicted=%d expired=%d expire_failed=%d verified=%d corrupt=%d verify_failed=%d swept=%d orphan_archives=%d\n",
+		sum.Evaluated, sum.WorldsReaped, sum.Released, sum.ServersDeleted, sum.AwaitingOffsite, sum.AwaitingStop, sum.AwaitingNode, sum.Warned, sum.Skipped, sum.StoreFull,
 		sum.EvictedEarly, sum.BackupsExpired, sum.ExpireFailed,
 		sum.Verified, sum.Corrupt, sum.VerifyFailed, sum.Swept, sum.OrphanArchives)
 	if !sum.Failed() {

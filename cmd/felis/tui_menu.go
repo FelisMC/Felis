@@ -46,12 +46,8 @@ func newMenuModel() *menuModel {
 func (m *menuModel) Init() tea.Cmd { return m.form.Init() }
 
 func (m *menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyPressMsg); ok {
-		switch key.String() {
-		case "ctrl+c", "esc":
-			// Backing out of the top-level menu cancels the whole console with no account created.
-			return m, tea.Quit
-		}
+	if key, ok := msg.(tea.KeyPressMsg); ok && m.leaves(key) {
+		return m, tea.Quit
 	}
 
 	state, cmd := m.drive(msg)

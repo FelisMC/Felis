@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"felis.lolicon.best/internal/platform"
 )
 
 func cmdNode(args []string, stdout, stderr io.Writer) int {
@@ -36,11 +34,14 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("node join", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "stable worker node name")
-	controlNS := fs.String("control-namespace", platform.DefaultControlNamespace, "controller namespace")
+	controlNS := fs.String("control-namespace", "", "namespace of the control plane; found in the cluster when empty")
 	server := fs.String("server", "", "controller endpoint (IP or https://address:6443)")
 	token := fs.String("token", "", "deprecated/disabled (use --token-file or stdin)")
 	tokenFile := fs.String("token-file", "", "token file (pass '-' to read from stdin)")
 	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	ctx, cancel := signalTimeout(15 * time.Minute)
@@ -131,6 +132,48 @@ func readJoinToken(tokenFile string, stdin *bufio.Reader, stderr io.Writer, inte
 	return tok, nil
 }
 
+const agentJoinWindow = 2 * time.Minute
+
+// startAgent starts k3s-agent, which systemd counts as active only once it has joined, and reports the agent's own error when it does not join in time.
+func startAgent(ctx context.Context, stdout, stderr io.Writer) error {
+	since := time.Now()
+	// A running agent stops first, so that it reads the new controller address.
+	for _, args := range [][]string{{"stop"}, {"enable"}, {"start", "--no-block"}} {
+		cmd := exec.CommandContext(ctx, "systemctl", append(args, "k3s-agent")...)
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("systemctl %s k3s-agent: %w", args[0], err)
+		}
+	}
+	for time.Since(since) < agentJoinWindow {
+		if exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "k3s-agent").Run() == nil {
+			return nil
+		}
+		if err := waitCtx(ctx, 2*time.Second); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("this worker has not joined after %s.\n  k3s-agent: %s\n"+
+		"Check that the token has not expired (create a new one with: sudo felis node token), that this host reaches the controller on 6443/tcp, and that its name differs from every other node's (--name). Then run this command again",
+		agentJoinWindow, lastAgentError(ctx, since))
+}
+
+// lastAgentError prints the last problem k3s-agent logged since the given time.
+func lastAgentError(ctx context.Context, since time.Time) string {
+	out, err := exec.CommandContext(ctx, "journalctl", "-u", "k3s-agent", "--since", since.Format(time.DateTime), "--no-pager", "-o", "cat").Output()
+	if err != nil {
+		return "its log could not be read; see: journalctl -u k3s-agent"
+	}
+	last := "no error in its log; see: journalctl -u k3s-agent"
+	for line := range strings.Lines(string(out)) {
+		if strings.Contains(line, "level=error") || strings.Contains(line, "level=fatal") || strings.Contains(line, "Waiting to retrieve") {
+			last = strings.TrimSpace(line)
+		}
+	}
+	return last
+}
+
 func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile, controlNS string, stdout, stderr io.Writer) int {
 	if strings.TrimSpace(token) != "" {
 		fmt.Fprintln(stderr, "node join: --token is disabled because command arguments expose secrets in process lists; use --token-file or stdin")
@@ -167,15 +210,10 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile, co
 		fmt.Fprintln(stderr, "node join:", err)
 		return 1
 	}
-	// A restart makes a running agent read the new controller address.
-	for _, verb := range []string{"enable", "restart"} {
-		cmd := exec.CommandContext(ctx, "systemctl", verb, "k3s-agent")
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintln(stderr, "node join: start k3s-agent:", err)
-			return 1
-		}
+	fmt.Fprintf(stderr, "Joining %s; this takes up to %s...\n", serverURL, agentJoinWindow)
+	if err := startAgent(ctx, stdout, stderr); err != nil {
+		fmt.Fprintln(stderr, "node join:", err)
+		return 1
 	}
 	if err := mirrorClusterRegistry(ctx, controlNS, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "node join: the worker joined, but servers cannot start on it until it pulls from the platform registry:", err)

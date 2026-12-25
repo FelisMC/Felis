@@ -16,9 +16,14 @@ import (
 )
 
 func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
+	const usage = "Usage: felis server-migrate start|status|retry|abort [flags]; <verb> -h lists the flags"
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "server-migrate: start | status | retry | abort (separate from database migrate)")
+		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if wantsHelp(args[:1]) {
+		fmt.Fprintln(stdout, usage)
+		return 0
 	}
 	fs := flag.NewFlagSet("server-migrate "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -27,6 +32,9 @@ func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
 	id := fs.String("id", "", "operation id (required for retry and abort)")
 	cfgPath := fs.String("config", defaultSetupConfigPath, "config used to record the current owner on the safety backup")
 	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

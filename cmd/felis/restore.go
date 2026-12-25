@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/naming"
@@ -30,6 +32,9 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	worldsRoot := fs.String("worlds-root", "/world", "mount path of the world PVC the archive extracts into")
 	gameOwner := fs.Bool("game-owner", false, "give every restored file and directory to the game user")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 
@@ -78,6 +83,10 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 
 	if err := archiver.RestoreVerified(ctx, backup.ArchiveRef(*ref), *server, *sum); err != nil {
 		fmt.Fprintf(stderr, "felis restore: %v\n", err)
+		// A downloaded copy already matched its digest, so the damage is on this node and the original stays usable.
+		if *source == "" && errors.Is(err, backup.ErrCorrupt) {
+			return api.ExitCorruptArchive
+		}
 		return 1
 	}
 	if *source != "" {

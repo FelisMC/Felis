@@ -72,6 +72,10 @@ func cmdOffsite(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, offsiteUsage)
 		return 2
 	}
+	if wantsHelp(args) {
+		fmt.Fprint(stdout, offsiteUsage)
+		return 0
+	}
 	verb, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("offsite "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -97,9 +101,6 @@ func cmdOffsite(args []string, stdout, stderr io.Writer) int {
 		return offsiteTakeOver(fs, rest, stdout, stderr)
 	case "keygen":
 		fmt.Fprintln(stdout, offsite.NewKey())
-		return 0
-	case "-h", "--help", "help":
-		fmt.Fprint(stdout, offsiteUsage)
 		return 0
 	}
 	fmt.Fprintf(stderr, "felis offsite: unknown verb %q\n%s", verb, offsiteUsage)
@@ -151,7 +152,7 @@ func loadEnvFile(path string) error {
 // resolveOffsite builds the bucket client and parses the key for c.
 func resolveOffsite(c config.OffsiteConfig) (*offsiteEnv, error) {
 	if !c.Enabled() {
-		return nil, errors.New("no [offsite] bucket is configured (https://docs.felismc.com/en/operations/backup#offsite-configure)")
+		return nil, errors.New("no [offsite] bucket is configured (https://docs.felismc.com/en/operations/offsite#offsite-configure)")
 	}
 	need := func(ref, what string) (string, error) {
 		v := os.Getenv(ref)
@@ -172,6 +173,10 @@ func resolveOffsite(c config.OffsiteConfig) (*offsiteEnv, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openOffsite(c, ak, sk, rawKey)
+}
+
+func openOffsite(c config.OffsiteConfig, ak, sk, rawKey string) (*offsiteEnv, error) {
 	key, err := offsite.ParseKey(rawKey)
 	if err != nil {
 		return nil, err
@@ -280,7 +285,7 @@ func startRun(cfg config.OffsiteConfig, key []byte, statusFile string, now time.
 		LastAttempt: now.UTC(), Endpoint: cfg.Endpoint, Bucket: cfg.Bucket,
 		Prefix: cfg.Prefix, KeyID: offsite.KeyID(key), Format: offsite.StatusFormat,
 	}
-	if prev, _ := offsite.ReadStatus(statusFile); prev != nil {
+	if prev, _ := offsite.ReadStatus(statusFile); prev.At(cfg.Endpoint, cfg.Bucket, cfg.Prefix) {
 		st.LastSuccess = prev.LastSuccess
 	}
 	return st, offsite.HostLease(statusFile)
@@ -351,7 +356,7 @@ func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lea
 	if !isLocalUploadsPath(cfg.Registry.UserUploadsContext) {
 		uploadsDir = ""
 	} else if uploadsDir == "" && src.uploadsPVC != "" {
-		dir, err := resolveVolumeDir(ctx, platform.DefaultControlNamespace, src.uploadsPVC, uploadsVolume, false, log)
+		dir, err := resolveVolumeDir(ctx, platform.ControlNamespace(), src.uploadsPVC, uploadsVolume, false, log)
 		if err != nil {
 			return offsite.Result{}, err
 		}
@@ -507,7 +512,7 @@ func csiMountDir(root, pv string) (string, error) {
 // Mount WaitForFirstConsumer PVCs in a short-lived Pod to provision storage before restoration.
 func bindVolume(ctx context.Context, cl client.Client, ns, pvcName string, kind volumeKind, log io.Writer) error {
 	var api appsv1.Deployment
-	if err := cl.Get(ctx, types.NamespacedName{Namespace: platform.DefaultControlNamespace, Name: "felis-api"}, &api); err != nil {
+	if err := cl.Get(ctx, types.NamespacedName{Namespace: platform.ControlNamespace(), Name: "felis-api"}, &api); err != nil {
 		return fmt.Errorf("find the felis image to bind the %s with: %w", kind.what, err)
 	}
 	if len(api.Spec.Template.Spec.Containers) == 0 {
@@ -550,7 +555,7 @@ func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 	}
 	if !cfg.Offsite.Enabled() {
 		fmt.Fprintln(stdout, "off-site copy: not configured. World archives, database bundles, user images and uploaded modpacks exist on this machine only.")
-		fmt.Fprintln(stdout, "See https://docs.felismc.com/en/operations/backup#offsite-configure.")
+		fmt.Fprintln(stdout, "See https://docs.felismc.com/en/operations/offsite#offsite-configure.")
 		return 1
 	}
 	o := cfg.Offsite
@@ -565,7 +570,7 @@ func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	if st == nil {
-		fmt.Fprintln(stdout, "last sync:    never (sudo k3s kubectl -n felis create job --from=cronjob/felis-offsite felis-offsite-now)")
+		fmt.Fprintf(stdout, "last sync:    never (sudo k3s kubectl -n %s create job --from=cronjob/felis-offsite felis-offsite-now)\n", platform.ControlNamespace())
 		return 1
 	}
 	return printOffsiteStatus(st, time.Now(), stdout)
@@ -634,7 +639,8 @@ func printOffsiteSyncSummary(st *offsite.Status, now time.Time, stdout io.Writer
 		fmt.Fprintf(stdout, "not whole:    %s\n", m)
 	}
 	if st.LastSuccess.IsZero() || now.Sub(st.LastSuccess) > offsite.StaleAfter {
-		fmt.Fprintf(stdout, "\nThe last successful sync is older than %s: sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail 50\n", dbbackup.Age(offsite.StaleAfter))
+		fmt.Fprintf(stdout, "\nThe last successful sync is older than %s: sudo k3s kubectl -n %s logs -l app.kubernetes.io/component=offsite --tail 50\n",
+			dbbackup.Age(offsite.StaleAfter), platform.ControlNamespace())
 		return 1
 	}
 	return 0
@@ -747,7 +753,7 @@ func offsiteCheckKey(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 
 // checkKey exits 0 when the key fits, 3 when the objects are sealed with another one, and 1 when it cannot tell.
 func checkKey(ctx context.Context, b offsite.Bucket, key []byte, stdout, stderr io.Writer) int {
-	fit, err := offsite.CheckKey(ctx, b, key)
+	verdict, err := keyVerdict(ctx, b, key)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis offsite check-key: %v\n", err)
 		if errors.Is(err, offsite.ErrKeyMismatch) {
@@ -755,19 +761,26 @@ func checkKey(ctx context.Context, b offsite.Bucket, key []byte, stdout, stderr 
 		}
 		return 1
 	}
+	fmt.Fprintf(stdout, "felis offsite check-key: %s\n", verdict)
+	return 0
+}
+
+func keyVerdict(ctx context.Context, b offsite.Bucket, key []byte) (string, error) {
+	fit, err := offsite.CheckKey(ctx, b, key)
+	if err != nil {
+		return "", err
+	}
 	id := offsite.KeyID(key)
 	switch fit {
 	case offsite.KeyRecorded:
-		fmt.Fprintf(stdout, "felis offsite check-key: the bucket records key id %s, this key's\n", id)
+		return fmt.Sprintf("the bucket records key id %s, this key's", id), nil
 	case offsite.KeyOpens:
-		fmt.Fprintf(stdout, "felis offsite check-key: the bucket's newest objects open with this key (key id %s); the next sync records it\n", id)
+		return fmt.Sprintf("the bucket's newest objects open with this key (key id %s); the next sync records it", id), nil
 	case offsite.KeyUnused:
-		fmt.Fprintf(stdout, "felis offsite check-key: the bucket holds no sealed object yet; the first sync records key id %s\n", id)
+		return fmt.Sprintf("the bucket holds no sealed object yet; the first sync records key id %s", id), nil
 	default:
-		fmt.Fprintf(stderr, "felis offsite check-key: unexpected key state %v\n", fit)
-		return 1
+		return "", fmt.Errorf("unexpected key state %v", fit)
 	}
-	return 0
 }
 
 func offsiteTakeOver(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {

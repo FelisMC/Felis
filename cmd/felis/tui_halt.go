@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"charm.land/huh/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -25,6 +26,13 @@ func newHaltModel(ctx context.Context, store ownerStore, namespace, osUser strin
 			}
 			return fmt.Sprintf("%s  (%s)", s.name, s.phase)
 		},
+		confirm: func(s haltableServer) *huh.Confirm {
+			effect := "Players on it are disconnected."
+			if s.system {
+				effect = s.name + " is a system server: players cannot join while it is stopped."
+			}
+			return huh.NewConfirm().Title("Halt " + s.name + "?").Description(effect).Affirmative("Halt").Negative("Back")
+		},
 		perform: func(ctx context.Context, cl client.Client, name string) (haltOutcome, error) {
 			return performHalt(ctx, cl, store, namespace, name, osUser)
 		},
@@ -43,6 +51,9 @@ func haltReport(out haltOutcome) (headline, card string) {
 	}
 	if out.auditErr != nil {
 		card += "\n\n" + tuiWarn.Render("Audit warning: "+out.auditErr.Error())
+	}
+	if out.scheduleErr != nil {
+		card += "\n\n" + tuiWarn.Render("A scheduled run in progress may start it again: "+out.scheduleErr.Error())
 	}
 	return headline, card
 }

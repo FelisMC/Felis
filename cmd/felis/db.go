@@ -10,6 +10,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,6 +57,10 @@ func cmdDB(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, dbUsage)
 		return 2
 	}
+	if wantsHelp(args) {
+		fmt.Fprint(stdout, dbUsage)
+		return 0
+	}
 	verb, rest := args[0], args[1:]
 	fs := flag.NewFlagSet("db "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -78,12 +83,16 @@ func cmdDB(args []string, stdout, stderr io.Writer) int {
 		return dbCheck(fs, dir, rest, stdout, stderr)
 	case "audit-export":
 		return dbAuditExport(fs, rest, stdout, stderr)
-	case "-h", "--help", "help":
-		fmt.Fprint(stdout, dbUsage)
-		return 0
 	}
 	fmt.Fprintf(stderr, "felis db: unknown verb %q\n%s", verb, dbUsage)
 	return 2
+}
+
+// wantsHelp reports a help flag anywhere in args, or the verb help.
+func wantsHelp(args []string) bool {
+	return args[0] == "help" || slices.ContainsFunc(args, func(a string) bool {
+		return a == "-h" || a == "--h" || a == "-help" || a == "--help"
+	})
 }
 
 // parseWithArg accepts flags on either side of one positional argument and returns that argument.
@@ -269,7 +278,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db restore: %v\n", err)
 		if errors.Is(err, dbbackup.ErrClientsConnected) {
-			fmt.Fprintln(stderr, "  sudo k3s kubectl -n felis scale deployment felis-api felis-operator --replicas=0")
+			fmt.Fprintf(stderr, "  sudo k3s kubectl -n %s scale deployment felis-api felis-operator --replicas=0\n", platform.ControlNamespace())
 		}
 		return 1
 	}
@@ -279,7 +288,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	}
 	// Apply newer migrations after restore unless rolling back to the bundle's original release.
 	fmt.Fprintf(stdout, "  next: felis migrate up -config %s (skip it when rolling back to felis %s, which wrote this bundle)\n", *cfgPath, orUnknown(m.FelisVersion))
-	fmt.Fprintln(stdout, "        sudo k3s kubectl -n felis scale deployment felis-api felis-operator --replicas=1")
+	fmt.Fprintf(stdout, "        sudo k3s kubectl -n %s scale deployment felis-api felis-operator --replicas=1\n", platform.ControlNamespace())
 	return 0
 }
 
@@ -325,9 +334,22 @@ func orUnknown(s string) string {
 	return s
 }
 
+// requireBundleDir tells a directory this Pod does not mount from one that holds no backups.
+func requireBundleDir(dir string) error {
+	_, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s does not exist here: the backups are on the felis-backups volume, which only the backup Jobs mount; the panel lists them under Maintenance & Backups → Backups", dir)
+	}
+	return err
+}
+
 func dbList(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := requireBundleDir(*dir); err != nil {
+		fmt.Fprintf(stderr, "felis db list: %v\n", err)
+		return 1
 	}
 	all, err := dbbackup.List(*dir)
 	if err != nil {
@@ -377,7 +399,7 @@ func dbAuditExport(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintf(stderr, "felis db audit-export: %v\n", err)
 		return 1
 	}
-	w := stdout
+	var w io.Writer = stallWriter{stdout, 10 * time.Minute}
 	var f *os.File
 	if *out != "" {
 		if f, err = os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
@@ -394,12 +416,29 @@ func dbAuditExport(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 			err = cerr
 		}
 	}
+	if err != nil && f != nil {
+		os.Remove(*out)
+		fmt.Fprintf(stderr, "felis db audit-export: %v (the incomplete %s was removed)\n", err, *out)
+		return 1
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db audit-export: %v (%d rows written)\n", err, n)
 		return 1
 	}
 	fmt.Fprintf(stderr, "felis db audit-export: %d audit rows written\n", n)
 	return 0
+}
+
+// stallWriter ends the process when one write takes longer than limit.
+type stallWriter struct {
+	w     io.Writer
+	limit time.Duration
+}
+
+func (s stallWriter) Write(p []byte) (int, error) {
+	t := time.AfterFunc(s.limit, func() { os.Exit(1) })
+	defer t.Stop()
+	return s.w.Write(p)
 }
 
 func exportAudit(ctx context.Context, url string, since, until time.Time, w io.Writer) (int, error) {
@@ -430,6 +469,10 @@ func dbCheck(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wri
 	maxAge := fs.Duration("max-age", dbbackup.StaleAfter, "oldest acceptable newest daily bundle")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := requireBundleDir(*dir); err != nil {
+		fmt.Fprintf(stderr, "felis db check: %v\n", err)
+		return 1
 	}
 	b, err := dbbackup.Check(*dir, *maxAge, time.Now())
 	if err != nil {

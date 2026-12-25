@@ -231,28 +231,88 @@ func (b *supportBundle) bundleNamespaces() (control, build, minecraft string) {
 	return control, build, minecraft
 }
 
-func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) error {
-	control, build, minecraft := b.bundleNamespaces()
-	dump := func(name string, list client.ObjectList, opts ...client.ListOption) error {
-		if err := b.cl.List(ctx, list, opts...); err != nil {
+// Encoding a whole busy namespace at once takes more memory than felis-api has.
+const (
+	bundlePage   = 100
+	bundleEvents = 1000
+)
+
+// dump writes the objects of one kind as a YAML document per page, keeping the pages read before a failure.
+func (b *supportBundle) dump(ctx context.Context, bw *bundleWriter, name string, kind client.ObjectList, opts ...client.ListOption) error {
+	var out bytes.Buffer
+	for token := ""; ; {
+		list := kind.DeepCopyObject().(client.ObjectList)
+		if err := b.cl.List(ctx, list, slices.Concat(opts, []client.ListOption{client.Limit(bundlePage), client.Continue(token)})...); err != nil {
 			bw.failed("list "+name, err)
-			return nil
+			break
 		}
 		redactList(list)
-		out, err := yaml.Marshal(list)
+		page, err := yaml.Marshal(list)
 		if err != nil {
 			bw.failed("encode "+name, err)
-			return nil
+			break
 		}
-		return bw.plain(name, out)
+		out.WriteString("---\n")
+		out.Write(page)
+		if token = list.GetContinue(); token == "" {
+			break
+		}
 	}
-	if err := dump("cluster/nodes.yaml", &corev1.NodeList{}); err != nil {
+	if out.Len() == 0 {
+		return nil
+	}
+	return bw.plain(name, out.Bytes())
+}
+
+// dumpEvents keeps the newest bundleEvents events of ns.
+func (b *supportBundle) dumpEvents(ctx context.Context, bw *bundleWriter, ns string) error {
+	name := "cluster/" + ns + "/events.yaml"
+	var newest corev1.EventList
+	for token := ""; ; {
+		var page corev1.EventList
+		if err := b.cl.List(ctx, &page, client.InNamespace(ns), client.Limit(bundlePage), client.Continue(token)); err != nil {
+			bw.failed("list "+name, err)
+			break
+		}
+		newest.Items = append(newest.Items, page.Items...)
+		slices.SortFunc(newest.Items, func(a, b corev1.Event) int { return eventTime(b).Compare(eventTime(a)) })
+		newest.Items = newest.Items[:min(len(newest.Items), bundleEvents)]
+		if token = page.Continue; token == "" {
+			break
+		}
+	}
+	if len(newest.Items) == 0 {
+		return nil
+	}
+	redactList(&newest)
+	out, err := yaml.Marshal(&newest)
+	if err != nil {
+		bw.failed("encode "+name, err)
+		return nil
+	}
+	return bw.plain(name, out)
+}
+
+func eventTime(e corev1.Event) time.Time {
+	switch {
+	case !e.LastTimestamp.IsZero():
+		return e.LastTimestamp.Time
+	case !e.EventTime.IsZero():
+		return e.EventTime.Time
+	default:
+		return e.CreationTimestamp.Time
+	}
+}
+
+func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) error {
+	control, build, minecraft := b.bundleNamespaces()
+	if err := b.dump(ctx, bw, "cluster/nodes.yaml", &corev1.NodeList{}); err != nil {
 		return err
 	}
-	if err := dump("cluster/persistentvolumes.yaml", &corev1.PersistentVolumeList{}); err != nil {
+	if err := b.dump(ctx, bw, "cluster/persistentvolumes.yaml", &corev1.PersistentVolumeList{}); err != nil {
 		return err
 	}
-	if err := dump("cluster/minecraftservers.yaml", &v1alpha1.MinecraftServerList{}, client.InNamespace(minecraft)); err != nil {
+	if err := b.dump(ctx, bw, "cluster/minecraftservers.yaml", &v1alpha1.MinecraftServerList{}, client.InNamespace(minecraft)); err != nil {
 		return err
 	}
 	for _, ns := range []string{control, build, minecraft} {
@@ -268,11 +328,13 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 			{"services", &corev1.ServiceList{}},
 			{"persistentvolumeclaims", &corev1.PersistentVolumeClaimList{}},
 			{"networkpolicies", &networkingv1.NetworkPolicyList{}},
-			{"events", &corev1.EventList{}},
 		} {
-			if err := dump("cluster/"+ns+"/"+k.name+".yaml", k.list, client.InNamespace(ns)); err != nil {
+			if err := b.dump(ctx, bw, "cluster/"+ns+"/"+k.name+".yaml", k.list, client.InNamespace(ns)); err != nil {
 				return err
 			}
+		}
+		if err := b.dumpEvents(ctx, bw, ns); err != nil {
+			return err
 		}
 	}
 
@@ -284,7 +346,8 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 		}
 		listed = append(listed, pods.Items...)
 		for _, p := range pods.Items {
-			if err := b.collectPodLogs(ctx, bw, p, ns == minecraft && !b.serverLogs); err != nil {
+			namesPlayers := ns == minecraft || p.Labels[platform.LabelComponent] == "velocity"
+			if err := b.collectPodLogs(ctx, bw, p, namesPlayers && !b.serverLogs); err != nil {
 				return err
 			}
 		}
@@ -292,7 +355,7 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 	return bw.plain("cluster/pods.txt", podTable(listed, b.now))
 }
 
-// Collect current and previous log tails; initOnly excludes game logs containing player data.
+// Collect current and previous log tails; initOnly excludes game and proxy logs containing player data.
 func (b *supportBundle) collectPodLogs(ctx context.Context, bw *bundleWriter, p corev1.Pod, initOnly bool) error {
 	type ctr struct {
 		name     string
@@ -484,12 +547,12 @@ func (b *supportBundle) manifest(bw *bundleWriter) []byte {
                            init containers of the game server pods in %s; the previous run too
                            where a container restarted
   cluster/                 nodes, volumes, the MinecraftServers, and the pods, workloads, services,
-                           volume claims, network policies and events of %s, %s and %s
-`, b.logLines, control, build, minecraft, control, build, minecraft)
+                           volume claims, network policies and newest %d events of %s, %s and %s
+`, b.logLines, control, build, minecraft, bundleEvents, control, build, minecraft)
 	if b.serverLogs {
-		fmt.Fprintln(&buf, "\nThe game servers' own logs are in logs/ (-server-logs): they carry player names, IP addresses and chat.")
+		fmt.Fprintln(&buf, "\nThe logs of the game servers and of the proxy are in logs/, as requested: they carry player names, IP addresses and chat.")
 	} else {
-		fmt.Fprintln(&buf, "\nThe game servers' own logs are left out (they carry player names, IP addresses and chat; -server-logs adds them).")
+		fmt.Fprintln(&buf, "\nThe logs of the game servers and of the proxy are left out, since they carry player names, IP addresses and chat.")
 	}
 	fmt.Fprint(&buf, `
 Never collected: Kubernetes Secrets and ConfigMaps, what is in /etc/felis or any configuration

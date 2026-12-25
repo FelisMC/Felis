@@ -32,6 +32,7 @@ Commands:
   server-migrate    Move a stopped world between approved nodes (start|status|retry|abort)
   node              Bind a worker host to the controller (join, on the worker), or approve and fence nodes (approve|fence)
   node-io           Serve this machine's disk counters to felis-api (felis-node-io DaemonSet)
+  controller-watch  Release the replicated volumes of a controller that lost power (felis-controller-watch DaemonSet)
   archive-serve     Serve scoped one-use archive transfers on the controller (internal entrypoint)
   registry-gate     Authorize registry writes in front of registry:2 (internal sidecar entrypoint)
   artifact-cache    Serve the cluster's server-software download cache (internal Deployment entrypoint)
@@ -74,6 +75,7 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"node":               cmdNode,
 	"server-migrate":     cmdServerMigrate,
 	"node-io":            cmdNodeIO,
+	"controller-watch":   cmdControllerWatch,
 	"apply":              cmdApply,
 	"setup":              cmdSetup,
 	"setup-link":         cmdSetup,
@@ -85,6 +87,7 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"install-server":     cmdInstallServer,
 	"install-self":       cmdInstallSelf,
 	"launch":             cmdLaunch,
+	"quit-game":          cmdQuitGame,
 	"hibernate":          cmdHibernate,
 	"artifact-cache":     cmdArtifactCache,
 	"version":            cmdVersion,

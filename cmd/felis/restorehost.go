@@ -230,12 +230,16 @@ func restoreMinecraftServers(ctx context.Context, r *clusterRestoreRunner, bundl
 	return r.applyServers(ctx, list)
 }
 
+// worldStopWindow covers the start of felis-operator and the grace period of a server that -force stops.
+const worldStopWindow = 10 * time.Minute
+
 func restoreAllServerWorlds(ctx context.Context, r *clusterRestoreRunner, dir string, st *restoreState, stdout io.Writer) error {
+	stoppedBy := time.Now().Add(worldStopWindow)
 	for _, name := range st.Servers {
 		if _, done := st.Restored[name]; done {
 			continue
 		}
-		id, err := r.restoreWorld(ctx, name)
+		id, err := r.restoreWorld(ctx, name, stoppedBy)
 		if err != nil {
 			st.Failed[name] = err.Error()
 			fmt.Fprintf(stdout, "  %s: %v\n", name, err)
@@ -392,7 +396,7 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookO
 			fmt.Fprintf(w, "    %s: not restored yet\n", name)
 		}
 	}
-	fmt.Fprintln(w, "  Left to do by hand (https://docs.felismc.com/en/operations/backup#rebuild-checks):")
+	fmt.Fprintln(w, "  Left to do by hand (https://docs.felismc.com/en/operations/offsite#rebuild-checks):")
 	fmt.Fprintf(w, "    - the install answers at %s; point your own domain here and change the domain in the Web panel (Platform settings), or keep this address (passkeys registered on the old address stop working; users sign in with an email code and add a new one)\n", rootDomain)
 	fmt.Fprintln(w, "    - reconnect Cloudflare Tunnel in the Web panel (Platform settings → Access & security) if the old host served the panel through one")
 	if !tookOver {
@@ -413,8 +417,25 @@ func countServers(ctx context.Context, url string) (int, error) {
 	return n, err
 }
 
-// restoreServerWorld has the internal API at base restore server's newest backup and waits for it, returning the backup's id, or "" when the server has none.
-func restoreServerWorld(ctx context.Context, cl client.Client, base, token, namespace, server string) (string, error) {
+var errServerNotStopped = errors.New("felis-operator has not stopped the server yet")
+
+// restoreServerWorld restores server's newest backup and returns its id, or "" when there is none; the server has until stoppedBy to stop.
+func restoreServerWorld(ctx context.Context, cl client.Client, base, token, namespace, server string, stoppedBy time.Time) (string, error) {
+	id, err := requestWorldRestore(ctx, base, token, server)
+	for errors.Is(err, errServerNotStopped) && time.Now().Before(stoppedBy) {
+		if err := waitCtx(ctx, 3*time.Second); err != nil {
+			return "", err
+		}
+		id, err = requestWorldRestore(ctx, base, token, server)
+	}
+	if err != nil || id == "" {
+		return "", err
+	}
+	return id, waitRestoreJob(ctx, cl, namespace, server)
+}
+
+// requestWorldRestore returns the id of the backup being restored, or "" when the server has none.
+func requestWorldRestore(ctx context.Context, base, token, server string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/internal/servers/"+server+"/restore", nil)
 	if err != nil {
 		return "", err
@@ -436,12 +457,14 @@ func restoreServerWorld(ctx context.Context, cl client.Client, base, token, name
 	switch {
 	case resp.StatusCode == http.StatusNotFound && decErr == nil && body.Error.Code == "no_backup":
 		return "", nil
+	case resp.StatusCode == http.StatusConflict && decErr == nil && body.Error.Code == "not_stopped":
+		return "", errServerNotStopped
 	case resp.StatusCode != http.StatusAccepted:
 		return "", fmt.Errorf("the API refused the restore (%d %s: %s)", resp.StatusCode, body.Error.Code, body.Error.Message)
 	case decErr != nil:
 		return "", fmt.Errorf("decode restore response: %w", decErr)
 	}
-	return body.BackupID, waitRestoreJob(ctx, cl, namespace, server)
+	return body.BackupID, nil
 }
 
 func waitRestoreJob(ctx context.Context, cl client.Client, namespace, server string) error {

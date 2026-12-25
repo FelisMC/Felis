@@ -31,6 +31,9 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 
@@ -97,21 +100,56 @@ func openStoreBeforeMigration(ctx context.Context, url string) (*store.PostgresD
 const (
 	podDBWindow   = time.Minute
 	podDBInterval = time.Second
+	// The two tries of a scheduled Job together cover the ten minutes the chart gives PostgreSQL to start.
+	podStoreWindow = 5 * time.Minute
 )
 
 // dialPodStore retries the first dial, which comes milliseconds after the pod starts.
 func dialPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*store.PostgresDriver, error) {
-	return store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, func(err error) {
+	return dialPodStoreWithin(ctx, url, prog, podDBWindow, stderr)
+}
+
+func dialPodStoreWithin(ctx context.Context, url, prog string, window time.Duration, stderr io.Writer) (*store.PostgresDriver, error) {
+	return store.OpenRetrying(ctx, url, window, podDBInterval, func(err error) {
 		fmt.Fprintf(stderr, "felis %s: %v; retrying (a pod that has just started waits for the network policy to admit it)\n", prog, err)
 	})
 }
 
+// openPodStore waits until the database answers and felis-api has migrated it.
 func openPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*store.PostgresDriver, error) {
-	drv, err := dialPodStore(ctx, url, prog, stderr)
+	deadline := time.Now().Add(podStoreWindow)
+	drv, err := dialPodStoreWithin(ctx, url, prog, podStoreWindow, stderr)
 	if err != nil {
 		return nil, err
 	}
-	return checkSchema(ctx, drv, store.Schema.Err)
+	announced := false
+	for {
+		s, err := store.ReadSchema(ctx, drv)
+		if err == nil {
+			err = s.Err()
+		}
+		if err == nil {
+			return drv, nil
+		}
+		if !awaitsMigration(err) || !time.Now().Before(deadline) {
+			drv.Close()
+			return nil, err
+		}
+		if !announced {
+			fmt.Fprintf(stderr, "felis %s: %v; waiting for felis-api to migrate the database\n", prog, err)
+			announced = true
+		}
+		if waitCtx(ctx, migrateRetryDelay) != nil {
+			drv.Close()
+			return nil, err
+		}
+	}
+}
+
+// awaitsMigration also covers a jobs role that has not been granted its tables yet.
+func awaitsMigration(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.Is(err, store.ErrSchemaBehind) || errors.As(err, &pgErr) && pgErr.Code == "42501" // insufficient_privilege
 }
 
 // checkSchema closes drv when the schema is unreadable or refused.

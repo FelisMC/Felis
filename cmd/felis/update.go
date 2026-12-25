@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -94,12 +96,19 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 	velocityJar := fs.String("velocity-jar", updater.DefaultVelocityJarPath, "path to the installed Velocity jar")
 	cfgPath := fs.String("config", defaultSetupConfigPath, "config holding the database the check is recorded in")
 	record := fs.Bool("record", false, "store this read-only check for the panel (used by the daily CronJob)")
+	windowCheck := fs.Bool("window-check", false, "only check the maintenance window: exit 1 when one is set and has not opened yet")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "felis update: unexpected argument %q (this command takes flags only)\n", fs.Arg(0))
 		return 2
+	}
+	if *windowCheck {
+		return runUpdateWindowCheck(fs, *cfgPath, stderr)
 	}
 	if *apply {
 		fmt.Fprintln(stderr, "felis update: "+clusterUpgradeHint)
@@ -118,6 +127,61 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, clusterUpgradeHint)
 	}
 	return 0
+}
+
+// maintenanceWindow is the update_window setting saved in the panel; null endpoints mean unset.
+type maintenanceWindow struct {
+	Start *time.Time `json:"start"`
+	End   *time.Time `json:"end"`
+}
+
+const windowCheckTimeout = 20 * time.Second
+
+// runUpdateWindowCheck exits 1 only for a set window that has not opened yet; an unreadable window is reported and allowed.
+func runUpdateWindowCheck(fs *flag.FlagSet, cfgPath string, stderr io.Writer) int {
+	other := false
+	fs.Visit(func(f *flag.Flag) { other = other || (f.Name != "window-check" && f.Name != "config") })
+	if other {
+		fmt.Fprintln(stderr, "felis update: --window-check takes only --config")
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), windowCheckTimeout)
+	defer cancel()
+	win, err := readMaintenanceWindow(ctx, cfgPath, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis update: cannot read the maintenance window, so it is not enforced: %v\n", err)
+		return 0
+	}
+	if win.Start == nil || win.End == nil || !time.Now().Before(*win.Start) {
+		return 0
+	}
+	const layout = "2006-01-02 15:04 UTC"
+	fmt.Fprintf(stderr, "felis update: the maintenance window %s to %s has not opened yet; wait for it\n",
+		win.Start.UTC().Format(layout), win.End.UTC().Format(layout))
+	return 1
+}
+
+func readMaintenanceWindow(ctx context.Context, cfgPath string, stderr io.Writer) (maintenanceWindow, error) {
+	var win maintenanceWindow
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return win, err
+	}
+	drv, err := openPodStore(ctx, cfg.Database.URL, "update", stderr)
+	if err != nil {
+		return win, err
+	}
+	defer drv.Close()
+	var raw []byte
+	err = drv.DB().QueryRowContext(ctx, `SELECT value FROM platform_settings WHERE key = 'update_window'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return win, nil
+	}
+	if err != nil {
+		return win, err
+	}
+	err = json.Unmarshal(raw, &win)
+	return win, err
 }
 
 func collectSelectedUpdateTargets(flags map[string]*bool, all bool) map[string]bool {

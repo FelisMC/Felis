@@ -2,11 +2,9 @@ package main
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -76,7 +73,7 @@ func cmdFetchContext(args []string, _, stderr io.Writer) int {
 		return 0
 	}
 	// Read through gzip EOF because the digest includes trailers and all remaining uploaded bytes.
-	if _, err := io.Copy(io.Discard, io.LimitReader(body, maxContextBytes)); err != nil {
+	if _, err := io.Copy(io.Discard, io.LimitReader(body, build.MaxContextBytes)); err != nil {
 		fmt.Fprintf(stderr, "felis fetch-context: %v\n", err)
 		return 1
 	}
@@ -128,77 +125,34 @@ func fetchContextWithRetry(ctx context.Context, client *http.Client, url, token 
 	}
 }
 
-// Bound extracted bytes and entries before the kubelet enforces emptyDir limits; variables so tests can shrink them.
-var (
-	maxContextBytes   int64 = 4 << 30
-	maxContextEntries       = 200_000
-)
-
-// Reject absolute paths, parent escapes, links and special files instead of building from an archive with entries left out.
 func extractTarGz(r io.Reader, root string) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("create context dir: %w", err)
 	}
-	zr, err := gzip.NewReader(r)
-	if err != nil {
-		return fmt.Errorf("context is not a valid gzip tarball: %w", err)
-	}
-	defer zr.Close()
-	tr := tar.NewReader(zr)
-	var written int64
-	entries := 0
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read context tarball: %w", err)
-		}
-		if entries++; entries > maxContextEntries {
-			return fmt.Errorf("the build context has more than %d entries", maxContextEntries)
-		}
-		name := filepath.Clean(hdr.Name)
-		if name == "." {
-			continue
-		}
-		// filepath.Clean collapses any "a/../../b", so these two checks are a sufficient zip-slip guard.
-		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("context entry %q escapes the context directory", hdr.Name)
-		}
+	return build.WalkContext(r, func(name string, hdr *tar.Header, body io.Reader) error {
 		target := filepath.Join(root, name)
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return fmt.Errorf("create %q: %w", name, err)
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("create parent of %q: %w", name, err)
-			}
-			mode := os.FileMode(0o644)
-			if hdr.FileInfo().Mode()&0o111 != 0 {
-				mode = 0o755 // preserve executability (entrypoint scripts), nothing else
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-			if err != nil {
-				return fmt.Errorf("create %q: %w", name, err)
-			}
-			n, err := io.Copy(f, io.LimitReader(tr, maxContextBytes-written+1))
-			written += n
-			if err != nil {
-				_ = f.Close()
-				return fmt.Errorf("write %q: %w", name, err)
-			}
-			if written > maxContextBytes {
-				_ = f.Close()
-				return fmt.Errorf("the build context expands past %d bytes", maxContextBytes)
-			}
-			if err := f.Close(); err != nil {
-				return fmt.Errorf("close %q: %w", name, err)
-			}
-		default:
-			return fmt.Errorf("context entry %q has unsupported type %q (links and special files are refused)", hdr.Name, string(hdr.Typeflag))
+		if hdr.Typeflag == tar.TypeDir {
+			return os.MkdirAll(target, 0o755)
 		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if hdr.FileInfo().Mode()&0o111 != 0 {
+			mode = 0o755 // preserve executability (entrypoint scripts), nothing else
+		}
+		return writeContextFile(target, mode, body)
+	})
+}
+
+func writeContextFile(target string, mode os.FileMode, body io.Reader) error {
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
 	}
+	if _, err := io.Copy(f, body); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write %q: %w", target, err)
+	}
+	return f.Close()
 }

@@ -18,12 +18,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// The watchdog ConfigMap carries the watchdog's open alerts to the panel and the owner's quiet window and ignore list back.
+// The watchdog ConfigMap carries the watchdog's open alerts and host figures to the panel and the owner's quiet window and ignore list back.
 const (
 	watchdogAlertsKey  = "alerts.json"
+	watchdogHostKey    = "host.json"
 	watchdogIgnoredKey = "ignored.json"
 	watchdogQuietKey   = "quiet-until"
 )
+
+// hostFiguresMaxAge leaves room for an hourly watchdog schedule.
+const hostFiguresMaxAge = 2 * time.Hour
 
 func updateWatchdogConfigMap(ctx context.Context, cl client.Client, ns, name string, change func(data map[string]string) error) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -56,13 +60,18 @@ func updateWatchdogConfigMap(ctx context.Context, cl client.Client, ns, name str
 	})
 }
 
-func publishWatchdogAlerts(ctx context.Context, cl client.Client, ns, name string, alerts map[string]*watchdog.Alert) error {
-	raw, err := json.Marshal(alerts)
+func publishWatchdogRun(ctx context.Context, cl client.Client, ns, name string, alerts map[string]*watchdog.Alert, host watchdog.HostUsage) error {
+	rawAlerts, err := json.Marshal(alerts)
+	if err != nil {
+		return err
+	}
+	rawHost, err := json.Marshal(host)
 	if err != nil {
 		return err
 	}
 	return updateWatchdogConfigMap(ctx, cl, ns, name, func(data map[string]string) error {
-		data[watchdogAlertsKey] = string(raw)
+		data[watchdogAlertsKey] = string(rawAlerts)
+		data[watchdogHostKey] = string(rawHost)
 		return nil
 	})
 }
@@ -73,30 +82,41 @@ type clusterWatchdog struct {
 	ns, name string
 }
 
-func (w clusterWatchdog) view(ctx context.Context, now time.Time) (alerts []hostAlert, ignored []string, quiet *time.Time, problem string) {
-	alerts, ignored = []hostAlert{}, []string{}
+// describe fills the alerts and host figures of the overview, leaving out figures older than hostFiguresMaxAge.
+func (w clusterWatchdog) describe(ctx context.Context, ov *hostOverview) {
 	var cm corev1.ConfigMap
-	if err := w.cl.Get(ctx, client.ObjectKey{Namespace: w.ns, Name: w.name}, &cm); err != nil {
-		if apierrors.IsNotFound(err) {
-			return alerts, ignored, nil, ""
-		}
-		return alerts, ignored, nil, err.Error()
+	err := w.cl.Get(ctx, client.ObjectKey{Namespace: w.ns, Name: w.name}, &cm)
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	if err != nil {
+		ov.AlertsError = err.Error()
+		return
 	}
 	set, err := watchdog.ParseIgnored([]byte(cm.Data[watchdogIgnoredKey]))
 	if err != nil {
-		problem = fmt.Sprintf("the ignore list: %v", err)
+		ov.AlertsError = fmt.Sprintf("the ignore list: %v", err)
 	}
 	open := map[string]*watchdog.Alert{}
 	if raw := cm.Data[watchdogAlertsKey]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &open); err != nil {
-			problem = fmt.Sprintf("the watchdog's alerts: %v", err)
+			ov.AlertsError = fmt.Sprintf("the watchdog's alerts: %v", err)
 		}
 	}
-	alerts, ignored = hostAlertsFrom(open, set)
-	if until := watchdog.ParseQuiet(cm.Data[watchdogQuietKey]); until.After(now) {
-		quiet = &until
+	ov.Alerts, ov.Ignored = hostAlertsFrom(open, set)
+	if until := watchdog.ParseQuiet(cm.Data[watchdogQuietKey]); until.After(ov.At) {
+		ov.QuietUntil = &until
 	}
-	return alerts, ignored, quiet, problem
+	var usage watchdog.HostUsage
+	if json.Unmarshal([]byte(cm.Data[watchdogHostKey]), &usage) != nil || ov.At.Sub(usage.At) > hostFiguresMaxAge {
+		return
+	}
+	for _, d := range usage.Disks {
+		ov.Disks = append(ov.Disks, hostDisk(d))
+	}
+	if usage.Memory != nil {
+		ov.Memory = new(hostMemory(*usage.Memory))
+	}
 }
 
 func (w clusterWatchdog) setQuiet(ctx context.Context, until time.Time) error {

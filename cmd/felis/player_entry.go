@@ -46,7 +46,7 @@ const playerEntryRetry = time.Minute
 
 // keepPlayerEntry runs syncPlayerEntry when this replica takes the lease and retries until one pass succeeds.
 func keepPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, stderr io.Writer) {
-	ns := podNamespace()
+	ns := platform.ControlNamespace()
 	for {
 		var log strings.Builder
 		err := syncPlayerEntry(ctx, cl, cfg, ns, &log)
@@ -179,8 +179,15 @@ func checkVelocityLink(ctx context.Context, cl client.Client, ns string, want do
 		add(checkFail, "proxy", "it has %s: felis-api hands it the new names once it has restarted", namesDetail(got))
 		return
 	}
+	if cm.Annotations[annotationRestartPending] != "" {
+		add(checkFail, "proxy", "it has not restarted with these names yet; run sudo felis converge")
+		return
+	}
 	add(checkOK, "proxy", "on the names")
 }
+
+// annotationRestartPending marks names the proxy has not been restarted with yet.
+const annotationRestartPending = v1alpha1.GroupName + "/restart-pending"
 
 // syncVelocityLink stores the proxy's environment and restarts the proxy when it changed, since Velocity reads it only at start.
 func syncVelocityLink(ctx context.Context, cl client.Client, ns string, data map[string]string) systemServerOutcome {
@@ -189,13 +196,23 @@ func syncVelocityLink(ctx context.Context, cl client.Client, ns string, data map
 	err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm)
 	switch {
 	case apierrors.IsNotFound(err):
-		cm = corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: velocityLinkConfigMap}, Data: data}
+		cm = corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: ns, Name: velocityLinkConfigMap,
+				Annotations: map[string]string{annotationRestartPending: "true"},
+			},
+			Data: data,
+		}
 		err = cl.Create(ctx, &cm)
 	case err != nil:
 		return systemServerOutcome{name: name, err: fmt.Errorf("read the console names: %w", err)}
-	case maps.Equal(cm.Data, data):
+	case maps.Equal(cm.Data, data) && cm.Annotations[annotationRestartPending] == "":
 		return systemServerOutcome{name: name, available: true, skipped: "already on the console names"}
 	default:
+		if cm.Annotations == nil {
+			cm.Annotations = map[string]string{}
+		}
+		cm.Annotations[annotationRestartPending] = "true"
 		cm.Data = data
 		err = cl.Update(ctx, &cm)
 	}
@@ -204,6 +221,10 @@ func syncVelocityLink(ctx context.Context, cl client.Client, ns string, data map
 	}
 	if err := restartWorkload(ctx, cl, ns, platform.VelocityName); err != nil && !apierrors.IsNotFound(err) {
 		return systemServerOutcome{name: name, err: fmt.Errorf("restart: %w", err)}
+	}
+	delete(cm.Annotations, annotationRestartPending)
+	if err := cl.Update(ctx, &cm); err != nil {
+		return systemServerOutcome{name: name, err: fmt.Errorf("record the restart: %w", err)}
 	}
 	return systemServerOutcome{name: name, available: true, changes: []string{"console names", "restarted"}}
 }

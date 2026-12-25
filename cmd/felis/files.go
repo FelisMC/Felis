@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("files", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	op := fs.String("op", "", "operation: list, search, extensions, log-tail, disk-usage, read, write, mkdir, delete, rename, copy, move, zip, upload, unzip, paper-global-read or paper-global-patch")
+	op := fs.String("op", "", "operation: list, search, extensions, log-tail, disk-usage, read, write, mkdir, delete, rename, copy, move, zip, upload, unzip, sweep, paper-global-read or paper-global-patch")
 	browseURL := fs.String("browse-url", "", "internal command channel for a read-only file browser")
 	query := fs.String("query", "", "search: filename substring")
 	cursor := fs.String("cursor", "", "log-tail: cursor for the preceding page")
@@ -34,7 +35,17 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	size := fs.Int64("size", -1, "upload only: the byte count the fetched file must have")
 	sum := fs.String("sha256", "", "write and upload: the SHA-256 (hex) the content or the fetched file must have")
 	overwrite := fs.Bool("overwrite", false, "upload and unzip: replace files already there")
-	storageLeft := fs.Int64("storage-left", -1, "upload, unzip and copy: bytes the server's storage allotment has left (negative = unknown)")
+	var storageLeft *int64
+	fs.Func("storage-left", "upload, unzip, copy and zip: bytes the server's storage allotment has left, negative once it is exceeded (omitted = unknown)", func(value string) error {
+		left, err := strconv.ParseInt(value, 10, 64)
+		storageLeft = &left
+		return err
+	})
+	var storageSampledAt time.Time
+	fs.TextVar(&storageSampledAt, "storage-sampled-at", storageSampledAt, "RFC 3339 time at which the disk scan behind --storage-left ended")
+	opID := fs.String("op-id", "", "operation ID that names the temporary files (empty = random names)")
+	var abandoned []string
+	fs.Func("abandoned", "temporary file or folder of an operation that ended without a result; repeat for each path", func(value string) error { abandoned = append(abandoned, value); return nil })
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -56,9 +67,7 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	limitHeapToCgroup()
 	req := fileedit.Request{
 		Op: *op, Path: *path, To: *to, Query: *query, Cursor: *cursor, Paths: selected, Expect: *expect, CreateOnly: *createOnly, Overwrite: *overwrite,
-	}
-	if *storageLeft >= 0 {
-		req.StorageLeft = storageLeft
+		StorageLeft: storageLeft, StorageSampledAt: storageSampledAt, OpID: *opID, Abandoned: abandoned,
 	}
 	stop, code := attachFileRequestPayload(&req, *sourceURL, *sum, *size, stderr)
 	if stop != nil {

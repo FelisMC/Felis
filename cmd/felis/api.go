@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,10 +31,12 @@ import (
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/imagepin"
+	"felis.lolicon.best/internal/imagepush"
 	"felis.lolicon.best/internal/mail"
 	"felis.lolicon.best/internal/mailsettings"
 	"felis.lolicon.best/internal/metrics"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/netguard"
 	"felis.lolicon.best/internal/panel"
 	"felis.lolicon.best/internal/passkey"
 	"felis.lolicon.best/internal/placement"
@@ -43,6 +47,7 @@ import (
 	"felis.lolicon.best/internal/retention"
 	"felis.lolicon.best/internal/software"
 	"felis.lolicon.best/internal/submit"
+	"felis.lolicon.best/internal/watchdog"
 	"felis.lolicon.best/internal/worldexport"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -104,12 +109,17 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	limitHeapToCgroup()
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis api: %v\n", err)
 		return 1
 	}
 	applyGameImageEnv(&cfg.Velocity, os.Getenv)
+	// felis.toml keeps the port of the first install, and the chart passes the one the proxy listens on.
+	if port, err := strconv.Atoi(os.Getenv("FELIS_GAME_PORT")); err == nil && port > 0 && port <= 65535 {
+		cfg.Velocity.GamePort = port
+	}
 
 	auditRetention := logAuditRetention(cfg, stdout)
 	ctx := ctrl.SetupSignalHandler()
@@ -225,7 +235,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		go every(ctx, time.Minute, a.ExpireExports)
 	}
 	loops := newAPILeaderLoops(a, cfg, drv.DB(), cl, cluster, builder, submissions, archive, repo, jobStatus, rcfg, diskFiles, backuper, distribution, stderr)
-	go leadLoops(ctx, clientset, podNamespace(), loops, stderr)
+	go leadLoops(ctx, clientset, platform.ControlNamespace(), loops, stderr)
 
 	select {
 	case <-ctx.Done():
@@ -358,24 +368,29 @@ func newAPIWorldServices(cl client.Client, clientset *kubernetes.Clientset, cfg 
 	return restorer, backuper, exporter
 }
 
-// storageLeft is a server's storage allotment minus its last disk scan, nil before the first scan.
-func storageLeft(cl client.Client, namespace string) func(context.Context, string) *int64 {
-	return func(ctx context.Context, name string) *int64 {
+// storageLeft is a server's storage allotment minus its last disk scan and the time of that scan, nil before the first successful scan.
+func storageLeft(cl client.Client, namespace string) func(context.Context, string) (*int64, time.Time) {
+	return func(ctx context.Context, name string) (*int64, time.Time) {
 		var ms v1alpha1.MinecraftServer
 		if cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &ms) != nil {
-			return nil
+			return nil, time.Time{}
 		}
 		sample, ok := v1alpha1.ServerDiskSample(&ms)
 		limit := v1alpha1.DiskQuotaBytes(&ms)
-		if !ok || limit <= 0 {
-			return nil
+		if !ok || limit <= 0 || sample.Coverage == v1alpha1.DiskCoverageNone {
+			return nil, time.Time{}
 		}
 		left := limit - sample.UsedBytes
-		return &left
+		return &left, sample.SampledAt
 	}
 }
 
-func newAPIFileEditor(clientset *kubernetes.Clientset, cfg *config.Config, felisImage string, worldResolver func(context.Context, string) (placement.World, error), storageLeft func(context.Context, string) *int64, stderr io.Writer) (api.FileEditor, *fileedit.Editor, *fileedit.Stage, *fileedit.Browser) {
+func newAPIFileEditor(
+	clientset *kubernetes.Clientset, cfg *config.Config, felisImage string,
+	worldResolver func(context.Context, string) (placement.World, error),
+	storageLeft func(context.Context, string) (*int64, time.Time),
+	stderr io.Writer,
+) (api.FileEditor, *fileedit.Editor, *fileedit.Stage, *fileedit.Browser) {
 	// The file editor needs only FELIS_IMAGE; the upload stage starts empty because a previous process's staged files are orphaned.
 	if felisImage == "" {
 		fmt.Fprintln(stderr, "felis api: file editor disabled (needs FELIS_IMAGE) — file endpoints return 503")
@@ -423,11 +438,18 @@ func wireDistributionBackupRecorder(distribution *distributed.Manager, archive *
 			fmt.Fprintf(stderr, "felis api: backup %s of %s names no software: %v\n", b.ID, b.Server, err)
 		}
 		st := reaper.NewPGStore(db)
-		if err := st.InsertBackup(ctx, reaper.BackupRecord{ID: "bk-" + b.ID, ServerName: b.Server, FormerOwner: b.Owner, BackupRef: b.Receipt.Ref, SizeBytes: b.Receipt.Size, SHA256: b.Receipt.SHA256, Reason: b.Reason, ExpiresAt: time.Now().Add(ret), Software: reaper.SoftwareOf(ms.Spec.Software)}); err != nil {
+		rec := reaper.BackupRecord{
+			ID: "bk-" + b.ID, ServerName: b.Server, FormerOwner: b.Owner, BackupRef: b.Receipt.Ref, SizeBytes: b.Receipt.Size, SHA256: b.Receipt.SHA256,
+			Reason: b.Reason, TakenAt: b.TakenAt, ExpiresAt: time.Now().Add(ret), Software: reaper.SoftwareOf(ms.Spec.Software),
+		}
+		if err := st.InsertBackup(ctx, rec); err != nil {
 			return err
 		}
 		pruneBackups(ctx, st, distribution.Archive, b.Server, b.Owner, b.Reason, keep, b.Protect, stdout, stderr)
 		return nil
+	}
+	distribution.Damaged = func(ctx context.Context, ref string) error {
+		return api.NewPGRepo(db).MarkBackupsCorrupt(ctx, []string{ref})
 	}
 }
 
@@ -519,7 +541,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		UnauthMailLimit:             api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
 	}
 	if cfg.Auth.AccessJWTAud != "" && d.cl != nil && !cfg.Auth.HasNonLoopbackTrustedProxy() {
-		a.TrustedPeerCheck = newCloudflaredPeerCache(d.cl, podNamespace()).Contains
+		a.TrustedPeerCheck = newCloudflaredPeerCache(d.cl, platform.ControlNamespace()).Contains
 	}
 	wireAdminAuth(a, cfg, d.repo, "felis api", stderr)
 	if err := checkTrustedProxyConfig(cfg.Auth, a.TrustedPeerCheck != nil, "felis api"); err != nil {
@@ -549,17 +571,18 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 	}
 
 	if d.distribution != nil {
-		a.Distribution = d.distribution
+		a.Distribution, a.WorldLoss = d.distribution, d.distribution
 	}
 	if d.cl != nil {
 		a.FreeMemory = clusterFreeMemory(d.clientset)
-		a.Usage.ReadIO = newClusterNodeIO(d.clientset, podNamespace()).sample
-		nc := newInClusterNodeControl(d.cl, platform.DefaultControlNamespace, d.cfg)
+		a.Usage.ReadIO = newClusterNodeIO(d.clientset, platform.ControlNamespace()).sample
+		a.InstalledAt = watchdog.Cluster{Client: d.cl, ControlNamespace: platform.ControlNamespace()}.InstalledAt
+		nc := newInClusterNodeControl(d.cl, platform.ControlNamespace(), d.cfg)
 		nc.db, nc.dbCronJob, nc.watchdogCM = d.db, os.Getenv("FELIS_DB_BACKUP_CRONJOB"), os.Getenv("FELIS_WATCHDOG_CONFIGMAP")
 		nc.offsiteCronJob = os.Getenv("FELIS_OFFSITE_CRONJOB")
 		nc.noNetworkPolicies = os.Getenv("FELIS_NETWORK_POLICIES") == "false"
 		nc.artifactDir = "/tmp/felis-support"
-		nc.podLogs = podLogReader(d.clientset, 2000, 8<<20)
+		nc.podLogs = podLogReader(d.clientset, 2000, 2<<20)
 		if token := os.Getenv("FELIS_OPS_TOKEN"); d.backuper != nil && token != "" {
 			baseURL, err := loopbackURL(d.internalAddr)
 			if err != nil {
@@ -570,6 +593,8 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		a.NodeControl = nc
 		a.MirrorBuildTools = nc.startBuildToolsMirror
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
+		// Reading the tasks resumes the restore or rebuild that replaced the previous pod.
+		go nc.List(context.Background())
 	}
 	return a, nil
 }
@@ -637,14 +662,23 @@ func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Cli
 		}
 		go keepPlayerEntry(ctx, cl, cfg, stderr)
 		go sampleUsage(ctx, a, stderr)
+		loop(time.Minute, "player activity", func(ctx context.Context) error { return recordPlayed(ctx, cluster, repo) })
 		if diskFiles != nil {
-			go sampleDiskUsage(ctx, cluster, diskFiles, stderr)
+			go newDiskSampler(cluster, diskFiles, a, stderr).run(ctx)
 		}
 		loop(15*time.Second, "build reconcile", func(ctx context.Context) error {
 			_, err := builder.SyncAll(ctx)
 			return err
 		})
 		loop(5*time.Second, "restore chains", a.SettleRestoreChains)
+		loop(5*time.Second, "finished restores", a.RecordRestores)
+		loop(5*time.Second, "damaged backups", func(ctx context.Context) error {
+			refs, err := jobStatus.CorruptBackupRefs(ctx)
+			if err != nil || len(refs) == 0 {
+				return err
+			}
+			return repo.MarkBackupsCorrupt(ctx, refs)
+		})
 		loop(2*time.Second, "live backups", a.SettleLiveBackups)
 		loop(15*time.Second, "scheduled tasks", a.RunSchedules)
 		loop(15*time.Second, "lifecycle mail", a.NotifyServerEvents)
@@ -814,7 +848,7 @@ func internalAPIBaseURL() string {
 	if base := os.Getenv(naming.EnvAPIBaseURL); base != "" {
 		return base
 	}
-	return platform.InternalAPIBaseURL(platform.DefaultControlNamespace)
+	return platform.InternalAPIBaseURL(platform.ControlNamespace())
 }
 
 var uploadsSchemeRE = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://`)
@@ -995,7 +1029,11 @@ func imagePinner(registry string) api.ImagePinner {
 	if registry == "" {
 		return nil
 	}
-	return imagepin.Resolver{Registry: registry}
+	external := &imagepush.Source{Client: &http.Client{Transport: &http.Transport{
+		Proxy:       http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{Control: netguard.RefuseLinkLocal}).DialContext,
+	}}}
+	return imagepin.Resolver{Registry: registry, External: external.Resolve}
 }
 
 func internalCallerTokens(getenv func(string) string) (api.CallerTokens, error) {

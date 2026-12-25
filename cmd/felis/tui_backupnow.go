@@ -7,8 +7,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// newBackupModel lists the servers in namespace and asks the internal API in controlNS for the backup.
-func newBackupModel(ctx context.Context, namespace, controlNS, osUser string) *pickModel[backupNowOutcome] {
+func newBackupModel(ctx context.Context, namespace, osUser string) *pickModel[backupNowOutcome] {
 	return newPickModel(ctx, pickAction[backupNowOutcome]{
 		title:       "Back up a world now",
 		description: "Snapshots a server's world through the live felis-api.",
@@ -22,8 +21,8 @@ func newBackupModel(ctx context.Context, namespace, controlNS, osUser string) *p
 			return backupPickable(servers), err
 		},
 		label: func(s haltableServer) string { return fmt.Sprintf("%s  (%s)", s.name, s.phase) },
-		perform: func(ctx context.Context, cl client.Client, name string) (backupNowOutcome, error) {
-			return performBackupNow(ctx, cl, controlNS, name, osUser)
+		perform: func(ctx context.Context, _ client.Client, name string) (backupNowOutcome, error) {
+			return performBackupNow(ctx, name, osUser)
 		},
 		report: backupReport,
 	})

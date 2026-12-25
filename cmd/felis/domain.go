@@ -193,9 +193,15 @@ func domainInPod(sub, root string, yes bool, stdout, stderr io.Writer) int {
 }
 
 func cmdDomain(args []string, stdout, stderr io.Writer) int {
+	const about = "Moves the install to a new root domain on every surface that carries it, or checks each of them."
+	if len(args) > 0 && wantsHelp(args[:1]) {
+		fmt.Fprintln(stdout, domainUsage)
+		fmt.Fprintln(stdout, about)
+		return 0
+	}
 	if len(args) == 0 || (args[0] != "set" && args[0] != "check") {
 		fmt.Fprintln(stderr, domainUsage)
-		fmt.Fprintln(stderr, "Moves the install to a new root domain on every surface that carries it, or checks each of them.")
+		fmt.Fprintln(stderr, about)
 		return 2
 	}
 	sub := args[0]
@@ -219,7 +225,15 @@ func cmdDomain(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	return domainInPod(sub, fs.Arg(0), yes, stdout, stderr)
+	root := fs.Arg(0)
+	if sub == "set" {
+		var err error
+		if root, err = normalizeRootDomain(root); err != nil {
+			fmt.Fprintf(stderr, "felis domain set: %v\n", err)
+			return 2
+		}
+	}
+	return domainInPod(sub, root, yes, stdout, stderr)
 }
 
 type checkStatus string

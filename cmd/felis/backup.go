@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,8 +29,13 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	server := fs.String("server", "", "server name whose world is being backed up")
 	formerOwner := fs.String("former-owner", "", "owner recorded on the backup row (empty for an unowned server)")
 	worldsRoot := fs.String("worlds-root", "/world", "mount path of the world PVC being archived")
-	reason := fs.String("reason", reasonManual, "world_backups reason: manual, pre_restore for the safety snapshot in front of a restore, scheduled for felis-api's daily restore point, or replica for the frequent copy of a world on a worker")
+	reason := fs.String("reason", reasonManual, "world_backups reason: manual, pre_restore for the safety snapshot in front of a restore, migration for the copy taken when a server moves to another node, scheduled for felis-api's daily restore point, or replica for the frequent copy of a world on a worker")
 	protect := fs.String("protect", "", "backup id the prune must keep (the one a chained restore extracts)")
+	var takenAt time.Time
+	fs.Func("taken-at", "RFC 3339 time of the world state being archived (default: when the backup is recorded)", func(v string) (err error) {
+		takenAt, err = time.Parse(time.RFC3339, v)
+		return err
+	})
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -37,7 +44,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if _, _, ok := backupPolicy(*reason, reaper.DefaultConfig()); !ok {
-		fmt.Fprintf(stderr, "felis backup: unknown --reason %q (manual, %s, %s or %s)\n", *reason, backupjob.ReasonPreRestore, backupjob.ReasonScheduled, backupjob.ReasonReplica)
+		fmt.Fprintf(stderr, "felis backup: unknown --reason %q (manual, %s, %s, %s or %s)\n", *reason, backupjob.ReasonPreRestore, backupjob.ReasonMigration, backupjob.ReasonScheduled, backupjob.ReasonReplica)
 		return 2
 	}
 
@@ -57,6 +64,10 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if halfRestored(*worldsRoot) {
+		return refuseHalfRestored(*reason, *server, stdout, stderr)
+	}
+
 	// The world PVC is mounted at worldsRoot, so the resolver returns it for any target.
 	archiver := &backup.TarLocal{
 		BackupRoot: cfg.Archive.LocalPath,
@@ -66,6 +77,12 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	}
 
 	ctx := ctrl.SetupSignalHandler()
+	drv, err := openPodStore(ctx, cfg.Database.URL, "backup", stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis backup: open database: %v\n", err)
+		return 1
+	}
+	defer drv.Close()
 
 	// The archive store shares the node's disk, so a backup must not push it into eviction.
 	if err := backup.CheckRoom(cfg.Archive.LocalPath, *worldsRoot, backup.MinFreeAfter); err != nil {
@@ -85,13 +102,6 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 			len(a.Skipped), strings.Join(a.Skipped[:min(len(a.Skipped), 10)], ", "))
 	}
 
-	drv, err := openPodStore(ctx, cfg.Database.URL, "backup", stderr)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis backup: open database: %v\n", err)
-		return 1
-	}
-	defer drv.Close()
-
 	if err := archivepolicy.ApplyFrom(ctx, drv.DB(), &rcfg); err != nil {
 		fmt.Fprintf(stderr, "felis backup: the panel's retention policy is unreadable, [archive] stands: %v\n", err)
 	}
@@ -104,6 +114,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		BackupRef:   string(ref),
 		SizeBytes:   size,
 		Reason:      *reason,
+		TakenAt:     takenAt,
 		ExpiresAt:   time.Now().Add(retention),
 
 		SHA256:         a.SHA256,
@@ -131,9 +142,28 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// refuseHalfRestored lets a restore go ahead without a safety snapshot: the one taken before the world broke is worth more than a copy of the broken world.
+func refuseHalfRestored(reason, server string, stdout, stderr io.Writer) int {
+	if reason == backupjob.ReasonPreRestore {
+		fmt.Fprintf(stdout, "felis backup: the last restore into %s did not finish, so no safety snapshot is taken of it\n", server)
+		return 0
+	}
+	fmt.Fprintf(stderr, "felis backup: %v\n", halfRestoredError(server))
+	return 1
+}
+
+func halfRestored(worldsRoot string) bool {
+	_, err := os.Lstat(filepath.Join(worldsRoot, backup.IncompleteRestoreMarker))
+	return err == nil
+}
+
+func halfRestoredError(server string) error {
+	return fmt.Errorf("the last restore into %s did not finish, so its world may be part old and part new; restore a backup first, or delete %s in the file manager to keep the world as it is", server, backup.IncompleteRestoreMarker)
+}
+
 const (
 	reasonManual   = "manual"
-	preRestoreKeep = 3 // safety snapshots kept per server
+	preRestoreKeep = 3 // safety snapshots, and copies made for a node move, kept per server
 	// replicaKeep and replicaRetention bound a worker's frequent world copies; only the newest matter to a failover.
 	replicaKeep      = 2
 	replicaRetention = 48 * time.Hour
@@ -144,7 +174,7 @@ func backupPolicy(reason string, rcfg reaper.Config) (keep int, retention time.D
 	switch reason {
 	case reasonManual:
 		return rcfg.ManualKeep, rcfg.ManualRetention, true
-	case backupjob.ReasonPreRestore:
+	case backupjob.ReasonPreRestore, backupjob.ReasonMigration:
 		return preRestoreKeep, rcfg.ManualRetention, true
 	case backupjob.ReasonScheduled:
 		return rcfg.ScheduledKeep, rcfg.ScheduledRetention, true
@@ -165,12 +195,14 @@ func pruneBackups(ctx context.Context, st *reaper.PGStore, archiver interface {
 		return
 	}
 	for _, b := range excess {
-		if err := archiver.Delete(ctx, backup.ArchiveRef(b.BackupRef)); err != nil {
+		deleted, err := st.DeleteBackup(ctx, b.ID, time.Now(), func() error {
+			return archiver.Delete(ctx, backup.ArchiveRef(b.BackupRef))
+		})
+		if err != nil {
 			fmt.Fprintf(stderr, "felis backup: remove older backup %s: %v\n", b.ID, err)
 			continue
 		}
-		if err := st.MarkBackupDeleted(ctx, b.ID, time.Now()); err != nil {
-			fmt.Fprintf(stderr, "felis backup: record the removal of %s: %v\n", b.ID, err)
+		if !deleted {
 			continue
 		}
 		fmt.Fprintf(stdout, "felis backup: removed older %s backup %s of %s (keeping the newest %d)\n", reason, b.ID, server, keep)

@@ -69,7 +69,7 @@ func writePaperForwarding(dataDir, secret string) error {
 	if err := writePaperGlobal(dataDir, secret); err != nil {
 		return err
 	}
-	return forceServerPropertyOffline(dataDir)
+	return writeProxiedProperties(dataDir)
 }
 
 // writePaperGlobal merges the proxies.velocity block into config/paper-global.yml and keeps every other key.
@@ -114,7 +114,14 @@ func childMap(parent map[string]any, key string) map[string]any {
 	return m
 }
 
-func forceServerPropertyOffline(dataDir string) error {
+// proxiedProperties sets what the proxy relies on: it authenticates players itself, asks for the protocol version and connects to the pod's address.
+func proxiedProperties(content []byte) []byte {
+	content = upsertProperty(content, "online-mode", "false")
+	content = upsertProperty(content, "enable-status", "true")
+	return upsertProperty(content, "server-ip", "")
+}
+
+func writeProxiedProperties(dataDir string) error {
 	path := filepath.Join(dataDir, "server.properties")
 	var content []byte
 	if b, err := os.ReadFile(path); err == nil {
@@ -122,7 +129,7 @@ func forceServerPropertyOffline(dataDir string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	return writeFileMode(path, upsertProperty(content, "online-mode", "false"))
+	return writeFileMode(path, proxiedProperties(content))
 }
 
 // upsertProperty preserves unrelated lines and ignores commented assignments.
@@ -147,15 +154,34 @@ func upsertProperty(content []byte, key, value string) []byte {
 	return []byte(body + want + "\n")
 }
 
-// Force the final mode because WriteFile preserves existing permissions and applies umask to new files.
+// writeFileMode replaces path whole, so a full volume leaves the previous file in place.
 func writeFileMode(path string, data []byte) error {
-	if err := os.WriteFile(path, data, fwdFileMode); err != nil {
+	tmp := path + ".tmp"
+	if err := writeSynced(tmp, data); err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	if err := os.Chmod(path, fwdFileMode); err != nil {
-		return fmt.Errorf("chmod %s: %w", path, err)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
+}
+
+func writeSynced(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fwdFileMode)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	// The umask narrows the mode a new file is created with.
+	if err := f.Chmod(fwdFileMode); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 // Fabric and Quilt read the secret from the environment, so only the Paper and Forge families need files written.

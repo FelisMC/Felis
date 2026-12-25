@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
@@ -27,6 +28,7 @@ type haltOutcome struct {
 	alreadyStopped bool
 	system         bool  // login/lobby — halting these takes the auth front door down
 	auditErr       error // non-nil if the accountability row could not be written
+	scheduleErr    error // non-nil if a scheduled run in progress could not be called off
 }
 
 // Before initial reconciliation, use desiredState when lifecycle phase is absent.
@@ -78,14 +80,22 @@ func isSystemServer(name string) bool {
 	return name == naming.SystemLoginServer || name == naming.SystemLobbyServer
 }
 
-// Audit failures do not block a recovery halt; accountable is the OS user who escalated to root, as attribution only.
+// performHalt goes on when the database fails; accountable is the OS user who escalated to root, as attribution only.
 func performHalt(ctx context.Context, cl client.Client, s ownerStore, namespace, name, accountable string) (haltOutcome, error) {
+	scheduleErr := callOffRestarts(ctx, s, name)
 	out, err := haltServer(ctx, cl, namespace, name)
 	if err != nil {
 		return haltOutcome{}, err
 	}
+	out.scheduleErr = scheduleErr
 	out.auditErr = auditHalt(ctx, s, out, accountable)
 	return out, nil
+}
+
+func callOffRestarts(ctx context.Context, s ownerStore, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return s.CallOffRestarts(ctx, name, api.StoppedByHandDetail)
 }
 
 // auditHalt records who halted what, and whether it was a no-op or a system server.
@@ -101,9 +111,10 @@ func auditHalt(ctx context.Context, s ownerStore, out haltOutcome, accountable s
 		return err
 	}
 	return s.Audit(ctx, api.AuditEntry{
-		Actor:   accountable,
-		Source:  "break-glass",
-		Action:  "break_glass.halt",
-		Payload: blob,
+		Actor:      accountable,
+		Source:     "break-glass",
+		Action:     "break_glass.halt",
+		ServerName: out.name,
+		Payload:    blob,
 	})
 }

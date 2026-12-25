@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 
-	"felis.lolicon.best/internal/platform"
-
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -37,7 +35,11 @@ type rootModel struct {
 	namespace   string // minecraft workload namespace (cfg.K8s.Namespace); target of the halt op
 	adminExists bool
 	recovery    recoveryConfig // how the account operations mail a recovery code
+
+	onKey func() // called on every key press
 }
+
+type consoleIdleMsg struct{}
 
 func newRootModel(ctx context.Context, store ownerStore, namespace, osUser string, adminExists bool, recovery recoveryConfig) *rootModel {
 	rm := &rootModel{
@@ -64,6 +66,11 @@ func (m *rootModel) Init() tea.Cmd {
 
 func (m *rootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		m.onKey()
+	case consoleIdleMsg:
+		m.err = errConsoleIdle
+		return m, tea.Quit
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.pushSize()
@@ -92,8 +99,7 @@ func (m *rootModel) handleMenuChoice(msg menuChoiceMsg) (tea.Model, tea.Cmd) {
 	case bgHaltServer:
 		return m.adopt(newHaltModel(m.ctx, m.store, m.namespace, m.osUser))
 	case bgSyncBackup:
-		// The picker lists workload servers; the felis-api-internal Service and service token live in the control namespace.
-		return m.adopt(newBackupModel(m.ctx, m.namespace, platform.DefaultControlNamespace, m.osUser))
+		return m.adopt(newBackupModel(m.ctx, m.namespace, m.osUser))
 	default:
 		return m.adopt(newOwnerModel(m.ctx, m.store, m.osUser, m.adminExists).withRecovery(m.recovery))
 	}
@@ -112,6 +118,9 @@ func (m *rootModel) handleHaltResult(msg pickResultMsg[haltOutcome]) (tea.Model,
 		m.result.haltSystemServer = msg.outcome.system
 		if msg.outcome.auditErr != nil {
 			m.result.haltAuditWarning = msg.outcome.auditErr.Error()
+		}
+		if msg.outcome.scheduleErr != nil {
+			m.result.haltScheduleWarning = msg.outcome.scheduleErr.Error()
 		}
 	}
 	return m, tea.Quit

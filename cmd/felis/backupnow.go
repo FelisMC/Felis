@@ -14,7 +14,6 @@ import (
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/operator"
 	"felis.lolicon.best/internal/platform"
 
@@ -30,30 +29,6 @@ import (
 type backupNowOutcome struct {
 	name   string
 	status string // "backing_up" on success
-}
-
-// resolveInternalAPI reads the internal Service ClusterIP and the ops token from the control namespace; cluster DNS does not resolve on the host.
-func resolveInternalAPI(ctx context.Context, cl client.Client, controlNamespace string) (baseURL, token string, err error) {
-	var svc corev1.Service
-	if err := cl.Get(ctx, types.NamespacedName{Namespace: controlNamespace, Name: platform.APIInternalServiceName}, &svc); err != nil {
-		return "", "", fmt.Errorf("get %s Service: %w", platform.APIInternalServiceName, err)
-	}
-	ip := svc.Spec.ClusterIP
-	if ip == "" || ip == corev1.ClusterIPNone {
-		return "", "", fmt.Errorf("%s Service has no ClusterIP yet", platform.APIInternalServiceName)
-	}
-
-	// The console's own token, which the api serves on the backup route alone.
-	var sec corev1.Secret
-	if err := cl.Get(ctx, types.NamespacedName{Namespace: controlNamespace, Name: naming.OpsTokenSecretName}, &sec); err != nil {
-		return "", "", fmt.Errorf("get %s Secret (re-run the installer to create it): %w", naming.OpsTokenSecretName, err)
-	}
-	token = string(sec.Data[naming.ServiceTokenSecretKey])
-	if token == "" {
-		return "", "", fmt.Errorf("secret %s has no %s key", naming.OpsTokenSecretName, naming.ServiceTokenSecretKey)
-	}
-
-	return fmt.Sprintf("http://%s:%d", ip, platform.APIInternalPort), token, nil
 }
 
 // Distinguish transport failure from API rejection in recovery output.
@@ -115,14 +90,14 @@ func backupErrorFromResponse(resp *http.Response) error {
 // backupRequestTimeout covers the world flush of a running server, which takes up to two minutes.
 const backupRequestTimeout = 3 * time.Minute
 
-// performBackupNow finds the API Service and its token in controlNamespace.
-func performBackupNow(ctx context.Context, cl client.Client, controlNamespace, name, osUser string) (backupNowOutcome, error) {
-	baseURL, token, err := resolveInternalAPI(ctx, cl, controlNamespace)
+// performBackupNow asks the felis-api whose container this console runs in.
+func performBackupNow(ctx context.Context, name, osUser string) (backupNowOutcome, error) {
+	token, err := podOpsToken()
 	if err != nil {
 		return backupNowOutcome{}, err
 	}
 	hc := &http.Client{Timeout: backupRequestTimeout}
-	return requestBackup(ctx, hc, baseURL, token, name, osUser)
+	return requestBackup(ctx, hc, podInternalURL, token, name, osUser)
 }
 
 // backupPickable excludes system servers, which have no servers-table row for the backup route to accept.
@@ -194,7 +169,7 @@ func listBackupNowWorlds(ctx context.Context, cl client.Client, namespace string
 			return nil, err
 		}
 		var pvc corev1.PersistentVolumeClaim
-		err = cl.Get(ctx, types.NamespacedName{Namespace: namespace, Name: naming.WorldPVCName(ms.Name)}, &pvc)
+		err = cl.Get(ctx, types.NamespacedName{Namespace: namespace, Name: ms.WorldPVC()}, &pvc)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, fmt.Errorf("look up the world volume of %s: %w", ms.Name, err)
 		}
@@ -210,6 +185,9 @@ func listBackupNowWorlds(ctx context.Context, cl client.Client, namespace string
 
 // backupNowStopped must match the stopped gate of the backup route: api.enqueueBackup and K8sCluster.AcquireMaintenance together.
 func backupNowStopped(ctx context.Context, cl client.Client, ms *v1alpha1.MinecraftServer) (bool, error) {
+	if ms.Frozen() {
+		return true, nil
+	}
 	if ms.Spec.DesiredState != v1alpha1.DesiredStopped || ms.Status.Ready || ms.Status.Phase != v1alpha1.PhaseStopped {
 		return false, nil
 	}
@@ -361,7 +339,7 @@ func (r *backupNowRun) executeWorlds(ctx context.Context, worlds []backupNowWorl
 		err := r.backUp(ctx, w.name)
 		if errors.Is(err, errBackupAPIUnreachable) {
 			fmt.Fprintf(r.out, "  %s: failed: %v\n", w.name, err)
-			fmt.Fprintln(r.out, "Stopped: nothing more can be backed up until felis-api answers (sudo k3s kubectl -n felis get pods).")
+			fmt.Fprintf(r.out, "Stopped: nothing more can be backed up until felis-api answers (sudo k3s kubectl -n %s get pods).\n", platform.ControlNamespace())
 			failed++
 			break
 		}

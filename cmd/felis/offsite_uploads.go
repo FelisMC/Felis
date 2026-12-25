@@ -42,7 +42,7 @@ func offsiteFetchUploads(fs *flag.FlagSet, args []string, stdout, stderr io.Writ
 			fmt.Fprintf(stderr, "felis offsite fetch-uploads: [registry] user_uploads_context %q is not the uploads volume; pass -uploads-dir to restore into a directory anyway\n", cfg.Registry.UserUploadsContext)
 			return 2
 		}
-		if dir, err = resolveVolumeDir(ctx, platform.DefaultControlNamespace, *uploadsPVC, uploadsVolume, true, stderr); err != nil {
+		if dir, err = resolveVolumeDir(ctx, platform.ControlNamespace(), *uploadsPVC, uploadsVolume, true, stderr); err != nil {
 			fmt.Fprintf(stderr, "felis offsite fetch-uploads: %v\n", err)
 			return 1
 		}

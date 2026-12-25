@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
@@ -37,6 +38,18 @@ func (s *sizedForm) drive(msg tea.Msg) (huh.FormState, tea.Cmd) {
 		s.form = f
 	}
 	return s.form.State, cmd
+}
+
+// leaves reports whether msg closes the form's screen; esc first ends the filter of a list that has one.
+func (s *sizedForm) leaves(msg tea.KeyPressMsg) bool {
+	switch msg.String() {
+	case "ctrl+c":
+		return true
+	case "esc":
+		return !key.Matches(msg, s.form.KeyBinds()...)
+	default:
+		return false
+	}
 }
 
 func newTUISpinner() spinner.Model {

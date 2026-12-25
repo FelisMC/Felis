@@ -45,7 +45,7 @@ func restoreHostCluster(cfgPath, taskID string, o restoreOptions, stdout, stderr
 		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
 		return 1
 	}
-	ns := podNamespace()
+	ns := platform.ControlNamespace()
 	ctx, cancel := signalTimeout(12 * time.Hour)
 	defer cancel()
 	return runClusterTask(ctx, cl, ns, taskID, "felis restore-host", func(ctx context.Context, out io.Writer) error {
@@ -172,12 +172,12 @@ func (c *clusterRestoreRunner) serverCount(ctx context.Context) (int, error) {
 	return countServers(ctx, c.cfg.Database.URL)
 }
 
-func (c *clusterRestoreRunner) restoreWorld(ctx context.Context, server string) (string, error) {
+func (c *clusterRestoreRunner) restoreWorld(ctx context.Context, server string, stoppedBy time.Time) (string, error) {
 	token := os.Getenv("FELIS_OPS_TOKEN")
 	if token == "" {
 		return "", errors.New("FELIS_OPS_TOKEN is empty, so the API cannot be asked to restore")
 	}
-	return restoreServerWorld(ctx, c.cl, platform.InternalAPIBaseURL(c.ns), token, c.cfg.K8s.Namespace, server)
+	return restoreServerWorld(ctx, c.cl, platform.InternalAPIBaseURL(c.ns), token, c.cfg.K8s.Namespace, server, stoppedBy)
 }
 
 func waitDeploymentReady(ctx context.Context, cl client.Client, ns, name string, limit time.Duration) error {

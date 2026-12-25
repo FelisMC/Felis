@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"felis.lolicon.best/internal/artifactcache"
+	"felis.lolicon.best/internal/rcon"
 	"felis.lolicon.best/internal/software"
 )
 
@@ -30,6 +32,8 @@ const (
 	artifactCacheEnv = "FELIS_ARTIFACT_CACHE"
 	// gamePort must match internal/operator.GamePort.
 	gamePort = 25565
+
+	fabricEarlySendEnv = "FABRIC_PROXY_HACK_EARLY_SEND"
 )
 
 // readSoftwareSpec decodes the spec the operator passes in FELIS_SOFTWARE.
@@ -177,6 +181,10 @@ func cmdLaunch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis launch: %v\n", err)
 		return 1
 	}
+	if software.Log4ShellOpen(spec) {
+		fmt.Fprintf(stdout, "felis launch: WARNING: Paper %s build %s is open to Log4Shell (CVE-2021-44228), which lets players run code on the server; change the server software to a newer build\n",
+			spec.MinecraftVersion, spec.Build)
+	}
 	fmt.Fprintf(stdout, "felis launch: starting %s %s on Java %d\n", spec.Type, spec.MinecraftVersion, spec.Java)
 	if err := syscall.Exec(java, argv, env); err != nil {
 		fmt.Fprintf(stderr, "felis launch: exec java: %v\n", err)
@@ -185,17 +193,43 @@ func cmdLaunch(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// launchArgv orders java's argv: heap, owner flags, platform JVM arguments, launch target, game arguments, then the spec's args.
+// quitPatience keeps part of the default grace period for SIGTERM, in case the game ignores its stop command.
+const quitPatience = 4 * time.Minute
+
+// cmdQuitGame is the preStop hook of game versions that hang on SIGTERM; it sends the stop command and ends together with the container.
+func cmdQuitGame(args []string, _, stderr io.Writer) int {
+	fs := flag.NewFlagSet("quit-game", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	conn, err := rcon.Dial(net.JoinHostPort("127.0.0.1", os.Getenv("RCON_PORT")), os.Getenv("RCON_PASSWORD"), 5*time.Second)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis quit-game: %v\n", err)
+		return 1
+	}
+	if _, err := conn.Execute("stop"); err != nil {
+		fmt.Fprintf(stderr, "felis quit-game: %v\n", err)
+	}
+	// The game waits for every RCON session to end before it exits.
+	_ = conn.Close()
+	time.Sleep(quitPatience)
+	return 0
+}
+
+// launchArgv orders java's argv: heap, the exit on an exhausted heap, owner flags, platform JVM arguments, launch target, game arguments, then the spec's args.
 func launchArgv(java string, l software.Launch, memory, flags string, extra []string) []string {
 	argv := []string{java}
 	if memory != "" {
 		argv = append(argv, "-Xmx"+memory)
 	}
+	argv = append(argv, "-XX:+ExitOnOutOfMemoryError")
 	argv = append(argv, strings.Fields(flags)...)
 	argv = append(argv, l.JVMArgs...)
 	switch {
 	case l.Jar != "":
-		argv = append(argv, "-jar", l.Jar)
+		// "./" keeps java from reading a jar name that starts with "-" as an option.
+		argv = append(argv, "-jar", "./"+l.Jar)
 	case l.MainClass != "":
 		if len(l.Classpath) > 0 {
 			argv = append(argv, "-cp", strings.Join(l.Classpath, string(os.PathListSeparator)))
@@ -217,7 +251,12 @@ func launchEnv(env []string, s software.Spec) []string {
 	if secret == "" {
 		return env
 	}
-	return append(env, "FABRIC_PROXY_SECRET="+secret, "FABRIC_PROXY_HACK_MESSAGE_CHAIN=true")
+	env = append(env, "FABRIC_PROXY_SECRET="+secret, "FABRIC_PROXY_HACK_MESSAGE_CHAIN=true")
+	// LuckPerms and similar mods read the player's UUID before the login query, which Quilt's networking API cannot send early.
+	if _, set := os.LookupEnv(fabricEarlySendEnv); s.Type == software.Fabric && !set {
+		env = append(env, fabricEarlySendEnv+"=true")
+	}
+	return env
 }
 
 func writeServerSettings(dataDir, rconPort, rconPassword string) error {
@@ -235,7 +274,7 @@ func writeServerSettings(dataDir, rconPort, rconPassword string) error {
 		content = upsertProperty(content, "white-list", "false")
 	}
 	content = upsertProperty(content, "server-port", strconv.Itoa(gamePort))
-	content = upsertProperty(content, "online-mode", "false")
+	content = proxiedProperties(content)
 	if rconPassword != "" {
 		if rconPort == "" {
 			rconPort = "25575"

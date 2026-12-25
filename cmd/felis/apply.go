@@ -48,6 +48,9 @@ func cmdApply(args []string, stdout, stderr io.Writer) int {
 	file := fs.String("f", "", "path to JSON server form (required; use - for stdin)")
 	namespace := fs.String("n", "minecraft", "Kubernetes namespace")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if *file == "" {

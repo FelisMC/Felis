@@ -183,7 +183,6 @@ func (c *inClusterNodeControl) Start(ctx context.Context, req nodecontrol.Reques
 }
 
 func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
-	defer c.release()
 	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout(req.Action))
 	defer cancel()
 	ctx, outcome := nodecontrol.WithOutcome(nodecontrol.WithTask(ctx, nodecontrol.TaskInfo{ID: id}))
@@ -206,13 +205,20 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 	c.mu.Unlock()
 	c.finish(ctx, id, err, logBuf.String())
 	if err != nil || !restartsAPI(req) {
+		c.release()
 		return
 	}
 	// The restart replaces this pod, so the result is kept before it.
 	if err := c.restartWorkload(ctx, platform.SAAPI); err != nil {
 		c.finish(ctx, id, fmt.Errorf("restart felis-api: %w", err), logBuf.String())
+		c.release()
+		return
 	}
+	time.AfterFunc(apiRestartWindow, c.release)
 }
+
+// apiRestartWindow is how long a pod that is being replaced takes no further task.
+const apiRestartWindow = 2 * time.Minute
 
 func (c *inClusterNodeControl) release() {
 	c.mu.Lock()
@@ -422,6 +428,9 @@ func (c *inClusterNodeControl) writeConfigSecret(ctx context.Context, sec *corev
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
 		return nil, fmt.Errorf("encode felis.toml: %w", err)
+	}
+	if err := config.CheckTOML(buf.Bytes()); err != nil {
+		return nil, fmt.Errorf("the change is refused, since no Felis process could read the resulting configuration: %w", err)
 	}
 	if sec.Data == nil {
 		sec.Data = make(map[string][]byte)
@@ -1072,18 +1081,27 @@ func (c *inClusterNodeControl) fenceNode(ctx context.Context, nodeName string, s
 		distributed.Fence(&node, metav1.Now())
 		return c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
+	removed := apierrors.IsNotFound(err)
 	switch {
-	case apierrors.IsNotFound(err):
-		fmt.Fprintf(out, "Node %s was removed from the cluster.\n", nodeName)
+	case removed:
+		fmt.Fprintf(out, "The cluster has no node named %s.\n", nodeName)
 	case err != nil:
 		return fmt.Errorf("fence node %q: %w", nodeName, err)
 	default:
 		fmt.Fprintf(out, "Node %s is cordoned, no longer approved, and out of service.\n", nodeName)
 	}
 	stage("release_pods")
+	released, err := c.releasePods(ctx, nodeName, out)
+	if err == nil && removed && released == 0 {
+		return fmt.Errorf("no node named %q, and no server pod is left on one", nodeName)
+	}
+	return err
+}
+
+func (c *inClusterNodeControl) releasePods(ctx context.Context, nodeName string, out io.Writer) (released int, err error) {
 	var pods corev1.PodList
 	if err := c.cl.List(ctx, &pods, client.InNamespace(c.worldNamespace())); err != nil {
-		return fmt.Errorf("list server pods: %w", err)
+		return 0, fmt.Errorf("list server pods: %w", err)
 	}
 	for i := range pods.Items {
 		p := &pods.Items[i]
@@ -1091,11 +1109,12 @@ func (c *inClusterNodeControl) fenceNode(ctx context.Context, nodeName string, s
 			continue
 		}
 		if err := c.cl.Delete(ctx, p, client.GracePeriodSeconds(0)); client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("release pod %s: %w", p.Name, err)
+			return released, fmt.Errorf("release pod %s: %w", p.Name, err)
 		}
+		released++
 		fmt.Fprintf(out, "Released pod %s.\n", p.Name)
 	}
-	return nil
+	return released, nil
 }
 
 // controllerFenceAllowed keeps the controller felis-api runs on and the last online controller in service.
@@ -1170,6 +1189,7 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 	}
 	ov := hostOverview{
 		Host:            "kubernetes",
+		Namespace:       c.controlNS,
 		At:              time.Now().UTC(),
 		Version:         version,
 		Disks:           []hostDisk{},
@@ -1193,7 +1213,7 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 		}
 	}
 	if w, err := c.watchdog(); err == nil {
-		ov.Alerts, ov.Ignored, ov.QuietUntil, ov.AlertsError = w.view(ctx, ov.At)
+		w.describe(ctx, &ov)
 	}
 	if c.offsiteCronJob != "" {
 		ov.Offsite = c.offsiteOverview(ctx, cfg.Offsite)
@@ -1334,5 +1354,11 @@ func pruneSupportBundles(dir string, keep int) {
 	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
 	for _, p := range matches[min(len(matches), keep):] {
 		os.Remove(p)
+	}
+	partial, _ := filepath.Glob(filepath.Join(dir, ".felis-support-*.partial"))
+	for _, p := range partial {
+		if info, err := os.Lstat(p); err == nil && time.Since(info.ModTime()) > time.Hour {
+			os.Remove(p)
+		}
 	}
 }

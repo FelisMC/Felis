@@ -440,19 +440,32 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 		desc = note + "\n\n" + desc
 	}
 
+	// An existing Owner may have an older name that the rule for new accounts refuses.
+	checkUsername := requiredField(lower + " username")
+	if m.operation == bgAddOperator || m.mode == modeBootstrap {
+		checkUsername = func(s string) error { return api.ValidateUsername(strings.TrimSpace(s)) }
+	}
 	fields := []huh.Field{
 		huh.NewNote().Title(subject + " account").Description(desc),
 		huh.NewInput().
 			Title(subject + " username").
 			Value(&m.ownerUser).
-			Validate(requiredField(lower + " username")),
+			Validate(checkUsername),
 		huh.NewInput().
 			Title(subject + " email").
 			Description(emailHint).
 			Placeholder("you@example.com").
-			Value(&m.ownerEmail),
+			Value(&m.ownerEmail).
+			Validate(optionalEmail),
 	}
 	return newFelisForm(huh.NewGroup(fields...))
+}
+
+func optionalEmail(s string) error {
+	if s = strings.TrimSpace(s); s == "" || api.LooksLikeEmail(s) {
+		return nil
+	}
+	return errors.New("enter a valid email address, or leave it empty")
 }
 
 func requiredField(name string) func(string) error {

@@ -213,6 +213,9 @@ func (c *inClusterNodeControl) awaitKeptJob(ctx context.Context, id, name string
 		if t.State == nodecontrol.TaskStateFailed {
 			return errors.New(t.Error)
 		}
+		if t.Request.Action == nodecontrol.ActionRestoreHost {
+			c.mirrorRebuiltTools(ctx, out)
+		}
 		return nil
 	}
 	c.copyJobLog(ctx, name, out)
@@ -306,7 +309,7 @@ func dbRestoreCluster(fs *flag.FlagSet, dir *string, args []string, stdout, stde
 		fmt.Fprintf(stderr, "felis db restore-cluster: %v\n", err)
 		return 1
 	}
-	ns := podNamespace()
+	ns := platform.ControlNamespace()
 	ctx, cancel := signalTimeout(75 * time.Minute)
 	defer cancel()
 	return runClusterTask(ctx, cl, ns, *taskID, "felis db restore-cluster", func(ctx context.Context, out io.Writer) error {
@@ -388,6 +391,13 @@ func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, 
 		fmt.Fprintf(out, "restored %s (schema %d)\n", filepath.Base(bundle), m.SchemaVersion)
 		if safety != "" {
 			fmt.Fprintf(out, "the database as it was before is in %s\n", filepath.Base(safety))
+		}
+		if dir == dbJobDir {
+			return nil
+		}
+		// The panel and the watchdog read the record of this install's own bundles, which are in dbJobDir.
+		if err := dbbackup.RecordNewest(ctx, db.URL, tools, dbJobDir); err != nil {
+			fmt.Fprintf(out, "record this install's newest backup for the panel: %v\n", err)
 		}
 		return nil
 	}

@@ -30,10 +30,18 @@ type podTasks struct {
 	poll    time.Duration
 }
 
-func newPodTasks() (*podTasks, error) {
+func podOpsToken() (string, error) {
 	token := os.Getenv("FELIS_OPS_TOKEN")
 	if token == "" {
-		return nil, errors.New("FELIS_OPS_TOKEN is not set; run this through the felis command on the controller host, which runs it in the felis-api container")
+		return "", errors.New("FELIS_OPS_TOKEN is not set; run this through the felis command on the controller host, which runs it in the felis-api container")
+	}
+	return token, nil
+}
+
+func newPodTasks() (*podTasks, error) {
+	token, err := podOpsToken()
+	if err != nil {
+		return nil, err
 	}
 	return &podTasks{hc: &http.Client{Timeout: 30 * time.Second}, baseURL: podInternalURL, token: token, poll: podTaskPoll}, nil
 }
@@ -135,7 +143,13 @@ func nodeInPod(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "node name")
 	yes := fs.Bool("yes", false, "fence without asking")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil {
+		return 2
+	}
+	if (args[0] == "approve" || args[0] == "fence") && (*name == "" || fs.NArg() > 0) {
+		fmt.Fprintf(stderr, "felis node %s: name one node with -name <node>\n", args[0])
 		return 2
 	}
 	switch args[0] {

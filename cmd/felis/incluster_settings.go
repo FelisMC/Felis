@@ -33,7 +33,7 @@ const (
 func (c *inClusterNodeControl) applyHostSettings(ctx context.Context, p map[string]string, stage func(string), out io.Writer) error {
 	stage("configure")
 	if (p["dbBackupTime"] != "" || p["dbBackupKeep"] != "") && c.dbCronJob == "" {
-		return errors.New("the daily database backup is off: set cronjobs.dbBackup.enabled=true in the Helm values")
+		return errors.New("the daily database backup is off: set backups.enabled=true and cronjobs.dbBackup.enabled=true in the Helm values")
 	}
 	if hm := p["dbBackupTime"]; hm != "" {
 		if err := c.setBackupTime(ctx, hm); err != nil {
