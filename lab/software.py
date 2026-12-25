@@ -192,6 +192,16 @@ def down(name, secs="240"):
     watch(name, secs, lambda now: now.get("phase") == "Stopped")
 
 
+def stays_stopped(name, secs="45"):
+    watch(name, 240, lambda now: now.get("phase") == "Stopped")
+    end = time.time() + float(secs)
+    while time.time() < end:
+        now = status(name)
+        if now and (now["phase"], now["desiredState"]) != ("Stopped", "Stopped"):
+            sys.exit(f"it went on: {json.dumps(now, ensure_ascii=False)[:900]}")
+        time.sleep(3)
+
+
 def ended(name):
     """The last stop was a clean one: the game saved its worlds and no crash is on record."""
     end = time.time() + 30
@@ -1036,7 +1046,7 @@ def undo(name, player, kind, action, target, value="", world="", refusable=""):
 
 
 commands = {f.__name__: f for f in (
-    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, ended, folder, upload, log_has, log_lacks,
+    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, ended, folder, upload, log_has, log_lacks,
     backup, restore, run, typed, mark, marked, answers, protocol, listed, enter, refused, chat_key, bungeecord, identity, change, ban_needs_stop, ban_in_game,
     grant, visible, undo, entries)}
 if __name__ == "__main__":
