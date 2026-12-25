@@ -1,3 +1,3 @@
-# "source:" names the branch to build and test, then one scenario per line
+# "source:" names the branch to build and test, then one scenario per line below it
 source: hunt-fix
 software ubuntu2404 hangs

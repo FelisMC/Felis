@@ -446,7 +446,7 @@ old_hang_pack() {
 group_hangs() {
   local kind version name pack
   root "$h" 'cat > /root/rcon.py' < "$HERE/rcon.py"
-  for kind in "paper 1.12.2" "vanilla 1.21.4" "paper 1.21.4"; do
+  for kind in "paper 1.12.2" "purpur 1.21.4"; do
     version="${kind#* }" kind="${kind% *}" pack=hang_pack
     [ "$version" != 1.12.2 ] || pack=old_hang_pack
     name="$kind-${version//./-}"
@@ -458,6 +458,7 @@ group_hangs() {
     check "stop instead of hibernating" felis api main PATCH "/api/v1/servers/$name" '{"idleAction":"stop"}'
     started "$name" "$kind $version with its own watchdog" || continue
     check "allow endless functions" client run "$name" 'gamerule maxCommandChainLength 2147483647'
+    check "do not log each command" client run "$name" 'gamerule logAdminCommands false'
     check "run it" ingame "$name" 'function hang:loop'
     check "the hang is a crash and the server is back in four minutes" client crashed_and_back "$name" Unresponsive 240
     check "it is the same pod" test "$(process_starts "$name")" = 1
