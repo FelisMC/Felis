@@ -6,7 +6,18 @@ prepare_host "$h"
 use_host "$h"
 
 game_pod() { root "$h" 'k3s kubectl -n minecraft get pod alpha-0 -o jsonpath="{.metadata.uid} {.status.containerStatuses[*].restartCount}"'; }
-rows() { root "$h" 'k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -Atc "select relname, n_live_tup from pg_stat_user_tables order by 1"'; }
+sql() { root "$h" "k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -Atc \"$1\""; }
+rows() { sql "select relname, n_live_tup from pg_stat_user_tables order by 1"; }
+
+# release_user NAME ROLE: the release makes sign-in links for the Owner only, so the token goes into its database.
+release_user() {
+  local uid token hash
+  uid="$(felis api main POST /api/v1/users "{\"username\":\"$1\",\"role\":\"$2\"}" | head -1 | jq -r .id)"
+  token="$(openssl rand -hex 32)"
+  hash="$(printf %s "$token" | sha256sum | cut -d' ' -f1)"
+  sql "insert into setup_tokens (token_hash, user_id, expires_at) values ('$hash', '$uid', now() + interval '10 minutes')" || return 1
+  felis enroll "$1" "$token"
+}
 
 say "install the latest release"
 check "install the release" install_felis "$h" install-1 ""
@@ -14,13 +25,13 @@ check "panel answers" panel_up 300
 check "it is a release" on "$h" 'sudo felis version | head -1 | grep -E "^felis v[0-9]"'
 check "first run" first_run install-1
 check "community mode with every feature" felis feature mode=community customImages=true allowSubmissions=true
-check "an admin" felis mkuser anna admin
-check "a player" felis mkuser ben user
+check "an admin" release_user anna admin
+check "a player" release_user ben user
 check "a server on the release" felis mksrv alpha
 never_idle alpha
 check "running" awake alpha
 check "marker" felis put alpha marker.txt "made by the release"
-check "a backup on the release" felis api main POST /api/v1/servers/alpha/backup
+check "a backup on the release" within 120 felis api main POST /api/v1/servers/alpha/backup
 check "the backup is stored" backed_up alpha manual
 old_backup="$(backups_of alpha | jq -r '.[0].id')"
 check "progress after the backup" felis put alpha marker.txt "after the backup"

@@ -16,10 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { script: hold, servers: "purpur:1.14.1" }
-          - { script: hold, servers: "vanilla:1.14.4 vanilla:1.13.2" }
-          - { script: hold, servers: "paper:1.8.8 paper:1.12.2 paper:1.16.5" }
-          - { script: hold, servers: "paper:1.21.11 vanilla:26.3" }
+          - { script: hold, servers: "paper:1.15.2 paper:1.17.1" }
+          - { script: hold, servers: "vanilla:1.15 vanilla:1.15.2" }
     name: ${{ matrix.script }} ${{ matrix.servers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

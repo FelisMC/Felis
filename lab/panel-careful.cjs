@@ -600,10 +600,10 @@ async function carefulBackups(desk) {
       await until(async () => (await desk.stored("spare", "marker.txt")) === "in the backup", 60, "marker.txt holding the text from the backup", 3000);
     });
     await step(desk, "a running archive download is ended from the job history, whose button fits at 375 px", async () => {
-      await openFiles(desk, "alpha");
-      const status = await desk.answer(/\/files\/download$/, () => desk.click("button", { key: "files:download_folder_item", vars: { name: "logs" } }));
-      ok(status < 300, `starting the download answers ${status}`);
-      await desk.click("link", "servers:tab_backups");
+      // Started without a browser that collects it, the archive stays on offer.
+      const { status, text } = await desk.api("POST", "/api/v1/servers/alpha/files/download?path=logs&dir=true");
+      ok(status < 300, `starting the download answers ${status} ${text}`);
+      await desk.go("/servers/alpha/backups");
       await end.waitFor({ timeout: 90000 });
       await desk.page.setViewportSize({ width: PHONE, height: 812 });
       await sleep(500);

@@ -70,12 +70,16 @@ def owner(jar="main"):
 def mkuser(name, role):
     uid = must("main", "POST", "/api/v1/users", {"username": name, "role": role})["id"]
     link = must("main", "POST", f"/api/v1/users/{uid}/setup-link", {})
-    must(name, "POST", "/api/v1/auth/setup/redeem", {"token": link["token"]})
+    enroll(name, link["token"])
+    print(f"user {name} role {role} id {uid}")
+
+
+def enroll(name, token):
+    must(name, "POST", "/api/v1/auth/setup/redeem", {"token": token})
     secret = must(name, "POST", "/api/v1/account/totp/enroll/begin", {})["secret"]
     with open(path("secrets", name), "w") as f:
         f.write(secret)
     must(name, "POST", "/api/v1/account/totp/enroll/finish", {"code": totp(secret)})
-    print(f"user {name} role {role} id {uid}")
 
 
 def login(name):
@@ -215,5 +219,5 @@ def feature(*pairs):
     print("saved")
 
 
-commands = {f.__name__: f for f in (setup, owner, mkuser, login, feature, mksrv, wait, put, expect, api, refusal, task, task_result, task_refused)}
+commands = {f.__name__: f for f in (setup, owner, mkuser, enroll, login, feature, mksrv, wait, put, expect, api, refusal, task, task_result, task_refused)}
 commands[sys.argv[1]](*sys.argv[2:])
