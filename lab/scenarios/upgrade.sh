@@ -59,8 +59,8 @@ check "the old and the new backup are listed" within 300 new_backup_there
 check "the restored server runs" awake alpha
 
 say "the wrong channel: the release command on a snapshot install"
-install_felis "$h" install-3 ""
-note "the release command on a snapshot install ended with $?: $(tail -n 1 "$OUT/install-3.log" | cut -c 1-300)"
+check "the release command is refused" refused install_felis "$h" install-3 ""
+check "it names the older version and changed nothing" grep -E 'is older; .*Felis was not changed' "$OUT/install-3.log"
 check "the panel works after the release command" signed_in 300
 check "the snapshot command goes on from there" install_felis "$h" install-4 --dev
 check "panel answers" panel_up 420

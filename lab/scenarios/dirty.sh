@@ -38,6 +38,9 @@ own_k3s() {
 
 case "$kind" in
   small)
+    check "a highly available controller is refused on a disk that is too small" refused install_felis "$h" install-0 "--dev --ha"
+    check "it says what the disk needs" grep -E 'needs a disk of at least [0-9]+ GiB' "$OUT/install-0.log"
+    check "it installed nothing before that" root "$h" '! command -v k3s && ! command -v helm'
     check "install with under 2 GB of memory" install_felis "$h" install-1
     root "$h" 'free -m; swapon --show'
     check "panel answers" panel_up 300
