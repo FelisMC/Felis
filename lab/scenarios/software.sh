@@ -88,6 +88,15 @@ native_protocol() {
 
 lookups_dead() { client log_has "$1" lab-after && client log_lacks "$1" 'lab-Java version'; }
 
+# counted SERVER passes when the number was readable and the empty server stopped without the 30-second notice.
+counted() {
+  local conditions notices
+  conditions="$(root "$h" "k3s kubectl -n minecraft get minecraftserver $1 -o json" | jq -c '[.status.conditions[]|select(.type=="PlayersCounted")]')"
+  notices="$(root "$h" "k3s kubectl -n minecraft get events -o json" | jq -c --arg name "$1" '[.items[]|select(.reason=="StopNotice" and .involvedObject.name==$name)|.message]')"
+  echo "$conditions $notices"
+  [ "$notices" = "[]" ] && jq -e 'all(.status == "True")' <<< "$conditions"
+}
+
 # life SERVER TYPE VERSION starts a created server, visits it and stops it.
 life() {
   local name="$1" type="$2" version="$3" title="$2 $3" number promised entered="" visit=must older
@@ -124,6 +133,7 @@ life() {
   # shellcheck disable=SC2016
   [[ "$version" != 1.* ]] || client typed "$name" 'say lab-${java:version}' 'say lab-after'
   must "$title stops" client down "$name" || return
+  check "$title: the platform reads the number of players" counted "$name"
   check "$title saved its worlds, and no crash is on record" client ended "$name"
   [[ "$version" != 1.* ]] || check "$title: a chat line cannot make Log4j evaluate a lookup" lookups_dead "$name"
   [ -z "$entered" ] || check "$title knows the player by the promised identity" client identity "$name" "$entered"
