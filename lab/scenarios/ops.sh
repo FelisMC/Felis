@@ -194,7 +194,7 @@ database() {
   link="$(tr -d '\r' < "$OUT/break-glass.txt" | grep -oE 'setup#token=[A-Za-z0-9_-]+' | tail -1)"
   link="${link#setup#token=}"
   check "break-glass prints a sign-in link" test -n "$link"
-  check "the old password no longer works" felis refusal main POST /api/v1/auth/password/login '{"email":"owner","password":"lab-owner-password-1"}' 401 invalid_credentials
+  check "the old password no longer works" felis refusal main POST /api/v1/auth/password/login '{"email":"owner","password":"lab-owner-password-1"}' 403 password_login_disabled
   check "the Owner's old session is over" felis refusal main GET /api/v1/users "" 401 .
   check "the link signs the Owner in, who sets a new password" felis setup "$link"
   check "the used link is refused" felis refusal anna POST /api/v1/auth/setup/redeem "{\"token\":\"$link\"}" 400 setup_token_invalid

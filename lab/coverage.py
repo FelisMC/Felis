@@ -2311,6 +2311,7 @@ HELP_ONLY = {
     "restore-host": "replaces the whole installation; the offsite scenario covers it",
     "archive-serve": "runs only with backup storage shared by several nodes",
     "node-io": "runs only with several nodes",
+    "controller-watch": "runs only with controller high availability; the ha scenarios cover it",
     "hibernate": "runs only when an idle server is frozen",
     "init-volume": "runs only for servers with a changed volume layout",
 }

@@ -1582,5 +1582,14 @@
     "file": "internal/distributed/migration.go",
     "old": "if !placement.Online(&source) {",
     "new": "if source.Name == \"\" {"
+  },
+  {
+    "name": "TestSwitchingTheAccessMethodAdmitsTheSameCallersAsTheChart in cloudflared.go",
+    "kind": "go",
+    "package": "internal/operator",
+    "test": "TestSwitchingTheAccessMethodAdmitsTheSameCallersAsTheChart",
+    "file": "internal/platform/cloudflared.go",
+    "old": "Values:   []string{\"felis-files\", \"felis-export\", \"felis-restore\", \"felis-backup\"},",
+    "new": "Values:   []string{\"felis-files\", \"felis-export\", \"felis-restore\"},"
   }
 ]

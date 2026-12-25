@@ -41,7 +41,7 @@ tried() {
 }
 
 pod_field() { root "$h" "k3s kubectl -n minecraft get pod $1-0 -o jsonpath='{$2}'" 2>/dev/null; }
-console_of() { root "$h" "k3s kubectl -n minecraft logs $1-0 -c minecraft --tail=4000" > "$OUT/console-$1.txt" 2>&1; }
+console_of() { root "$h" "k3s kubectl -n minecraft logs $1-0 -c minecraft --tail=40000" > "$OUT/console-$1.txt" 2>&1; }
 forwarding_of() { felis api main GET "/api/v1/servers/$1/status" | head -1 | jq -r .software.forwarding; }
 
 names_itself() {
