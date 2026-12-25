@@ -133,7 +133,15 @@ def wait(server, phase, secs="300"):
 def put(server, file, text):
     data = text.encode()
     body = {"content": base64.b64encode(data).decode(), "content_sha256": hashlib.sha256(data).hexdigest()}
-    must("main", "PUT", f"/api/v1/servers/{server}/file?path={urllib.parse.quote(file)}", body)
+    url, end = f"/api/v1/servers/{server}/file?path={urllib.parse.quote(file)}", time.time() + 120
+    while True:
+        status, text, _ = call("main", "PUT", url, json.dumps(body))
+        if "maintenance_in_progress" not in text or time.time() > end:
+            break
+        print("waited for a backup")
+        time.sleep(5)
+    if not 200 <= status < 300:
+        sys.exit(f"PUT {url} -> HTTP {status}\n{text}")
     print("written")
 
 

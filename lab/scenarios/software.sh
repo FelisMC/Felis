@@ -225,6 +225,9 @@ group_vanilla() {
   local jar=4707d00eb834b446575d89a61a11b5d548d8c001
   catalogue vanilla 1.8
   lists vanilla-new
+  # These two wait for open RCON sessions when they stop.
+  one vanilla-114 vanilla 1.14.4
+  one vanilla-115 vanilla 1.15.2
 
   say "custom jar"
   check "download the server of 1.21.4" curl -fsSL -m 600 --retry 3 -o "$LAB/custom.jar" "https://piston-data.mojang.com/v1/objects/$jar/server.jar"
