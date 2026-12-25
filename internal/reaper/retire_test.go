@@ -1,9 +1,14 @@
 package reaper
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
+
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/placement"
 )
 
 // retiring is far from idle, so only its request makes the reaper act.
@@ -65,6 +70,35 @@ func TestRetireDeleteRemovesServerThenRow(t *testing.T) {
 	}
 }
 
+func TestChangesDuringARunKeepTheWorld(t *testing.T) {
+	cancel := func(c *Candidate) { c.RetireRequestedAt, c.RetireDelete = time.Time{}, false }
+	for _, tc := range []struct {
+		name    string
+		archive int
+		change  func(*Candidate)
+	}{
+		{"cancelled while an earlier server is archived", 1, cancel},
+		{"cancelled while its own world is archived", 2, cancel},
+		{"given to another user while its own world is archived", 2, func(c *Candidate) { c.OwnerID = "user-9" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, st, cl, ar := newReaper(DefaultConfig(), retiring("alpha", "user-1", true), retiring("beta", "user-2", true))
+			ar.onArchive = func() {
+				if ar.archives == tc.archive {
+					tc.change(st.byName["beta"])
+				}
+			}
+			mustRun(t, r)
+			if got := cl.deletedPVCs; !reflect.DeepEqual(got, []string{"world-alpha-0"}) {
+				t.Fatalf("volumes deleted: %v, want only alpha's", got)
+			}
+			if got := cl.deletedServers; !reflect.DeepEqual(got, []string{"alpha/uid-alpha"}) {
+				t.Fatalf("servers deleted: %v, want only alpha", got)
+			}
+		})
+	}
+}
+
 func TestRetireReusesOnlyAnArchiveTakenAfterTheRequest(t *testing.T) {
 	c := retiring("gamma", "user-3", false)
 
@@ -91,6 +125,45 @@ func TestRetireExemptServerIgnored(t *testing.T) {
 	sum := mustRun(t, r)
 	if len(st.rec.events) != 0 || ar.archives != 0 || sum.Skipped != 0 {
 		t.Fatalf("exempt server touched: events %v, summary %+v", st.rec.events, sum)
+	}
+}
+
+func TestWorldOnALostNodeNeedsAConfirmationOfThisDeletion(t *testing.T) {
+	lost := fmt.Errorf("%w: node \"w1\" is offline", placement.ErrNodeLost)
+	deletion := retiring("zeta", "user-7", true)
+	confirmed := v1alpha1.WorldLostValue(deletion.RetireRequestedAt)
+	for _, tc := range []struct {
+		name         string
+		candidate    Candidate
+		confirmation string
+		archiveErr   error
+		archives     int
+		deleted      bool
+	}{
+		{"no confirmation", deletion, "", lost, 0, false},
+		{"confirmation of an earlier, cancelled request", deletion, v1alpha1.WorldLostValue(deletion.RetireRequestedAt.Add(-time.Second)), lost, 0, false},
+		{"release instead of deletion", retiring("zeta", "user-7", false), confirmed, lost, 0, false},
+		{"archive fails while the node is online", deletion, confirmed, errors.New("upload failed"), 0, false},
+		{"node returned", deletion, confirmed, nil, 1, true},
+		{"confirmed loss", deletion, confirmed, lost, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, st, cl, ar := newReaper(DefaultConfig(), tc.candidate)
+			crd := cl.crds["zeta"]
+			crd.WorldLost = tc.confirmation
+			cl.crds["zeta"] = crd
+			ar.archiveErr = tc.archiveErr
+			mustRun(t, r)
+			if got := len(cl.deletedPVCs) == 1 && len(cl.deletedServers) == 1; got != tc.deleted || cl.deletePVCCalls > 1 {
+				t.Fatalf("volumes deleted %v, servers deleted %v, want deleted=%t", cl.deletedPVCs, cl.deletedServers, tc.deleted)
+			}
+			if !tc.deleted && (cl.deletePVCCalls != 0 || len(cl.deletedServers) != 0) {
+				t.Fatalf("the world was touched: %d volume deletions, servers %v", cl.deletePVCCalls, cl.deletedServers)
+			}
+			if ar.archives != tc.archives || len(st.backups) != tc.archives {
+				t.Fatalf("archives = %d, recorded %d, want %d", ar.archives, len(st.backups), tc.archives)
+			}
+		})
 	}
 }
 

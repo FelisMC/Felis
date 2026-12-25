@@ -201,6 +201,7 @@ type fakeBackup struct {
 	skipped            int
 	verifiedAt         time.Time
 	corruptAt          time.Time
+	held               bool
 }
 
 type fakeStore struct {
@@ -228,6 +229,23 @@ func (s *fakeStore) ListActiveServers(context.Context) ([]Candidate, error) {
 		out = append(out, *s.byName[n])
 	}
 	return out, nil
+}
+
+func (s *fakeStore) ActiveServer(_ context.Context, name string) (Candidate, bool, error) {
+	c := s.byName[name]
+	if c == nil {
+		return Candidate{}, false, nil
+	}
+	return *c, true, nil
+}
+
+func (s *fakeStore) StartRemoval(_ context.Context, c Candidate) error {
+	cur := s.byName[c.Name]
+	if cur == nil || cur.OwnerID != c.OwnerID || !cur.LastActiveAt.Equal(c.LastActiveAt) ||
+		!cur.RetireRequestedAt.Equal(c.RetireRequestedAt) || cur.RetireDelete != c.RetireDelete {
+		return ErrNotQuiet
+	}
+	return nil
 }
 
 func (s *fakeStore) FreshBackup(_ context.Context, server string, since time.Time) (Fresh, bool, error) {
@@ -266,6 +284,7 @@ func (s *fakeStore) ReleaseWorld(_ context.Context, name string, at time.Time, c
 	c.LastActiveAt = at
 	c.Warned3dAt = time.Time{}
 	c.Warned1dAt = time.Time{}
+	c.IdleNoticeAt = time.Time{}
 	if !c.RetireDelete {
 		c.RetireRequestedAt = time.Time{}
 	}
@@ -281,7 +300,7 @@ func (s *fakeStore) DeleteServerRow(_ context.Context, name string, _ time.Time)
 	}
 	c := s.byName[name]
 	if c == nil || !c.RetireDelete {
-		return nil
+		return ErrNotQuiet
 	}
 	delete(s.byName, name)
 	for i, n := range s.order {
@@ -300,7 +319,20 @@ func (s *fakeStore) RestartClock(_ context.Context, name string, at time.Time) e
 	c.LastActiveAt = at
 	c.Warned3dAt = time.Time{}
 	c.Warned1dAt = time.Time{}
+	c.IdleNoticeAt = time.Time{}
 	s.rec.add("restartClock")
+	return nil
+}
+
+func (s *fakeStore) BeginRun(_ context.Context, now time.Time, _ bool) (time.Time, error) {
+	return now, nil
+}
+
+func (s *fakeStore) SetIdleNotice(_ context.Context, name string, at time.Time) error {
+	c := s.byName[name]
+	c.IdleNoticeAt = at
+	c.Warned3dAt = time.Time{}
+	c.Warned1dAt = time.Time{}
 	return nil
 }
 
@@ -349,14 +381,16 @@ func (s *fakeStore) ListExpiredBackups(_ context.Context, now time.Time) ([]Stor
 	return out, nil
 }
 
-func (s *fakeStore) MarkBackupDeleted(_ context.Context, id string, at time.Time) error {
-	for _, b := range s.backups {
-		if b.id == id {
-			b.status = "deleted"
-			return nil
-		}
+func (s *fakeStore) DeleteBackup(_ context.Context, id string, _ time.Time, remove func() error) (bool, error) {
+	b, err := s.find(id)
+	if err != nil || b.held {
+		return false, err
 	}
-	return fmt.Errorf("no backup %s", id)
+	if err := remove(); err != nil {
+		return false, err
+	}
+	b.status = "deleted"
+	return true, nil
 }
 
 func (s *fakeStore) BackupsToVerify(_ context.Context, checkedBefore time.Time, limit int) ([]StoredBackup, error) {
@@ -432,12 +466,16 @@ func (s *fakeStore) Audit(_ context.Context, rec AuditRecord) error {
 	return nil
 }
 
+// newReaper gives every candidate the notice that regular runs would have recorded by testNow.
 func newReaper(cfg Config, cands ...Candidate) (*Reaper, *fakeStore, *fakeCluster, *fakeArchiver) {
 	rec := &recorder{}
 	st := &fakeStore{rec: rec, clock: testNow, byName: map[string]*Candidate{}}
 	cl := &fakeCluster{rec: rec, crds: map[string]ServerCRD{}, inspectErr: map[string]error{}}
 	for i := range cands {
 		cc := cands[i]
+		if due := cc.LastActiveAt.Add(cfg.IdleBeforeReap - cfg.Notice()); due.Before(testNow) {
+			cc.IdleNoticeAt = due
+		}
 		st.byName[cc.Name] = &cc
 		st.order = append(st.order, cc.Name)
 		cl.crds[cc.Name] = ServerCRD{PVC: "world-" + cc.Name + "-0", UID: "uid-" + cc.Name}
@@ -472,6 +510,16 @@ func TestReapExemptServerNeverTouched(t *testing.T) {
 	}
 	if st.byName["lobby"].OwnerID != "" || len(st.released) != 0 {
 		t.Fatalf("exempt server ownership mutated")
+	}
+}
+
+func TestProtectedServerIsNotReapedForInactivity(t *testing.T) {
+	r, st, cl, ar := newReaper(DefaultConfig(),
+		Candidate{Name: "kept", OwnerID: "user-7", Protected: true, LastActiveAt: idleBy(100 * Day)})
+
+	sum := mustRun(t, r)
+	if sum.WorldsReaped != 0 || ar.archives != 0 || cl.deletePVCCalls != 0 || len(st.released) != 0 {
+		t.Fatalf("protected server was reaped: %+v archives=%d deletePVC=%d released=%v", sum, ar.archives, cl.deletePVCCalls, st.released)
 	}
 }
 
@@ -747,6 +795,24 @@ func TestExpiredBackupsDeleted(t *testing.T) {
 	}
 }
 
+func TestBackupHeldAfterTheListingKeepsItsArchive(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxLocalBytes = 10
+	r, st, _, ar := newReaper(cfg, Candidate{Name: "idle", OwnerID: "user-1", LastActiveAt: idleBy(20 * Day)})
+	st.backups = []*fakeBackup{
+		{id: "evictable", server: "s1", ref: "ref-evictable", reason: "manual", size: 20, status: "present", createdAt: idleBy(5 * Day), expires: testNow.Add(30 * Day), held: true},
+		{id: "expired", server: "s2", ref: "ref-expired", reason: ReasonInactive, size: 20, status: "present", createdAt: idleBy(120 * Day), expires: idleBy(1 * Day), held: true},
+	}
+
+	sum := mustRun(t, r)
+	if len(ar.deletes) != 0 {
+		t.Fatalf("deleted archives = %v, want none", ar.deletes)
+	}
+	if sum.EvictedEarly != 0 || sum.BackupsExpired != 0 {
+		t.Fatalf("summary = %+v, want no backup counted as removed", sum)
+	}
+}
+
 func checking(r *Reaper, ar *fakeArchiver) *checkingArchiver {
 	c := &checkingArchiver{fakeArchiver: ar, corrupt: map[string]bool{}}
 	r.Archiver = c
@@ -918,7 +984,10 @@ func TestRunRetentionTouchesNoWorld(t *testing.T) {
 		{id: "keep", server: "s2", ref: "ref-keep", size: 5, status: "present", createdAt: idleBy(10 * Day), expires: testNow.Add(80 * Day)},
 	}
 
-	sum := r.RunRetention(context.Background())
+	sum, err := r.RunRetention(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if sum.Evaluated != 0 || sum.WorldsReaped != 0 || ar.archives != 0 {
 		t.Fatalf("retention looked at servers: %+v", sum)
 	}

@@ -30,7 +30,7 @@ import (
 const TokenEnv = "FELIS_ARCHIVE_TOKEN"
 const KeyEnv = "FELIS_ARCHIVE_KEY"
 const Annotation = "felis.lolicon.best/archive-transfer"
-const DefaultLimit int64 = 100 << 30
+const DefaultLimit = backup.MaxArchiveBytes
 
 var idRE = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
@@ -58,6 +58,8 @@ type Receipt struct {
 	Ref    string `json:"ref"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// Declined means the sender ended the transfer without an archive.
+	Declined bool `json:"declined,omitempty"`
 }
 
 type Client struct {
@@ -163,8 +165,12 @@ func (s *Server) handleInspectArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	local := &backup.TarLocal{BackupRoot: s.Root}
 	sum, err := local.Verify(r.Context(), backup.ArchiveRef(q.Ref), "")
-	if err != nil {
+	if errors.Is(err, backup.ErrCorrupt) {
 		http.Error(w, "archive is absent or corrupt", http.StatusUnprocessableEntity)
+		return
+	}
+	if err != nil {
+		http.Error(w, "archive could not be read", http.StatusInternalServerError)
 		return
 	}
 	st, err := os.Stat(q.Ref)
@@ -338,6 +344,11 @@ func (s *Server) receive(path string, body io.Reader, limit int64) (int64, []byt
 }
 
 func (s *Server) upload(r *http.Request, t Ticket) error {
+	if r.Header.Get(worldexport.DeclinedHeader) != "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.commitReceipt(t, Receipt{Ref: t.Ref, Declined: true})
+	}
 	tmp := filepath.Join(s.Root, "."+filepath.Base(t.Ref)+".partial")
 	n, hash, err := s.receive(tmp, r.Body, t.Limit)
 	if err != nil {
@@ -367,8 +378,12 @@ func (s *Server) upload(r *http.Request, t Ticket) error {
 	if err = syncDir(s.Root); err != nil {
 		return err
 	}
+	return s.commitReceipt(t, Receipt{Ref: t.Ref, Size: n, SHA256: sum})
+}
+
+func (s *Server) commitReceipt(t Ticket, rec Receipt) error {
 	journal := filepath.Join(s.Root, ".transfers", t.ID+".json")
-	if err := writeSyncedJSON(journal, os.O_EXCL, Receipt{Ref: t.Ref, Size: n, SHA256: sum}); err != nil {
+	if err := writeSyncedJSON(journal, os.O_EXCL, rec); err != nil {
 		return err
 	}
 	return syncDir(filepath.Dir(journal))
@@ -436,6 +451,9 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("archive download: %s", resp.Status)
 	}
+	if err := backup.CheckDownloadRoom(filepath.Dir(dest), resp.ContentLength); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -467,6 +485,9 @@ func (c Client) Inspect(ctx context.Context, ref string) (Receipt, error) {
 		return Receipt{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		return Receipt{}, fmt.Errorf("%w: %s", backup.ErrCorrupt, ref)
+	}
 	if resp.StatusCode != 200 {
 		return Receipt{}, fmt.Errorf("archive inspect: %s", resp.Status)
 	}

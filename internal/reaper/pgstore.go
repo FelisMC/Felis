@@ -15,10 +15,42 @@ type PGStore struct {
 
 func NewPGStore(db *sql.DB) *PGStore { return &PGStore{db: db} }
 
+const activeServers = `SELECT name, owner_id, protected, last_active_at, warned_3d_at, warned_1d_at, idle_notice_at, retire_requested_at, retire_delete
+	FROM servers WHERE deleted_at IS NULL`
+
 func (s *PGStore) ListActiveServers(ctx context.Context) ([]Candidate, error) {
-	const q = `SELECT name, owner_id, last_active_at, warned_3d_at, warned_1d_at, retire_requested_at, retire_delete
-		FROM servers WHERE deleted_at IS NULL ORDER BY name`
-	rows, err := s.db.QueryContext(ctx, q)
+	return s.queryCandidates(ctx, activeServers+` ORDER BY name`)
+}
+
+func (s *PGStore) ActiveServer(ctx context.Context, name string) (Candidate, bool, error) {
+	found, err := s.queryCandidates(ctx, activeServers+` AND name = $1`, name)
+	if err != nil || len(found) == 0 {
+		return Candidate{}, false, err
+	}
+	return found[0], true, nil
+}
+
+func (s *PGStore) StartRemoval(ctx context.Context, c Candidate) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE servers SET removal_started_at = now()
+		 WHERE name = $1 AND deleted_at IS NULL AND COALESCE(owner_id, '') = $2 AND last_active_at = $3
+		   AND retire_requested_at IS NOT DISTINCT FROM $4 AND retire_delete = $5 AND protected = $6`,
+		c.Name, c.OwnerID, c.LastActiveAt, sql.NullTime{Time: c.RetireRequestedAt, Valid: c.retiring()}, c.RetireDelete, c.Protected)
+	if err != nil {
+		return fmt.Errorf("mark the removal: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("mark the removal: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: its owner, activity or request changed during this run", ErrNotQuiet)
+	}
+	return nil
+}
+
+func (s *PGStore) queryCandidates(ctx context.Context, q string, args ...any) ([]Candidate, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -29,21 +61,15 @@ func (s *PGStore) ListActiveServers(ctx context.Context) ([]Candidate, error) {
 			c      Candidate
 			owner  sql.NullString
 			w3, w1 sql.NullTime
+			notice sql.NullTime
 			retire sql.NullTime
 		)
-		if err := rows.Scan(&c.Name, &owner, &c.LastActiveAt, &w3, &w1, &retire, &c.RetireDelete); err != nil {
+		if err := rows.Scan(&c.Name, &owner, &c.Protected, &c.LastActiveAt, &w3, &w1, &notice, &retire, &c.RetireDelete); err != nil {
 			return nil, err
 		}
 		c.OwnerID = owner.String
-		if w3.Valid {
-			c.Warned3dAt = w3.Time
-		}
-		if w1.Valid {
-			c.Warned1dAt = w1.Time
-		}
-		if retire.Valid {
-			c.RetireRequestedAt = retire.Time
-		}
+		c.Warned3dAt, c.Warned1dAt = w3.Time, w1.Time
+		c.IdleNoticeAt, c.RetireRequestedAt = notice.Time, retire.Time
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -67,10 +93,13 @@ func (s *PGStore) FreshBackup(ctx context.Context, server string, since time.Tim
 	return f, true, nil
 }
 
+// InsertBackup follows an account migration that was redeemed while the backup ran.
 func (s *PGStore) InsertBackup(ctx context.Context, rec BackupRecord) error {
 	const q = `INSERT INTO world_backups
 		(id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at, sha256, skipped_entries, software)
-		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, 'present', now(), $7, NULLIF($8, ''), $9, $10::jsonb) ON CONFLICT (id) DO NOTHING`
+		VALUES ($1, $2, COALESCE((SELECT m.target_user_id FROM account_migrations m
+			WHERE m.source_user_id = $3 AND m.state = 'redeemed' AND m.redeemed_at > now() - interval '1 day'
+			ORDER BY m.redeemed_at DESC LIMIT 1), NULLIF($3, '')), $4, $5, $6, 'present', COALESCE($11, now()), $7, NULLIF($8, ''), $9, $10::jsonb) ON CONFLICT (id) DO NOTHING`
 	var software sql.NullString
 	if rec.Software != nil {
 		b, err := json.Marshal(rec.Software)
@@ -81,11 +110,11 @@ func (s *PGStore) InsertBackup(ctx context.Context, rec BackupRecord) error {
 	}
 	_, err := s.db.ExecContext(ctx, q,
 		rec.ID, rec.ServerName, rec.FormerOwner, rec.BackupRef, rec.SizeBytes, rec.Reason, rec.ExpiresAt,
-		rec.SHA256, rec.SkippedEntries, software)
+		rec.SHA256, rec.SkippedEntries, software, sql.NullTime{Time: rec.TakenAt, Valid: !rec.TakenAt.IsZero()})
 	return err
 }
 
-// ReleaseWorld preserves resource sizes, clears the former owner's tags and wake grants, and completes release requests while retaining pending deletions.
+// ReleaseWorld preserves resource sizes, clears the former owner's tags, collaborators and wake grants, and completes release requests while retaining pending deletions.
 func (s *PGStore) ReleaseWorld(ctx context.Context, name string, at time.Time, clearPorts func(string) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -104,9 +133,12 @@ func (s *PGStore) ReleaseWorld(ctx context.Context, name string, at time.Time, c
 	}
 	const q = `WITH released AS (
 		UPDATE servers
-		SET owner_id = NULL, last_active_at = $2, warned_3d_at = NULL, warned_1d_at = NULL, tags = '{}',
-		    retire_requested_at = CASE WHEN retire_delete THEN retire_requested_at END
-		WHERE name = $1 AND deleted_at IS NULL RETURNING name)
+		SET owner_id = NULL, last_active_at = $2, warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL,
+		    restored_backup_id = NULL, restored_at = NULL, tags = '{}',
+		    retire_requested_at = CASE WHEN retire_delete THEN retire_requested_at END,
+		    removal_started_at = CASE WHEN retire_delete THEN removal_started_at END
+		WHERE name = $1 AND deleted_at IS NULL RETURNING name),
+	collaborators AS (DELETE FROM server_collaborators WHERE server_name IN (SELECT name FROM released))
 		DELETE FROM server_allowlist WHERE server_name IN (SELECT name FROM released)`
 	if _, err := tx.ExecContext(ctx, q, name, at); err != nil {
 		return err
@@ -127,20 +159,80 @@ func (s *PGStore) ReleaseWorld(ctx context.Context, name string, at time.Time, c
 func (s *PGStore) DeleteServerRow(ctx context.Context, name string, at time.Time) error {
 	const q = `WITH gone AS (
 		UPDATE servers
-		SET deleted_at = $2, owner_id = NULL, retire_requested_at = NULL, retire_delete = false,
-		    warned_3d_at = NULL, warned_1d_at = NULL
+		SET deleted_at = $2, owner_id = NULL, retire_requested_at = NULL, retire_delete = false, removal_started_at = NULL,
+		    warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL
 		WHERE name = $1 AND deleted_at IS NULL AND retire_delete RETURNING name),
-	aliases AS (DELETE FROM server_aliases WHERE server_name IN (SELECT name FROM gone))
-	DELETE FROM server_allowlist WHERE server_name IN (SELECT name FROM gone)`
+	aliases AS (DELETE FROM server_aliases WHERE server_name IN (SELECT name FROM gone)),
+	allowed AS (DELETE FROM server_allowlist WHERE server_name IN (SELECT name FROM gone))
+	SELECT count(*) FROM gone`
+	var gone int
+	if err := s.db.QueryRowContext(ctx, q, name, at).Scan(&gone); err != nil {
+		return err
+	}
+	if gone == 0 {
+		return fmt.Errorf("%w: its deletion was cancelled", ErrNotQuiet)
+	}
+	return nil
+}
+
+func (s *PGStore) RestartClock(ctx context.Context, name string, at time.Time) error {
+	const q = `UPDATE servers SET last_active_at = $2, removal_started_at = NULL,
+		  warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL
+		WHERE name = $1 AND deleted_at IS NULL`
 	_, err := s.db.ExecContext(ctx, q, name, at)
 	return err
 }
 
-func (s *PGStore) RestartClock(ctx context.Context, name string, at time.Time) error {
-	const q = `UPDATE servers SET last_active_at = $2, warned_3d_at = NULL, warned_1d_at = NULL
-		WHERE name = $1 AND deleted_at IS NULL`
-	_, err := s.db.ExecContext(ctx, q, name, at)
+// SetIdleNotice starts a new notice period, or ends it when at is zero; the warnings start over either way.
+func (s *PGStore) SetIdleNotice(ctx context.Context, name string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE servers SET idle_notice_at = $2, warned_3d_at = NULL, warned_1d_at = NULL
+		 WHERE name = $1 AND deleted_at IS NULL`, name, sql.NullTime{Time: at, Valid: !at.IsZero()})
 	return err
+}
+
+func (s *PGStore) BeginRun(ctx context.Context, now time.Time, clockUnsynced bool) (time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer tx.Rollback()
+	var last, until, asOf sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT last_run_at, hold_until, hold_as_of FROM reaper_state FOR UPDATE`).Scan(&last, &until, &asOf)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, err
+	}
+	extended := sql.NullTime{Time: now.Add(absenceHold), Valid: true}
+	switch {
+	case last.Valid && now.Sub(last.Time) > absence:
+		// A run made during a hold may have used a wrong clock, so the time before that hold stays.
+		if !until.Valid {
+			asOf = last
+		}
+		until = extended
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE servers SET idle_notice_at = NULL, warned_3d_at = NULL, warned_1d_at = NULL WHERE idle_notice_at IS NOT NULL`); err != nil {
+			return time.Time{}, err
+		}
+	case until.Valid && clockUnsynced:
+		until = extended
+	case now.Before(last.Time) || !now.Before(until.Time):
+		until, asOf = sql.NullTime{}, sql.NullTime{}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO reaper_state (last_run_at, hold_until, hold_as_of) VALUES ($1, $2, $3)
+		 ON CONFLICT (only_row) DO UPDATE SET last_run_at = EXCLUDED.last_run_at,
+		   hold_until = EXCLUDED.hold_until, hold_as_of = EXCLUDED.hold_as_of`,
+		now, until, asOf); err != nil {
+		return time.Time{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return time.Time{}, err
+	}
+	if asOf.Valid && asOf.Time.Before(now) {
+		return asOf.Time, nil
+	}
+	return now, nil
 }
 
 func (s *PGStore) MarkWarned(ctx context.Context, name string, tier Tier, at time.Time) error {
@@ -171,26 +263,37 @@ func (s *PGStore) EvictableBackups(ctx context.Context) ([]StoredBackup, error) 
 	SELECT b.id, b.server_name, b.backup_ref, b.size_bytes, b.reason, COALESCE(b.sha256, '')
 	FROM world_backups b
 	JOIN owner_bytes o ON o.owner = COALESCE(b.former_owner, '')
-	WHERE b.status = 'present' AND b.reason NOT IN ('inactive_15d', 'released')
+	WHERE b.status = 'present' AND b.reason NOT IN ('inactive_15d', 'released') AND ` + notHeld + `
 	ORDER BY o.total_bytes DESC, b.created_at ASC`
 	return s.queryBackups(ctx, q)
 }
 
+// notHeld leaves out backups that an accepted restore still has to read, and the one a world was restored from until a newer copy exists.
+const notHeld = `(b.held_until IS NULL OR b.held_until <= now()) AND NOT EXISTS (
+	  SELECT 1 FROM servers s WHERE s.restored_backup_id = b.id AND s.deleted_at IS NULL AND b.corrupt_at IS NULL
+	    AND NOT EXISTS (SELECT 1 FROM world_backups n WHERE n.server_name = s.name
+	      AND n.status = 'present' AND n.corrupt_at IS NULL AND n.created_at >= s.restored_at))`
+
 // ExcessBackups scopes retention to owner, server and reason; protect always excludes a backup needed by a chained restore.
 func (s *PGStore) ExcessBackups(ctx context.Context, server, owner, reason string, keep int, protect string) ([]StoredBackup, error) {
-	const q = `SELECT id, server_name, backup_ref, size_bytes, reason, COALESCE(sha256, '') FROM world_backups
-		WHERE server_name = $1 AND COALESCE(former_owner, '') = $5 AND status = 'present' AND reason = $2 AND id <> $4
-		ORDER BY corrupt_at IS NULL DESC, created_at DESC OFFSET $3`
-	out, err := s.queryBackups(ctx, q, server, reason, keep, protect, owner)
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, err
+	const q = `SELECT id, server_name, backup_ref, size_bytes, reason, COALESCE(sha256, '') FROM (
+		  SELECT *, row_number() OVER (ORDER BY corrupt_at IS NULL DESC, created_at DESC) AS place FROM world_backups
+		  WHERE server_name = $1 AND COALESCE(former_owner, '') = $5 AND status = 'present' AND reason = $2 AND id <> $4) b
+		WHERE place > $3 AND ` + notHeld + ` ORDER BY place DESC`
+	return s.queryBackups(ctx, q, server, reason, keep, protect, owner)
 }
 
 func (s *PGStore) ListExpiredBackups(ctx context.Context, now time.Time) ([]StoredBackup, error) {
-	const q = `SELECT id, server_name, backup_ref, size_bytes, reason, COALESCE(sha256, '') FROM world_backups
-		WHERE (status = 'present' AND expires_at < $1) OR status = 'expired' ORDER BY expires_at ASC`
+	// A replica stays until a newer copy of the world replaces it.
+	const q = `SELECT id, server_name, backup_ref, size_bytes, reason, COALESCE(sha256, '') FROM world_backups b
+		WHERE (status = 'present' AND expires_at < $1 AND ` + notHeld + ` AND NOT (reason = 'replica' AND corrupt_at IS NULL
+		    AND EXISTS (SELECT 1 FROM servers s WHERE s.name = b.server_name AND s.deleted_at IS NULL
+		      AND s.owner_id IS NOT DISTINCT FROM b.former_owner)
+		    AND NOT EXISTS (SELECT 1 FROM world_backups n WHERE n.server_name = b.server_name
+		      AND n.former_owner IS NOT DISTINCT FROM b.former_owner AND n.status = 'present'
+		      AND n.corrupt_at IS NULL AND n.created_at > b.created_at)))
+		  OR status = 'expired'
+		ORDER BY expires_at ASC`
 	return s.queryBackups(ctx, q, now)
 }
 
@@ -248,10 +351,32 @@ func (s *PGStore) LiveBackupRefs(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-func (s *PGStore) MarkBackupDeleted(ctx context.Context, id string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE world_backups SET status = 'deleted', deleted_at = $2 WHERE id = $1`, id, at)
-	return err
+// DeleteBackup keeps the row locked against HoldBackup until remove has deleted the archive.
+func (s *PGStore) DeleteBackup(ctx context.Context, id string, at time.Time, remove func() error) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	// The transaction stays idle while remove runs.
+	if _, err := tx.ExecContext(ctx, `SET LOCAL idle_in_transaction_session_timeout = 0`); err != nil {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE world_backups b SET status = 'deleted', deleted_at = $2
+		WHERE b.id = $1 AND (b.status = 'expired' OR (b.status = 'present' AND `+notHeld+`))`, id, at)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, err
+	}
+	if err := remove(); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // VerifiedEmail returns sql.ErrNoRows when the user has no verified address.

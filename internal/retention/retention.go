@@ -141,7 +141,15 @@ func ExportAudit(ctx context.Context, db *sql.DB, since, until time.Time, w io.W
 		FROM audit_logs
 		WHERE ($1::timestamptz IS NULL OR created_at >= $1) AND ($2::timestamptz IS NULL OR created_at < $2)
 		ORDER BY created_at, id`
-	rows, err := db.QueryContext(ctx, q, nullTime(since), nullTime(until))
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if err := liftTimeouts(ctx, tx); err != nil {
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx, q, nullTime(since), nullTime(until))
 	if err != nil {
 		return 0, err
 	}
@@ -167,6 +175,19 @@ func ExportAudit(ctx context.Context, db *sql.DB, since, until time.Time, w io.W
 		n++
 	}
 	return n, rows.Err()
+}
+
+// liftTimeouts leaves the caller's context as the only time limit of tx.
+func liftTimeouts(ctx context.Context, tx *sql.Tx) error {
+	for _, q := range []string{
+		`SET LOCAL statement_timeout = 0`,
+		`SET LOCAL idle_in_transaction_session_timeout = 0`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("%s: %w", q, err)
+		}
+	}
+	return nil
 }
 
 func nullTime(t time.Time) sql.NullTime {

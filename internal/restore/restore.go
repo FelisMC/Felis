@@ -62,7 +62,7 @@ const (
 	defaultDeadline       = 30 * time.Minute
 	defaultCPULimit       = "1"
 	defaultMemLimit       = "1Gi"
-	defaultTTL            = 10 * time.Minute
+	defaultTTL            = time.Hour // felis-api records a finished restore from its Job
 )
 
 func (c Config) withDefaults() Config {

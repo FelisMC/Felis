@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	defaultMaxRestoreBytes int64 = 128 << 30 // 128 GiB
+	MaxArchiveBytes int64 = 16 << 40 // 16 TiB
 	// maxArchiveEntries bounds the path set a restore keeps in memory.
 	maxArchiveEntries = 2_000_000
 )
@@ -52,7 +52,7 @@ func (t *TarLocal) maxRestoreBytes() int64 {
 	if t.MaxRestoreBytes > 0 {
 		return t.MaxRestoreBytes
 	}
-	return defaultMaxRestoreBytes
+	return MaxArchiveBytes
 }
 
 func (t *TarLocal) now() time.Time {
@@ -102,7 +102,7 @@ func (t *TarLocal) Archive(ctx context.Context, server, pvc string) (Archived, e
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 
-	entries, _, err := verifyArchive(ctx, tmp, sum, t.maxRestoreBytes())
+	entries, _, err := verifyArchive(ctx, tmp, sum, t.maxRestoreBytes(), nil)
 	if err == nil && entries != st.entries {
 		err = fmt.Errorf("%w: %s: %d entries read back, %d written", ErrCorrupt, tmp, entries, st.entries)
 	}
@@ -126,14 +126,28 @@ func (t *TarLocal) Archive(ctx context.Context, server, pvc string) (Archived, e
 }
 
 func (t *TarLocal) Verify(ctx context.Context, ref ArchiveRef, want string) (string, error) {
-	_, sum, err := verifyArchive(ctx, string(ref), want, t.maxRestoreBytes())
+	_, sum, err := verifyArchive(ctx, string(ref), want, t.maxRestoreBytes(), nil)
 	return sum, err
 }
 
-// verifyArchive reads through gzip EOF and validates tar entries and optional digest; open or cancellation errors remain distinct from corruption.
-func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, string, error) {
+// sourceReader keeps the first read error, which says nothing about the contents.
+type sourceReader struct {
+	r   io.Reader
+	err error
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if s.err == nil && err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+	}
+	return n, err
+}
+
+// verifyArchive checks the gzip stream, the tar entries and the optional digest, and keeps open, read and cancellation errors distinct from corruption.
+func verifyArchive(ctx context.Context, p, want string, maxBytes int64, visit func(rel string, size int64)) (int, string, error) {
 	if maxBytes <= 0 {
-		maxBytes = defaultMaxRestoreBytes
+		maxBytes = MaxArchiveBytes
 	}
 	f, err := os.Open(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -144,10 +158,14 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 	}
 	defer f.Close()
 	h := sha256.New()
-	raw := io.TeeReader(f, h)
+	src := &sourceReader{r: f}
+	raw := io.TeeReader(src, h)
 	corrupt := func(err error) (int, string, error) {
 		if ctx.Err() != nil {
 			return 0, "", ctx.Err()
+		}
+		if src.err != nil {
+			return 0, "", fmt.Errorf("backup: read archive: %w", src.err)
 		}
 		return 0, "", fmt.Errorf("%w: %s: %w", ErrCorrupt, p, err)
 	}
@@ -163,7 +181,7 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 		if ctx.Err() != nil {
 			return 0, "", ctx.Err()
 		}
-		_, err := tr.Next()
+		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -172,6 +190,10 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 		}
 		if entries >= maxArchiveEntries {
 			return corrupt(ErrTooManyEntries)
+		}
+		rel, err := cleanTarRel(hdr.Name)
+		if err != nil {
+			return corrupt(err)
 		}
 		n, err := io.Copy(io.Discard, io.LimitReader(tr, limitPlusOne(remaining)))
 		if err != nil {
@@ -182,6 +204,9 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 		}
 		remaining -= n
 		entries++
+		if visit != nil && hdr.Typeflag == tar.TypeReg {
+			visit(rel, n)
+		}
 	}
 	// Read past the tar end marker to verify the gzip trailer CRC and length.
 	n, err := io.Copy(io.Discard, io.LimitReader(gz, limitPlusOne(remaining)))
@@ -277,15 +302,19 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	if err := os.MkdirAll(dstDir, 0o750); err != nil {
 		return fmt.Errorf("backup: mkdir restore target: %w", err)
 	}
-	maxBytes := t.maxRestoreBytes()
-	if _, _, err := verifyArchive(ctx, string(ref), wantSHA256, maxBytes); err != nil {
-		return err
-	}
 	root, err := os.OpenRoot(dstDir)
 	if err != nil {
 		return fmt.Errorf("backup: open restore target: %w", err)
 	}
 	defer root.Close()
+	maxBytes := t.maxRestoreBytes()
+	growth := restoreGrowth{root: root}
+	if _, _, err := verifyArchive(ctx, string(ref), wantSHA256, maxBytes, growth.add); err != nil {
+		return err
+	}
+	if err := checkRestoreRoom(dstDir, growth.peak); err != nil {
+		return err
+	}
 
 	f, err := os.Open(string(ref))
 	if err != nil {
@@ -304,12 +333,20 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	if err != nil {
 		return err
 	}
+	_, archivedHalfRestored := keep[IncompleteRestoreMarker]
 	keep[IncompleteRestoreMarker] = struct{}{}
 	if err := pruneToManifest(root, keep); err != nil {
 		return err
 	}
 	if err := restoreDirMeta(root, dirs, own); err != nil {
 		return err
+	}
+	// The marker may only disappear once the restored files would survive a power cut.
+	if err := syncFilesystem(root); err != nil {
+		return fmt.Errorf("backup: sync restored world: %w", err)
+	}
+	if archivedHalfRestored {
+		return nil
 	}
 	if err := root.Remove(IncompleteRestoreMarker); err != nil {
 		return fmt.Errorf("backup: clear restore marker: %w", err)
@@ -329,7 +366,7 @@ func markRestoreIncomplete(root *os.Root, dir string) error {
 
 // pruneToManifest preserves the mount root, top-level lost+found and ancestors of every kept archive entry.
 func pruneToManifest(root *os.Root, keep map[string]struct{}) error {
-	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+	return safeopen.Walk(root, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -425,7 +462,7 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 
-	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+	err = safeopen.Walk(root, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -474,16 +511,10 @@ type dirMeta struct {
 	mtime time.Time
 }
 
+// cleanTarRel keeps names byte for byte, including backslashes and bytes that are not UTF-8.
 func cleanTarRel(name string) (string, error) {
-	norm := strings.TrimSuffix(strings.ReplaceAll(name, "\\", "/"), "/")
-	if norm == "" || norm == "." {
-		return ".", nil
-	}
-	cleaned := path.Clean(norm)
-	if cleaned == "." {
-		return ".", nil
-	}
-	if strings.HasPrefix(cleaned, "/") || !fs.ValidPath(cleaned) {
+	cleaned := path.Clean(name)
+	if !filepath.IsLocal(cleaned) {
 		return "", fmt.Errorf("backup: archive entry escapes target: %q", name)
 	}
 	return cleaned, nil
@@ -569,7 +600,7 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 // readTarGz returns an incomplete keep-set on failure; never prune from it, and apply directory metadata only after extraction.
 func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, own func(*os.Root, string) error) (map[string]struct{}, []dirMeta, error) {
 	if maxBytes <= 0 {
-		maxBytes = defaultMaxRestoreBytes
+		maxBytes = MaxArchiveBytes
 	}
 	gz, err := gzip.NewReader(r)
 	if err != nil {

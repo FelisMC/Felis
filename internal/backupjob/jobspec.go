@@ -29,6 +29,7 @@ const (
 	ReasonPreRestore = "pre_restore"
 	ReasonScheduled  = "scheduled"
 	ReasonReplica    = "replica"
+	ReasonMigration  = "migration"
 	LabelReason      = "felis.lolicon.best/backup-reason"
 	// LabelLive lets recovery observe copy completion and restore game saving.
 	LabelLive      = "felis.lolicon.best/live-backup"
@@ -70,6 +71,8 @@ type JobParams struct {
 	RestoreSHA256   string
 	// Live copies a read-only world to scratch before archival.
 	Live bool
+	// TakenAt dates the backup by the state it holds, which is older than the end of the copy.
+	TakenAt time.Time
 
 	// Scheduled uses independent retention and cannot carry a restore.
 	Scheduled bool
@@ -118,6 +121,9 @@ func buildBackupArgs(p JobParams) []string {
 		"--config", p.ConfigMount + "/felis.toml",
 		"--server", p.Server,
 		"--worlds-root", p.WorldsRoot,
+	}
+	if !p.TakenAt.IsZero() {
+		args = append(args, "--taken-at", p.TakenAt.UTC().Format(time.RFC3339Nano))
 	}
 	if p.FormerOwner != "" {
 		args = append(args, "--former-owner", p.FormerOwner)

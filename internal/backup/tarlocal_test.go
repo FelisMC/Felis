@@ -318,6 +318,19 @@ func TestTarLocalVerifyFindsCorruption(t *testing.T) {
 	}
 }
 
+func TestAnUnreadableArchiveIsNotReportedAsCorrupt(t *testing.T) {
+	root := t.TempDir()
+	// A directory opens but every read from it fails.
+	ref := backup.ArchiveRef(filepath.Join(root, "survival.tar.gz"))
+	if err := os.Mkdir(string(ref), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (&backup.TarLocal{BackupRoot: root}).Verify(context.Background(), ref, "")
+	if err == nil || errors.Is(err, backup.ErrCorrupt) {
+		t.Fatalf("Verify of an archive that cannot be read = %v, want an error other than ErrCorrupt", err)
+	}
+}
+
 func TestTarLocalRestoreRefusesCorruptArchive(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	writeTree(t, src, map[string]string{"level.dat": "archived", "region/r.0.0.mca": string(make([]byte, 64<<10))})
@@ -451,6 +464,42 @@ func TestTarLocalRestoreReplacesPreexistingSymlinks(t *testing.T) {
 	}
 }
 
+func TestTarLocalKeepsNamesByteForByte(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	want := map[string]string{
+		"notes":                       "a file named notes",
+		"notes\\x.txt":                "a backslash belongs to the name",
+		"\xb2\xe5\xbc\xfe/\xb5\xd8.m": "folder and file named in GBK",
+	}
+	for rel := range want {
+		probe := filepath.Join(t.TempDir(), filepath.Base(rel))
+		if err := os.WriteFile(probe, nil, 0o600); err != nil {
+			t.Skipf("this filesystem refuses the name %q: %v", rel, err)
+		}
+	}
+	writeTree(t, src, want)
+	archiver := &backup.TarLocal{
+		BackupRoot: t.TempDir(),
+		Resolve:    staticResolver(map[string]string{"src": src, "dst": dst}),
+	}
+	ctx := context.Background()
+	a, err := archiver.Archive(ctx, "survival", "src")
+	if err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	if err := archiver.Restore(ctx, a.Ref, "dst"); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	for rel, content := range want {
+		if got, err := os.ReadFile(filepath.Join(dst, rel)); err != nil || string(got) != content {
+			t.Errorf("restored %q = (%q, %v), want %q", rel, got, err, content)
+		}
+	}
+	if ents, err := os.ReadDir(dst); err != nil || len(ents) != len(want) {
+		t.Errorf("restored root = (%v, %v), want %d entries", ents, err, len(want))
+	}
+}
+
 func TestTarLocalHalfRestoredWorldStaysMarked(t *testing.T) {
 	src, dst, backupRoot := t.TempDir(), t.TempDir(), t.TempDir()
 	writeTree(t, src, map[string]string{"level.dat": "new", "region/r.0.0.mca": "new-chunk"})
@@ -484,6 +533,18 @@ func TestTarLocalHalfRestoredWorldStaysMarked(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("marker survived a finished restore: %v", err)
+	}
+
+	writeTree(t, src, map[string]string{backup.IncompleteRestoreMarker: ""})
+	mixed, err := archiver.Archive(ctx, "survival", "src")
+	if err != nil {
+		t.Fatalf("Archive of a half-restored world: %v", err)
+	}
+	if err := archiver.Restore(ctx, mixed.Ref, "dst"); err != nil {
+		t.Fatalf("Restore of its archive: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the world restored from a half-restored one looks complete: %v", err)
 	}
 }
 

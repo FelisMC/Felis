@@ -132,6 +132,14 @@ func (s Status) Daily() time.Time {
 	return s.DailyAt
 }
 
+// DailyMissed reports whether an install made at installed lacks a daily bundle it should have by now; a nil st means none is recorded.
+func DailyMissed(st *Status, installed, now time.Time) bool {
+	if now.Sub(installed) <= StaleAfter {
+		return false
+	}
+	return st == nil || now.Sub(st.Daily()) > StaleAfter
+}
+
 type Manifest struct {
 	Format        int             `json:"format"`
 	CreatedAt     time.Time       `json:"created_at"`

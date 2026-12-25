@@ -123,6 +123,16 @@ func (b *Backuper) BackupScheduled(ctx context.Context, serverName, formerOwner 
 	return b.enqueue(ctx, p)
 }
 
+// BackupReplica copies a world at rest off its node.
+func (b *Backuper) BackupReplica(ctx context.Context, serverName, formerOwner string) error {
+	p, err := b.jobParams(ctx, serverName, formerOwner)
+	if err != nil {
+		return err
+	}
+	p.Replica = true
+	return b.enqueue(ctx, p)
+}
+
 // BackupLive copies the frozen world first and returns the Job name; the API restores saving after the copy exits.
 func (b *Backuper) BackupLive(ctx context.Context, serverName, formerOwner, reason string) (string, error) {
 	p, err := b.jobParams(ctx, serverName, formerOwner)
@@ -158,6 +168,7 @@ func (b *Backuper) jobParams(ctx context.Context, serverName, formerOwner string
 		Server:           serverName,
 		JobName:          BackupJobName(serverName) + "-" + randid.Hex(4),
 		FormerOwner:      formerOwner,
+		TakenAt:          time.Now(),
 		WorldPVC:         worldPVC,
 		BackupPVC:        cfg.BackupPVC,
 		Namespace:        cfg.Namespace,
