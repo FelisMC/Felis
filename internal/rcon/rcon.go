@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"time"
 )
 
@@ -25,8 +26,8 @@ const authFailedID int32 = -1
 const (
 	minPacketLen = 10
 	maxPacketLen = 4096
-	// maxReplyPacketLen includes a 4096-byte reply body and framing.
-	maxReplyPacketLen = maxPacketLen + minPacketLen
+	// maxReplyPacketLen allows for servers that split a reply every 4096 characters, each up to four bytes of UTF-8.
+	maxReplyPacketLen = 4*maxPacketLen + minPacketLen
 	// maxReplyBytes bounds replies from servers that omit the end marker.
 	maxReplyBytes = 1 << 20
 )
@@ -95,8 +96,8 @@ func (c *Conn) Ready() bool {
 		return false
 	}
 	_, err := c.r.Peek(1)
-	var netErr net.Error
-	alive := err == nil || errors.As(err, &netErr) && netErr.Timeout()
+	// ETIMEDOUT of a dead peer also counts as a net.Error timeout, so only the deadline above means "still open".
+	alive := err == nil || errors.Is(err, os.ErrDeadlineExceeded)
 	c.deadline = time.Time{}
 	return alive && c.conn.SetDeadline(time.Time{}) == nil
 }

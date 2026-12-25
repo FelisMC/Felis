@@ -61,7 +61,7 @@ func (p *Pool[S]) do(ctx context.Context, addr, password string, timeout time.Du
 		return false, err
 	}
 	defer p.release(addr, s)
-	if s.live && (s.password != password || !s.session.Ready()) {
+	if s.live && (s.password != password || time.Since(s.used) >= p.idle || !s.session.Ready()) {
 		_ = s.session.Close()
 		s.live = false
 	}
