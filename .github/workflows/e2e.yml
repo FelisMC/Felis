@@ -514,7 +514,7 @@ jobs:
             log() { echo "$*"; }
             die() { echo "$*" >&2; exit 1; }
             eval "$(grep -E "^(K3S_ETCD_DIR|NODE_NAME_FILE)=" deploy/install.sh)"
-            for f in ha_installed pin_node_name wait_node_ready reclaim_renamed_node; do
+            for f in pin_node_name wait_node_ready first_node_of_host reclaim_renamed_node; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             node="$(k3s kubectl get nodes -o jsonpath="{.items[0].metadata.name}")"
@@ -1142,6 +1142,18 @@ jobs:
             echo "$(k3s kubectl get namespace minecraft -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get secret felis-db-password -o jsonpath='{.metadata.uid}')"
           }
           before="$(uids)"
+          # A purge must refuse a control namespace that holds another program, and must name nothing of Felis's own.
+          k3s kubectl -n felis create deployment shared --image=registry.k8s.io/pause:3.10 --replicas=0
+          if refused="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --purge --keep-k3s --yes 2>&1)"; then
+            echo "$refused"
+            echo "a purge must refuse a control namespace that also holds another program"
+            exit 1
+          fi
+          echo "$refused"
+          grep -qF 'holds what Felis did not create (felis/deployment/shared)' <<< "$refused"
+          test "$(uids)" = "$before"
+          helm status felis -n felis >/dev/null
+          k3s kubectl -n felis delete deployment shared
           out="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --yes 2>&1)" || { echo "$out"; exit 1; }
           echo "$out"
           grep -qF 'database bundle written to the felis-backups volume' <<< "$out"
@@ -1211,7 +1223,7 @@ jobs:
           # The installer labels the controller this way before it deploys the chart.
           sudo bash -c '
             set -euo pipefail
-            eval "$(grep -E "^K3S_ETCD_DIR=" deploy/install.sh)"
+            eval "$(grep -E "^(K3S_ETCD_DIR|HA_CONFIG)=" deploy/install.sh)"
             for f in ha_installed label_controller_nodes; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
@@ -1326,6 +1338,19 @@ jobs:
           echo "$sans"
           grep -qF 'DNS:console.e2e.example' <<< "$sans"
           grep -qF 'DNS:op.console.e2e.example' <<< "$sans"
+
+      - name: Purge Felis together with the k3s that ran only Felis
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          k3s kubectl delete namespace monitoring e2e-s3 --ignore-not-found
+          sudo env "PATH=$PATH" bash deploy/uninstall.sh --purge --yes
+          for left in /usr/local/bin/k3s /etc/rancher/k3s /var/lib/rancher/k3s; do
+            if sudo test -e "$left"; then
+              echo "a purge must remove k3s when it ran only Felis, but $left is left"
+              exit 1
+            fi
+          done
 
       - name: Dump cluster state on failure
         if: failure()
@@ -1479,8 +1504,8 @@ jobs:
               set -euo pipefail
               log() { echo "$*" >&2; }
               die() { echo "$*" >&2; exit 1; }
-              eval "$(grep -E "^((K3S_ETCD_DIR|LONGHORN_VERSION|LONGHORN_CHART_SHA256|WORK_DIR)=|trap )" deploy/install.sh)"
-              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi helm_apply_flag install_longhorn host_cidrs list_set_args distributed_args; do
+              eval "$(grep -E "^((K3S_ETCD_DIR|HA_CONFIG|LONGHORN_VERSION|LONGHORN_CHART_SHA256|WORK_DIR)=|trap )" deploy/install.sh)"
+              for f in download sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi helm_apply_flag install_longhorn host_cidrs list_set_args distributed_args; do
                 eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
               done
               "$@"
@@ -1551,6 +1576,23 @@ jobs:
             echo "felis doctor must find the game proxy DaemonSet available and check the controller's k3s certificates"
             exit 1
           fi
+
+      - name: Refuse to remove k3s while only this controller holds the replicas
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          # An etcd k3s that the user set up has no 20-felis-ha.yaml, yet its Felis volumes can be on Longhorn.
+          sudo mv /etc/rancher/k3s/config.yaml.d/20-felis-ha.yaml /tmp/20-felis-ha.yaml
+          if out="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --remove-k3s --yes 2>&1)"; then
+            echo "$out"
+            echo "removing k3s must be refused while the only copy of the data is on Longhorn"
+            exit 1
+          fi
+          echo "$out"
+          sudo mv /tmp/20-felis-ha.yaml /etc/rancher/k3s/config.yaml.d/20-felis-ha.yaml
+          grep -qF 'bare Longhorn replicas' <<< "$out"
+          helm status felis -n felis >/dev/null
+          k3s kubectl -n felis get pvc felis-postgres-data
 
       - name: Dump cluster state on failure
         if: failure()
