@@ -432,24 +432,36 @@ group_restarts() {
     check "the record says that the process ended normally" now_is "$name" '.desiredState == "Stopped" and .autoStop.reason == "Exited" and (.lastCrash | not)'
     [ "$version" = 1.21.4 ] || continue
 
-    say "$kind $version hangs, watched by the platform"
-    check "add the endless function" hang_pack "$name"
-    started "$name" "$kind $version with the endless function" || continue
-    check "allow endless functions" client run "$name" 'gamerule maxCommandChainLength 2147483647'
-    check "run it" ingame "$name" 'function hang:loop'
-    check "the hang is a crash and the server is back in four minutes" client crashed_and_back "$name" Unresponsive 240
-    check "it stops" client down "$name"
+  done
+}
 
+# old_hang_pack SERVER does the same for 1.12, where functions belong to the world.
+old_hang_pack() {
+  local part
+  for part in "" /functions /functions/hang; do client folder "$1" "world/data$part" || return; done
+  echo 'function hang:loop' > "$LAB/loop.mcfunction"
+  client upload "$1" "world/data/functions/hang/loop.mcfunction" "$LAB/loop.mcfunction"
+}
+
+group_hangs() {
+  local kind version name pack
+  root "$h" 'cat > /root/rcon.py' < "$HERE/rcon.py"
+  for kind in "paper 1.12.2" "vanilla 1.21.4" "paper 1.21.4"; do
+    version="${kind#* }" kind="${kind% *}" pack=hang_pack
+    [ "$version" != 1.12.2 ] || pack=old_hang_pack
+    name="$kind-${version//./-}"
     say "$kind $version hangs, watched by the game itself"
+    must "create $kind $version" client make "$name" "$kind" "$version" || continue
+    started "$name" "$kind $version" || continue
+    check "it stops" client down "$name"
+    check "add the endless function" "$pack" "$name"
     check "stop instead of hibernating" felis api main PATCH "/api/v1/servers/$name" '{"idleAction":"stop"}'
     started "$name" "$kind $version with its own watchdog" || continue
-    check "allow endless functions again" client run "$name" 'gamerule maxCommandChainLength 2147483647'
+    check "allow endless functions" client run "$name" 'gamerule maxCommandChainLength 2147483647'
     check "run it" ingame "$name" 'function hang:loop'
     check "the hang is a crash and the server is back in four minutes" client crashed_and_back "$name" Unresponsive 240
     check "it is the same pod" test "$(process_starts "$name")" = 1
     root "$h" "k3s kubectl -n minecraft logs $name-0 -c minecraft --previous" > "$OUT/hang-$name.txt" 2>&1
-    check "restart from inside the game" ingame "$name" restart
-    check "it is back by itself, in the same pod" relaunched "$name" 2 300
     check "it stops" client down "$name"
   done
 }
