@@ -1,9 +1,9 @@
-name: log4j
+name: difficulty
 
 on:
   push:
     branches: [lab-hunt]
-    paths: [lab/log4j.sh, .github/workflows/log4j.yml]
+    paths: [lab/difficulty.sh, .github/workflows/log4j.yml]
 
 permissions:
   contents: read
@@ -11,18 +11,16 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        servers:
-          - paper:1.12::flag,filter paper:1.12.1::filter paper:1.12.2:1500:flag,filter
-    name: ${{ matrix.servers }}
+        server: ["paper:26.3", "vanilla:26.3", "vanilla:26.4.1", "paper:1.21.11", "vanilla:1.21.4"]
+    name: ${{ matrix.server }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - env:
-          SERVERS: ${{ matrix.servers }}
-        # shellcheck disable=SC2086
-        run: bash lab/log4j.sh $SERVERS
+          SERVER: ${{ matrix.server }}
+        run: bash lab/difficulty.sh "$SERVER"
