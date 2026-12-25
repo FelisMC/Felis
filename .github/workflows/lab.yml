@@ -1,0 +1,66 @@
+name: lab
+
+on:
+  push:
+    branches: [lab-hunt]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-${{ github.sha }}
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      scenarios: ${{ steps.list.outputs.scenarios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "scenarios=$(grep -vE '^\s*(#|$)' lab/run.txt | jq -Rsc 'split("\n") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: pick
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.pick.outputs.scenarios) }}
+    name: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the host for virtual machines
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils cloud-image-utils dnsmasq-base bridge-utils jq >/dev/null
+          sudo chmod 666 /dev/kvm
+          sudo bash lab/vm.sh net
+          df -h / /mnt || true
+          free -m; nproc
+
+      - name: Run the scenario
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: bash lab/run.sh "$SCENARIO"
+
+      - name: Collect logs
+        if: always()
+        run: |
+          sudo chmod -R a+rX /var/lib/lab || true
+          mkdir -p out && cp -r /var/lib/lab/out/. out/ || true
+          cp /var/lib/lab/*.console out/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lab-${{ strategy.job-index }}
+          path: out
+          retention-days: 3

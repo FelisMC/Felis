@@ -1,0 +1,7 @@
+# one scenario per line
+distro rocky10
+distro rocky10 bare
+distro rocky9
+distro debian13
+distro ubuntu2404
+upgrade ubuntu2404
