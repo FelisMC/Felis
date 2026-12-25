@@ -164,6 +164,7 @@ check "the world is whole" felis expect one marker.txt "moved once"
 check "the panel shows two running again" felis wait two Running 180
 check "two kept running through the outage" untouched two "$two"
 check "stop one" stopped one
+check "a move to the node it is on is refused" within 120 felis refusal main POST /api/v1/servers/one/migrations '{"targetNode":"w2"}' 400 bad_node
 
 say "k3s restarts on the controller during a migration"
 for target in w1 w2; do
@@ -177,6 +178,7 @@ check "the world is still whole" within 60 felis expect one marker.txt "moved on
 say "worker reboots with a running server"
 check "a new server on w1" felis mksrv three paper 26.3 1Gi 2Gi w1
 never_idle three
+check "a move before its first start is refused" within 60 felis refusal main POST /api/v1/servers/three/migrations '{"targetNode":"w2"}' 409 no_world_volume
 check "it runs" awake three 480
 check "marker" felis put three marker.txt "on w1"
 three="$(game_pod three)"

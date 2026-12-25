@@ -55,12 +55,12 @@ node_of() { status_of "$1" | jq -r .nodeName; }
 
 on_node() { [ "$(node_of "$1")" = "$2" ] || { echo "$1 is on $(node_of "$1"), expected $2"; return 1; }; }
 
-# migrate SERVER NODE starts a move; a server that has just stopped or moved gets a minute.
+# migrate SERVER NODE starts a move; a server that has just stopped or moved, or is being backed up, gets three minutes.
 migrate() {
-  local answer end=$((SECONDS + 60))
+  local answer end=$((SECONDS + 180))
   until answer="$(felis api main POST "/api/v1/servers/$1/migrations" "{\"targetNode\":\"$2\"}")"; do
     echo "$answer"
-    grep -qE 'migration_busy|not_stopped|"conflict"' <<< "$answer" && ((SECONDS < end)) || return 1
+    grep -qE 'migration_busy|not_stopped|maintenance_in_progress|"conflict"' <<< "$answer" && ((SECONDS < end)) || return 1
     sleep 5
   done
   echo "$answer"
