@@ -16,7 +16,8 @@ type Players struct {
 var (
 	colorCode = regexp.MustCompile(`(?i)§[0-9a-fk-orx]`)
 	// nameTag matches what EssentialsX or a team puts around a name, such as [AFK].
-	nameTag = regexp.MustCompile(`\[[^\]]*\]`)
+	nameTag  = regexp.MustCompile(`\[[^\]]*\]`)
+	nameUUID = regexp.MustCompile(`\s\([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\)`)
 	// listReplies are unanchored and capture the online, hidden and maximum counts and the text that follows.
 	listReplies = []*regexp.Regexp{
 		regexp.MustCompile(`(?s)There are (\d+)() of a max(?:imum)?(?: of)? (\d+) players online(.*)`),
@@ -75,6 +76,18 @@ func ListPlayers(run func(command string) (string, error)) (players Players, rep
 		return listed, own, true, nil
 	}
 	return players, reply, false, nil
+}
+
+// PlainNames asks for the names without a team's prefix and suffix, and returns shown when the game lists no more of them.
+func PlainNames(run func(command string) (string, error), shown []string) []string {
+	reply, err := run("minecraft:list uuids")
+	if err != nil {
+		return shown
+	}
+	if listed, ok := ParsePlayers(nameUUID.ReplaceAllString(reply, "")); ok && len(listed.Names) > len(shown) {
+		return listed.Names
+	}
+	return shown
 }
 
 // listedNames reads every line's names after its last colon.

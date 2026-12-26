@@ -456,8 +456,12 @@ type RunStatus struct {
 	Ready bool `json:"ready,omitempty"`
 }
 
-// CrashUnresponsive is the reason of a server that stopped answering and was restarted for it.
-const CrashUnresponsive = "Unresponsive"
+const (
+	// CrashUnresponsive is the reason of a server that stopped answering and was restarted for it.
+	CrashUnresponsive = "Unresponsive"
+	// CrashScratchFull is the reason of a server that was ended for the size of its files outside the world volume.
+	CrashScratchFull = "ScratchFull"
+)
 
 type CrashRecord struct {
 	At metav1.Time `json:"at"`

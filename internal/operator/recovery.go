@@ -2,20 +2,26 @@ package operator
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/software"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -86,8 +92,8 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	}
 	if r.BootID != nil {
 		id, err := r.BootID(ctx, run.Node)
-		if err != nil {
-			log.FromContext(ctx).Info("could not read the node's boot ID", "node", run.Node, "error", err.Error())
+		if client.IgnoreNotFound(err) != nil {
+			return false, fmt.Errorf("read the boot ID of node %s: %w", run.Node, err)
 		}
 		run.BootID = id
 	}
@@ -111,21 +117,25 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 		return false, r.patchStatus(ctx, server)
 	}
 	if exits <= 0 {
-		return false, nil
+		return r.observeEviction(ctx, server, prev)
 	}
 	crash := v1alpha1.CrashRecord{At: r.now()}
 	servedPlayers := prev.PodUID == run.PodUID && prev.Ready
 	if !system && servedPlayers {
 		clean := exitedCleanly(game)
-		restart, hung := r.lastWords(ctx, pod)
+		end, err := r.lastWords(ctx, server, pod)
+		if err != nil && r.endedJustNow(game) {
+			server.Status.Run = prev
+			return false, fmt.Errorf("read the log of the ended server process: %w", err)
+		}
 		switch {
-		case clean && !restart:
+		case clean && !end.restart && !end.unknown:
 			r.event(server, corev1.EventTypeNormal, "ProcessExited", "the server process exited with code 0; stopping the server")
 			return true, r.stopFor(ctx, server, v1alpha1.StopExited)
-		case clean && !hung:
+		case clean && end.restart && !end.hung:
 			r.event(server, corev1.EventTypeNormal, "ProcessRestarted", "the server process ended itself to restart")
 			return false, r.patchStatus(ctx, server)
-		case hung:
+		case end.hung:
 			crash.Reason = v1alpha1.CrashUnresponsive
 		}
 	}
@@ -144,9 +154,44 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	return false, r.patchStatus(ctx, server)
 }
 
+// ScratchFull reports whether the kubelet evicted a pod for the size of its files outside the volume.
+func ScratchFull(cs kubernetes.Interface) func(ctx context.Context, namespace, podUID string) (bool, error) {
+	return func(ctx context.Context, namespace, podUID string) (bool, error) {
+		evictions, err := cs.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
+			FieldSelector: fields.Set{"involvedObject.uid": podUID, "reason": "Evicted"}.String(),
+		})
+		if err != nil {
+			return false, err
+		}
+		return slices.ContainsFunc(evictions.Items, func(e corev1.Event) bool {
+			return strings.Contains(e.Message, "ephemeral storage limit") || strings.Contains(e.Message, "ephemeral local storage usage exceeds")
+		}), nil
+	}
+}
+
+// observeEviction counts a server whose previous pod was evicted for the size of its files outside the volume as crashed.
+func (r *Reconciler) observeEviction(ctx context.Context, server *v1alpha1.MinecraftServer, prev v1alpha1.RunStatus) (stopping bool, err error) {
+	if r.ScratchFull == nil || prev.PodUID == "" || prev.PodUID == server.Status.Run.PodUID {
+		return false, nil
+	}
+	full, err := r.ScratchFull(ctx, server.Namespace, prev.PodUID)
+	if err != nil {
+		log.FromContext(ctx).Info("could not read why the previous pod ended", "error", err.Error())
+		return false, nil
+	}
+	if !full {
+		return false, nil
+	}
+	crash := v1alpha1.CrashRecord{At: r.now(), Reason: v1alpha1.CrashScratchFull}
+	if reason := r.noteCrash(server, crash, 1, "the server was evicted for the size of its files outside the volume"); reason != "" {
+		return true, r.stopFor(ctx, server, reason)
+	}
+	return false, r.patchStatus(ctx, server)
+}
+
 // noteCrash counts exits crashes and returns why they stop the server, or nothing when it restarts; system servers always do.
 func (r *Reconciler) noteCrash(server *v1alpha1.MinecraftServer, crash v1alpha1.CrashRecord, exits int32, what string) string {
-	if last := server.Status.LastCrash; last == nil || crash.At.Sub(last.At.Time) > v1alpha1.CrashWindow {
+	if last := server.Status.LastCrash; last == nil || crash.At.Sub(last.At.Time).Abs() > v1alpha1.CrashWindow {
 		server.Status.Crashes = 0
 	}
 	server.Status.Crashes += exits
@@ -181,49 +226,80 @@ func exitedCleanly(game *corev1.ContainerStatus) bool {
 }
 
 const (
-	endedLogLines   = 5000
-	endedLogTimeout = 10 * time.Second
+	endedLogTimeout = 30 * time.Second
+	// endedLogPatience is how long after an exit an unreadable log is tried again before the cause counts as unknown.
+	endedLogPatience = time.Minute
 )
 
+// logHead matches what loggers put before a message, such as "[12:00:00 INFO]: " or "[12:00:00] [main/INFO] [minecraft/Main]: ".
+const logHead = `(?:\[[^\]]*\] ){0,2}\[[^\]]*\]: `
+
+// Both patterns start at the line start, so that no chat message passes for them.
 var (
 	// restartLine is what Spigot and its forks print when the restart command ends the process, which their watchdog also runs for a hung server.
-	restartLine = regexp.MustCompile(`(?:^|INFO\]: |\[STDOUT\] |RestartCommand\] )(?:Attempting to restart with |Startup script '.*' does not exist! Stopping server\.)`)
+	restartLine = regexp.MustCompile(`^(?:` + logHead + `)?(?:\[(?:STDOUT|(?:[\w.]+\.)?RestartCommand)\]:? )*(?:Attempting to restart with |Startup script '.*' does not exist! Stopping server\.)`)
 	// hangLine is what the watchdogs of Spigot and of Mojang's server print before they end a hung server.
-	hangLine = regexp.MustCompile(`(?:ERROR|FATAL|ServerHangWatchdog)\]: (?:The server has stopped responding!|Considering it to be crashed)`)
+	hangLine = regexp.MustCompile(`^` + logHead + `(?:The server has stopped responding!|Considering it to be crashed)`)
+	stopLine = []byte("Stopping server")
 )
 
-// EndedLog opens the end of the log that the previous game process of a pod left.
+// EndedLog opens the newest log file that the previous game process of a pod left.
 func EndedLog(cs kubernetes.Interface) func(ctx context.Context, pod *corev1.Pod) (io.ReadCloser, error) {
-	lines := int64(endedLogLines)
 	return func(ctx context.Context, pod *corev1.Pod) (io.ReadCloser, error) {
 		return cs.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
-			Container: containerName, Previous: true, TailLines: &lines,
+			Container: containerName, Previous: true,
 		}).Stream(ctx)
 	}
 }
 
-// lastWords reads from the log of the ended process whether it asked for a new start and whether a watchdog ended it; an unreadable log says neither.
-func (r *Reconciler) lastWords(ctx context.Context, pod *corev1.Pod) (restart, hung bool) {
+// ending is what the log of an ended process says about its end.
+type ending struct {
+	restart, hung bool
+	// unknown marks a log that is unreadable, or that lost its beginning and shows no reason.
+	unknown bool
+}
+
+func (r *Reconciler) lastWords(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ending, error) {
 	if r.EndedLog == nil {
-		return false, false
+		return ending{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, endedLogTimeout)
 	defer cancel()
 	stream, err := r.EndedLog(ctx, pod)
 	if err != nil {
-		log.FromContext(ctx).Info("could not read the log of the ended server process", "error", err.Error())
-		return false, false
+		return ending{unknown: true}, err
 	}
 	defer stream.Close()
+	var end ending
+	// Only the log of managed software has a known first line.
+	whole := server.Spec.Software == nil
+	stopped, continued := false, false
 	lines := bufio.NewReader(stream)
 	for {
-		line, _, err := lines.ReadLine()
-		if err != nil {
-			return restart, hung
+		line, more, err := lines.ReadLine()
+		if errors.Is(err, io.EOF) {
+			end.unknown = !whole && !stopped && !end.restart && !end.hung
+			return end, nil
 		}
-		restart = restart || restartLine.Match(line)
-		hung = hung || hangLine.Match(line)
+		if err != nil {
+			end.unknown = true
+			return end, err
+		}
+		if !continued {
+			end.restart = end.restart || restartLine.Match(line)
+			end.hung = end.hung || hangLine.Match(line)
+			whole = whole || bytes.HasPrefix(line, []byte(software.LaunchLine))
+			stopped = stopped || bytes.Contains(line, stopLine)
+		}
+		continued = more
 	}
+}
+
+func (r *Reconciler) endedJustNow(game *corev1.ContainerStatus) bool {
+	if game == nil || game.LastTerminationState.Terminated == nil {
+		return false
+	}
+	return r.now().Sub(game.LastTerminationState.Terminated.FinishedAt.Time).Abs() < endedLogPatience
 }
 
 // stopFor records AutoStop first so a lost desiredState patch is retried.
@@ -260,16 +336,35 @@ func (r *Reconciler) addEvent(server *v1alpha1.MinecraftServer, ev v1alpha1.Serv
 	server.Status.Events = events
 }
 
-// noteLifecycle reports whether a phase change added a lifecycle event.
-func (r *Reconciler) noteLifecycle(server *v1alpha1.MinecraftServer, prevPhase v1alpha1.Phase, prevGaveUp bool) bool {
+// lastLifecycleEvent skips disk alerts that left the server running.
+func lastLifecycleEvent(events []v1alpha1.ServerEvent) string {
+	for _, ev := range slices.Backward(events) {
+		if ev.Stopping || ev.Type != v1alpha1.EventDiskWarning && ev.Type != v1alpha1.EventDiskFull {
+			return ev.Type
+		}
+	}
+	return ""
+}
+
+type storedPhaseKey struct{}
+
+// storedPhase is what the API server holds during one pass, so each write can add the event of its own phase change.
+type storedPhase struct {
+	phase  v1alpha1.Phase
+	gaveUp bool
+}
+
+func phaseOf(status *v1alpha1.MinecraftServerStatus) storedPhase {
+	return storedPhase{phase: status.Phase, gaveUp: v1alpha1.StartGaveUp(status)}
+}
+
+// noteLifecycle adds the lifecycle event that the change from prev calls for.
+func (r *Reconciler) noteLifecycle(server *v1alpha1.MinecraftServer, prev storedPhase) {
 	phase := server.Status.Phase
-	if phase == prevPhase {
-		return false
+	if phase == prev.phase {
+		return
 	}
-	last := ""
-	if n := len(server.Status.Events); n > 0 {
-		last = server.Status.Events[n-1].Type
-	}
+	last := lastLifecycleEvent(server.Status.Events)
 	switch {
 	case phase == v1alpha1.PhaseHibernated && last != v1alpha1.EventHibernated:
 		r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventHibernated})
@@ -279,20 +374,17 @@ func (r *Reconciler) noteLifecycle(server *v1alpha1.MinecraftServer, prevPhase v
 			ev.Reason = v1alpha1.ReasonWoke
 		}
 		r.addEvent(server, ev)
-	case phase == v1alpha1.PhaseStopped && prevPhase != "" && last != v1alpha1.EventStopped:
+	case phase == v1alpha1.PhaseStopped && prev.phase != "" && last != v1alpha1.EventStopped:
 		ev := v1alpha1.ServerEvent{Type: v1alpha1.EventStopped}
 		if a := server.Status.AutoStop; a != nil {
 			ev.Reason = a.Reason
 		}
 		r.addEvent(server, ev)
-	case phase == v1alpha1.PhaseFailed && !prevGaveUp && v1alpha1.StartGaveUp(&server.Status):
+	case phase == v1alpha1.PhaseFailed && !prev.gaveUp && v1alpha1.StartGaveUp(&server.Status):
 		ev := v1alpha1.ServerEvent{Type: v1alpha1.EventStartFailed}
 		if c := meta.FindStatusCondition(server.Status.Conditions, v1alpha1.ConditionReady); c != nil {
 			ev.Reason = c.Reason
 		}
 		r.addEvent(server, ev)
-	default:
-		return false
 	}
-	return true
 }

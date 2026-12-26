@@ -22,13 +22,20 @@ func (r *Reconciler) reconcileDiskQuota(ctx context.Context, server *v1alpha1.Mi
 		reader = r.Client
 	}
 	var claim corev1.PersistentVolumeClaim
-	if err := reader.Get(ctx, client.ObjectKey{Namespace: server.Namespace, Name: server.WorldPVC()}, &claim); err != nil && !apierrors.IsNotFound(err) {
+	err := reader.Get(ctx, client.ObjectKey{Namespace: server.Namespace, Name: server.WorldPVC()}, &claim)
+	if apierrors.IsNotFound(err) || err == nil && claim.DeletionTimestamp != nil {
+		if !meta.RemoveStatusCondition(&server.Status.Conditions, v1alpha1.ConditionDiskSpaceAvailable) {
+			return false, nil
+		}
+		return false, r.patchStatus(ctx, server)
+	}
+	if err != nil {
 		if server.Spec.DesiredState == v1alpha1.DesiredStopped {
 			return false, nil
 		}
 		return false, err
 	}
-	if claim.Status.Phase != corev1.ClaimBound || claim.DeletionTimestamp != nil {
+	if claim.Status.Phase != corev1.ClaimBound {
 		claim.UID = ""
 	}
 	reason := v1alpha1.DiskQuotaReason(server, claim.UID, now.Time)

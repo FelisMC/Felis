@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/naming"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -55,6 +57,10 @@ func listServersForHalt(ctx context.Context, cl client.Client, namespace string)
 
 // Patch spec only; stopping an already stopped server reports a no-op.
 func haltServer(ctx context.Context, cl client.Client, namespace, name string) (haltOutcome, error) {
+	// A failover that ends before this call starts the server, so the state is read after it.
+	if err := (&distributed.Manager{Client: cl, Namespace: namespace}).KeepStopped(ctx, name); err != nil {
+		return haltOutcome{}, fmt.Errorf("keep server %q stopped after its failover: %w", name, err)
+	}
 	var ms v1alpha1.MinecraftServer
 	if err := cl.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &ms); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -87,7 +93,8 @@ func performHalt(ctx context.Context, cl client.Client, s ownerStore, namespace,
 	if err != nil {
 		return haltOutcome{}, err
 	}
-	out.scheduleErr = scheduleErr
+	// A run that began between the first call and the stop would start the server again.
+	out.scheduleErr = errors.Join(scheduleErr, callOffRestarts(ctx, s, name))
 	out.auditErr = auditHalt(ctx, s, out, accountable)
 	return out, nil
 }

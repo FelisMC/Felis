@@ -41,6 +41,8 @@ func ClearOwnerSettings(spec *MinecraftServerSpec) bool {
 	spec.Lifecycle.StopCommands = nil
 	spec.DisplayName = ""
 	spec.Notify = NotifySpec{}
+	spec.Recovery = RecoverySpec{}
+	spec.Startup.TimeoutSeconds, spec.Startup.ReadinessTimeoutSeconds = 0, 0
 	if spec.Idle != (IdleSpec{}) {
 		spec.Idle = DefaultIdle()
 	}

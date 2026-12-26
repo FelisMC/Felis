@@ -88,7 +88,7 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 
 	clientset, err := kubernetes.NewForConfig(mgr.GetConfig())
 	if err != nil {
-		fmt.Fprintf(stderr, "felis operator: create the log client: %v\n", err)
+		fmt.Fprintf(stderr, "felis operator: create the log and event client: %v\n", err)
 		return 1
 	}
 	r := &operator.Reconciler{
@@ -116,6 +116,7 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		// Freeze and thaw Jobs run in the control namespace, whose admission allows the host access they need.
 		HibernateNamespace: os.Getenv("FELIS_CONTROL_NAMESPACE"),
 		EndedLog:           operator.EndedLog(clientset),
+		ScratchFull:        operator.ScratchFull(clientset),
 	}
 	if os.Getenv("FELIS_DISTRIBUTED") == "true" {
 		r.Nodes = mgr.GetAPIReader()

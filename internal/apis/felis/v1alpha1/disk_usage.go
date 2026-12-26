@@ -45,6 +45,8 @@ type DiskUsageSample struct {
 	Coverage    DiskCoverage `json:"coverage,omitempty"`
 	SampledAt   time.Time    `json:"sampledAt"`
 	FailedScans int          `json:"failedScans,omitempty"`
+	// Staged is how much of UsedBytes lies in the temporary files of each file operation, by the start of its ID.
+	Staged map[string]int64 `json:"staged,omitempty"`
 }
 
 func ParseDiskUsage(raw string) (DiskUsageSample, bool) {

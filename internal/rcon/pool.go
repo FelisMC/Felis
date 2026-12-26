@@ -98,7 +98,7 @@ func (p *Pool[S]) acquire(ctx context.Context, addr string) (*poolSlot[S], error
 		p.mu.Lock()
 		s.refs--
 		p.mu.Unlock()
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("%w: %w", ErrDial, ctx.Err())
 	}
 }
 

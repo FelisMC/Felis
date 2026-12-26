@@ -118,6 +118,8 @@ type Reconciler struct {
 	Resize func(ctx context.Context, pod *corev1.Pod, res corev1.ResourceRequirements) error
 	// EndedLog reads what the previous game process of a pod printed; nil takes every exit with code 0 for a stop.
 	EndedLog func(ctx context.Context, pod *corev1.Pod) (io.ReadCloser, error)
+	// ScratchFull tells an eviction for files outside the volume from other pod replacements; nil counts none as a crash.
+	ScratchFull func(ctx context.Context, namespace, podUID string) (bool, error)
 
 	// probeFailures and stalls are process-local and reset on success, stop or deletion.
 	probeMu       sync.Mutex
@@ -164,8 +166,15 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	stored := phaseOf(&server.Status)
+	ctx = context.WithValue(ctx, storedPhaseKey{}, &stored)
 	if err := r.adoptWorldNode(ctx, &server); err != nil {
 		return ctrl.Result{}, err
+	}
+	if clampAnchors(&server.Status, r.now()) {
+		if err := r.patchStatus(ctx, &server); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	desired := server.Spec.DesiredState
@@ -173,7 +182,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		desired = v1alpha1.DesiredStopped
 	}
 	prevPhase, prevRestarts := server.Status.Phase, server.Status.AutoRestarts
-	prevGaveUp := v1alpha1.StartGaveUp(&server.Status)
 	killing := false
 	if _, asked := server.Annotations[v1alpha1.AnnotationKill]; asked {
 		var err error
@@ -216,9 +224,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	if err == nil {
 		r.recordTransition(ctx, &server, prevPhase, prevRestarts)
-		if r.noteLifecycle(&server, prevPhase, prevGaveUp) {
-			err = r.patchStatus(ctx, &server)
-		}
 	}
 	if extraErr := r.reconcileExtraPorts(ctx, &server); extraErr != nil {
 		if !apierrors.IsConflict(extraErr) {
@@ -229,6 +234,17 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	return res, err
+}
+
+// clampAnchors moves timer starts that lie in the future, as after the clock was set back, to now.
+func clampAnchors(status *v1alpha1.MinecraftServerStatus, now metav1.Time) (changed bool) {
+	for _, at := range []*metav1.Time{status.EmptySince, status.StartRequestedAt, status.StopNoticeAt, status.ReadySignalAt} {
+		if at != nil && at.After(now.Time) {
+			*at = now
+			changed = true
+		}
+	}
+	return changed
 }
 
 func (r *Reconciler) recordTransition(ctx context.Context, server *v1alpha1.MinecraftServer, prevPhase v1alpha1.Phase, prevRestarts int32) {
@@ -349,6 +365,9 @@ func (r *Reconciler) checkExecutionNodeOnline(ctx context.Context, server *v1alp
 		return ctrl.Result{}, false, err
 	}
 	server.Status.Ready = false
+	server.Status.Players = v1alpha1.PlayersStatus{}
+	// Time without the node does not count towards the start time limit.
+	server.Status.StartRequestedAt = nil
 	server.Status.Endpoint = v1alpha1.EndpointStatus{Mode: v1alpha1.EndpointFallback}
 	r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "NodeUnavailable", "execution node is offline; automatic relocation is disabled")
 	return ctrl.Result{RequeueAfter: 10 * time.Second}, true, r.patchStatus(ctx, server)
@@ -400,6 +419,9 @@ func (r *Reconciler) probeRunningServer(ctx context.Context, server *v1alpha1.Mi
 		return PlayerCount{}, ctrl.Result{}, false, nil
 	}
 	password, err := r.rconPassword(ctx, server)
+	if server.Status.Ready && errors.Is(err, errSecretUnread) {
+		return PlayerCount{}, ctrl.Result{}, true, err
+	}
 	if err != nil {
 		r.markStarting(server, "RconSecretUnavailable", err.Error())
 		if perr := r.patchStatus(ctx, server); perr != nil {
@@ -408,7 +430,7 @@ func (r *Reconciler) probeRunningServer(ctx context.Context, server *v1alpha1.Mi
 		return PlayerCount{}, ctrl.Result{RequeueAfter: requeueSecret}, true, nil
 	}
 	addr := rconAddress(server, pod)
-	pc, err := r.Prober.Probe(ctx, addr, password)
+	pc, err := r.prober(server).Probe(ctx, addr, password)
 	// Only a pod that hibernates runs without the game's own watchdog, so elsewhere an unanswered list is left to that one.
 	hung := pc.Stalled && pod != nil && server.Status.Run.Ready && (err != nil || podHibernates(pod)) &&
 		!liveBackupFreezing(server, r.now().Time)
@@ -544,8 +566,13 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	}
 	// Create the RCON Secret before the StatefulSet to avoid CreateContainerConfigError from an unresolved secretKeyRef.
 	passwordStamp, err := r.ensureRconSecret(ctx, server)
+	if server.Status.Ready && errors.Is(err, errSecretUnread) {
+		return ctrl.Result{}, err
+	}
 	if err != nil {
 		r.markStarting(server, "RconSecretUnavailable", err.Error())
+		// Time in which the operator holds the start back does not count towards the start time limit.
+		server.Status.StartRequestedAt = nil
 		if perr := r.patchStatus(ctx, server); perr != nil {
 			return ctrl.Result{}, perr
 		}
@@ -560,9 +587,7 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if err := controllerutil.SetControllerReference(server, desired, r.Scheme); err != nil {
 		return ctrl.Result{}, err
 	}
-	// The login space holds no world, so its changed template takes effect at once.
-	keepPod := !isLoginSpace(server) && pod != nil && pod.DeletionTimestamp == nil && podReady(pod)
-	if err := r.applyStatefulSet(ctx, desired, keepPod); err != nil {
+	if err := r.applyStatefulSet(ctx, desired, keepsTemplate(server, pod)); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -600,6 +625,15 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
+// keepsTemplate reports a pod whose process serves players or has served them, for which a changed template waits.
+func keepsTemplate(server *v1alpha1.MinecraftServer, pod *corev1.Pod) bool {
+	// The login space holds no world, so its changed template takes effect at once.
+	if isLoginSpace(server) || pod == nil || pod.DeletionTimestamp != nil {
+		return false
+	}
+	return podReady(pod) || server.Status.Run.Ready && server.Status.Run.PodUID == string(pod.UID)
+}
+
 func resolveExecutionNode(server *v1alpha1.MinecraftServer, pod *corev1.Pod, controllerNode string) string {
 	if server.Spec.NodeName != "" {
 		return server.Spec.NodeName
@@ -620,6 +654,7 @@ func statefulSetErrorReason(err error) string {
 // holdStart keeps the server starting for reason, warns with msg, and retries later.
 func (r *Reconciler) holdStart(ctx context.Context, server *v1alpha1.MinecraftServer, reason, msg string) (ctrl.Result, error) {
 	r.markStarting(server, reason, msg)
+	server.Status.StartRequestedAt = nil
 	r.event(server, corev1.EventTypeWarning, reason, msg)
 	if err := r.patchStatus(ctx, server); err != nil {
 		return ctrl.Result{}, err
@@ -683,7 +718,7 @@ func idleDeadlineReached(emptySince *metav1.Time, now time.Time, thresholdSec in
 	return now.Sub(emptySince.Time).Seconds() >= float64(thresholdSec)
 }
 
-// Player joins do not modify the CRD; requeue at idle expiry or poll while players are online.
+// Player joins do not modify the CRD, so a server with an idle limit is polled, and looked at once more when the limit ends.
 func nextRunningRequeue(server *v1alpha1.MinecraftServer, now time.Time) time.Duration {
 	if !server.Spec.Rcon.Enabled || !idleStopApplies(server) {
 		return requeueRunningProbe
@@ -691,7 +726,7 @@ func nextRunningRequeue(server *v1alpha1.MinecraftServer, now time.Time) time.Du
 	if server.Status.EmptySince != nil {
 		deadline := server.Status.EmptySince.Time.Add(time.Duration(server.Spec.Idle.EmptySecondsBeforeStop) * time.Second)
 		if wait := deadline.Sub(now); wait > 0 {
-			return wait
+			return min(wait, requeueIdleProbe)
 		}
 	}
 	return requeueIdleProbe
@@ -723,9 +758,15 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 		return r.stopFrozen(ctx, server, &sts)
 	}
 
+	hung, err := r.hungPod(ctx, server)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0 {
-		if wait, err := r.noticeStop(ctx, server, &sts); err != nil || wait > 0 {
-			return ctrl.Result{RequeueAfter: wait}, err
+		if hung == nil {
+			if wait, err := r.noticeStop(ctx, server, &sts); err != nil || wait > 0 {
+				return ctrl.Result{RequeueAfter: wait}, err
+			}
 		}
 		// Wait for live-backup thaw so shutdown saving cannot tear the staged copy.
 		if liveBackupFreezing(server, r.now().Time) {
@@ -739,7 +780,9 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 			}
 			r.broadcast(ctx, server, stopNowText)
 		}
-		r.saveBeforeStop(ctx, server, &sts)
+		if hung == nil {
+			r.saveBeforeStop(ctx, server, &sts)
+		}
 		zero := int32(0)
 		sts.Spec.Replicas = &zero
 		if err := r.Update(ctx, &sts); err != nil {
@@ -748,6 +791,9 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 	}
 
 	if sts.Status.Replicas > 0 || sts.Status.ReadyReplicas > 0 {
+		if err := r.endHung(ctx, server, hung); err != nil {
+			return ctrl.Result{}, err
+		}
 		r.markStopping(server)
 		if err := r.patchStatus(ctx, server); err != nil {
 			return ctrl.Result{}, err
@@ -777,11 +823,11 @@ func (r *Reconciler) noticeStop(ctx context.Context, server *v1alpha1.MinecraftS
 	if err != nil {
 		return 0, nil
 	}
-	players, err := r.Prober.Probe(ctx, addr, password)
+	players, err := r.prober(server).Probe(ctx, addr, password)
 	if err != nil || (players.Known && players.Online == 0) {
 		return 0, nil
 	}
-	if err := r.Prober.Broadcast(ctx, addr, password, stopNoticeText); err != nil {
+	if err := r.prober(server).Broadcast(ctx, addr, password, stopNoticeText); err != nil {
 		ctrl.LoggerFrom(ctx).Info("could not warn players before the stop; stopping now", "error", err.Error())
 		return 0, nil
 	}
@@ -809,7 +855,7 @@ func (r *Reconciler) broadcast(ctx context.Context, server *v1alpha1.MinecraftSe
 	if err != nil {
 		return
 	}
-	if err := r.Prober.Broadcast(ctx, addr, password, text); err != nil {
+	if err := r.prober(server).Broadcast(ctx, addr, password, text); err != nil {
 		ctrl.LoggerFrom(ctx).Info("player broadcast failed", "error", err.Error())
 	}
 }
@@ -825,7 +871,7 @@ func (r *Reconciler) saveBeforeStop(ctx context.Context, server *v1alpha1.Minecr
 		return
 	}
 	start := time.Now()
-	if err := r.Prober.Save(ctx, addr, password); err != nil {
+	if err := r.prober(server).Save(ctx, addr, password); err != nil {
 		logger.Info("pre-stop world save failed; stopping anyway, the server saves again on SIGTERM",
 			"elapsed", time.Since(start).Round(time.Millisecond).String())
 	} else {
@@ -835,7 +881,7 @@ func (r *Reconciler) saveBeforeStop(ctx context.Context, server *v1alpha1.Minecr
 		return
 	}
 	start = time.Now()
-	if err := r.Prober.Commands(ctx, addr, password, server.Spec.Lifecycle.StopCommands); err != nil {
+	if err := r.prober(server).Commands(ctx, addr, password, server.Spec.Lifecycle.StopCommands); err != nil {
 		logger.Info("pre-stop commands failed; stopping anyway", "count", len(server.Spec.Lifecycle.StopCommands),
 			"elapsed", time.Since(start).Round(time.Millisecond).String())
 	}
@@ -893,6 +939,9 @@ func (r *Reconciler) ensureServices(ctx context.Context, server *v1alpha1.Minecr
 	return endpointAddress, nil
 }
 
+// errSecretUnread marks an RCON Secret that the API server did not deliver, which says nothing about the server.
+var errSecretUnread = errors.New("could not read the RCON Secret")
+
 // ensureRconSecret creates once and fingerprints the stored value; it never rotates existing credentials.
 func (r *Reconciler) ensureRconSecret(ctx context.Context, server *v1alpha1.MinecraftServer) (string, error) {
 	if !server.Spec.Rcon.Enabled {
@@ -911,7 +960,7 @@ func (r *Reconciler) ensureRconSecret(ctx context.Context, server *v1alpha1.Mine
 		return "", fmt.Errorf("secret %s exists but has no key %q", ref.Name, ref.Key)
 	}
 	if !apierrors.IsNotFound(err) {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errSecretUnread, err)
 	}
 
 	password := randid.Hex(16)
@@ -1009,8 +1058,12 @@ func (r *Reconciler) rconPassword(ctx context.Context, server *v1alpha1.Minecraf
 		return "", fmt.Errorf("rcon.secretRef.name and .key are required when rcon is enabled")
 	}
 	var secret corev1.Secret
-	if err := r.secretReader().Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: ref.Name}, &secret); err != nil {
+	err := r.secretReader().Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: ref.Name}, &secret)
+	if apierrors.IsNotFound(err) {
 		return "", err
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errSecretUnread, err)
 	}
 	b, ok := secret.Data[ref.Key]
 	if !ok {
@@ -1071,8 +1124,20 @@ func (r *Reconciler) applyService(ctx context.Context, server *v1alpha1.Minecraf
 	return r.Update(ctx, desired)
 }
 
+// patchStatus stores the status together with the lifecycle event that its phase change calls for.
 func (r *Reconciler) patchStatus(ctx context.Context, server *v1alpha1.MinecraftServer) error {
-	return r.Status().Update(ctx, server)
+	stored, tracked := ctx.Value(storedPhaseKey{}).(*storedPhase)
+	if !tracked {
+		return r.Status().Update(ctx, server)
+	}
+	events := server.Status.Events
+	r.noteLifecycle(server, *stored)
+	if err := r.Status().Update(ctx, server); err != nil {
+		server.Status.Events = events
+		return err
+	}
+	*stored = phaseOf(&server.Status)
+	return nil
 }
 
 func (r *Reconciler) markStarting(server *v1alpha1.MinecraftServer, reason, msg string) {
@@ -1087,6 +1152,7 @@ func (r *Reconciler) markStarting(server *v1alpha1.MinecraftServer, reason, msg 
 	// Clear ready time so each new start is measured.
 	server.Status.ReadySignalAt = nil
 	server.Status.EmptySince = nil
+	server.Status.Players = v1alpha1.PlayersStatus{}
 	server.Status.Endpoint = v1alpha1.EndpointStatus{Mode: v1alpha1.EndpointFallback, Address: server.Spec.FallbackServer}
 	server.Status.LiveMotd = server.Spec.Motd.Starting
 	r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, reason, msg)
@@ -1127,6 +1193,7 @@ func (r *Reconciler) markStopping(server *v1alpha1.MinecraftServer) {
 	server.Status.EmptySince = nil
 	server.Status.ReadySignalAt = nil
 	server.Status.Ready = false
+	server.Status.Players = v1alpha1.PlayersStatus{}
 	server.Status.ObservedGeneration = server.Generation
 	server.Status.Endpoint = v1alpha1.EndpointStatus{Mode: v1alpha1.EndpointFallback, Address: server.Spec.FallbackServer}
 	server.Status.LiveMotd = server.Spec.Motd.Stopped
@@ -1136,6 +1203,8 @@ func (r *Reconciler) markStopping(server *v1alpha1.MinecraftServer) {
 func (r *Reconciler) markStopped(server *v1alpha1.MinecraftServer) {
 	server.Status.AutoRestarts = 0
 	server.Status.Phase = v1alpha1.PhaseStopped
+	// A host restart while the server is stopped must not count for its next start.
+	server.Status.Run = v1alpha1.RunStatus{}
 	server.Status.StopNoticeAt = nil
 	server.Status.Ready = false
 	server.Status.ObservedGeneration = server.Generation
@@ -1153,6 +1222,7 @@ func (r *Reconciler) markStopped(server *v1alpha1.MinecraftServer) {
 func (r *Reconciler) markFailed(server *v1alpha1.MinecraftServer, reason, msg string) {
 	server.Status.Phase = v1alpha1.PhaseFailed
 	server.Status.Ready = false
+	server.Status.Players = v1alpha1.PlayersStatus{}
 	server.Status.ObservedGeneration = server.Generation
 	server.Status.LiveMotd = server.Spec.Motd.Failed
 	r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, reason, msg)
@@ -1263,7 +1333,7 @@ func liveBackupFreezing(server *v1alpha1.MinecraftServer, now time.Time) bool {
 	if err := json.Unmarshal([]byte(raw), &f); err != nil || f.Started.IsZero() {
 		return false
 	}
-	return now.Sub(f.Started) < liveBackupWait
+	return now.Sub(f.Started).Abs() < liveBackupWait
 }
 
 func (r *Reconciler) floats(server *v1alpha1.MinecraftServer) bool {

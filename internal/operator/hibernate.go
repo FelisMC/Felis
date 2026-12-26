@@ -14,6 +14,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -96,8 +97,8 @@ func (r *Reconciler) beginHibernate(ctx context.Context, server *v1alpha1.Minecr
 	addr := rconAddress(server, pod)
 	password, err := r.rconPassword(ctx, server)
 	if err == nil {
-		if err = r.Prober.Commands(ctx, addr, password, []string{"save-off"}); err == nil {
-			err = r.Prober.Save(ctx, addr, password)
+		if err = r.prober(server).Commands(ctx, addr, password, []string{"save-off"}); err == nil {
+			err = r.prober(server).Save(ctx, addr, password)
 		}
 	}
 	if err != nil {
@@ -105,7 +106,11 @@ func (r *Reconciler) beginHibernate(ctx context.Context, server *v1alpha1.Minecr
 		return ctrl.Result{}, r.stopFor(ctx, server, v1alpha1.StopIdle)
 	}
 	// Flushing a large world takes long enough for somebody to join.
-	if players, err := r.Prober.Probe(ctx, addr, password); err == nil && players.Known && players.Online > 0 {
+	players, err := r.prober(server).Probe(ctx, addr, password)
+	if err != nil || !players.Known {
+		return ctrl.Result{RequeueAfter: requeueProbeRetry}, nil
+	}
+	if players.Online > 0 {
 		server.Status.EmptySince = nil
 		return ctrl.Result{RequeueAfter: requeueHibernateStep}, r.patchStatus(ctx, server)
 	}
@@ -302,6 +307,7 @@ func (r *Reconciler) hibernationLost(ctx context.Context, server *v1alpha1.Minec
 	r.event(server, corev1.EventTypeWarning, "HibernationLost", "the frozen process is gone; the world saved before the freeze is kept")
 	r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventStopped, Reason: v1alpha1.ReasonHibernationLost})
 	if desired == v1alpha1.DesiredRunning {
+		server.Status.Run = v1alpha1.RunStatus{}
 		r.markStarting(server, "HibernationLost", "the frozen process is gone; starting afresh")
 		return ctrl.Result{RequeueAfter: requeueStarting}, r.patchStatus(ctx, server)
 	}
@@ -310,7 +316,7 @@ func (r *Reconciler) hibernationLost(ctx context.Context, server *v1alpha1.Minec
 
 // resumeSaving turns world saving back on after a freeze; SavingOff stays set until the server took the command.
 func (r *Reconciler) resumeSaving(ctx context.Context, server *v1alpha1.MinecraftServer, addr, password string) {
-	if err := r.Prober.Commands(ctx, addr, password, []string{"save-on"}); err != nil {
+	if err := r.prober(server).Commands(ctx, addr, password, []string{"save-on"}); err != nil {
 		log.FromContext(ctx).Info("could not turn world saving back on; trying again at the next probe", "error", err.Error())
 		return
 	}
@@ -432,8 +438,9 @@ func hibernateContainer(image, action, containerID string, expect int64) corev1.
 			Add:  []corev1.Capability{"SYS_PTRACE", "SYS_NICE"},
 		},
 	}
+	// The kubelet of a full node rejects a pod that asks for anything, and a limit without a request counts as one.
 	res := corev1.ResourceRequirements{
-		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m"), corev1.ResourceMemory: resource.MustParse("32Mi")},
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("0"), corev1.ResourceMemory: resource.MustParse("0")},
 		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
 	}
 	return corev1.Container{
@@ -558,19 +565,63 @@ func closedPortLimit(server *v1alpha1.MinecraftServer) time.Duration {
 
 // restartHung counts a server silent for limit as a crash and restarts or stops it by the crash policy.
 func (r *Reconciler) restartHung(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, limit time.Duration) error {
+	if err := r.noteHung(ctx, server, limit); err != nil {
+		return err
+	}
+	if !stoppedHung(&server.Status) {
+		if err := r.endHung(ctx, server, pod); err != nil {
+			return err
+		}
+	}
 	r.noteStall(client.ObjectKeyFromObject(server), "", false)
+	return nil
+}
+
+// noteHung stores the crash of a server silent for limit, once per hang even when ending its pod takes several passes.
+func (r *Reconciler) noteHung(ctx context.Context, server *v1alpha1.MinecraftServer, limit time.Duration) error {
+	ready := meta.FindStatusCondition(server.Status.Conditions, v1alpha1.ConditionReady)
+	if server.Status.Phase == v1alpha1.PhaseStarting && ready != nil && ready.Reason == v1alpha1.CrashUnresponsive {
+		return nil
+	}
 	msg := fmt.Sprintf("the server answered nothing for %s", limit)
 	if reason := r.noteCrash(server, v1alpha1.CrashRecord{At: r.now(), Reason: v1alpha1.CrashUnresponsive}, 1, msg); reason != "" {
 		return r.stopFor(ctx, server, reason)
 	}
-	// A grace period above zero keeps the replacement from starting while the hung process still holds the world lock.
-	grace := client.GracePeriodSeconds(min(graceSeconds(server), hungGraceSeconds))
-	if err := r.Delete(ctx, pod, grace); client.IgnoreNotFound(err) != nil {
-		return err
-	}
 	server.Status.StartRequestedAt = nil
 	r.markStarting(server, v1alpha1.CrashUnresponsive, msg)
 	return r.patchStatus(ctx, server)
+}
+
+// stoppedHung reports a server that the crash policy stops because it hung.
+func stoppedHung(status *v1alpha1.MinecraftServerStatus) bool {
+	return v1alpha1.CrashStopped(status) && status.LastCrash != nil && status.LastCrash.Reason == v1alpha1.CrashUnresponsive
+}
+
+// hungPod returns the pod whose process still hangs in a server stopped for it, or nil once a newer process replaced that one.
+func (r *Reconciler) hungPod(ctx context.Context, server *v1alpha1.MinecraftServer) (*corev1.Pod, error) {
+	if !stoppedHung(&server.Status) {
+		return nil, nil
+	}
+	pod, err := r.gamePod(ctx, server)
+	if err != nil || pod == nil {
+		return nil, err
+	}
+	for _, s := range pod.Status.ContainerStatuses {
+		if s.Name == containerName && s.State.Running != nil && s.State.Running.StartedAt.Before(&server.Status.LastCrash.At) {
+			return pod, nil
+		}
+	}
+	return nil, nil
+}
+
+// endHung deletes the pod of a hung process, or shortens the grace period of a deletion under way.
+func (r *Reconciler) endHung(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) error {
+	// A grace period above zero keeps the replacement from starting while the hung process still holds the world lock.
+	grace := min(graceSeconds(server), hungGraceSeconds)
+	if pod == nil || pod.DeletionGracePeriodSeconds != nil && *pod.DeletionGracePeriodSeconds <= grace {
+		return nil
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, pod, client.GracePeriodSeconds(grace), client.Preconditions{UID: &pod.UID}))
 }
 
 // stopFrozen ends a hibernated server without a shutdown save: a frozen process cannot act on SIGTERM, and its world was flushed before the freeze.

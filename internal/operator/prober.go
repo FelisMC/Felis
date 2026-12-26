@@ -11,7 +11,9 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/rcon"
+	"felis.lolicon.best/internal/software"
 )
 
 // PlayerCount.Known=false means unreadable, not empty, and does not imply a readiness failure.
@@ -43,6 +45,16 @@ const keptSessionIdle = 3 * time.Minute
 
 func NewRconProber() RconProber {
 	return RconProber{Pool: rcon.NewPool(rcon.Dial, keptSessionIdle)}
+}
+
+// prober opens a session per call for versions that never exit while a session stays open.
+func (r *Reconciler) prober(server *v1alpha1.MinecraftServer) Prober {
+	p, pooled := r.Prober.(RconProber)
+	if !pooled || server.Spec.Software == nil || !software.HangsOnStop(server.Spec.Software.MinecraftVersion) {
+		return r.Prober
+	}
+	p.Pool = nil
+	return p
 }
 
 // defaultSaveTimeout bounds the explicit flush; timeout still permits normal SIGTERM shutdown saving within pod grace.

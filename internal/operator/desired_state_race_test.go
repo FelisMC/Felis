@@ -45,12 +45,10 @@ func saveAfterStatus(c client.Client, reached func(*v1alpha1.MinecraftServerStat
 	}), &saved
 }
 
-func TestStopDuringTheFreezeIsKept(t *testing.T) {
-	server := runningServer()
-	server.Spec.Software = &v1alpha1.SoftwareSpec{Type: "paper", MinecraftVersion: "1.21.4", Build: "232", Java: 21}
-	server.Spec.Idle = v1alpha1.IdleSpec{AutoStopEnabled: true, EmptySecondsBeforeStop: 60}
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: server.Name + "-0", Namespace: server.Namespace},
+// freezablePod runs the server's game without the game's own watchdog.
+func freezablePod(server *v1alpha1.MinecraftServer) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: server.Name + "-0", Namespace: server.Namespace, UID: "pod-1"},
 		Spec: corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{
 			Name: "minecraft", Env: []corev1.EnvVar{{Name: "FELIS_HIBERNATE", Value: "1"}},
 		}}},
@@ -59,7 +57,52 @@ func TestStopDuringTheFreezeIsKept(t *testing.T) {
 			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
 		}}},
 	}
-	r, c := newReconciler(t, emptyServerProber{}, server, rconSecret(), pod)
+}
+
+func TestCrashOfAHungServerSurvivesAConcurrentWrite(t *testing.T) {
+	server := runningServer()
+	server.Status.Phase = v1alpha1.PhaseRunning
+	server.Status.Run = v1alpha1.RunStatus{PodUID: "pod-1", Node: "node-a", Ready: true}
+	pod := freezablePod(server)
+	r, c := newReconciler(t, fakeProber{}, server, rconSecret(), pod)
+	now := fixedNow()
+	r.Now = func() metav1.Time { return now }
+	raced := false
+	r.Client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, inner client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if s, ok := obj.(*v1alpha1.MinecraftServer); ok && s.Status.LastCrash != nil && !raced {
+				raced = true
+				current := getServer(t, inner, s)
+				current.Spec.Motd.Running = "welcome"
+				if err := inner.Update(ctx, current); err != nil {
+					return err
+				}
+			}
+			return inner.SubResource(sub).Update(ctx, obj, opts...)
+		},
+	})
+
+	running := true
+	for range 20 {
+		now = metav1.NewTime(now.Add(time.Minute))
+		_, _ = r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(server)})
+		if running = c.Get(t.Context(), client.ObjectKeyFromObject(pod), &corev1.Pod{}) == nil; !running {
+			break
+		}
+	}
+	if running || !raced {
+		t.Fatalf("pod still running %v, status write raced %v; want the hung server restarted after a refused write", running, raced)
+	}
+	if got := getServer(t, c, server); got.Status.Crashes != 1 || got.Status.LastCrash == nil {
+		t.Fatalf("%d crashes recorded, last %+v; want the one crash that ended the pod", got.Status.Crashes, got.Status.LastCrash)
+	}
+}
+
+func TestStopDuringTheFreezeIsKept(t *testing.T) {
+	server := runningServer()
+	server.Spec.Software = &v1alpha1.SoftwareSpec{Type: "paper", MinecraftVersion: "1.21.4", Build: "232", Java: 21}
+	server.Spec.Idle = v1alpha1.IdleSpec{AutoStopEnabled: true, EmptySecondsBeforeStop: 60}
+	r, c := newReconciler(t, emptyServerProber{}, server, rconSecret(), freezablePod(server))
 	r.HibernateNamespace = "felis"
 	key := client.ObjectKeyFromObject(server)
 

@@ -343,12 +343,14 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 	if err != nil {
 		return err
 	}
+	spec = jobpod.Literal(spec)
 	pod.Volumes = append(pod.Volumes,
 		corev1.Volume{Name: felisBinVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("256Mi"))}}},
 		corev1.Volume{Name: installTmp, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("2Gi"))}}},
 	)
 	binRO := corev1.VolumeMount{Name: felisBinVolume, MountPath: felisBinDir, ReadOnly: true}
 	data := corev1.VolumeMount{Name: dataVolumeName, MountPath: dataMountPath}
+	limits := server.Spec.Resources.Limits
 
 	installSelf := corev1.Container{
 		Name:                     "install-self",
@@ -371,8 +373,9 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 		WorkingDir:               dataMountPath,
 		VolumeMounts:             []corev1.VolumeMount{data, binRO, {Name: installTmp, MountPath: "/tmp"}},
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
-		Resources:                gameResources(server.Spec.Resources),
-		SecurityContext:          hardenedContainerSecurityContext(true),
+		// A pod keeps the largest request of its init containers reserved, also while its game is hibernated.
+		Resources:       corev1.ResourceRequirements{Limits: limits, Requests: jobpod.Requests(limits, frozenCPU, frozenMemory)},
+		SecurityContext: hardenedContainerSecurityContext(true),
 	}
 	forwarding := forwardingInitContainer(o.FelisImage, server)
 	forwarding.Env = append(forwarding.Env, corev1.EnvVar{Name: envSoftware, Value: spec})
@@ -405,21 +408,31 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 	return nil
 }
 
-// gameResources asks for a small CPU share when only a limit is set.
+// gameScratchLimit bounds what a game writes outside its volume, which no disk quota counts.
+const gameScratchLimit = "5Gi"
+
+// gameResources asks for a small CPU share when only a limit is set, and bounds the files outside the volume.
 func gameResources(spec corev1.ResourceRequirements) corev1.ResourceRequirements {
-	limit, limited := spec.Limits[corev1.ResourceCPU]
-	if _, asked := spec.Requests[corev1.ResourceCPU]; asked || !limited {
-		return spec
-	}
-	share := resource.MustParse("100m")
-	if limit.Cmp(share) < 0 {
-		share = limit
-	}
 	out := *spec.DeepCopy()
 	if out.Requests == nil {
 		out.Requests = corev1.ResourceList{}
 	}
-	out.Requests[corev1.ResourceCPU] = share
+	if out.Limits == nil {
+		out.Limits = corev1.ResourceList{}
+	}
+	limit, limited := out.Limits[corev1.ResourceCPU]
+	if _, asked := out.Requests[corev1.ResourceCPU]; limited && !asked {
+		out.Requests[corev1.ResourceCPU] = limit
+		if share := resource.MustParse("100m"); share.Cmp(limit) < 0 {
+			out.Requests[corev1.ResourceCPU] = share
+		}
+	}
+	_, asked := out.Requests[corev1.ResourceEphemeralStorage]
+	if _, limited := out.Limits[corev1.ResourceEphemeralStorage]; !limited && !asked {
+		out.Limits[corev1.ResourceEphemeralStorage] = resource.MustParse(gameScratchLimit)
+		// Without a request of its own, the limit would be reserved on the node.
+		out.Requests[corev1.ResourceEphemeralStorage] = resource.MustParse("0")
+	}
 	return out
 }
 
@@ -494,7 +507,8 @@ func forwardingSecretEnvVar() corev1.EnvVar {
 // forwardingInitContainer merges Paper forwarding config as the game UID after prepare-data; Limbo handles its own format.
 func forwardingInitContainer(felisImage string, server *v1alpha1.MinecraftServer) corev1.Container {
 	var env []corev1.EnvVar
-	if needsForwardingSecret(server) {
+	// A custom jar may still read the forwarding config that managed software left, so this step gets the secret for it too.
+	if server.Labels[v1alpha1.LabelForwarding] != v1alpha1.ForwardingLegacy {
 		env = append(env, forwardingSecretEnvVar())
 	}
 	return corev1.Container{

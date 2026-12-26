@@ -16,17 +16,19 @@ import (
 
 const (
 	mib = 1 << 20
-	// swapMargin is room left in swap beyond the anonymous memory being moved.
+	// swapMargin is room left in swap beyond the memory being moved.
 	swapMargin = 64 * mib
-	// residentAllowance is anonymous memory a freeze may leave behind and still count as done.
+	// residentAllowance is memory a freeze may leave behind and still count as done.
 	residentAllowance = 32 * mib
 	reclaimChunk      = 256 * mib
+	reclaimFile       = "memory.reclaim"
 )
 
 // Code names a refusal the operator acts on.
 type Code string
 
 const (
+	CodeUnsupportedKernel  Code = "unsupported_kernel"
 	CodeInsufficientSwap   Code = "insufficient_swap"
 	CodeIncomplete         Code = "incomplete"
 	CodeInsufficientMemory Code = "insufficient_memory"
@@ -37,7 +39,7 @@ const (
 // Resumed reports a refusal after which the processes run on; any other failure may have left them frozen.
 func (c Code) Resumed() bool {
 	switch c {
-	case CodeInsufficientSwap, CodeIncomplete:
+	case CodeUnsupportedKernel, CodeInsufficientSwap, CodeIncomplete:
 		return true
 	default:
 		return false
@@ -97,9 +99,12 @@ func (h Host) Find(containerID string) (string, error) {
 	return found, nil
 }
 
-// Freeze stops the container's processes and swaps out their anonymous memory, or thaws them again and refuses.
+// Freeze stops the container's processes and swaps out their memory, or thaws them again and refuses.
 func (h Host) Freeze(cg string) (Result, error) {
-	anon, err := statValue(cg, "anon")
+	if _, err := os.Stat(filepath.Join(cg, reclaimFile)); errors.Is(err, fs.ErrNotExist) {
+		return Result{}, &Error{CodeUnsupportedKernel, "this kernel cannot move the memory of a server to swap; Linux 5.19 or later can"}
+	}
+	held, err := swappable(cg)
 	if err != nil {
 		return Result{}, err
 	}
@@ -107,7 +112,7 @@ func (h Host) Freeze(cg string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if need := anon + swapMargin; free < need {
+	if need := held + swapMargin; free < need {
 		return Result{}, &Error{CodeInsufficientSwap, fmt.Sprintf("needs %d MiB of swap, %d MiB free", need/mib, free/mib)}
 	}
 	if err := write(cg, "memory.swap.max", "max"); err != nil {
@@ -117,8 +122,8 @@ func (h Host) Freeze(cg string) (Result, error) {
 		_ = h.release(cg)
 		return Result{}, err
 	}
-	allowed := max(residentAllowance, anon/50)
-	if left := h.swapOut(cg, anon, allowed); left > allowed {
+	allowed := max(residentAllowance, held/50)
+	if left := h.swapOut(cg, held, allowed); left > allowed {
 		if err := h.release(cg); err != nil {
 			return Result{}, err
 		}
@@ -129,13 +134,23 @@ func (h Host) Freeze(cg string) (Result, error) {
 	return Result{OK: true, SwappedBytes: swapped, ResidentBytes: resident}, nil
 }
 
-// swapOut moves anonymous memory to swap until at most allowed bytes stay or nothing moves any more, and returns what stayed.
-func (h Host) swapOut(cg string, anon, allowed int64) int64 {
+// swappable is the memory that only swap can take: anonymous memory, and shared memory such as the heap of Java's ZGC.
+func swappable(cg string) (int64, error) {
+	anon, err := statValue(cg, "anon")
+	if err != nil {
+		return 0, err
+	}
+	shared, err := statValue(cg, "shmem")
+	return anon + shared, err
+}
+
+// swapOut moves the held memory to swap until at most allowed bytes stay or nothing moves any more, and returns what stayed.
+func (h Host) swapOut(cg string, held, allowed int64) int64 {
 	// The kernel may keep one write busy long after the memory has moved, so nothing waits for it.
 	idle := make(chan struct{}, 1)
 	idle <- struct{}{}
 	deadline := time.Now().Add(h.timeout())
-	left, progressed := anon, time.Now()
+	left, progressed := held, time.Now()
 	for left > allowed && time.Since(progressed) < 500*h.poll() && time.Now().Before(deadline) {
 		select {
 		case <-idle:
@@ -147,7 +162,7 @@ func (h Host) swapOut(cg string, anon, allowed int64) int64 {
 		default:
 		}
 		time.Sleep(h.poll())
-		now, err := statValue(cg, "anon")
+		now, err := swappable(cg)
 		if err != nil {
 			break
 		}
@@ -277,7 +292,7 @@ func (h Host) timeout() time.Duration {
 
 // reclaimAnon asks the kernel to swap out n bytes of anonymous memory; kernels before 6.9 refuse the swappiness argument and reclaim from both lists.
 func reclaimAnon(cg string, n int64) {
-	path := filepath.Join(cg, "memory.reclaim")
+	path := filepath.Join(cg, reclaimFile)
 	err := os.WriteFile(path, []byte(strconv.FormatInt(n, 10)+" swappiness=200"), 0)
 	if errors.Is(err, syscall.EINVAL) {
 		_ = os.WriteFile(path, []byte(strconv.FormatInt(n, 10)), 0)
