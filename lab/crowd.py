@@ -1455,17 +1455,17 @@ def pods(namespace):
             continue
         boxes = (pod["status"].get("containerStatuses") or []) + (pod["status"].get("initContainerStatuses") or [])
         ends = [(c.get("lastState") or {}).get("terminated") or {} for c in boxes]
-        runs = any("running" in (c.get("state") or {}) for c in pod["status"].get("containerStatuses") or [])
-        out[pod["metadata"]["uid"]] = {"name": pod["metadata"]["name"], "runs": runs, "restarts": sum(c.get("restartCount", 0) for c in boxes),
+        serves = any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions") or [])
+        out[pod["metadata"]["uid"]] = {"name": pod["metadata"]["name"], "serves": serves, "restarts": sum(c.get("restartCount", 0) for c in boxes),
                                        "oom": any(e.get("reason") == "OOMKilled" for e in ends), "why": [e.get("reason") for e in ends if e]}
     return out if seen else None
 
 
 def watch_games(before, games, since):
-    """A running game ends only because somebody asked for it or because it was hit itself."""
+    """A game that lets players in ends only because somebody asked for it or because it was hit itself."""
     for uid, was in before.items():
         now, server = games.get(uid), was["name"].rsplit("-", 1)[0]
-        if not was["runs"] or now and now["restarts"] == was["restarts"]:
+        if not was["serves"] or now and now["restarts"] == was["restarts"]:
             continue
         with S.lock:
             asked = any(down[1] > since - 240 for down in S.downs[server])
