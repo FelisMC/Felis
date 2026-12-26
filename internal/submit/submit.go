@@ -10,13 +10,13 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"felis.lolicon.best/internal/build"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/randid"
 )
 
@@ -39,6 +39,8 @@ var (
 	ErrBlobNotFound   = errors.New("submit: context blob not found")
 	// ErrStoreUnavailable means the same request can be sent again.
 	ErrStoreUnavailable = errors.New("submit: the uploads store did not answer")
+	// ErrBuildNotStarted comes with the approved submission, whose build an administrator has to start.
+	ErrBuildNotStarted = errors.New("submit: approved, but the build could not be started")
 )
 
 func invalidf(format string, a ...any) error {
@@ -60,17 +62,23 @@ const (
 	defaultMaxStoredBytesPerUser = 2 << 30
 	// The total-byte cap also protects node disks where local-path PVC capacity is not enforced.
 	defaultMaxStoredBytesTotal = 4 << 30
+	// completeTimeout lets the largest default context reach a bucket at about 3 Mbit/s.
+	completeTimeout = time.Hour
+	handOffTimeout  = time.Minute
+	recordTimeout   = 10 * time.Second
+	// approvalRetention keeps approvals from long ago from publishing an image unexpectedly.
+	approvalRetention = 24 * time.Hour
+	// removedRetention outlasts an upload that was finishing while its submission was removed.
+	removedRetention = 2 * completeTimeout
 )
 
 // RejectedContextRetention expires rejected blobs while preserving rows; approved contexts remain available for registry rebuilds.
 const RejectedContextRetention = 7 * 24 * time.Hour
 
-// RoomChecker reserves enough filesystem headroom for the worst-case upload, returning ErrUploadsFull when it would be exhausted.
+// RoomChecker returns ErrUploadsFull when need more bytes would use up the reserved filesystem headroom.
 type RoomChecker interface {
 	CheckRoom(need int64) error
 }
-
-var displayNameRE = regexp.MustCompile(`^[\p{L}\p{N} ._:()\[\]/+-]+$`)
 
 // Submission accepts only DisplayName from the user; context, image, build and reviewer fields are platform-controlled.
 type Submission struct {
@@ -148,6 +156,8 @@ type Store interface {
 	ApproveSubmission(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (won bool, err error)
 	// SetContextDigest returns false if the row stopped being pending.
 	SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error)
+	// ClearContextDigest returns false if the row stopped being pending.
+	ClearContextDigest(ctx context.Context, id string) (bool, error)
 	RecordReviewDownload(ctx context.Context, id, reviewerID, digest string, at time.Time) error
 	// LatestReviewDownloads maps each listed submission the reviewer downloaded to the digest downloaded last.
 	LatestReviewDownloads(ctx context.Context, reviewerID string, ids []string) (map[string]string, error)
@@ -157,9 +167,20 @@ type Store interface {
 	RejectSubmission(ctx context.Context, id, reviewedBy, reason string, at time.Time) (won bool, err error)
 	// LinkBuild runs after Submit; a missing build ID can still mean a build is running if linkage failed.
 	LinkBuild(ctx context.Context, id, buildID string) error
+	// ApprovedWithoutBuild lists the submissions approved in the given time that never got a build.
+	ApprovedWithoutBuild(ctx context.Context, from, to time.Time) ([]Submission, error)
+	// DeleteSubmission also records the ID for RemovedSubmissions.
 	DeleteSubmission(ctx context.Context, id string) (bool, error)
-	// DeletePendingSubmission atomically checks submitter and pending status so review cannot lose its build context.
+	// DeletePendingSubmission is DeleteSubmission that atomically checks submitter and pending status, so review cannot lose its build context.
 	DeletePendingSubmission(ctx context.Context, id, submittedBy string) (bool, error)
+	// RemovedSubmissions lists the deleted submissions until ForgetRemoved.
+	RemovedSubmissions(ctx context.Context) ([]RemovedSubmission, error)
+	ForgetRemoved(ctx context.Context, id string) error
+}
+
+type RemovedSubmission struct {
+	ID string
+	At time.Time
 }
 
 type Builds interface {
@@ -303,14 +324,12 @@ type CreateRequest struct {
 }
 
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (*Submission, error) {
-	name := strings.TrimSpace(req.DisplayName)
-	switch {
-	case name == "":
+	name, err := naming.CleanLabel(req.DisplayName, maxDisplayName)
+	if err != nil {
+		return nil, invalidf("%s", strings.TrimPrefix(err.Error(), "naming: "))
+	}
+	if name == "" {
 		return nil, invalidf("display name is required")
-	case utf8.RuneCountInString(name) > maxDisplayName:
-		return nil, invalidf("display name exceeds %d characters", maxDisplayName)
-	case !displayNameRE.MatchString(name):
-		return nil, invalidf("display name contains unsupported characters")
 	}
 	if strings.TrimSpace(req.SubmittedBy) == "" {
 		return nil, invalidf("submitter identity is required")
@@ -334,8 +353,8 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*Submission, e
 	return s, nil
 }
 
-// UploadContext permits only owned pending submissions and atomically stores a capped, fully checked archive plus its approval digest.
-func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r io.Reader) (*Submission, error) {
+// UploadContext permits only owned pending submissions and atomically stores a capped, fully checked archive plus its approval digest; size is -1 when unknown.
+func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r io.Reader, size int64) (*Submission, error) {
 	if strings.TrimSpace(submittedBy) == "" {
 		return nil, invalidf("submitter identity is required")
 	}
@@ -356,8 +375,12 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 	if err != nil {
 		return nil, err
 	}
+	need := limit
+	if size >= 0 {
+		need = min(limit, size)
+	}
 	if rc, ok := m.Blobs.(RoomChecker); ok {
-		if err := rc.CheckRoom(limit); err != nil {
+		if err := rc.CheckRoom(need); err != nil {
 			return nil, err
 		}
 	}
@@ -370,7 +393,7 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 		r: archive,
 		check: func() error {
 			end := m.beginCommit(id)
-			if _, err := m.ownPending(ctx, id, submittedBy); err != nil {
+			if err := m.beginReplace(ctx, id, submittedBy); err != nil {
 				end()
 				return err
 			}
@@ -386,18 +409,16 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 	digest := hex.EncodeToString(h.Sum(nil))
 	uploadedAt := m.now()
 	// The archive is replaced already, so its digest is recorded even after the client has disconnected.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	won, err := m.Store.SetContextDigest(recordCtx, id, digest, uploadedAt)
 	if err != nil {
 		return nil, err
 	}
 	if !won {
-		if _, err := m.Store.GetSubmission(ctx, id); errors.Is(err, ErrNotFound) {
+		if _, err := m.Store.GetSubmission(recordCtx, id); errors.Is(err, ErrNotFound) {
 			// A concurrent delete may finish cleanup before this upload lands; remove the orphaned blob here.
-			if err := m.deleteBlob(ctx, id); err != nil {
-				return nil, err
-			}
+			m.removeContext(ctx, id)
 			return nil, ErrNotFound
 		}
 		return nil, ErrAlreadyReviewed
@@ -424,6 +445,25 @@ func (p *pendingReader) Read(b []byte) (int, error) {
 	}
 	p.checked = true
 	return n, err
+}
+
+// beginReplace takes back the recorded digest, so an archive whose own digest is never recorded cannot be approved under the old one.
+func (m *Manager) beginReplace(ctx context.Context, id, submittedBy string) error {
+	sub, err := m.ownPending(ctx, id, submittedBy)
+	if err != nil || sub.ContextSHA256 == "" {
+		return err
+	}
+	won, err := m.Store.ClearContextDigest(ctx, id)
+	if err == nil && !won {
+		return ErrAlreadyReviewed
+	}
+	return err
+}
+
+func (m *Manager) replacing(id string) bool {
+	m.commitsMu.Lock()
+	defer m.commitsMu.Unlock()
+	return m.commits[id] > 0
 }
 
 // beginCommit makes approve refuse id until the returned function runs.
@@ -493,33 +533,51 @@ type UploadProgress struct {
 	Received        int64 `json:"received"`
 	PartMaxBytes    int64 `json:"part_max_bytes"`
 	MaxContextBytes int64 `json:"max_context_bytes"`
+	// Stored means the submission has a complete context; staged bytes are a later upload.
+	Stored bool `json:"stored"`
 }
 
-func (m *Manager) chunked(ctx context.Context, id, submittedBy string) error {
+func (m *Manager) progress(sub *Submission, received int64) UploadProgress {
+	return UploadProgress{
+		Received:        received,
+		PartMaxBytes:    m.partMaxBytes(),
+		MaxContextBytes: m.maxContextBytes(),
+		Stored:          sub.ContextSHA256 != "",
+	}
+}
+
+func (m *Manager) chunked(ctx context.Context, id, submittedBy string) (*Submission, error) {
 	if strings.TrimSpace(submittedBy) == "" {
-		return invalidf("submitter identity is required")
+		return nil, invalidf("submitter identity is required")
 	}
 	if m.Blobs == nil || m.Parts == nil {
-		return ErrUploadsUnavailable
+		return nil, ErrUploadsUnavailable
 	}
-	_, err := m.ownPending(ctx, id, submittedBy)
-	return err
+	return m.ownPending(ctx, id, submittedBy)
 }
 
 func (m *Manager) UploadStatus(ctx context.Context, id, submittedBy string) (UploadProgress, error) {
-	if err := m.chunked(ctx, id, submittedBy); err != nil {
+	sub, err := m.chunked(ctx, id, submittedBy)
+	if err != nil {
 		return UploadProgress{}, err
 	}
 	n, _, err := m.Parts.Size(id)
 	if err != nil {
 		return UploadProgress{}, err
 	}
-	return UploadProgress{Received: n, PartMaxBytes: m.partMaxBytes(), MaxContextBytes: m.maxContextBytes()}, nil
+	if n == 0 {
+		// A completion between the two reads has recorded its context before the staged bytes went.
+		if sub, err = m.ownPending(ctx, id, submittedBy); err != nil {
+			return UploadProgress{}, err
+		}
+	}
+	return m.progress(sub, n), nil
 }
 
 // UploadPart resets at offset 0 or requires the current length; parts stay staged until CompleteUpload and share whole-context budgets.
 func (m *Manager) UploadPart(ctx context.Context, id, submittedBy string, offset int64, r io.Reader) (UploadProgress, error) {
-	if err := m.chunked(ctx, id, submittedBy); err != nil {
+	sub, err := m.chunked(ctx, id, submittedBy)
+	if err != nil {
 		return UploadProgress{}, err
 	}
 	if offset < 0 {
@@ -546,12 +604,14 @@ func (m *Manager) UploadPart(ctx context.Context, id, submittedBy string, offset
 	if err != nil {
 		return UploadProgress{}, err
 	}
-	return UploadProgress{Received: n, PartMaxBytes: m.partMaxBytes(), MaxContextBytes: m.maxContextBytes()}, nil
+	return m.progress(sub, n), nil
 }
 
-// CompleteUpload keeps the staged bytes after a failure, because clients read their absence as success.
+// CompleteUpload outlives the request and keeps the staged bytes after a failure, so the client can ask again.
 func (m *Manager) CompleteUpload(ctx context.Context, id, submittedBy string) (*Submission, error) {
-	if err := m.chunked(ctx, id, submittedBy); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completeTimeout)
+	defer cancel()
+	if _, err := m.chunked(ctx, id, submittedBy); err != nil {
 		return nil, err
 	}
 	release, err := m.Parts.hold(id)
@@ -559,11 +619,15 @@ func (m *Manager) CompleteUpload(ctx context.Context, id, submittedBy string) (*
 		return nil, err
 	}
 	defer release()
+	size, _, err := m.Parts.Size(id)
+	if err != nil {
+		return nil, err
+	}
 	f, err := m.Parts.open(id)
 	if err != nil {
 		return nil, err
 	}
-	sub, err := m.UploadContext(ctx, id, submittedBy, f)
+	sub, err := m.UploadContext(ctx, id, submittedBy, f, size)
 	f.Close()
 	if err != nil {
 		return nil, err
@@ -579,6 +643,14 @@ func (m *Manager) ReapStaleParts(olderThan time.Duration) (int, error) {
 		return 0, nil
 	}
 	return m.Parts.Reap(m.now().Add(-olderThan))
+}
+
+func (m *Manager) ReapStaleCopies(olderThan time.Duration) (int, error) {
+	local, ok := m.Blobs.(*LocalContextStore)
+	if !ok {
+		return 0, nil
+	}
+	return local.reapCopies(m.now().Add(-olderThan))
 }
 
 // storedBytes excludes the replaced ID, counts staged parts, and charges approved contexts only to total storage.
@@ -678,6 +750,29 @@ func (m *Manager) ReapRejected(ctx context.Context, olderThan time.Duration) (in
 	return reaped, firstErr
 }
 
+// ReapRemoved deletes what withdrawn and deleted submissions left in the store and continues after failures, reporting the first error.
+func (m *Manager) ReapRemoved(ctx context.Context) error {
+	if m.Blobs == nil {
+		return nil
+	}
+	removed, err := m.Store.RemovedSubmissions(ctx)
+	if err != nil {
+		return err
+	}
+	settled := m.now().Add(-removedRetention)
+	var firstErr error
+	for _, r := range removed {
+		err := m.deleteBlob(ctx, r.ID)
+		if err == nil && r.At.Before(settled) {
+			err = m.Store.ForgetRemoved(ctx, r.ID)
+		}
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("submit: clean up removed submission %s: %w", r.ID, err)
+		}
+	}
+	return firstErr
+}
+
 // cappedReader probes one byte beyond the limit to distinguish exact-size acceptance from overflow.
 type cappedReader struct {
 	r    io.Reader
@@ -721,9 +816,11 @@ func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, exp
 	if strings.TrimSpace(reviewer.ID) == "" || strings.TrimSpace(reviewer.Name) == "" {
 		return nil, invalidf("reviewer identity is required")
 	}
-	reviewedBy := reviewer.Name
+	if m.Blobs == nil {
+		return nil, ErrUploadsUnavailable
+	}
 	expectedDigest = strings.ToLower(strings.TrimSpace(expectedDigest))
-	if m.Blobs != nil && !build.IsSHA256Hex(expectedDigest) {
+	if !build.IsSHA256Hex(expectedDigest) {
 		return nil, invalidf("expected_digest must be the sha256 of the context you reviewed (64 hex characters)")
 	}
 
@@ -735,40 +832,36 @@ func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, exp
 		return nil, ErrAlreadyReviewed
 	}
 
-	// Check blob presence before committing approval so missing contexts remain pending.
-	if m.Blobs != nil {
-		ok, err := m.Blobs.Exists(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, invalidf("no build context has been uploaded for this submission")
-		}
-		if sub.ContextSHA256 == "" {
-			return nil, invalidf("this context was uploaded before digests were recorded; the submitter must upload it again")
-		}
-		if sub.ContextSHA256 != expectedDigest {
-			return nil, ErrContextChanged
-		}
+	if m.replacing(id) {
+		return nil, ErrContextChanged
 	}
 
-	imageRef := m.deriveImageRef(id)
-	req := build.Request{
-		ImageRef:   imageRef,
-		Dockerfile: auditDockerfile(id, sub.ContextRef),
-		ContextRef: sub.ContextRef,
-		// Pinned to the reviewed digest so an already-streaming re-upload cannot substitute unseen bytes.
-		ContextDigest: sub.ContextSHA256,
-		BaseImage:     "",
-		RequestedBy:   reviewedBy,
+	// Check blob presence before committing approval so missing contexts remain pending.
+	ok, err := m.Blobs.Exists(ctx, id)
+	if err != nil {
+		return nil, err
 	}
+	if !ok {
+		return nil, invalidf("no build context has been uploaded for this submission")
+	}
+	if sub.ContextSHA256 == "" {
+		return nil, invalidf("no digest is recorded for this context; the submitter must upload it again")
+	}
+	if sub.ContextSHA256 != expectedDigest {
+		return nil, ErrContextChanged
+	}
+
+	sub.ImageRef, sub.ReviewedBy = m.deriveImageRef(id), reviewer.Name
 	// Prevalidate with the Builder's registry before CAS to avoid stranding approved rows on deterministic config errors.
-	if err := build.Validate(req, build.Config{RegistryURL: m.Registry, ContextOrigin: m.ContextBaseURL}); err != nil {
+	if err := build.Validate(approvedBuild(sub), build.Config{RegistryURL: m.Registry, ContextOrigin: m.ContextBaseURL}); err != nil {
 		return nil, err
 	}
 
+	// The verdict and the start of its build go together, even when the client has disconnected.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handOffTimeout)
+	defer cancel()
 	now := m.now()
-	won, err := m.approve(ctx, id, reviewedBy, imageRef, sub.ContextSHA256, now)
+	won, err := m.approve(ctx, id, sub.ReviewedBy, sub.ImageRef, sub.ContextSHA256, now)
 	if err != nil {
 		return nil, err
 	}
@@ -779,23 +872,49 @@ func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, exp
 		return nil, ErrAlreadyReviewed
 	}
 
-	bld, err := m.Builds.Submit(ctx, req)
-	if err != nil {
-		// Submit failed before starting any build; direct-build remediation is safe.
-		return nil, fmt.Errorf("submit: approved but build hand-off failed: %w", err)
-	}
-	if err := m.Store.LinkBuild(ctx, id, bld.ID); err != nil {
-		// LinkBuild failed after startup; return the running build ID so remediation cannot accidentally double-build.
-		return nil, fmt.Errorf("submit: approved and build %s started but linking it to the submission failed (build is running — do NOT re-submit, reconcile build_id by hand): %w", bld.ID, err)
-	}
-
-	reviewedAt := now
 	sub.Status = StatusApproved
-	sub.ImageRef = imageRef
+	sub.ReviewedAt = &now
+	return sub, m.startBuild(ctx, sub)
+}
+
+// approvedBuild is pinned to the reviewed digest so an already-streaming re-upload cannot substitute unseen bytes.
+func approvedBuild(sub *Submission) build.Request {
+	return build.Request{
+		ImageRef:      sub.ImageRef,
+		Dockerfile:    auditDockerfile(sub.ID, sub.ContextRef),
+		ContextRef:    sub.ContextRef,
+		ContextDigest: sub.ContextSHA256,
+		RequestedBy:   sub.ReviewedBy,
+	}
+}
+
+func (m *Manager) startBuild(ctx context.Context, sub *Submission) error {
+	bld, err := m.Builds.Submit(ctx, approvedBuild(sub))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBuildNotStarted, err)
+	}
 	sub.BuildID = bld.ID
-	sub.ReviewedBy = reviewedBy
-	sub.ReviewedAt = &reviewedAt
-	return sub, nil
+	// Lists find the build by its context, so a missing link changes nothing for them.
+	if err := m.Store.LinkBuild(ctx, sub.ID, bld.ID); err != nil {
+		log.Printf("submit: build %s of submission %s is not linked to it: %v", bld.ID, sub.ID, err)
+	}
+	return nil
+}
+
+// StartApproved starts the builds of recent approvals whose process ended between the verdict and the build.
+func (m *Manager) StartApproved(ctx context.Context) error {
+	now := m.now()
+	subs, err := m.Store.ApprovedWithoutBuild(ctx, now.Add(-approvalRetention), now.Add(-2*handOffTimeout))
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for i := range subs {
+		if err := m.startBuild(ctx, &subs[i]); err != nil {
+			errs = append(errs, fmt.Errorf("submission %s: %w", subs[i].ID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (m *Manager) Reject(ctx context.Context, id, reviewedBy, reason string) (*Submission, error) {
@@ -858,9 +977,7 @@ func (m *Manager) Withdraw(ctx context.Context, id, submittedBy string) (*Submis
 		// A lost review or delete race must not reap a context now owned by the winning outcome.
 		return nil, ErrAlreadyReviewed
 	}
-	if err := m.deleteBlob(ctx, id); err != nil {
-		return nil, err
-	}
+	m.removeContext(ctx, id)
 	return sub, nil
 }
 
@@ -876,28 +993,30 @@ func (m *Manager) Delete(ctx context.Context, id string) (*Submission, error) {
 	if !deleted {
 		return nil, ErrNotFound
 	}
-	if err := m.deleteBlob(ctx, id); err != nil {
-		return nil, err
-	}
+	m.removeContext(ctx, id)
 	return sub, nil
 }
 
-// deleteBlob runs after row removal; cleanup errors may leave an orphaned blob but cannot leave a live row without context.
+// removeContext runs after row removal, and ReapRemoved repeats a deletion that fails here.
+func (m *Manager) removeContext(ctx context.Context, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err := m.deleteBlob(ctx, id); err != nil {
+		log.Printf("submit: the hourly cleanup deletes what removed submission %s left: %v", id, err)
+	}
+}
+
 func (m *Manager) deleteBlob(ctx context.Context, id string) error {
 	if m.Parts != nil {
 		if err := m.Parts.Delete(id); err != nil {
-			return fmt.Errorf("submit: submission removed, but its unfinished upload could not be deleted: %w", err)
+			return err
 		}
 	}
 	if m.Blobs == nil {
 		return nil
 	}
-	err := m.Blobs.Delete(ctx, id)
-	m.forgetSize(id)
-	if err != nil {
-		return fmt.Errorf("submit: submission removed, but its uploaded context could not be deleted (it may remain on the uploads store): %w", err)
-	}
-	return nil
+	defer m.forgetSize(id)
+	return m.Blobs.Delete(ctx, id)
 }
 
 func (m *Manager) List(ctx context.Context, opts ListOpts) (Page, error) {

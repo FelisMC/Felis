@@ -13,9 +13,10 @@ import (
 	"felis.lolicon.best/internal/registrygate"
 )
 
-// Client reads registry metadata anonymously and deletes as the prune principal.
+// Client acts as User, or as the prune principal when User is empty; without a Token it stays anonymous.
 type Client struct {
 	Endpoint string
+	User     string
 	Token    string
 	// Nil HTTP uses a 30s timeout.
 	HTTP *http.Client
@@ -26,6 +27,17 @@ func (c *Client) http() *http.Client {
 		return c.HTTP
 	}
 	return &http.Client{Timeout: 30 * time.Second}
+}
+
+func (c *Client) authorize(req *http.Request) {
+	if c.Token == "" {
+		return
+	}
+	user := c.User
+	if user == "" {
+		user = registrygate.PrincipalPrune
+	}
+	req.SetBasicAuth(user, c.Token)
 }
 
 func (c *Client) Repositories(ctx context.Context) ([]string, error) {
@@ -74,7 +86,7 @@ func (c *Client) Delete(ctx context.Context, repo, digest string) error {
 	if err != nil {
 		return err
 	}
-	req.SetBasicAuth(registrygate.PrincipalPrune, c.Token)
+	c.authorize(req)
 	resp, err := c.http().Do(req)
 	if err != nil {
 		return err
@@ -93,6 +105,7 @@ func (c *Client) get(ctx context.Context, u string, into any) (*http.Response, e
 	if err != nil {
 		return nil, err
 	}
+	c.authorize(req)
 	resp, err := c.http().Do(req)
 	if err != nil {
 		return nil, err

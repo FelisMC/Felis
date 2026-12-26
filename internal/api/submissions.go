@@ -22,8 +22,8 @@ import (
 type SubmissionService interface {
 	// Create records pending_review without starting a build.
 	Create(ctx context.Context, req submit.CreateRequest) (*submit.Submission, error)
-	// UploadContext requires the submitter's identity and an owned pending submission.
-	UploadContext(ctx context.Context, id, submittedBy string, r io.Reader) (*submit.Submission, error)
+	// UploadContext requires the submitter's identity and an owned pending submission; size is -1 when unknown.
+	UploadContext(ctx context.Context, id, submittedBy string, r io.Reader, size int64) (*submit.Submission, error)
 	// Chunked uploads resume at the staged length and use the same ownership checks as UploadContext.
 	UploadStatus(ctx context.Context, id, submittedBy string) (submit.UploadProgress, error)
 	UploadPart(ctx context.Context, id, submittedBy string, offset int64, r io.Reader) (submit.UploadProgress, error)
@@ -43,7 +43,15 @@ type SubmissionService interface {
 }
 
 func staffIdentity(p *Principal) string {
-	return cmp.Or(strings.TrimSpace(p.Email), p.Username, p.UserID)
+	return cmp.Or(p.Username, p.UserID)
+}
+
+// maskStaffAddress hides the mail address some records hold in place of a username.
+func maskStaffAddress(name string) string {
+	if strings.Contains(name, "@") {
+		return maskEmail(name)
+	}
+	return name
 }
 
 type createSubmissionRequest struct {
@@ -128,7 +136,7 @@ func (a *API) handleUploadSubmissionContext(w http.ResponseWriter, r *http.Reque
 	}
 	defer release()
 	id := r.PathValue("id")
-	sub, err := a.Submissions.UploadContext(r.Context(), id, p.UserID, submit.VerifyDigest(r.Body, want))
+	sub, err := a.Submissions.UploadContext(r.Context(), id, p.UserID, submit.VerifyDigest(r.Body, want), r.ContentLength)
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
@@ -300,8 +308,9 @@ func (a *API) submissionViews(ctx context.Context, subs []submit.Submission) ([]
 	views := make([]submissionView, len(subs))
 	var contexts []string
 	for i, s := range subs {
+		s.ReviewedBy = maskStaffAddress(s.ReviewedBy)
 		views[i] = submissionView{Submission: s}
-		if s.BuildID != "" {
+		if s.Status == submit.StatusApproved {
 			contexts = append(contexts, s.ContextRef)
 		}
 	}
@@ -341,11 +350,13 @@ func (a *API) handleApproveSubmission(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sub, err := a.Submissions.Approve(r.Context(), id, submit.Reviewer{ID: p.UserID, Name: staffIdentity(p)}, body.ExpectedDigest)
+	if err == nil || errors.Is(err, submit.ErrBuildNotStarted) {
+		a.audit(r, "submission.approve", id)
+	}
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
 	}
-	a.audit(r, "submission.approve", sub.ID)
 	writeJSON(w, http.StatusOK, sub)
 }
 
@@ -398,6 +409,7 @@ func (a *API) handleDeleteSubmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "submission.delete", sub.ID)
+	sub.ReviewedBy = maskStaffAddress(sub.ReviewedBy)
 	writeJSON(w, http.StatusOK, sub)
 }
 
@@ -410,6 +422,10 @@ var errSubmissionsUnavailable = newError(http.StatusServiceUnavailable, "submiss
 func writeSubmitError(w http.ResponseWriter, r *http.Request, err error) {
 	var mismatch *submit.OffsetMismatchError
 	switch {
+	case errors.Is(err, submit.ErrBuildNotStarted):
+		log.Printf("api: %s %s: %v", r.Method, r.URL.Path, err)
+		writeError(w, r, newError(http.StatusInternalServerError, "build_not_started",
+			"the submission is approved, but its build could not be started; start it from the image build dialog"))
 	case errors.Is(err, submit.ErrInvalid):
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "%s", err.Error()))
 	case errors.Is(err, build.ErrBadContext):

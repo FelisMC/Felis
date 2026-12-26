@@ -363,7 +363,18 @@ func ReadScanEnvelope(r io.Reader) (*ScanEnvelope, error) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil, fmt.Errorf("build: scan envelope: %w", err)
 	}
+	for i, f := range env.Summary.Findings {
+		env.Summary.Findings[i] = f.printable()
+	}
 	return &env, nil
+}
+
+// printable replaces the control characters in the texts of f; PostgreSQL cannot store a NUL character.
+func (f ScanFinding) printable() ScanFinding {
+	for _, s := range []*string{&f.ID, &f.Package, &f.Installed, &f.Fixed, &f.Target, &f.Title} {
+		*s = Printable(*s)
+	}
+	return f
 }
 
 // Scan is the scan record kept for one build; ReportGz and SBOMGz are nil when the envelope left them out.

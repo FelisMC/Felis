@@ -80,11 +80,8 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.serveHealth(w, r)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, IndexPathPrefix) {
-		g.serveIndex(w, r)
-		return
-	}
-	if !strings.HasPrefix(r.URL.Path, "/v2/") && r.URL.Path != "/v2" {
+	isIndex := strings.HasPrefix(r.URL.Path, IndexPathPrefix)
+	if !isIndex && !strings.HasPrefix(r.URL.Path, "/v2/") && r.URL.Path != "/v2" {
 		writeError(w, http.StatusNotFound, "NAME_UNKNOWN", "not a registry API path")
 		return
 	}
@@ -97,6 +94,13 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	principal, allowedRepo, authErr := g.authenticate(r)
 	if authErr != nil {
 		challenge(w, "invalid credentials")
+		return
+	}
+	if (isIndex || isCatalog(r.URL.Path)) && !admitLister(w, principal) {
+		return
+	}
+	if isIndex {
+		g.serveIndex(w, r)
 		return
 	}
 
@@ -326,6 +330,21 @@ func canonicalPath(r *http.Request) bool {
 }
 
 func isAPIRoot(p string) bool { return p == "/v2/" || p == "/v2" }
+
+func isCatalog(p string) bool { return strings.TrimSuffix(p, "/") == "/v2/_catalog" }
+
+// admitLister keeps the names of uploaded repositories from builds, which can read any repository they can name.
+func admitLister(w http.ResponseWriter, principal string) bool {
+	switch principal {
+	case PrincipalPlatform, PrincipalPrune:
+		return true
+	case "":
+		challenge(w, "authentication required")
+	default:
+		writeError(w, http.StatusForbidden, "DENIED", "this principal may not list repositories")
+	}
+	return false
+}
 
 func (g *Gate) serveHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

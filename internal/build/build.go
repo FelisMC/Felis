@@ -17,6 +17,7 @@ import (
 	"felis.lolicon.best/internal/randid"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type Status string
@@ -69,7 +70,7 @@ type Request struct {
 	// ContextDigest is the lowercase hex sha256 the fetch step enforces.
 	ContextDigest string
 	BaseImage     string // base image after FROM, audit only
-	RequestedBy   string // admin email: audit actor and added_by of an admitted image
+	RequestedBy   string // username of the administrator, also added_by of the admitted image
 }
 
 type Build struct {
@@ -149,14 +150,19 @@ type JobOutcomes interface {
 	Outcome(ctx context.Context, buildID string) (Outcome, error)
 	// PushedBeforeStop waits until the pod of a deleted Job can no longer push and reports whether its image was published.
 	PushedBeforeStop(ctx context.Context, buildID string) bool
+	// Waiting says what keeps the pod of a running Job from starting, "" for nothing; ok is false when no live pod could be read.
+	Waiting(ctx context.Context, buildID string) (reason string, ok bool)
 }
 
 type Outcome struct {
 	Pushed           bool   // the image is in the registry, even while the Job still counts as running
 	FailedStep       string // container whose non-zero exit ended the pod; "" when none did
 	ExitCode         int32
+	OutOfMemory      bool   // FailedStep went over its memory limit
 	Message          string // termination message
+	Stopped          string // why the node ended the pod, such as an eviction
 	DeadlineExceeded bool   // the Job ran past activeDeadlineSeconds
+	CompletedAt      *metav1.Time
 	// Scan is nil when scan-gate never ran or its log held no envelope; ScanErr then says why.
 	Scan    *ScanEnvelope
 	ScanErr error
@@ -307,6 +313,8 @@ type Builder struct {
 	Outcomes JobOutcomes
 
 	startMu sync.Mutex
+	// waiting keeps what last kept each running build's pod from starting, since the deadline deletes the pod; guarded by startMu.
+	waiting map[string]string
 
 	Now func() time.Time // defaults to time.Now
 }
@@ -492,6 +500,7 @@ func (b *Builder) settle(ctx context.Context, id string) (*Build, error) {
 		return nil, err
 	}
 	if phase != JobSucceeded && phase != JobFailed && phase != JobUnknown {
+		b.noteWaiting(ctx, bld.ID)
 		return bld, nil // JobPending / JobRunning
 	}
 	if phase == JobUnknown {
@@ -501,13 +510,37 @@ func (b *Builder) settle(ctx context.Context, id string) (*Build, error) {
 	if err != nil {
 		return nil, err
 	}
+	if phase == JobSucceeded && out.ScanErr != nil {
+		if out.CompletedAt != nil && b.now().Sub(out.CompletedAt.Time) < scanReadWindow {
+			return bld, nil
+		}
+		log.Printf("build: %s is published without its scan report: %v", bld.ID, out.ScanErr)
+	}
 	if err := b.saveScan(ctx, bld.ID, out.Scan); err != nil {
 		return nil, err
 	}
 	if phase == JobSucceeded {
 		return b.admit(ctx, bld)
 	}
-	return b.finish(ctx, bld, StatusFailed, b.failureReason(out))
+	return b.finish(ctx, bld, StatusFailed, b.failureReason(bld.ID, out))
+}
+
+// scanReadWindow is how long a completed build waits for a scan report that cannot be read.
+const scanReadWindow = 5 * time.Minute
+
+// noteWaiting requires the caller to hold startMu.
+func (b *Builder) noteWaiting(ctx context.Context, id string) {
+	if b.Outcomes == nil {
+		return
+	}
+	reason, ok := b.Outcomes.Waiting(ctx, id)
+	if !ok {
+		return
+	}
+	if b.waiting == nil {
+		b.waiting = map[string]string{}
+	}
+	b.waiting[id] = reason
 }
 
 func (b *Builder) outcome(ctx context.Context, id string) (Outcome, error) {
@@ -541,6 +574,7 @@ func (b *Builder) admit(ctx context.Context, bld *Build) (*Build, error) {
 	}); err != nil {
 		return nil, err
 	}
+	delete(b.waiting, bld.ID)
 	bld.Status, bld.Error, bld.FinishedAt = StatusSucceeded, "", &now
 	return bld, nil
 }
@@ -557,21 +591,34 @@ var stepNames = map[string]string{
 
 const maxFailureMessage = 600 // bytes
 
-// failureReason is the error a failed build records: the scan verdict, the deadline, or the failed step with its message tail.
-func (b *Builder) failureReason(out Outcome) string {
+func stepName(container string) string {
+	return cmp.Or(stepNames[container], "the "+container+" step")
+}
+
+// failureReason is the error a failed build records: the scan verdict, the limit it ran into, or the failed step with its message tail.
+func (b *Builder) failureReason(id string, out Outcome) string {
+	cfg := b.Config.withDefaults()
 	switch {
 	case out.Scan != nil && out.Scan.Summary.Blocked:
 		return out.Scan.Summary.Reason()
 	case out.DeadlineExceeded:
-		return fmt.Sprintf("the build ran past its %s deadline", b.Config.withDefaults().Deadline)
+		msg := fmt.Sprintf("the build ran past its %s deadline", cfg.Deadline)
+		if waiting := messageTail(b.waiting[id]); waiting != "" {
+			msg += "; " + waiting
+		}
+		return msg
+	case out.Stopped != "":
+		msg := "the node stopped the build pod: " + messageTail(out.Stopped)
+		if strings.Contains(out.Stopped, cfg.DiskLimit) {
+			msg += " (build_disk_limit = " + cfg.DiskLimit + ")"
+		}
+		return msg
+	case out.OutOfMemory:
+		return fmt.Sprintf("%s ran out of memory (build_mem_limit = %s)", stepName(out.FailedStep), cfg.MemLimit)
 	case out.FailedStep == "":
 		return "the build job failed"
 	}
-	name := stepNames[out.FailedStep]
-	if name == "" {
-		name = "the " + out.FailedStep + " step"
-	}
-	msg := fmt.Sprintf("%s failed (exit %d)", name, out.ExitCode)
+	msg := fmt.Sprintf("%s failed (exit %d)", stepName(out.FailedStep), out.ExitCode)
 	if tail := messageTail(out.Message); tail != "" {
 		msg += ": " + tail
 	}
@@ -728,6 +775,7 @@ func (b *Builder) finish(ctx context.Context, bld *Build, status Status, msg str
 		// Counted after the status is persisted; cancellations are not failures.
 		metrics.ImageBuildFailuresTotal.Inc()
 	}
+	delete(b.waiting, bld.ID)
 	bld.Status = status
 	bld.Error = msg
 	bld.FinishedAt = &at

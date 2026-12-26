@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+	"time"
 )
 
 const contextBlobName = "context.tar.gz"
@@ -176,6 +177,31 @@ func (s *LocalContextStore) Delete(_ context.Context, id string) error {
 		return fmt.Errorf("submit: remove context blob: %w", err)
 	}
 	return nil
+}
+
+// reapCopies removes the working copies that a killed upload or off-site restore left beside the contexts.
+func (s *LocalContextStore) reapCopies(cutoff time.Time) (int, error) {
+	left, err := filepath.Glob(filepath.Join(s.Base, "*", contextBlobName+".*"))
+	if err != nil {
+		return 0, fmt.Errorf("submit: list working copies: %w", err)
+	}
+	var reaped int
+	var firstErr error
+	for _, p := range left {
+		if ext := filepath.Ext(p); ext != ".tmp" && ext != ".restore" {
+			continue
+		}
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(p); err == nil {
+			reaped++
+		} else if firstErr == nil {
+			firstErr = fmt.Errorf("submit: remove working copy: %w", err)
+		}
+	}
+	return reaped, firstErr
 }
 
 var _ Blobs = (*LocalContextStore)(nil)

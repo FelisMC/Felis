@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/build"
@@ -87,6 +89,9 @@ func (a *API) handleListBuilds(w http.ResponseWriter, r *http.Request) {
 	if builds == nil {
 		builds = []build.Build{}
 	}
+	for i := range builds {
+		builds[i].RequestedBy = maskStaffAddress(builds[i].RequestedBy)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"builds": builds, "total": total})
 }
 
@@ -101,6 +106,7 @@ func (a *API) handleGetBuild(w http.ResponseWriter, r *http.Request) {
 		writeBuildError(w, r, err)
 		return
 	}
+	bld.RequestedBy = maskStaffAddress(bld.RequestedBy)
 	writeJSON(w, http.StatusOK, bld)
 }
 
@@ -136,13 +142,12 @@ func (a *API) handleBuildLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusNotFound, "not_found",
 			"no build pod found for this id (the build has not started yet, or its pod was cleaned up)"))
 		return
-	case errors.Is(err, ErrConsoleUnavailable):
+	case !platformUnavailable(err) && errors.Is(err, ErrConsoleUnavailable):
 		writeError(w, r, newError(http.StatusServiceUnavailable, "build_logs_unavailable",
 			"build logs are not reachable yet (the build pod may still be pulling its image); retry shortly"))
 		return
 	case err != nil:
-		writeError(w, r, newError(http.StatusInternalServerError, "internal",
-			"could not open build logs"))
+		writeError(w, r, err)
 		return
 	}
 	a.audit(r, "image.build.logs", id)
@@ -166,6 +171,7 @@ func (a *API) handleCancelBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "image.build.cancel", bld.ImageRef)
+	bld.RequestedBy = maskStaffAddress(bld.RequestedBy)
 	writeJSON(w, http.StatusOK, bld)
 }
 
@@ -208,7 +214,7 @@ func (a *API) buildScan(w http.ResponseWriter, r *http.Request) (*build.Scan, bo
 	switch {
 	case errors.Is(err, build.ErrNotFound):
 		writeError(w, r, newError(http.StatusNotFound, "scan_not_found",
-			"this build has no scan: it has not reached the scan step, or it ran before builds kept their scans"))
+			"this build has no scan: it has not reached the scan step, its report could not be read back, or it ran before builds kept their scans"))
 		return nil, false
 	case err != nil:
 		writeBuildError(w, r, err)
@@ -255,6 +261,9 @@ func (a *API) handleListImages(w http.ResponseWriter, r *http.Request) {
 	}
 	if images == nil {
 		images = []build.Image{}
+	}
+	for i := range images {
+		images[i].AddedBy = maskStaffAddress(images[i].AddedBy)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"images": images})
 }
@@ -328,6 +337,11 @@ type ImagePinner interface {
 
 // pinImage refuses unresolved managed tags so later pushes cannot silently change a server's image.
 func (a *API) pinImage(ctx context.Context, ref string) (string, error) {
+	if imagepin.Pinned(ref) {
+		if err := a.checkPinnedDigest(ctx, ref); err != nil {
+			return "", err
+		}
+	}
 	if a.Images == nil {
 		return ref, nil
 	}
@@ -341,7 +355,33 @@ func (a *API) pinImage(ctx context.Context, ref string) (string, error) {
 			"image %q is whitelisted but the registry does not hold it; build or push it first", ref)
 	case err != nil:
 		return "", newError(http.StatusServiceUnavailable, "registry_unavailable",
-			"could not resolve image %q to a digest: %v", ref, err)
+			"could not resolve image %q to a digest, usually because the registry is restarting; retry in a few seconds: %v", ref, err).retryAfter(10 * time.Second)
 	}
 	return pinned, nil
+}
+
+// checkPinnedDigest admits a digest only from an exact whitelist entry or when the admitted tag resolves to it now.
+func (a *API) checkPinnedDigest(ctx context.Context, ref string) error {
+	images, err := a.Builder.ListImages(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(images, func(img build.Image) bool { return img.Enabled && img.ImageRef == ref }) {
+		return nil
+	}
+	name, digest, _ := strings.Cut(ref, "@")
+	current, err := a.pinImage(ctx, name)
+	if err != nil {
+		return err
+	}
+	_, resolved, ok := strings.Cut(current, "@")
+	if !ok {
+		return newError(http.StatusServiceUnavailable, "registry_unavailable",
+			"could not resolve image %q to compare its digest; use the tag, or whitelist the reference with its digest", name)
+	}
+	if resolved != digest {
+		return newError(http.StatusBadRequest, "image_not_whitelisted",
+			"image %q is not on the whitelist: %q resolves to another digest now", ref, name)
+	}
+	return nil
 }

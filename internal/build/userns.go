@@ -1,8 +1,11 @@
 package build
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -11,7 +14,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -78,7 +80,10 @@ func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job 
 	}
 }
 
-// ProbeUserNamespaces answers false for a failed or never-started pod and errs only when the Job cannot be created or read.
+// ErrProbeWithoutPod means that the cluster took the probe Job but let it make no pod.
+var ErrProbeWithoutPod = errors.New("the probe Job made no pod")
+
+// ProbeUserNamespaces answers false only when the cluster or the container runtime refuses the pod; a pod that never got to run is an error.
 func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, error) {
 	name := "userns-probe-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	job := UsernsProbeJob(k.cfg.Namespace, k.cfg.ServiceAccount, image, name)
@@ -86,7 +91,11 @@ func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, 
 	if k.cfg.RuntimeClass != "" {
 		job.Spec.Template.Spec.RuntimeClassName = new(k.cfg.RuntimeClass)
 	}
-	if err := k.c.Create(ctx, job); err != nil {
+	err := k.c.Create(ctx, job)
+	if apierrors.IsInvalid(err) {
+		return false, nil
+	}
+	if err != nil {
 		return false, fmt.Errorf("create the probe job: %w", err)
 	}
 	defer func() {
@@ -100,33 +109,66 @@ func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, 
 	if job.Spec.Template.Spec.HostUsers == nil {
 		return false, nil
 	}
-	deadline := time.Now().Add(usernsProbeTimeout)
-	for {
-		var got batchv1.Job
-		err := k.c.Get(ctx, types.NamespacedName{Namespace: k.cfg.Namespace, Name: name}, &got)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("read the probe job: %w", err)
+	// The Job controller deletes the pod at the deadline, so the last sight of it decides.
+	var pod *corev1.Pod
+	for deadline := time.Now().Add(usernsProbeTimeout); time.Now().Before(deadline); {
+		var phase JobPhase
+		phase, err = k.JobPhase(ctx, name)
+		if seen, listErr := k.probePod(ctx, name); listErr != nil {
+			err = listErr
+		} else if seen != nil {
+			pod = seen
 		}
-		for _, cond := range got.Status.Conditions {
-			if cond.Status != corev1.ConditionTrue {
-				continue
-			}
-			switch cond.Type {
-			case batchv1.JobComplete:
-				return true, nil
-			case batchv1.JobFailed:
-				return false, nil
-			}
+		if phase == JobSucceeded || pod != nil && pod.Status.Phase == corev1.PodSucceeded {
+			return true, nil
 		}
-		if time.Now().After(deadline) {
-			return false, nil
+		if phase == JobFailed {
+			break
 		}
-		t := time.NewTimer(usernsProbePoll)
 		select {
 		case <-ctx.Done():
-			t.Stop()
 			return false, ctx.Err()
-		case <-t.C:
+		case <-time.After(usernsProbePoll):
 		}
 	}
+	if err != nil {
+		return false, fmt.Errorf("read the probe: %w", err)
+	}
+	if pod == nil {
+		return false, ErrProbeWithoutPod
+	}
+	return false, probeUnanswered(pod)
+}
+
+func (k *K8sJobs) probePod(ctx context.Context, jobName string) (*corev1.Pod, error) {
+	var pods corev1.PodList
+	if err := k.c.List(ctx, &pods, client.InNamespace(k.cfg.Namespace), client.MatchingLabels{batchv1.JobNameLabel: jobName}); err != nil {
+		return nil, fmt.Errorf("read the probe pod: %w", err)
+	}
+	if len(pods.Items) == 0 {
+		return nil, nil
+	}
+	return &pods.Items[0], nil
+}
+
+// probeUnanswered returns nil when the runtime tried to run the pod and failed, and otherwise why the pod never got that far.
+func probeUnanswered(pod *corev1.Pod) error {
+	if pod.Status.Reason != "" {
+		return fmt.Errorf("the node stopped the probe pod: %s: %s", pod.Status.Reason, pod.Status.Message)
+	}
+	st := containerState(pod.Status.ContainerStatuses, ContainerBuild)
+	failed := st.Waiting != nil && (st.Waiting.Reason == "CreateContainerError" || st.Waiting.Reason == "RunContainerError")
+	if st.Terminated != nil || failed {
+		return nil
+	}
+	if pod.Status.StartTime != nil && !hasSandbox(pod) {
+		return nil
+	}
+	return errors.New("the probe pod did not run in time: " + cmp.Or(waitReason(pod), "its container was still being created"))
+}
+
+func hasSandbox(pod *corev1.Pod) bool {
+	return slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
+		return c.Type == corev1.PodReadyToStartContainers && c.Status == corev1.ConditionTrue
+	})
 }

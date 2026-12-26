@@ -110,12 +110,13 @@ func splitTag(ref string) (repo, tag string) {
 
 var tagRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 
-// imageMatches compares ref, or its part before a digest, with pattern, where "repo:*" admits every tag of repo.
+// imageMatches compares ref, or its part before a digest, with pattern, where "repo:*" admits every tag of repo and no tag means latest.
 func imageMatches(ref, pattern string) bool {
 	name, _, _ := strings.Cut(ref, "@")
 	prefix, wildcard := strings.CutSuffix(pattern, ":*")
 	if !wildcard {
-		return ref == pattern || name == pattern
+		_, patternTag := splitTag(pattern)
+		return ref == pattern || name == pattern || patternTag == "" && name == pattern+":latest"
 	}
 	repo, tag := splitTag(name)
 	return repo == prefix && tagRE.MatchString(tag)

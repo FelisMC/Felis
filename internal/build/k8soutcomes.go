@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -39,14 +41,18 @@ func (k *K8sOutcomes) Outcome(ctx context.Context, buildID string) (Outcome, err
 		return out, err
 	default:
 		out.DeadlineExceeded = jobDeadlineExceeded(job)
+		out.CompletedAt = job.Status.CompletionTime
 	}
 	pod, err := k.buildPod(ctx, buildID)
 	if err != nil || pod == nil {
 		return out, err
 	}
 	out.Pushed, _ = pushResult(pod)
+	if pod.Status.Reason != "" {
+		out.Stopped = strings.TrimSuffix(pod.Status.Reason+": "+pod.Status.Message, ": ")
+	}
 	gateRan := false
-	for _, st := range append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...) {
+	for _, st := range containerStatuses(pod) {
 		t := st.State.Terminated
 		if t == nil {
 			continue
@@ -56,6 +62,7 @@ func (k *K8sOutcomes) Outcome(ctx context.Context, buildID string) (Outcome, err
 		}
 		if t.ExitCode != 0 && out.FailedStep == "" {
 			out.FailedStep, out.ExitCode, out.Message = st.Name, t.ExitCode, t.Message
+			out.OutOfMemory = t.Reason == "OOMKilled"
 		}
 	}
 	// The scan gate writes its own termination message.
@@ -128,6 +135,35 @@ func pushResult(pod *corev1.Pod) (pushed, final bool) {
 		return false, gate.Terminated.ExitCode != 0
 	}
 	return false, gate.Running == nil && pod.DeletionTimestamp != nil
+}
+
+func (k *K8sOutcomes) Waiting(ctx context.Context, buildID string) (string, bool) {
+	pod, err := k.buildPod(ctx, buildID)
+	if err != nil || pod == nil || pod.DeletionTimestamp != nil {
+		return "", false
+	}
+	return waitReason(pod), true
+}
+
+// waitReason says what keeps a pod from running, or "" while it starts normally.
+func waitReason(pod *corev1.Pod) string {
+	for _, st := range containerStatuses(pod) {
+		w := st.State.Waiting
+		if w == nil || w.Reason == "" || w.Reason == "PodInitializing" || w.Reason == "ContainerCreating" {
+			continue
+		}
+		return strings.TrimSuffix("container "+st.Name+" was waiting: "+w.Reason+": "+w.Message, ": ")
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+			return "no node could take the pod: " + c.Message
+		}
+	}
+	return ""
+}
+
+func containerStatuses(pod *corev1.Pod) []corev1.ContainerStatus {
+	return slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses)
 }
 
 func containerState(statuses []corev1.ContainerStatus, name string) corev1.ContainerState {

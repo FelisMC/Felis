@@ -32,21 +32,28 @@ type Revision struct {
 // maxManifestBytes matches the registry manifest size limit.
 const maxManifestBytes = 4 << 20
 
-// Missing, oversized, or invalid manifest blobs yield no children.
-func manifestChildren(root, hex string) []string {
+// manifestChildren finds none for a missing or damaged manifest, which no node can pull anyway; a failed read is an error.
+func manifestChildren(root, hex string) ([]string, error) {
 	f, err := os.Open(filepath.Join(root, "docker", "registry", "v2", "blobs", "sha256", hex[:2], hex, "data"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, maxManifestBytes))
+	if err != nil {
+		return nil, err
+	}
 	// Detect indices by manifests, since OCI permits an omitted mediaType.
 	var m struct {
 		Manifests []struct {
 			Digest string `json:"digest"`
 		} `json:"manifests"`
 	}
-	if err := json.NewDecoder(io.LimitReader(f, maxManifestBytes)).Decode(&m); err != nil {
-		return nil
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, nil
 	}
 	var out []string
 	for _, c := range m.Manifests {
@@ -54,7 +61,7 @@ func manifestChildren(root, hex string) []string {
 			out = append(out, c.Digest)
 		}
 	}
-	return out
+	return out, nil
 }
 
 var repoNameRE = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|[-]*)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]*)[a-z0-9]+)*)*$`)
@@ -109,8 +116,11 @@ func ReadIndex(root, repo string) (*Index, error) {
 		if err != nil {
 			return nil, err
 		}
-		idx.Revisions = append(idx.Revisions, Revision{Digest: "sha256:" + e.Name(), Pushed: st.ModTime().UTC(),
-			Children: manifestChildren(root, e.Name())})
+		children, err := manifestChildren(root, e.Name())
+		if err != nil {
+			return nil, err
+		}
+		idx.Revisions = append(idx.Revisions, Revision{Digest: "sha256:" + e.Name(), Pushed: st.ModTime().UTC(), Children: children})
 	}
 	sort.Slice(idx.Revisions, func(i, j int) bool { return idx.Revisions[i].Digest < idx.Revisions[j].Digest })
 

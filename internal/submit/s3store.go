@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -18,6 +20,7 @@ type s3Client interface {
 	StatObject(ctx context.Context, bucket, object string, opts minio.StatObjectOptions) (minio.ObjectInfo, error)
 	GetObject(ctx context.Context, bucket, object string, opts minio.GetObjectOptions) (s3Object, error)
 	RemoveObject(ctx context.Context, bucket, object string, opts minio.RemoveObjectOptions) error
+	RemoveIncompleteUpload(ctx context.Context, bucket, object string) error
 }
 
 // s3Object.Stat forces existence checks before streaming a lazy object handle.
@@ -35,9 +38,15 @@ func (m minioStoreClient) GetObject(ctx context.Context, bucket, object string, 
 
 // S3ContextStore uses environment-provided credentials; build Jobs fetch through the internal API without bucket credentials.
 type S3ContextStore struct {
-	client s3Client
-	bucket string
-	prefix string
+	client  s3Client
+	bucket  string
+	prefix  string
+	uploads sync.Map // object key → *runningUploads
+}
+
+type runningUploads struct {
+	mu sync.Mutex
+	n  int
 }
 
 // S3StoreConfig.Base fixes the bucket and prefix; bare endpoints default to TLS and credentials come from the environment.
@@ -129,6 +138,7 @@ func (s *S3ContextStore) Put(ctx context.Context, id string, r io.Reader) (int64
 	if err != nil {
 		return 0, err
 	}
+	defer s.beginUpload(ctx, key)()
 	src := &sourceReader{r: r}
 	info, err := s.putObject(ctx, key, src)
 	if err != nil && src.err != nil {
@@ -156,6 +166,32 @@ func (s *S3ContextStore) Put(ctx context.Context, id string, r io.Reader) (int64
 
 func (s *S3ContextStore) putObject(ctx context.Context, key string, r io.Reader) (minio.UploadInfo, error) {
 	return s.client.PutObject(ctx, s.bucket, key, r, -1, minio.PutObjectOptions{ContentType: "application/gzip", PartSize: s3PartSize})
+}
+
+// beginUpload counts the running uploads of key; the last one to end drops unfinished parts, and a new one waits for that.
+func (s *S3ContextStore) beginUpload(ctx context.Context, key string) (end func()) {
+	v, _ := s.uploads.LoadOrStore(key, new(runningUploads))
+	running := v.(*runningUploads)
+	running.mu.Lock()
+	defer running.mu.Unlock()
+	running.n++
+	return func() {
+		running.mu.Lock()
+		defer running.mu.Unlock()
+		running.n--
+		if running.n == 0 {
+			s.dropUnfinished(ctx, key)
+		}
+	}
+}
+
+// dropUnfinished deletes the parts of uploads that ended without completion, which the bucket keeps otherwise.
+func (s *S3ContextStore) dropUnfinished(ctx context.Context, key string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err := s.client.RemoveIncompleteUpload(ctx, s.bucket, key); err != nil {
+		log.Printf("submit: unfinished uploads of %s may remain in bucket %s: %v", key, s.bucket, err)
+	}
 }
 
 var errSourceFailed = errors.New("submit: the upload source failed")
@@ -224,6 +260,7 @@ func (s *S3ContextStore) Delete(ctx context.Context, id string) error {
 	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
 		return fmt.Errorf("submit: remove context blob: %w", err)
 	}
+	s.dropUnfinished(ctx, key)
 	return nil
 }
 

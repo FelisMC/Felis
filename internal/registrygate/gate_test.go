@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -75,7 +77,6 @@ func TestAnonymousReadsPassButTheAPIRootChallenges(t *testing.T) {
 		"/v2/felis/felis/manifests/v0.1.0",
 		"/v2/felis/felis/blobs/sha256:abc",
 		"/v2/mirror/trivy-db/manifests/2",
-		"/v2/_catalog",
 		"/v2/user-uploads/s1/tags/list",
 	} {
 		for _, m := range []string{http.MethodGet, http.MethodHead} {
@@ -96,6 +97,43 @@ func TestAnonymousReadsPassButTheAPIRootChallenges(t *testing.T) {
 		t.Fatalf("GET /v2/ with a bad secret = %d, want 401", resp.StatusCode)
 	}
 	_ = up
+}
+
+func TestBuildsCannotListOtherUploads(t *testing.T) {
+	gs, up := newGate(t)
+	for _, p := range []string{"/v2/_catalog", "/v2/_catalog/", "/v2/_catalog?n=1000", IndexPathPrefix + "user-uploads/s1"} {
+		if resp := do(t, gs, http.MethodGet, p, "", ""); resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("anonymous GET %s = %d, want 401", p, resp.StatusCode)
+		}
+		if resp := do(t, gs, http.MethodGet, p, PrincipalBuild, "build-secret"); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("build GET %s = %d, want 403", p, resp.StatusCode)
+		}
+	}
+	if n := up.count(); n != 0 {
+		t.Fatalf("%d refused lists reached the registry: %v", n, up.seen)
+	}
+	if resp := do(t, gs, http.MethodGet, "/v2/_catalog", PrincipalPlatform, "plat-secret"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("platform GET /v2/_catalog = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestAnUnreadableManifestStopsTheIndex(t *testing.T) {
+	root := t.TempDir()
+	digest := strings.Repeat("a", 64)
+	storage := filepath.Join(root, "docker", "registry", "v2")
+	revision := filepath.Join(storage, "repositories", "user-uploads", "s1", "_manifests", "revisions", "sha256", digest)
+	// A directory in place of the manifest opens but fails to read, as a faulty disk does.
+	for _, dir := range []string{revision, filepath.Join(storage, "blobs", "sha256", digest[:2], digest, "data")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(revision, "link"), []byte("sha256:"+digest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if idx, err := ReadIndex(root, "user-uploads/s1"); err == nil {
+		t.Fatalf("ReadIndex = %+v, want an error: pruning would delete the platform manifests of this image", idx)
+	}
 }
 
 func TestAnonymousWritesNeverReachTheRegistry(t *testing.T) {

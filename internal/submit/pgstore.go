@@ -55,6 +55,14 @@ func (s *PGStore) ListSubmissions(ctx context.Context) ([]Submission, error) {
 	return s.querySubmissions(ctx, q)
 }
 
+func (s *PGStore) ApprovedWithoutBuild(ctx context.Context, from, to time.Time) ([]Submission, error) {
+	const q = `SELECT ` + submissionColumns + ` FROM image_submissions s
+		WHERE status = 'approved' AND build_id IS NULL AND reviewed_at BETWEEN $1 AND $2
+		  AND NOT EXISTS (SELECT 1 FROM image_builds b WHERE b.context_ref = s.context_ref)
+		ORDER BY reviewed_at`
+	return s.querySubmissions(ctx, q, from, to)
+}
+
 // PageSubmissions breaks timestamp ties by ID for stable page boundaries.
 func (s *PGStore) PageSubmissions(ctx context.Context, opts ListOpts) (Page, error) {
 	page := Page{Counts: map[Status]int{}}
@@ -112,6 +120,12 @@ func (s *PGStore) SetContextDigest(ctx context.Context, id, digest string, at ti
 	const q = `UPDATE image_submissions SET context_sha256 = $2, context_uploaded_at = $3
 		WHERE id = $1 AND status = 'pending_review'`
 	return s.cas(ctx, q, id, digest, at)
+}
+
+func (s *PGStore) ClearContextDigest(ctx context.Context, id string) (bool, error) {
+	const q = `UPDATE image_submissions SET context_sha256 = NULL, context_uploaded_at = NULL
+		WHERE id = $1 AND status = 'pending_review'`
+	return s.cas(ctx, q, id)
 }
 
 func (s *PGStore) RecordReviewDownload(ctx context.Context, id, reviewer, digest string, at time.Time) error {
@@ -187,15 +201,40 @@ func (s *PGStore) LinkBuild(ctx context.Context, id, buildID string) error {
 	return nil
 }
 
+const recordRemoved = `INSERT INTO removed_submissions (submission_id) SELECT id FROM gone
+	ON CONFLICT (submission_id) DO UPDATE SET removed_at = EXCLUDED.removed_at`
+
 func (s *PGStore) DeleteSubmission(ctx context.Context, id string) (bool, error) {
-	const q = `DELETE FROM image_submissions WHERE id = $1`
+	const q = `WITH gone AS (DELETE FROM image_submissions WHERE id = $1 RETURNING id) ` + recordRemoved
 	return s.cas(ctx, q, id)
 }
 
 func (s *PGStore) DeletePendingSubmission(ctx context.Context, id, submittedBy string) (bool, error) {
-	const q = `DELETE FROM image_submissions
-		WHERE id = $1 AND submitted_by = $2 AND status = 'pending_review'`
+	const q = `WITH gone AS (DELETE FROM image_submissions
+		WHERE id = $1 AND submitted_by = $2 AND status = 'pending_review' RETURNING id) ` + recordRemoved
 	return s.cas(ctx, q, id, submittedBy)
+}
+
+func (s *PGStore) RemovedSubmissions(ctx context.Context) ([]RemovedSubmission, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT submission_id, removed_at FROM removed_submissions ORDER BY removed_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RemovedSubmission
+	for rows.Next() {
+		var r RemovedSubmission
+		if err := rows.Scan(&r.ID, &r.At); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) ForgetRemoved(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM removed_submissions WHERE submission_id = $1`, id)
+	return err
 }
 
 func (s *PGStore) querySubmissions(ctx context.Context, q string, args ...any) ([]Submission, error) {
