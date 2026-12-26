@@ -15,7 +15,12 @@ export function NanoSettingsPage() {
   const cards = usePageRefresh();
   return <RefreshContext.Provider value={cards.scope}><div className="space-y-6">
     <PageHeader title={t("platform_title")} subtitle={t("nano_settings_subtitle")}
-      actions={<Button variant="outline" size="sm" disabled={cards.dirty} onClick={cards.refresh}><RefreshCw />{t("platform_reload")}</Button>} />
+      actions={
+        <Button variant="outline" size="sm" title={cards.dirty ? t("platform_reload_unsaved") : undefined} onClick={cards.refresh}>
+          <RefreshCw />
+          {t("platform_reload")}
+        </Button>
+      } />
     <MailSettingsCard />
     <PlayerBlacklistCard />
     <DefaultLanguageCard />

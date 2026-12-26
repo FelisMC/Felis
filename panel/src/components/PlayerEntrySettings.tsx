@@ -10,7 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { SettingsCard } from "@/components/SettingsCard";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { entryComponentsHintKey, entryWaitingHintKey, SystemSpace } from "@/lib/capabilities";
 import { EntryModes, OfflineActions } from "@/lib/domain";
 import { useCapabilities, useFeatures } from "@/lib/features";
@@ -22,6 +22,7 @@ import {
   defaultServerHintKey,
   INITIAL_ENTRY_POLICY,
   OFFLINE_ACTIONS,
+  rebaseEntryPolicy,
 } from "./entry/playerEntry.utils";
 
 export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () => void; onOpenGeneral: () => void }) {
@@ -112,8 +113,24 @@ export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () =>
     );
   }
 
+  async function store(loaded: EntryPolicySettings) {
+    try {
+      return await api.setEntryPolicy(draft);
+    } catch (error) {
+      if (errorCode(error) !== "conflict") throw error;
+      const read = await api.getEntryPolicy().catch(() => {
+        throw error;
+      });
+      const stored = { ...read, useLobby: read.useLobby ?? lobbyInstalled };
+      setSaved(stored);
+      setDraft(rebaseEntryPolicy(draft, loaded, stored));
+      throw new Error(t("common:settings_rebased"));
+    }
+  }
+
   async function save() {
-    const policy = await run(() => api.setEntryPolicy(draft), t("entry_saved"));
+    if (!saved) return;
+    const policy = await run(() => store(saved), t("entry_saved"));
     if (!policy) return;
     setSaved(policy);
     setDraft(policy);

@@ -1,5 +1,6 @@
 import { SystemSpace } from "@/lib/capabilities";
 import { EntryModes, OfflineActions } from "@/lib/domain";
+import { rebase } from "@/lib/rebase";
 import type { EntryPolicySettings } from "@/lib/types";
 
 export const OFFLINE_ACTIONS = [
@@ -34,6 +35,16 @@ export function applyLobbyAvailability(draft: EntryPolicySettings, useLobby: boo
     useLobby: true,
     waitingSpace: draft.requireAccountLink ? SystemSpace.Lobby : draft.waitingSpace,
   };
+}
+
+/** rebaseEntryPolicy keeps the edits on top of the stored policy and adapts them to its lobby and account link rules. */
+export function rebaseEntryPolicy(
+  edited: EntryPolicySettings,
+  saved: EntryPolicySettings,
+  stored: EntryPolicySettings,
+): EntryPolicySettings {
+  const merged = applyLobbyAvailability({ ...rebase(edited, saved, stored), useLobby: saved.useLobby }, stored.useLobby);
+  return merged.useLobby && merged.requireAccountLink ? { ...merged, waitingSpace: SystemSpace.Lobby } : merged;
 }
 
 export function modeChangePatch(mode: EntryPolicySettings["mode"]): Partial<EntryPolicySettings> {

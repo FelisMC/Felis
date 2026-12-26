@@ -72,37 +72,84 @@ export function versionLabel(b: BuildInfo): string {
   return b.dev && b.commit ? `${b.release}+${b.commit}` : b.release;
 }
 
-let cached: RuntimeConfig | null = null;
+const CONFIG_TIMEOUT_MS = 10_000;
 
-/** loadConfig caches one fetch; a failure falls back to the build-time defaults, marked `fallback`, so the SPA still mounts. */
-export async function loadConfig(): Promise<RuntimeConfig> {
-  if (cached) return cached;
+let cached: RuntimeConfig | null = null;
+let firstRead: Promise<RuntimeConfig> | null = null;
+let openedVersion: string | undefined;
+const subscribers = new Set<() => void>();
+
+async function readConfig(): Promise<RuntimeConfig> {
+  const res = await fetch("/config.json", { cache: "no-store", signal: AbortSignal.timeout(CONFIG_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`config.json ${res.status}`);
+  const raw = (await res.json()) as Partial<RuntimeConfig> | null;
+  // Missing rootDomain means the payload is not a valid Felis config; empty string is valid before a domain is set.
+  if (typeof raw?.rootDomain !== "string") {
+    throw new Error("config.json has no rootDomain");
+  }
+  return {
+    apiBase: raw.apiBase ?? FALLBACK.apiBase,
+    distributed: raw.distributed === true,
+    controllerHA: raw.controllerHA === true,
+    rootDomain: raw.rootDomain,
+    panelHostname: raw.panelHostname,
+    adminHostname: raw.adminHostname,
+    gamePort: parsePort(raw.gamePort),
+    gameVersion: typeof raw.gameVersion === "string" && raw.gameVersion ? raw.gameVersion : undefined,
+    build: parseBuild(raw.build),
+    noLobby: raw.noLobby === true,
+    nano: raw.nano === true,
+  };
+}
+
+function store(next: RuntimeConfig): RuntimeConfig {
+  cached = next;
+  openedVersion ??= next.build?.version;
+  for (const notify of subscribers) notify();
+  return next;
+}
+
+async function readFirst(): Promise<RuntimeConfig> {
   try {
-    const res = await fetch("/config.json", { cache: "no-store" });
-    if (!res.ok) throw new Error(`config.json ${res.status}`);
-    const raw = (await res.json()) as Partial<RuntimeConfig> | null;
-    // Missing rootDomain means the payload is not a valid Felis config; empty string is valid before a domain is set.
-    if (typeof raw?.rootDomain !== "string") {
-      throw new Error("config.json has no rootDomain");
-    }
-    cached = {
-      apiBase: raw.apiBase ?? FALLBACK.apiBase,
-      distributed: raw.distributed === true,
-      controllerHA: raw.controllerHA === true,
-      rootDomain: raw.rootDomain,
-      panelHostname: raw.panelHostname,
-      adminHostname: raw.adminHostname,
-      gamePort: parsePort(raw.gamePort),
-      gameVersion: typeof raw.gameVersion === "string" && raw.gameVersion ? raw.gameVersion : undefined,
-      build: parseBuild(raw.build),
-      noLobby: raw.noLobby === true,
-      nano: raw.nano === true,
-    };
+    return store(await readConfig());
   } catch (err) {
     console.warn("felis panel: /config.json unavailable, using build-time defaults", err);
-    cached = FALLBACK;
+    return store(FALLBACK);
   }
+}
+
+/** loadConfig shares one read; a failure falls back to the build-time defaults, marked `fallback`, so the SPA still mounts. */
+export async function loadConfig(): Promise<RuntimeConfig> {
+  if (cached) return cached;
+  firstRead ??= readFirst();
+  return firstRead;
+}
+
+/** refreshConfig reads /config.json again; a failed read keeps the value in use. */
+export async function refreshConfig(): Promise<void> {
+  await loadConfig();
+  try {
+    const next = await readConfig();
+    if (JSON.stringify(next) !== JSON.stringify(cached)) store(next);
+  } catch (err) {
+    console.warn("felis panel: /config.json could not be read again", err);
+  }
+}
+
+export function currentConfig(): RuntimeConfig | null {
   return cached;
+}
+
+export function subscribeConfig(notify: () => void): () => void {
+  subscribers.add(notify);
+  return () => {
+    subscribers.delete(notify);
+  };
+}
+
+/** isPanelOutdated reports whether the server was upgraded after this tab loaded the panel. */
+export function isPanelOutdated(cfg: RuntimeConfig | null): boolean {
+  return Boolean(openedVersion && cfg?.build && cfg.build.version !== openedVersion);
 }
 
 export function hostFor(subdomain: string, cfg: RuntimeConfig): string {

@@ -6,7 +6,7 @@ import { DialogTriggerCard } from "@/components/DialogTriggerCard";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { HostTaskStatus, useHostTask } from "@/components/HostTask";
+import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 
 // Legacy forwarding cannot authenticate player identities reaching the backend port.
@@ -43,6 +43,12 @@ export function ForwardingDialog({ serverName, legacy, onUpdated, trigger }: { s
           <Switch id="forwarding-legacy" checked={wanted} disabled={host.busy} onCheckedChange={setWanted} />
         </div>
         {wanted && !legacy && <MessageLine kind="error" message={t("forwarding_risk")} />}
+        <HostTaskNotice
+          otherRunning={host.otherRunning || (host.running && !task)}
+          available={host.available}
+          loading={host.loading}
+          listError={host.listError}
+        />
         {host.error && <MessageLine kind="error" message={host.error} />}
         {task && <HostTaskStatus task={task} />}
         <div className="flex justify-end gap-2">

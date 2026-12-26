@@ -1,5 +1,5 @@
-import { sameValue } from "@/components/server-config/config.utils";
 import type { Experience } from "@/lib/experience";
+import { sameValue } from "@/lib/rebase";
 
 /** rebaseExperience applies the settings edited since base to the latest file and keeps everything else in it. */
 export function rebaseExperience(edited: Experience, base: Experience, latest: Experience): Experience {

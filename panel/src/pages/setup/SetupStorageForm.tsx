@@ -12,7 +12,7 @@ import type { ReportDirty } from "./useStepLeave";
 export function SetupStorageForm({ overview, onDirty }: { overview: HostOverviewState; onDirty: ReportDirty }) {
   const { t } = useTranslation(["auth", "admin"]);
   const form = useStorageForm(overview);
-  const { host, draft, dirty } = form;
+  const { host, current, draft, dirty } = form;
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
@@ -29,11 +29,11 @@ export function SetupStorageForm({ overview, onDirty }: { overview: HostOverview
         {STORAGE_MODES.map((mode) => (
           <SetupOptionCard
             key={mode}
-            active={draft.mode === mode}
+            active={current !== undefined && draft.mode === mode}
             icon={HardDrive}
             title={t(`admin:storage_${mode}`)}
             description={t(`auth:setup_storage_${mode}_desc`)}
-            disabled={host.busy}
+            disabled={host.busy || !current}
             onSelect={() => form.set({ mode })}
           />
         ))}

@@ -4,7 +4,8 @@ import { MailActions } from "@/components/mail-settings/MailActions";
 import { MailFields } from "@/components/mail-settings/MailFields";
 import { useMailSettings } from "@/components/mail-settings/useMailSettings";
 import { MessageLine } from "@/components/MessageLine";
-import { humanizeError } from "@/lib/api";
+import { humanizeError, isTransient } from "@/lib/api";
+import { STATUS_POLL_FAST_MS, useConfig, usePolling } from "@/lib/hooks";
 import { SetupOptionCard } from "./SetupOptionCard";
 import type { ReportDirty } from "./useStepLeave";
 
@@ -20,9 +21,11 @@ export function SetupMailForm({
   onDirty: ReportDirty;
 }) {
   const { t } = useTranslation("auth");
+  const nano = Boolean(useConfig()?.nano);
   const form = useMailSettings(onSaved);
   const { query, message } = form;
   const dirty = form.dirty && !skipped;
+  usePolling(query.reload, isTransient(query.error) ? STATUS_POLL_FAST_MS : null);
 
   useEffect(() => {
     onDirty("mail", dirty);
@@ -40,7 +43,7 @@ export function SetupMailForm({
         <SetupOptionCard
           active={skipped}
           title={t("setup_mail_skip_label")}
-          description={t("setup_mail_skip_desc")}
+          description={t(nano ? "setup_mail_skip_desc_nano" : "setup_mail_skip_desc")}
           onSelect={() => onSkipChange(true)}
         />
       </div>

@@ -52,7 +52,7 @@ export function LobbyPage() {
   function selectSpace(space: string) {
     if (space === name) return;
     if (dirty) setNextSpace(space);
-    else setParams({ space });
+    else setParams({ space }, { replace: true });
   }
 
   const links = [
@@ -207,7 +207,7 @@ export function LobbyPage() {
         confirmLabel={t("discard")}
         onConfirm={async () => {
           if (nextSpace) {
-            setParams({ space: nextSpace });
+            setParams({ space: nextSpace }, { replace: true });
             setDirty(false);
             setNextSpace(null);
           }

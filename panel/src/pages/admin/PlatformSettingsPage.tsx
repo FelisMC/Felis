@@ -78,7 +78,7 @@ export function PlatformSettingsPage() {
             <Button
               variant="outline"
               size="sm"
-              disabled={cards.dirty}
+              title={cards.dirty ? t("platform_reload_unsaved") : undefined}
               onClick={() => {
                 overview.reload();
                 cards.refresh();

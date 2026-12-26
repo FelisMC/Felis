@@ -5,25 +5,42 @@ import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { api, humanizeError, isTransient, type SetupState } from "@/lib/api";
+import { api, errorCode, humanizeError, isTransient, type SetupState } from "@/lib/api";
 import { useTier } from "@/lib/tier";
 import { useBranding } from "@/lib/branding";
 import { useConfig } from "@/lib/hooks";
 import { SetupAuthCard } from "./setup/SetupAuthCard";
 import { SetupWizard } from "./setup/SetupWizard";
 
-// Fall back to setupStatus if a one-time token was already redeemed in a prior render while the session cookie is live.
+let redeemed: { token: string; answer: Promise<SetupState> } | null = null;
+
+// The server accepts a token once, so a remount within this page load reads the status after the first redemption.
 async function resolveSetupState(token: string | null): Promise<SetupState> {
   if (!token) return api.setupStatus();
-  try {
-    return await api.setupRedeem(token);
-  } catch (redeemErr) {
-    try {
-      return await api.setupStatus();
-    } catch {
-      throw redeemErr;
-    }
+  if (redeemed?.token === token) {
+    await redeemed.answer;
+    return api.setupStatus();
   }
+  redeemed = { token, answer: api.setupRedeem(token) };
+  try {
+    return await redeemed.answer;
+  } catch (e) {
+    redeemed = null;
+    throw e;
+  }
+}
+
+function hasSignInMethod(st: SetupState): boolean {
+  return st.has_passkey || Boolean(st.has_totp) || (st.email_verified && st.mail_available);
+}
+
+interface SetupFailure {
+  message: string;
+  retryable: boolean;
+  /** The account this browser is signed in with while the link was refused. */
+  signedIn: SetupState | null;
+  /** The link stays valid and opens at the server's IP address. */
+  linkUnused: boolean;
 }
 
 export function Setup() {
@@ -33,12 +50,26 @@ export function Setup() {
   const { refresh } = useTier();
   const { t } = useTranslation("auth");
   const { name } = useBranding();
-  const setupCommand = useConfig()?.nano ? "felis nano setup" : "felis setup-link -new-link";
+  const setupCommand = useConfig()?.nano ? "felis nano setup" : "sudo felis setup-link -new-link";
 
   const [state, setState] = useState<SetupState | null>(null);
   const [booting, setBooting] = useState(true);
-  const [fatal, setFatal] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [fatal, setFatal] = useState<SetupFailure | null>(null);
   const [attempt, setAttempt] = useState(0);
+
+  // Only the Owner has a wizard to finish; everyone else enters the panel once a sign-in method exists.
+  const enter = useCallback(
+    async (st: SetupState) => {
+      if (st.role !== "owner" && !st.setup_required) {
+        await refresh();
+        navigate(hasSignInMethod(st) ? "/" : "/account", { replace: true });
+        return;
+      }
+      setState(st);
+      if (!st.setup_required) await refresh();
+    },
+    [navigate, refresh],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -52,18 +83,12 @@ export function Setup() {
         const st = await resolveSetupState(token);
         if (!alive) return;
         tokenRef.current = null;
-        if (st.role !== "owner" && !st.setup_required) {
-          await refresh();
-          const hasMethod = st.has_passkey || Boolean(st.has_totp) || st.email_verified;
-          navigate(hasMethod ? "/" : "/account", { replace: true });
-          return;
-        }
-        setState(st);
-        if (!st.setup_required) {
-          await refresh();
-        }
+        await enter(st);
       } catch (e) {
-        if (alive) setFatal({ message: humanizeError(e), retryable: isTransient(e) });
+        const retryable = isTransient(e);
+        const signedIn = token && !retryable ? await api.setupStatus().catch(() => null) : null;
+        const linkUnused = errorCode(e) === "setup_needs_ip_address";
+        if (alive) setFatal({ message: humanizeError(e), retryable, signedIn, linkUnused });
       } finally {
         if (alive) setBooting(false);
       }
@@ -71,7 +96,7 @@ export function Setup() {
     return () => {
       alive = false;
     };
-  }, [attempt, navigate, refresh]);
+  }, [attempt, enter]);
 
   const retry = () => {
     setFatal(null);
@@ -79,13 +104,14 @@ export function Setup() {
     setAttempt((n) => n + 1);
   };
 
-  const reload = useCallback(async () => {
-    const next = await api.setupStatus();
-    setState(next);
-    if (!next.setup_required) {
-      await refresh();
-    }
-  }, [refresh]);
+  const continueAs = async (st: SetupState) => {
+    setBooting(true);
+    setFatal(null);
+    await enter(st);
+    setBooting(false);
+  };
+
+  const reload = useCallback(async () => enter(await api.setupStatus()), [enter]);
 
   if (booting) {
     return (
@@ -114,22 +140,36 @@ export function Setup() {
   }
 
   if (fatal) {
+    const { signedIn, linkUnused } = fatal;
     return (
-      <AuthLayout title={t("setup_invalid_title")} subtitle={t("setup_invalid_subtitle")}>
+      <AuthLayout title={t("setup_invalid_title")} subtitle={linkUnused ? undefined : t("setup_invalid_subtitle")}>
         <Card>
           <CardContent className="space-y-4 pt-6 text-sm">
             <p role="alert" className="text-muted-foreground">{fatal.message}</p>
-            <p className="text-muted-foreground">{t("setup_invalid_ask_owner")}</p>
-            <p className="text-muted-foreground">
-              {t("setup_invalid_hint_prefix")}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                {setupCommand}
-              </code>
-              {t("setup_invalid_hint_suffix")}
-            </p>
-            <Button variant="outline" className="w-full" onClick={() => navigate("/login", { replace: true })}>
-              {t("setup_goto_login")}
-            </Button>
+            {!linkUnused && (
+              <>
+                <p className="text-muted-foreground">{t("setup_invalid_ask_owner")}</p>
+                <p className="text-muted-foreground">
+                  {t("setup_invalid_hint_prefix")}
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    {setupCommand}
+                  </code>
+                  {t("setup_invalid_hint_suffix")}
+                </p>
+              </>
+            )}
+            {signedIn ? (
+              <>
+                <p className="text-muted-foreground">{t("setup_invalid_signed_in", { name: signedIn.username })}</p>
+                <Button variant="outline" className="w-full" onClick={() => void continueAs(signedIn)}>
+                  {t("setup_continue_as", { name: signedIn.username })}
+                </Button>
+              </>
+            ) : (
+              <Button variant="outline" className="w-full" onClick={() => navigate("/login", { replace: true })}>
+                {t("setup_goto_login")}
+              </Button>
+            )}
           </CardContent>
         </Card>
       </AuthLayout>

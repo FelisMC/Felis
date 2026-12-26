@@ -5,13 +5,8 @@ import { useHostSupport } from "@/components/HostTask";
 import { api } from "@/lib/api";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { useAsync, usePolling } from "@/lib/hooks";
-import type { OffsiteStatus } from "@/lib/types";
+import { offsiteBadge } from "@/lib/offsite";
 import { cn } from "@/lib/utils";
-
-function resolveOffsiteStateKey(configured: boolean, healthy: boolean): string {
-  if (!configured) return "offsite_state_off";
-  return healthy ? "offsite_state_ok" : "offsite_state_attention";
-}
 
 // Hide host-health summaries when host state cannot be read.
 export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
@@ -29,16 +24,16 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
   const newest = backup.data?.last;
   const disk = [...data.disks].sort((a, b) => a.available / a.total - b.available / b.total)[0];
   const diskFree = disk ? disk.available / disk.total : 1;
-  const status = data.offsite.status as OffsiteStatus | undefined;
-  const offsiteOk = data.offsite.configured && !!status?.last_success && !status.key_mismatch && !status.standby && !status.displaced;
+  const offsite = offsiteBadge(data.offsite);
+  const offsiteBad = !data.offsite.configured || offsite.variant === "destructive";
   const open = data.alerts.filter((a) => !a.ignored).length;
-  const offsiteStateKey = resolveOffsiteStateKey(data.offsite.configured, offsiteOk);
+  const calmText = data.alertsError ? t("host_alerts_unreadable", { error: data.alertsError }) : t("host_alerts_none");
   const items = [
     {
       key: "alerts",
       dot: true,
-      bad: open > 0,
-      text: open ? t("host_alerts_open", { count: open }) : t("host_alerts_none"),
+      bad: open > 0 || !!data.alertsError,
+      text: open ? t("host_alerts_open", { count: open }) : calmText,
       tab: "status",
     },
     ...(backup.data
@@ -56,9 +51,9 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
       ? [
           {
             key: "offsite",
-            dot: !offsiteOk,
-            bad: !offsiteOk,
-            text: t("health_offsite", { state: t(offsiteStateKey) }),
+            dot: offsiteBad,
+            bad: offsiteBad,
+            text: t("health_offsite", { state: t(offsite.key) }),
             tab: "offsite",
           },
         ]

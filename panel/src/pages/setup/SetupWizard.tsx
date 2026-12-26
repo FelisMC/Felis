@@ -82,7 +82,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   usePolling(
     () => {
       tasks.reload();
-      if (disconnected || activeTask) overview.reload();
+      if (disconnected || activeTask || overview.error) overview.reload();
     },
     blocked ? 2000 : 15000,
   );

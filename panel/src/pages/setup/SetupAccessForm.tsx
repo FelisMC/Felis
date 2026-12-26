@@ -10,9 +10,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useHostTask } from "@/components/HostTask";
-import type { SetupState } from "@/lib/api";
+import { api, type SetupState } from "@/lib/api";
 import { DEFAULT_NAMESPACE } from "@/lib/config";
-import { useStable } from "@/lib/hooks";
+import { isJobFailed } from "@/lib/domain";
+import { useAsyncAction, useStable } from "@/lib/hooks";
+import { sameValue } from "@/lib/rebase";
 import {
   ACCESS_MODES,
   adminHostAfterDomain,
@@ -43,8 +45,16 @@ export function SetupAccessForm({
 }) {
   const { t } = useTranslation(["auth", "admin"]);
   const navigate = useNavigate();
-  const host = useHostTask(["connection-configure", "domain-set", "domain-check"], overview.reload);
+  const task = useHostTask(["connection-configure", "domain-set", "domain-check"], overview.reload);
+  const reread = useAsyncAction();
+  const host = {
+    ...task,
+    starting: task.starting || reread.busy,
+    busy: task.busy || reread.busy,
+    error: reread.message?.text ?? task.error,
+  };
   const conn = useStable(overview.data?.connection);
+  const locked = host.busy || !conn;
   const [mode, setMode] = useState<AccessMode>("local");
   const [panelHost, setPanelHost] = useState("");
   const [adminHost, setAdminHost] = useState("");
@@ -56,6 +66,8 @@ export function SetupAccessForm({
   const changed =
     conn !== undefined &&
     (mode !== conn.mode || panelHost !== conn.panelHost || adminHost !== conn.adminHost || tunnelToken !== "");
+  const failed = host.task && isJobFailed(host.task.state) ? host.task.request : null;
+  const canApply = changed || (conn !== undefined && failed?.action === "connection-configure");
 
   useEffect(() => {
     if (!conn) return;
@@ -73,16 +85,16 @@ export function SetupAccessForm({
   const rootDomain = overview.data?.rootDomain ?? "";
   const firstDomain = overview.data != null && rootDomain === "";
   const domainKeys = domainConfirmKeys(firstDomain);
-  const hosts = consoleHosts(rootDomain, mode, panelHost, adminHost);
+  const hosts = consoleHosts(rootDomain, mode, panelHost, adminHost, conn);
   const { panel: effectivePanel, admin: effectiveAdmin, panelIssue, adminIssue } = hosts;
   const cloudflareValid = mode !== "cloudflare" || tunnelTokenValid(tunnelToken);
-  const domainValid = newRootDomainValid(domain, rootDomain);
+  const domainValid = newRootDomainValid(domain, rootDomain, failed?.action === "domain-set" && failed.params?.domain === domain);
   const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, conn?.adminHost ?? "", domain) : "";
   const currentMode = conn?.mode ?? mode;
   const move =
     confirm === "domain"
-      ? consoleMove(domainAdmin, currentMode, currentMode, conn?.panelPort)
-      : consoleMove(effectiveAdmin, currentMode, mode, conn?.panelPort);
+      ? consoleMove(domainAdmin, currentMode, currentMode, conn?.panelPort, domain)
+      : consoleMove(effectiveAdmin, currentMode, mode, conn?.panelPort, rootDomain);
   // Mirrors the server's console-move check: passkeys stop working when the address changes.
   const emailSignsIn = state.email_verified && state.mail_available;
   const canSignInElsewhere = Boolean(state.has_totp || state.has_password || emailSignsIn);
@@ -96,6 +108,23 @@ export function SetupAccessForm({
   // A task that moves the admin console strands this wizard, so the hand-off page takes over.
   function followMove(taskId: string) {
     if (move) navigate(consoleMovePath(move.address, "setup", taskId), { replace: true, state: { closesAddress: move.closesAddress } });
+  }
+
+  /** upToDate rereads the settings and reports whether they are still the ones this form was filled with. */
+  async function upToDate() {
+    const latest = await reread.run(api.hostOverview);
+    if (!latest) return false;
+    if (sameValue([latest.connection, latest.rootDomain], [conn, rootDomain])) return true;
+    overview.reload();
+    reread.setMessage({ kind: "error", text: t("admin:host_settings_changed") });
+    return false;
+  }
+
+  async function changeDomain() {
+    const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+    if (!created) return;
+    setDomain("");
+    followMove(created.id);
   }
 
   async function applyConnection() {
@@ -131,10 +160,10 @@ export function SetupAccessForm({
           {ACCESS_MODES.map((opt) => (
             <SetupOptionCard
               key={opt}
-              active={mode === opt}
+              active={conn !== undefined && mode === opt}
               title={t(`admin:access_mode_${opt}`)}
               description={t(`admin:access_mode_${opt}_hint`, { namespace: overview.data?.namespace ?? DEFAULT_NAMESPACE })}
-              disabled={host.busy}
+              disabled={locked}
               onSelect={() => chooseMode(opt)}
             />
           ))}
@@ -147,7 +176,7 @@ export function SetupAccessForm({
               type="password"
               value={tunnelToken}
               autoComplete="off"
-              disabled={host.busy}
+              disabled={locked}
               onChange={(e) => setTunnelToken(e.target.value.trim())}
               placeholder="eyJhIjoi..."
               className="font-mono text-xs"
@@ -172,7 +201,7 @@ export function SetupAccessForm({
               <Input
                 id="setup-access-panel-host"
                 value={panelHost}
-                disabled={host.busy}
+                disabled={locked}
                 onChange={(e) => setPanelHost(e.target.value.trim().toLowerCase())}
                 placeholder="console.example.com"
                 aria-invalid={panelIssue ? true : undefined}
@@ -189,7 +218,7 @@ export function SetupAccessForm({
               <Input
                 id="setup-access-admin-host"
                 value={adminHost}
-                disabled={host.busy}
+                disabled={locked}
                 onChange={(e) => setAdminHost(e.target.value.trim().toLowerCase())}
                 placeholder="op.console.example.com"
                 aria-invalid={adminIssue ? true : undefined}
@@ -208,7 +237,7 @@ export function SetupAccessForm({
           <p className="text-xs text-muted-foreground">{t("auth:setup_access_restart_note")}</p>
           <Button
             size="sm"
-            disabled={!host.available || host.busy || !changed || !hosts.valid || !cloudflareValid}
+            disabled={!host.available || host.busy || !canApply || !hosts.valid || !cloudflareValid}
             onClick={() => setConfirm("connection")}
           >
             {host.starting ? <Loader2 className="animate-spin" /> : <Save />}
@@ -242,7 +271,10 @@ export function SetupAccessForm({
               variant="outline"
               size="sm"
               disabled={!host.available || host.busy}
-              onClick={() => void host.start({ action: "domain-check", confirmMaintenance: false })}
+              onClick={() => {
+                reread.clear();
+                void host.start({ action: "domain-check", confirmMaintenance: false });
+              }}
             >
               <SearchCheck />
               {t("admin:domain_check")}
@@ -282,15 +314,7 @@ export function SetupAccessForm({
           .join(" ")}
         confirmLabel={t(confirm === "domain" ? domainKeys.action : "admin:access_apply")}
         onConfirm={async () => {
-          if (confirm === "domain") {
-            const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
-            if (created) {
-              setDomain("");
-              followMove(created.id);
-            }
-          } else {
-            await applyConnection();
-          }
+          if (await upToDate()) await (confirm === "domain" ? changeDomain() : applyConnection());
         }}
       />
     </div>

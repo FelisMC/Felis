@@ -10,11 +10,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
+import { api } from "@/lib/api";
 import { DEFAULT_NAMESPACE } from "@/lib/config";
-import { useStable, useUnsavedGuard } from "@/lib/hooks";
+import { isJobFailed } from "@/lib/domain";
+import { useAsyncAction, useStable, useUnsavedGuard } from "@/lib/hooks";
+import { sameValue } from "@/lib/rebase";
 import { cn } from "@/lib/utils";
 import { Choice } from "./Choice";
 import {
+  accessAppState,
   ACCESS_MODES,
   adminHostAfterDomain,
   adminHostForMode,
@@ -23,16 +27,13 @@ import {
   consoleMovePath,
   domainConfirmKeys,
   newRootDomainValid,
+  proxyEntries,
+  PROXY_RE,
   tunnelTokenValid,
+  type AccessAppState,
   type AccessMode,
   type HostOverviewState,
 } from "./hostConfig.utils";
-
-const ACCESS_AUD_RE = /^[A-Za-z0-9_-]{8,256}$/;
-const ACCESS_TEAM_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
-const PROXY_RE = /^[0-9A-Fa-f:.]+(\/\d{1,3})?$/;
-
-type AccessAppState = "on" | "off" | "invalid";
 
 const ACCESS_APP_TONE: Record<AccessAppState, "info" | "warning" | "destructive"> = {
   on: "info",
@@ -40,17 +41,17 @@ const ACCESS_APP_TONE: Record<AccessAppState, "info" | "warning" | "destructive"
   invalid: "destructive",
 };
 
-function accessAppState(aud: string, team: string): AccessAppState {
-  if (aud === "" && team === "") return "off";
-  return ACCESS_AUD_RE.test(aud) && ACCESS_TEAM_RE.test(team) ? "on" : "invalid";
-}
-
-const proxyEntries = (text: string) => text.split(/[\s,]+/).filter(Boolean);
-
 export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
   const navigate = useNavigate();
-  const host = useHostTask(["connection-configure", "domain-check", "domain-set"], overview.reload);
+  const task = useHostTask(["connection-configure", "domain-check", "domain-set"], overview.reload);
+  const reread = useAsyncAction();
+  const host = {
+    ...task,
+    starting: task.starting || reread.busy,
+    busy: task.busy || reread.busy,
+    error: reread.message?.text ?? task.error,
+  };
   const current = useStable(overview.data?.connection);
   const [mode, setMode] = useState<AccessMode>("local");
   const [panelHost, setPanelHost] = useState("");
@@ -75,9 +76,11 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
 
   const proxyList = proxyEntries(proxies);
   const proxiesChanged = !!current && proxyList.join(",") !== current.trustedProxies.join(",");
+  const failed = host.task && isJobFailed(host.task.state) ? host.task.request : null;
   const changed =
     !!current &&
-    (mode !== current.mode ||
+    (failed?.action === "connection-configure" ||
+      mode !== current.mode ||
       panelHost !== current.panelHost ||
       adminHost !== current.adminHost ||
       mode === "cloudflare" ||
@@ -85,18 +88,18 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
   useUnsavedGuard(tunnelToken !== "");
 
   const rootDomain = overview.data?.rootDomain ?? "";
-  const hosts = consoleHosts(rootDomain, mode, panelHost, adminHost);
+  const hosts = consoleHosts(rootDomain, mode, panelHost, adminHost, current);
   const { panel: effectivePanel, admin: effectiveAdmin, panelIssue, adminIssue } = hosts;
   const accessApp = accessAppState(accessAud, accessTeam);
   const cloudflareValid = mode !== "cloudflare" || (tunnelTokenValid(tunnelToken) && accessApp !== "invalid");
   const proxiesValid = proxyList.every((p) => PROXY_RE.test(p));
-  const domainValid = newRootDomainValid(domain, rootDomain);
+  const domainValid = newRootDomainValid(domain, rootDomain, failed?.action === "domain-set" && failed.params?.domain === domain);
   const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, current?.adminHost ?? "", domain) : "";
   const currentMode = current?.mode ?? mode;
   const move =
     confirm === "domain"
-      ? consoleMove(domainAdmin, currentMode, currentMode, current?.panelPort)
-      : consoleMove(effectiveAdmin, currentMode, mode, current?.panelPort);
+      ? consoleMove(domainAdmin, currentMode, currentMode, current?.panelPort, domain)
+      : consoleMove(effectiveAdmin, currentMode, mode, current?.panelPort, rootDomain);
   const firstDomain = overview.data != null && rootDomain === "";
   const domainKeys = domainConfirmKeys(firstDomain);
 
@@ -110,6 +113,23 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     if (move) navigate(consoleMovePath(move.address, "platform", taskId), { replace: true, state: { closesAddress: move.closesAddress } });
   }
 
+  /** upToDate rereads the settings and reports whether they are still the ones this form was filled with. */
+  async function upToDate() {
+    const latest = await reread.run(api.hostOverview);
+    if (!latest) return false;
+    if (sameValue([latest.connection, latest.rootDomain], [current, rootDomain])) return true;
+    overview.reload();
+    reread.setMessage({ kind: "error", text: t("host_settings_changed") });
+    return false;
+  }
+
+  async function changeDomain() {
+    const started = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+    if (!started) return;
+    setDomain("");
+    followMove(started.id);
+  }
+
   async function apply() {
     const params: Record<string, string> = { mode, panelHost, adminHost };
     if (mode === "cloudflare") {
@@ -117,16 +137,15 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
       params.accessTeamDomain = accessTeam;
     }
     if (mode === "reverse-proxy") params.trustedProxies = proxyList.join(",");
-    const task = await host.start({
+    const started = await host.start({
       action: "connection-configure",
       params,
       secrets: mode === "cloudflare" ? { tunnelToken } : undefined,
       confirmMaintenance: true,
     });
-    if (task) {
-      setTunnelToken("");
-      followMove(task.id);
-    }
+    if (!started) return;
+    setTunnelToken("");
+    followMove(started.id);
   }
 
   return (
@@ -292,7 +311,10 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
               <Button
                 variant="outline"
                 disabled={!host.available || host.busy}
-                onClick={() => void host.start({ action: "domain-check", confirmMaintenance: false })}
+                onClick={() => {
+                  reread.clear();
+                  void host.start({ action: "domain-check", confirmMaintenance: false });
+                }}
               >
                 <SearchCheck />
                 {t("domain_check")}
@@ -329,15 +351,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           .join(" ")}
         confirmLabel={t(confirm === "domain" ? domainKeys.action : "access_apply")}
         onConfirm={async () => {
-          if (confirm === "domain") {
-            const task = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
-            if (task) {
-              setDomain("");
-              followMove(task.id);
-            }
-          } else {
-            await apply();
-          }
+          if (await upToDate()) await (confirm === "domain" ? changeDomain() : apply());
         }}
       />
     </>

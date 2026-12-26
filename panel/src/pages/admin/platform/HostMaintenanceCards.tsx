@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import type { HostOverviewState } from "./hostConfig.utils";
 
-const CREDENTIALS = ["ops", "velocity", "limbo", "build", "registry", "forwarding", "db"] as const;
+const CREDENTIALS = ["ops", "velocity", "limbo", "build", "mod", "registry", "forwarding", "db"] as const;
 
 /** CredentialsCard rotates one generated credential and restarts what reads it. */
 export function CredentialsCard() {
@@ -55,7 +55,7 @@ export function CredentialsCard() {
 /** ProxyCard sets the game proxy's heap ceiling. */
 export function ProxyCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
-  const host = useHostTask(["host-settings"], overview.reload);
+  const host = useHostTask(["host-settings"], overview.reload, (r) => !!r.params?.velocityXmx);
   const current = overview.data?.settings.velocityXmx ?? "";
   const [xmx, setXmx] = useState("");
   const [confirming, setConfirming] = useState(false);

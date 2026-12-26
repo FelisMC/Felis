@@ -5,7 +5,6 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EditConflict } from "@/components/EditConflict";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { SUBMITTED_HOLD_MS } from "@/components/PowerButton";
-import { sameValue } from "@/components/server-config/config.utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { SettingToggleRow } from "@/components/ui/form-field";
@@ -26,7 +25,8 @@ import {
   type ExperienceField,
 } from "@/lib/experience";
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
-import type { ServerStatus } from "@/lib/types";
+import { sameValue } from "@/lib/rebase";
+import type { Phase, ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { rebaseExperience } from "./experience.utils";
 
@@ -36,6 +36,8 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
   world: Sun,
   loginNotice: MessageSquareText,
 };
+
+const NOT_RUNNING_PHASES: ReadonlySet<Phase> = new Set(["Stopped", "Stopping", "Failed"]);
 
 function ExperienceFieldControl({
   id,
@@ -137,6 +139,11 @@ export function ExperienceSettings({
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [message, setMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const running = server?.phase === "Running" && server.desiredState === "Running";
+  const readsOnNextStart = server !== null && NOT_RUNNING_PHASES.has(server.phase);
+
+  useEffect(() => {
+    if (readsOnNextStart && needsRestart) setNeedsRestart(false);
+  }, [readsOnNextStart, needsRestart]);
 
   useEffect(() => {
     if (!restarting) return;

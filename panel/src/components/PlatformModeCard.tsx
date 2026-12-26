@@ -2,11 +2,10 @@ import { useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { SlidersHorizontal, Users, Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FeatureToggles } from "@/components/platform-mode/FeatureToggles";
+import { ModeSwitchDialog } from "@/components/platform-mode/ModeSwitchDialog";
 import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
 import { SettingsCard } from "@/components/SettingsCard";
-import { Checkbox } from "@/components/ui/checkbox";
 import { useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { PlatformMode } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -16,48 +15,17 @@ const MODES: { value: PlatformMode; icon: LucideIcon }[] = [
   { value: "community", icon: Users },
 ];
 
-function SyncOption({ label, hint, checked, onChange }: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2.5">
-      <Checkbox className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>
-        <span className="block font-medium text-foreground">{label}</span>
-        <span className="block text-xs text-muted-foreground">{hint}</span>
-      </span>
-    </label>
-  );
-}
-
 export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   const { t } = useTranslation("admin");
   const form = useFeaturesForm(onApplied);
-  const { query, draft, change, discard, dirty, busy, saving, message, canSave, modeChanged, commit, save } = form;
+  const { query, draft, change, discard, dirty, busy, saving, message, canSave, modeChanged, save } = form;
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [syncLink, setSyncLink] = useState(true);
-  const [syncSubmissions, setSyncSubmissions] = useState(true);
   useUnsavedGuard(dirty);
   useRefreshSignal(query.reload, dirty);
 
   function requestSave() {
-    if (!modeChanged) {
-      void save();
-      return;
-    }
-    setSyncLink(true);
-    setSyncSubmissions(true);
-    setConfirmOpen(true);
-  }
-
-  function switchMode() {
-    return commit({
-      syncRequireAccountLink: syncLink,
-      allowSubmissions: draft.customImages && syncSubmissions ? draft.mode === "community" : draft.allowSubmissions,
-    });
+    if (modeChanged) setConfirmOpen(true);
+    else void save();
   }
 
   return (
@@ -103,32 +71,7 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
         </div>
         <FeatureToggles idPrefix="features" form={form} />
       </SettingsCard>
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title={t(`features_switch_title_${draft.mode}`)}
-        description={t(`features_switch_desc_${draft.mode}`)}
-        confirmLabel={t("features_switch_confirm")}
-        confirmVariant="default"
-        onConfirm={switchMode}
-      >
-        <div className="space-y-3 py-1 text-sm">
-          <SyncOption
-            label={t(`features_switch_sync_link_${draft.mode}`)}
-            hint={t(`features_switch_sync_link_${draft.mode}_hint`)}
-            checked={syncLink}
-            onChange={setSyncLink}
-          />
-          {draft.customImages && (
-            <SyncOption
-              label={t(`features_switch_sync_submissions_${draft.mode}`)}
-              hint={t(`features_switch_sync_submissions_${draft.mode}_hint`)}
-              checked={syncSubmissions}
-              onChange={setSyncSubmissions}
-            />
-          )}
-        </div>
-      </ConfirmDialog>
+      <ModeSwitchDialog form={form} open={confirmOpen} onOpenChange={setConfirmOpen} />
     </>
   );
 }

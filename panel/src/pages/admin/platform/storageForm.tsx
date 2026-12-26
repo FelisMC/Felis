@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { useHostTask } from "@/components/HostTask";
-import { useStable } from "@/lib/hooks";
+import { api } from "@/lib/api";
+import { useAsyncAction, useStable } from "@/lib/hooks";
+import { sameValue } from "@/lib/rebase";
 import type { HostOverview } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { BUCKET_RE, S3_ENDPOINT_RE, type HostOverviewState } from "./hostConfig.utils";
@@ -21,7 +23,15 @@ const EMPTY_DRAFT = {
 
 /** useStorageForm edits where uploads are kept and applies it as a host task; the draft follows the saved settings. */
 export function useStorageForm(overview: HostOverviewState) {
-  const host = useHostTask(["storage-configure"], overview.reload);
+  const { t } = useTranslation("admin");
+  const task = useHostTask(["storage-configure"], overview.reload);
+  const reread = useAsyncAction();
+  const host = {
+    ...task,
+    starting: task.starting || reread.busy,
+    busy: task.busy || reread.busy,
+    error: reread.message?.text ?? task.error,
+  };
   const current = useStable(overview.data?.storage);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
 
@@ -33,7 +43,7 @@ export function useStorageForm(overview: HostOverviewState) {
   const endpointValid = S3_ENDPOINT_RE.test(endpoint);
   const bucketValid = BUCKET_RE.test(bucket);
   const s3Valid = endpointValid && bucketValid && accessKey !== "" && secretKey !== "";
-  const valid = mode === "local" ? current?.mode === "s3" : s3Valid;
+  const valid = current !== undefined && (mode === "local" ? current.mode === "s3" : s3Valid);
   const dirty = current !== undefined && JSON.stringify(draft) !== JSON.stringify({ ...EMPTY_DRAFT, ...current });
 
   function set(change: Partial<typeof draft>) {
@@ -41,6 +51,13 @@ export function useStorageForm(overview: HostOverviewState) {
   }
 
   async function apply() {
+    const latest = await reread.run(api.hostOverview);
+    if (!latest) return;
+    if (!sameValue(latest.storage, current)) {
+      overview.reload();
+      reread.setMessage({ kind: "error", text: t("host_settings_changed") });
+      return;
+    }
     const started = await host.start({
       action: "storage-configure",
       params: mode === "s3" ? { mode, endpoint, bucket, region } : { mode },

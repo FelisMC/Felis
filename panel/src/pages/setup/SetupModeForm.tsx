@@ -1,11 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, Save, Shield, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
 import { FeatureToggles } from "@/components/platform-mode/FeatureToggles";
+import { ModeSwitchDialog } from "@/components/platform-mode/ModeSwitchDialog";
 import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
 import { Button } from "@/components/ui/button";
-import { humanizeError } from "@/lib/api";
+import { humanizeError, isTransient } from "@/lib/api";
+import { STATUS_POLL_FAST_MS, usePolling } from "@/lib/hooks";
 import { SetupOptionCard } from "./SetupOptionCard";
 import type { ReportDirty } from "./useStepLeave";
 
@@ -18,6 +20,8 @@ export function SetupModeForm({ onDirty }: { onDirty: ReportDirty }) {
   const { t } = useTranslation(["auth", "admin"]);
   const form = useFeaturesForm();
   const { query, draft, change, busy, saving, message, canSave, modeChanged, dirty, save } = form;
+  const [confirming, setConfirming] = useState(false);
+  usePolling(query.reload, isTransient(query.error) ? STATUS_POLL_FAST_MS : null);
 
   useEffect(() => {
     onDirty("mode", dirty);
@@ -49,18 +53,12 @@ export function SetupModeForm({ onDirty }: { onDirty: ReportDirty }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
         <p className="text-xs text-muted-foreground">{t("auth:setup_mode_policy_note")}</p>
-        <Button
-          size="sm"
-          disabled={!canSave}
-          onClick={() => void save({
-            syncRequireAccountLink: modeChanged,
-            allowSubmissions: draft.mode === "community" && draft.allowSubmissions,
-          })}
-        >
+        <Button size="sm" disabled={!canSave} onClick={() => (modeChanged ? setConfirming(true) : void save())}>
           {saving ? <Loader2 className="animate-spin" /> : <Save />}
           {t("admin:features_save")}
         </Button>
       </div>
+      <ModeSwitchDialog form={form} open={confirming} onOpenChange={setConfirming} />
     </div>
   );
 }

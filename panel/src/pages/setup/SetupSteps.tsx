@@ -4,10 +4,11 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useConfig } from "@/lib/hooks";
 import { isPasskeyRefusal, requestAttestation } from "@/lib/passkey";
 import { InlineError } from "@/components/MessageLine";
+import { setupTextKey } from "./setupWizard.utils";
 
 // With a mail relay, a verified email completes setup on its own, so a self-signed certificate cannot block it.
 export function EmailVerifyStep({
@@ -54,6 +55,7 @@ export function EmailVerifyStep({
       await onVerified();
     } catch (err) {
       setError(humanizeError(err));
+      if (errorCode(err) === "request_outcome_unknown") await onVerified().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -127,15 +129,16 @@ export function EmailVerifyStep({
 }
 
 export function PasskeyStep({
+  role,
   onEnrolled,
   compact = false,
 }: {
+  role: string;
   onEnrolled: () => Promise<void>;
   compact?: boolean;
 }) {
   const { t } = useTranslation("auth");
-  const nano = Boolean(useConfig()?.nano);
-  const refusal = nano ? "setup_passkey_refused_nano" : "setup_passkey_refused";
+  const refusal = setupTextKey("setup_passkey_refused", role, Boolean(useConfig()?.nano));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,6 +152,7 @@ export function PasskeyStep({
       await onEnrolled();
     } catch (err: unknown) {
       setError(isPasskeyRefusal(err) ? t(refusal) : humanizeError(err));
+      if (errorCode(err) === "request_outcome_unknown") await onEnrolled().catch(() => undefined);
     } finally {
       setBusy(false);
     }

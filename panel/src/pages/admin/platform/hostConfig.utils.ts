@@ -5,7 +5,7 @@ import type { HostOverview } from "@/lib/types";
 export type HostOverviewState = AsyncState<HostOverview>;
 export type AccessMode = "local" | "reverse-proxy" | "cloudflare";
 export const ACCESS_MODES: readonly AccessMode[] = ["local", "reverse-proxy", "cloudflare"];
-export const DNS_NAME_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+export const DNS_NAME_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])$/;
 export const S3_ENDPOINT_RE = /^https?:\/\/[^\s"'\\/?#]+\/*$/;
 export const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 
@@ -17,14 +17,24 @@ export function hostnameIssue(value: string, required = false): HostnameIssue | 
   return DNS_NAME_RE.test(value) ? null : "access_host_invalid";
 }
 
+type SavedHosts = Pick<HostOverview["connection"], "panelHost" | "adminHost" | "passkeyDomain">;
+
 const covers = (domain: string, host: string) => host === domain || host.endsWith(`.${domain}`);
 
+function effectiveHosts(rootDomain: string, panelHost: string, adminHost: string) {
+  return {
+    panel: panelHost || (rootDomain && `console.${rootDomain}`),
+    admin: adminHost || (rootDomain && `op.console.${rootDomain}`),
+  };
+}
+
 /** consoleHosts mirrors naming.ConsoleHosts and naming.PasskeyDomain: the effective hostnames and what blocks applying them. */
-export function consoleHosts(rootDomain: string, mode: AccessMode, panelHost: string, adminHost: string) {
-  const panel = panelHost || (rootDomain && `console.${rootDomain}`);
-  const admin = adminHost || (rootDomain && `op.console.${rootDomain}`);
-  const sharesRoot = rootDomain !== "" && covers(rootDomain, panel) && covers(rootDomain, admin);
-  const sharesPasskeys = !panel || !admin || covers(panel, admin) || sharesRoot;
+export function consoleHosts(rootDomain: string, mode: AccessMode, panelHost: string, adminHost: string, saved?: SavedHosts) {
+  const { panel, admin } = effectiveHosts(rootDomain, panelHost, adminHost);
+  const before = saved && effectiveHosts(rootDomain, saved.panelHost, saved.adminHost);
+  const unchanged = before?.panel === panel && before?.admin === admin;
+  const coversBoth = [saved?.passkeyDomain, panel, rootDomain].some((d) => d && covers(d, panel) && covers(d, admin));
+  const sharesPasskeys = unchanged || !panel || !admin || coversBoth;
   const adminRequired = mode !== "local" || (!rootDomain && panelHost !== "");
   const panelIssue = hostnameIssue(panelHost);
   const adminIssue = hostnameIssue(adminHost, adminRequired) ?? (sharesPasskeys ? null : "access_admin_host_passkeys");
@@ -35,9 +45,24 @@ export function tunnelTokenValid(token: string): boolean {
   return token.length >= 20 && !/\s/.test(token);
 }
 
-export function newRootDomainValid(domain: string, rootDomain: string): boolean {
-  return DNS_NAME_RE.test(domain) && domain !== rootDomain;
+/** newRootDomainValid accepts the current root domain only to repeat a change that failed. */
+export function newRootDomainValid(domain: string, rootDomain: string, repeat = false): boolean {
+  return DNS_NAME_RE.test(domain) && (repeat || domain !== rootDomain);
 }
+
+const ACCESS_AUD_RE = /^[A-Za-z0-9_-]{8,256}$/;
+const ACCESS_TEAM_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
+
+export type AccessAppState = "on" | "off" | "invalid";
+
+export function accessAppState(aud: string, team: string): AccessAppState {
+  if (aud === "" && team === "") return "off";
+  return ACCESS_AUD_RE.test(aud) && ACCESS_TEAM_RE.test(team) ? "on" : "invalid";
+}
+
+export const PROXY_RE = /^[0-9A-Fa-f:.]+(\/\d{1,3})?$/;
+
+export const proxyEntries = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
 export function domainConfirmKeys(firstDomain: boolean) {
   return firstDomain
@@ -73,12 +98,16 @@ export interface ConsoleMove {
   closesAddress: boolean;
 }
 
-/** consoleMove is where a change puts the admin console, or null when it stays at this page's address. */
-export function consoleMove(adminHost: string, from: AccessMode, to: AccessMode, panelPort?: number): ConsoleMove | null {
+const IP_DOMAIN_SUFFIXES = [".nip.io", ".sslip.io"];
+
+/** consoleMove is where a change to rootDomain and adminHost puts the admin console, or null when it stays at this page's address. */
+export function consoleMove(adminHost: string, from: AccessMode, to: AccessMode, panelPort?: number, rootDomain = ""): ConsoleMove | null {
   const { hostname, port: currentPort } = window.location;
   let port = currentPort;
   if (from !== to) port = to === "local" && panelPort ? String(panelPort) : "";
-  if (adminHost === "" || (adminHost === hostname.toLowerCase() && port === currentPort)) return null;
+  const servedByIP = from === to && IP_DOMAIN_SUFFIXES.some((suffix) => rootDomain === hostname + suffix);
+  const servedHere = servedByIP || adminHost === hostname.toLowerCase();
+  if (adminHost === "" || (servedHere && port === currentPort)) return null;
   return {
     address: port ? `${adminHost}:${port}` : adminHost,
     opensPort: to === "local" && port !== currentPort ? port : "",

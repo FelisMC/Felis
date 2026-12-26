@@ -61,7 +61,7 @@ export function PanelUpdateCard({ windowClosed }: { windowClosed: boolean }) {
         {commit && <p className="text-xs leading-relaxed text-muted-foreground">{t("update_now_dev_note")}</p>}
         {felis?.note && <p className="text-xs leading-relaxed text-muted-foreground">{felis.note}</p>}
         <p className="leading-relaxed text-muted-foreground">{t("update_now_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
         {felis && !updated && (
           <Button
             disabled={!host.available || host.busy}

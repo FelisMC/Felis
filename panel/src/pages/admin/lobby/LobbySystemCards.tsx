@@ -102,7 +102,7 @@ function CreateSystemServers({ onCreated }: { onCreated: () => void }) {
 
   return (
     <div className="space-y-3 pl-8">
-      <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+      <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
       <Button
         disabled={!host.available || host.busy}
         onClick={() => void host.start({ action: "converge", params: { userRcon: "false" }, confirmMaintenance: false })}

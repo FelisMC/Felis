@@ -4,8 +4,10 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { MessageLine } from "@/components/MessageLine";
 import type { SetupState } from "@/lib/api";
+import { useConfig } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { EmailVerifyStep, PasskeyStep } from "./SetupSteps";
+import { setupTextKey } from "./setupWizard.utils";
 import type { ReportDirty } from "./useStepLeave";
 import { OwnerPasswordForm } from "@/components/OwnerPasswordForm";
 import { TOTPEnrollPane } from "@/components/TOTPEnrollPane";
@@ -59,9 +61,10 @@ export function SetupAuthCard({
   onDirty?: ReportDirty;
 }) {
   const { t } = useTranslation("auth");
+  const nano = Boolean(useConfig()?.nano);
   const [passwordDraft, setPasswordDraft] = useState(false);
   const [totpDraft, setTotpDraft] = useState(false);
-  const dirty = passwordDraft || totpDraft;
+  const dirty = passwordDraft || (totpDraft && !state.has_totp);
   useEffect(() => {
     onDirty?.("auth", dirty);
   }, [onDirty, dirty]);
@@ -131,9 +134,13 @@ export function SetupAuthCard({
       );
     }
     if (!passkeyAvailable) {
-      return <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_passkey_unavailable_desc")}</p>;
+      return (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {t(setupTextKey("setup_passkey_unavailable_desc", state.role, nano))}
+        </p>
+      );
     }
-    return <PasskeyStep onEnrolled={onUpdated} compact />;
+    return <PasskeyStep role={state.role} onEnrolled={onUpdated} compact />;
   }
 
   return (
@@ -188,7 +195,7 @@ export function SetupAuthCard({
             ) : (
               <div className="space-y-4">
                 <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_totp_desc")}</p>
-                <TOTPEnrollPane onEnrolled={onUpdated} onDraftChange={setTotpDraft} />
+                <TOTPEnrollPane onEnrolled={onUpdated} onRecheck={onUpdated} onDraftChange={setTotpDraft} />
               </div>
             )}
           </MethodPanel>

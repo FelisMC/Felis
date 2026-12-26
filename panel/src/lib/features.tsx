@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { api, isTransient } from "./api";
 import { resolvePlatformCapabilities, type PlatformCapabilities } from "./capabilities";
-import { useConfig } from "./hooks";
+import { STATUS_POLL_FAST_MS, useConfig, usePolling, useReturnToTab } from "./hooks";
 import { useTier } from "./tier";
 import type { PlatformFeaturesSettings } from "./types";
 
@@ -34,10 +34,13 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
   const config = useConfig();
   const [features, setFeatures] = useState<PlatformFeaturesSettings>(CLOSED_FEATURES);
   const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const seq = useRef(0);
 
+  // A failed read keeps the values read before and leaves loaded as it was.
   const reload = useCallback(async () => {
     const ticket = ++seq.current;
+    setRetrying(false);
     if (!identity || config?.nano) {
       setFeatures(CLOSED_FEATURES);
       setLoaded(false);
@@ -46,20 +49,22 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.getFeatures();
       if (ticket !== seq.current) return;
-      setFeatures(next);
+      setFeatures((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
       setLoaded(true);
-    } catch {
-      if (ticket !== seq.current) return;
-      setLoaded(false);
+    } catch (e) {
+      if (ticket === seq.current) setRetrying(isTransient(e));
     }
   }, [identity, config?.nano]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+  usePolling(() => void reload(), retrying ? STATUS_POLL_FAST_MS : null);
+  useReturnToTab(() => void reload());
 
   const apply = useCallback((next: PlatformFeaturesSettings) => {
     seq.current += 1;
+    setRetrying(false);
     setFeatures(next);
     setLoaded(true);
   }, []);

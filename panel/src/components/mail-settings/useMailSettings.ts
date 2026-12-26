@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync, type ActionMessage } from "@/lib/hooks";
+import { rebase } from "@/lib/rebase";
 import type { MailSettings } from "@/lib/types";
 import { EMPTY_MAIL_DRAFT, mailDraftOf, mailDraftValid, mailRequestOf, type MailDraft } from "./mail.utils";
 
@@ -32,13 +33,23 @@ export function useMailSettings(onChanged?: () => void) {
     setMessage(null);
   }
 
+  /** Keeps the edits on top of the values stored now; false when those cannot be read. */
+  async function takeStored(loaded: MailSettings): Promise<boolean> {
+    const stored = await api.getMailSettings().catch(() => null);
+    if (!stored) return false;
+    setSaved(stored);
+    setDraft(rebase(draft, mailDraftOf(loaded), mailDraftOf(stored)));
+    return true;
+  }
+
   async function run(action: MailAction, request: () => Promise<string>) {
     setBusy(action);
     setMessage(null);
     try {
       setMessage({ kind: "success", text: await request() });
     } catch (error) {
-      setMessage({ kind: "error", text: humanizeError(error) });
+      const rebased = saved !== null && errorCode(error) === "mail_settings_changed" && (await takeStored(saved));
+      setMessage({ kind: "error", text: rebased ? t("common:settings_rebased") : humanizeError(error) });
     } finally {
       setBusy(null);
     }
@@ -74,7 +85,7 @@ export function useMailSettings(onChanged?: () => void) {
     set,
     busy,
     message,
-    disabled: saved === null || busy !== null,
+    disabled: saved === null || busy !== null || query.loading,
     valid: mailDraftValid(draft),
     dirty: saved !== null && JSON.stringify(draft) !== JSON.stringify(mailDraftOf(saved)),
     test,

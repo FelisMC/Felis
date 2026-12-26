@@ -26,6 +26,12 @@ export function completedSteps(state: SetupState): Partial<Record<WizardStepId, 
   return { mail: state.mail_available, auth: !state.setup_required };
 }
 
+/** setupTextKey picks the variant of a text that names a wizard step: only the Owner has steps, and Felis-nano has other ones. */
+export function setupTextKey(key: string, role: string, nano: boolean): string {
+  if (role !== "owner") return `${key}_user`;
+  return nano ? `${key}_nano` : key;
+}
+
 export function safeNewAdminURL(adminHost: string, mode: string | undefined): string | null {
   const host = adminHost.trim().toLowerCase();
   const currentHost = window.location.hostname.toLowerCase();

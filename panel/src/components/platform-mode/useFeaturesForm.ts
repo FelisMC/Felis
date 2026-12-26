@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
+import { api, errorCode } from "@/lib/api";
 import { lobbyEulaRequired, normalizeFeaturesDraft } from "@/lib/capabilities";
 import { CLOSED_FEATURES, useFeatures } from "@/lib/features";
 import { useAsync, useAsyncAction } from "@/lib/hooks";
+import { rebase } from "@/lib/rebase";
 import type { PlatformFeaturesSettings } from "@/lib/types";
 
 interface CommitOptions {
@@ -67,11 +68,23 @@ export function useFeaturesForm(onSaved?: () => void) {
       allowSubmissions,
       syncRequireAccountLink,
       revision: saved.revision,
+    }).catch(async (error: unknown) => {
+      if (errorCode(error) !== "conflict") throw error;
+      const stored = await api.getFeatures().catch(() => {
+        throw error;
+      });
+      setSaved(stored);
+      setDraft(normalizeFeaturesDraft(rebase(draft, saved, stored)));
+      throw new Error(t("common:settings_rebased"));
     });
     adopt(next);
     apply(next);
     onSaved?.();
-    setMessage({ kind: "success", text: t("features_saved") });
+    setMessage(
+      next.buildToolsDelayed
+        ? { kind: "error", text: t("features_saved_tools_delayed") }
+        : { kind: "success", text: t("features_saved") },
+    );
   }
 
   return {

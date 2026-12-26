@@ -72,7 +72,7 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
   const [picked, setPicked] = useState("");
   const [player, setPlayer] = useState("");
   const [reason, setReason] = useState("");
-  const { run, busy, message } = useAsyncAction();
+  const { run, busy, message, setMessage } = useAsyncAction();
 
   if (sources.loading && !sources.data) return <Loading />;
   if (sources.error) return <ErrorState error={sources.error} onRetry={sources.reload} />;
@@ -83,11 +83,9 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
   async function add(e: SubmitEvent) {
     e.preventDefault();
     if (!source) return;
-    const added = await run(async () => {
-      await api.addPlayerBlacklist({ source: source.tag, player: player.trim(), reason: reason.trim() });
-      return true;
-    }, t("player_blacklist_added"));
-    if (!added) return;
+    const saved = await run(() => api.addPlayerBlacklist({ source: source.tag, player: player.trim(), reason: reason.trim() }));
+    if (!saved) return;
+    setMessage({ kind: "success", text: t(saved.added ? "player_blacklist_added" : "player_blacklist_already") });
     setPlayer("");
     setReason("");
     onAdded();
