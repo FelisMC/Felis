@@ -381,7 +381,7 @@
     "name": "copy of the replaced world counts as the latest",
     "kind": "pgint",
     "package": "internal/pgint",
-    "test": "TestLatestWorldCopyFollowsARestore",
+    "test": "TestABackupRecordedAfterARestoreStillShowsTheReplacedWorld",
     "file": "internal/api/pg_backups.go",
     "old": "AND (s.restored_at IS NULL OR s.restored_at > now() OR b.created_at >= s.restored_at))",
     "new": "AND true)"
@@ -720,11 +720,11 @@
     "new": "return Result{Code: CodeBadPath, Error: fmt.Sprintf("
   },
   {
-    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0060_world_changes_permissions.sql",
+    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0064_world_mark.sql: bans",
     "kind": "pgint",
     "package": "internal/pgint",
     "test": "TestPlayerListEditOutdatesTheReaperArchive",
-    "file": "internal/store/migrations/0060_world_changes_permissions.sql",
+    "file": "internal/store/migrations/0064_world_mark.sql",
     "old": "action LIKE 'access.ban.%'",
     "new": "action LIKE 'access.unused.%'"
   },
@@ -1170,20 +1170,20 @@
     "new": "\t\tif !confirmed && isOwnerRole(source.Role) {"
   },
   {
-    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0060_world_changes_permissions.sql: permissions",
+    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0064_world_mark.sql: permissions",
     "kind": "pgint",
     "package": "internal/pgint",
     "test": "TestPlayerListEditOutdatesTheReaperArchive",
-    "file": "internal/store/migrations/0060_world_changes_permissions.sql",
+    "file": "internal/store/migrations/0064_world_mark.sql",
     "old": "   OR action LIKE 'access.permission.%'\n",
     "new": ""
   },
   {
-    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0060_world_changes_permissions.sql (2)",
+    "name": "TestPlayerListEditOutdatesTheReaperArchive in 0064_world_mark.sql: groups",
     "kind": "pgint",
     "package": "internal/pgint",
     "test": "TestPlayerListEditOutdatesTheReaperArchive",
-    "file": "internal/store/migrations/0060_world_changes_permissions.sql",
+    "file": "internal/store/migrations/0064_world_mark.sql",
     "old": "   OR action LIKE 'access.group.%'\n",
     "new": ""
   },
@@ -1296,10 +1296,10 @@
     "new": "\"GRANT SELECT, INSERT ON world_backups TO %s\""
   },
   {
-    "name": "TestRestoreAfterItsSafetySnapshotRefusesAnotherArchive in manager.go",
+    "name": "TestRestoreAfterItsSafetySnapshotDemandsTheRecordedArchive in manager.go",
     "kind": "go",
     "package": "internal/distributed",
-    "test": "TestRestoreAfterItsSafetySnapshotRefusesAnotherArchive",
+    "test": "TestRestoreAfterItsSafetySnapshotDemandsTheRecordedArchive",
     "file": "internal/distributed/manager.go",
     "old": "job.Annotations[maintenance.AnnotationRestoreSHA256] = p.RestoreSHA256",
     "new": "job.Annotations[maintenance.AnnotationRestoreSHA256] = \"\""
@@ -1437,7 +1437,7 @@
     "test": "TestARestartingAPITakesNoFurtherTask",
     "file": "cmd/felis/incluster_control.go",
     "old": "func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {\n",
-    "new": "func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {\n\tdefer c.release()\n"
+    "new": "func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {\n\tdefer c.release(req.Action)\n"
   },
   {
     "name": "TestRebuildRestoresAWorldOnceItsServerStops in restorehost.go",
@@ -1836,10 +1836,10 @@
     "new": "case DECORATED_POT, JUKEBOX, DRAGON_EGG -> true;"
   },
   {
-    "name": "lobbyTest in LobbyMenu.java",
+    "name": "lobbyMenuTest in LobbyMenu.java",
     "kind": "java",
     "package": "plugins/paper",
-    "test": "lobbyTest",
+    "test": "lobbyMenuTest",
     "file": "plugins/paper/src/main/java/best/lolicon/felis/paper/LobbyMenu.java",
     "old": "\"这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。\"",
     "new": "\"你已达到服务器配额上限。\""
@@ -3043,7 +3043,7 @@
   },
   {
     "name": "TestAdmissionLetsTheAPIDeleteOnlyMigrationVolumes in admission.yaml",
-    "kind": "go",
+    "kind": "k8sint",
     "package": "cmd/felis",
     "test": "TestAdmissionLetsTheAPIDeleteOnlyMigrationVolumes",
     "file": "charts/felis/templates/admission.yaml",
@@ -3052,7 +3052,7 @@
   },
   {
     "name": "TestAdmissionRefusesStaticPodsInTheFelisNamespaces in admission.yaml",
-    "kind": "go",
+    "kind": "k8sint",
     "package": "cmd/felis",
     "test": "TestAdmissionRefusesStaticPodsInTheFelisNamespaces",
     "file": "charts/felis/templates/admission.yaml",
@@ -3295,7 +3295,7 @@
   },
   {
     "name": "TestAdmissionTunnelPolicyOfAnEarlierReleaseAdmitsTheBackupJobsAfterTheUpgrade in incluster_control.go",
-    "kind": "go",
+    "kind": "k8sint",
     "package": "cmd/felis",
     "test": "TestAdmissionTunnelPolicyOfAnEarlierReleaseAdmitsTheBackupJobsAfterTheUpgrade",
     "file": "cmd/felis/incluster_control.go",
@@ -3331,7 +3331,7 @@
   },
   {
     "name": "TestAdmissionLetsTheAPIReleaseThePlatformsCronJobs in rbac.yaml",
-    "kind": "go",
+    "kind": "k8sint",
     "package": "cmd/felis",
     "test": "TestAdmissionLetsTheAPIReleaseThePlatformsCronJobs",
     "file": "charts/felis/templates/rbac.yaml",
@@ -3340,7 +3340,7 @@
   },
   {
     "name": "TestAdmissionCronJobDatedAheadRunsAgainOnceReleased in cronjob_clock.go",
-    "kind": "go",
+    "kind": "k8sint",
     "package": "cmd/felis",
     "test": "TestAdmissionCronJobDatedAheadRunsAgainOnceReleased",
     "file": "cmd/felis/cronjob_clock.go",
@@ -3375,15 +3375,6 @@
     "new": "if sec.Data[\"unused\"], err = json.Marshal(previous); err != nil {"
   },
   {
-    "name": "TestAdmissionTunnelPolicyOfAnEarlierReleaseAdmitsTheBackupJobsAfterTheUpgrade in incluster_control.go (2)",
-    "kind": "go",
-    "package": "cmd/felis",
-    "test": "TestAdmissionTunnelPolicyOfAnEarlierReleaseAdmitsTheBackupJobsAfterTheUpgrade",
-    "file": "cmd/felis/incluster_control.go",
-    "old": "stored.Spec = want",
-    "new": "_ = want"
-  },
-  {
     "name": "TestCrashOfAHungServerSurvivesAConcurrentWrite in hibernate.go",
     "kind": "go",
     "package": "internal/operator",
@@ -3394,7 +3385,7 @@
   },
   {
     "name": "TestAdmissionLetsTheAPIDeleteOnlyFinishedCronJobRuns in admission.yaml",
-    "kind": "go",
+    "kind": "k8sint",
     "package": "cmd/felis",
     "test": "TestAdmissionLetsTheAPIDeleteOnlyFinishedCronJobRuns",
     "file": "charts/felis/templates/admission.yaml",

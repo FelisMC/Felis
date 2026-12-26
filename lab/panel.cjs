@@ -742,7 +742,9 @@ async function wizard(browser) {
       for (const want of (await mode()) === "community" ? ["team", "community"] : ["community"]) {
         await desk.click("radio", `admin:features_mode_${want}`, { loose: true });
         await desk.click("button", "admin:features_save");
-        await desk.see("admin:features_saved");
+        const box = await desk.dialog(`admin:features_switch_title_${want}`);
+        await desk.click("button", "admin:features_switch_confirm", { within: box });
+        await desk.see("admin:features_saved", { secs: 30 });
         await until(async () => (await mode()) === want, 10, `the API reporting ${want} mode`);
       }
     });

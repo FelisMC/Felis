@@ -2,11 +2,13 @@
 """Mutation check: each entry of mutants.json changes one place in the code, and the test it names must fail then.
 
 run.py shard TREE INDEX TOTAL RESULTS.json   check one share of the entries in the checkout TREE
+run.py cluster TREE RESULTS.json             check the k8sint entries, which the shares leave out
 run.py table DIR                             join the results-*.json of all shares into one table
 
 An entry has these fields:
   name     what the mutant breaks, unique in the list
-  kind     go, pgint (Go with -tags pgint against PostgreSQL), java or panel
+  kind     go, pgint (Go with -tags pgint against PostgreSQL), k8sint (Go with -tags k8sint against
+           the cluster of KUBECONFIG, where the chart is installed), java or panel
   package  directory of the test package, Gradle module or panel, relative to TREE
   test     Go test name, Gradle task, a main class with its package, which runs without Gradle, or a panel test file
   file     file to change, relative to TREE
@@ -34,7 +36,7 @@ def load():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mutants.json"), encoding="utf-8") as f:
         entries = json.load(f)
     for e in entries:
-        if set(e) != FIELDS or e["kind"] not in ("go", "pgint", "java", "panel"):
+        if set(e) != FIELDS or e["kind"] not in ("go", "pgint", "k8sint", "java", "panel"):
             sys.exit(f"mutants.json: wrong fields or kind in {e}")
     if not entries or len({e["name"] for e in entries}) != len(entries):
         sys.exit("mutants.json needs at least one entry, and every name only once")
@@ -57,7 +59,7 @@ def run(cmd, cwd):
 def judge_go(tree, kind, package, test):
     with tempfile.TemporaryDirectory() as work:
         binary = os.path.join(work, "package.test")
-        tags = ["-tags", "pgint"] if kind == "pgint" else []
+        tags = [] if kind == "go" else ["-tags", kind]
         status, log = run(["go", "test", "-c", "-race", "-vet=off", *tags, "-o", binary, "./" + package], tree)
         if status != 0:
             return NO_COMPILE, log
@@ -116,6 +118,17 @@ def write(path, content):
         f.write(content)
 
 
+def deploy(tree, file):
+    """Brings the cluster in line with the chart after file of it changed."""
+    if not file.startswith("charts/felis/templates/"):
+        return
+    manifest = subprocess.run(["helm", "template", "felis", "charts/felis", "--namespace", "felis",
+                               "--show-only", file.removeprefix("charts/felis/")], cwd=tree, check=True, capture_output=True).stdout
+    subprocess.run(["kubectl", "apply", "--server-side", "--force-conflicts", "-f", "-"], input=manifest, check=True)
+    # The API server compiles a changed admission policy only seconds after it is stored.
+    time.sleep(15)
+
+
 def check(tree, entry):
     path = os.path.join(tree, entry["file"])
     if not os.path.isfile(path):
@@ -131,18 +144,24 @@ def check(tree, entry):
         return f"unchanged code: {verdict}", log
     try:
         write(path, original.replace(old, entry["new"].encode()))
+        deploy(tree, entry["file"])
         verdict, log = judge(*target)
     finally:
         write(path, original)
+        deploy(tree, entry["file"])
     return {FAIL: CAUGHT, PASS: SURVIVED}.get(verdict, verdict), log
 
 
 def shard(tree, index, total, results):
+    entries = [e for e in load() if e["kind"] != "k8sint"]
+    check_all(tree, entries[index * len(entries) // total:(index + 1) * len(entries) // total], results)
+
+
+def check_all(tree, entries, results):
     tree = os.path.abspath(tree)
     commit = subprocess.check_output(["git", "-C", tree, "rev-parse", "HEAD"], text=True).strip()
-    entries = load()
     rows = []
-    for e in entries[index * len(entries) // total:(index + 1) * len(entries) // total]:
+    for e in entries:
         start = time.monotonic()
         result, log = check(tree, e)
         evidence = EVIDENCE.search(log)
@@ -182,6 +201,8 @@ def table(directory):
 if __name__ == "__main__":
     if len(sys.argv) == 6 and sys.argv[1] == "shard":
         shard(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5])
+    elif len(sys.argv) == 4 and sys.argv[1] == "cluster":
+        check_all(sys.argv[2], [e for e in load() if e["kind"] == "k8sint"], sys.argv[3])
     elif len(sys.argv) == 3 and sys.argv[1] == "table":
         table(sys.argv[2])
     else:
