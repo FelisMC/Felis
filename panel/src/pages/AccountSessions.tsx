@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Loading, ErrorState } from "@/components/States";
 import { MessageLine } from "@/components/MessageLine";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
 import { deviceLabel, guessDevice } from "@/lib/device";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync, type ActionMessage } from "@/lib/hooks";
@@ -18,7 +19,7 @@ import type { SessionView } from "@/lib/types";
 const ACTIVE_NOW_MS = 2 * 60_000;
 
 /** AccountSessionsCard lists the signed-in devices; a new version reloads the list after a change that ended sessions. */
-export function AccountSessionsCard({ version }: { version: number }) {
+export function AccountSessionsCard({ version, onSessionsInvalidated }: { version: number; onSessionsInvalidated: () => void }) {
   const { t } = useTranslation("account");
   const sessions = useAsync(() => api.listMySessions(), [version]);
   const { signOut, signingOut, error: signOutError } = useSignOut();
@@ -51,7 +52,7 @@ export function AccountSessionsCard({ version }: { version: number }) {
       const { revoked } = await api.revokeMyOtherSessions();
       setMessage({ kind: "success", text: t("sessions_signed_out_others", { count: revoked }) });
     } finally {
-      sessions.reload();
+      onSessionsInvalidated();
     }
   }
 
@@ -130,7 +131,7 @@ function SessionRow({ session: s, revoking, disabled, onRevoke }: {
 }) {
   const { t, i18n } = useTranslation("account");
   const locale = i18n.language;
-  const now = Date.now();
+  const now = serverNow();
   const device = deviceLabel(s.user_agent, t);
   const Icon = guessDevice(s.user_agent).mobile ? Smartphone : Monitor;
   const activeNow = s.current || now - new Date(s.last_seen_at).getTime() < ACTIVE_NOW_MS;

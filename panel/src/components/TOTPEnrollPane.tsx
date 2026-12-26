@@ -6,16 +6,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/components/MessageLine";
 import { TotpQrButton } from "@/components/TotpQrButton";
-import { api } from "@/lib/api";
+import { api, errorCode } from "@/lib/api";
 import { useAsyncAction, useClipboard } from "@/lib/hooks";
 
 /** TOTPEnrollPane binds an authenticator app: it issues a secret, then checks the first code. */
 export function TOTPEnrollPane({
   onEnrolled,
+  onRecheck,
   onDraftChange,
   beginLabel,
 }: {
   onEnrolled: () => void | Promise<void>;
+  /** Reads the stored state again after an answer that leaves open whether the authenticator is active. */
+  onRecheck?: () => void | Promise<void>;
   onDraftChange?: (draft: boolean) => void;
   beginLabel?: string;
 }) {
@@ -37,11 +40,23 @@ export function TOTPEnrollPane({
     });
   }
 
+  async function afterFailure(reason: string | undefined) {
+    const secretGone = reason === "totp_not_pending" || reason === "totp_enroll_expired";
+    if (secretGone) setPending(null);
+    if (!secretGone && reason !== "request_outcome_unknown") return;
+    await Promise.resolve(onRecheck?.()).catch(() => undefined);
+  }
+
   function finish(e: SubmitEvent) {
     e.preventDefault();
     if (!code.trim() || busy) return;
     void run(async () => {
-      await api.totpEnrollFinish(code.trim());
+      try {
+        await api.totpEnrollFinish(code.trim());
+      } catch (err) {
+        await afterFailure(errorCode(err));
+        throw err;
+      }
       setPending(null);
       await onEnrolled();
     });
@@ -89,6 +104,9 @@ export function TOTPEnrollPane({
         </div>
         <Button type="submit" loading={busy} disabled={!code.trim()}>
           {t("setup_totp_verify")}
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void begin()}>
+          {t("setup_totp_regenerate")}
         </Button>
       </div>
       <InlineError message={message?.text} />

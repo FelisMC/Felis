@@ -68,7 +68,11 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
             value={form.username}
             onChange={(e) => setField({ username: e.target.value })}
             className="text-sm"
+            aria-describedby="user-detail-username-hint"
           />
+          <p id="user-detail-username-hint" className="text-xs text-muted-foreground">
+            {t("users_username_hint")}
+          </p>
         </div>
         <div className="space-y-2">
           <Label htmlFor="user-detail-email">{t("users_field_email")}</Label>

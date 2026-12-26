@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Plus, RefreshCw, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { EditConflict } from "@/components/EditConflict";
 import { PageHeader } from "@/components/PageHeader";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import {
   countEnabledAuthItems,
   emptyCustomSource,
@@ -32,6 +33,8 @@ type Draft = {
   revision: string;
   managed: boolean;
   original: string;
+  /** The server refused a save of this draft because other sources were stored after it was loaded. */
+  refused: boolean;
 };
 
 const LOADING_ITEMS: UnifiedAuthItem[] = [
@@ -57,7 +60,19 @@ function loadedDraft(settings: AuthSourcesSettings, previousItems: readonly Unif
     revision: settings.revision,
     managed: settings.managed,
     original: draftSignature(settings.mojang, settings.sources),
+    refused: false,
   };
+}
+
+/** storeSources returns the stored sources, or null when other ones were stored after revision was read. */
+async function storeSources(mojang: MojangAuthSourceConfig, sources: AuthSourceConfig[], revision: string) {
+  try {
+    return await api.setAuthSources(mojang, sources, revision);
+  } catch (error) {
+    if (errorCode(error) !== "auth_sources_changed") throw error;
+    const stored = await api.getAuthSources();
+    return draftSignature(stored.mojang, stored.sources) === draftSignature(mojang, sources) ? stored : null;
+  }
 }
 
 export function AuthSourcesPage() {
@@ -76,6 +91,7 @@ export function AuthSourcesPage() {
     draft !== null &&
     currentParts !== null &&
     draftSignature(currentParts.mojang, currentParts.sources) !== draft.original;
+  const conflict = dirty && draft?.refused === true;
   useUnsavedGuard(dirty);
 
   useEffect(() => {
@@ -109,14 +125,21 @@ export function AuthSourcesPage() {
     setDraft(loadedDraft({ ...draft, mojang: saved.mojang, sources: saved.sources }, draft.items));
     setChecks({});
     setMessage(null);
+    if (conflict) query.reload();
   }
 
+  // During a conflict a save replaces the sources stored meanwhile.
   async function commitSave() {
     if (!draft || !currentParts || !dirty || !valid || busy) return;
     setSaving(true);
     setMessage(null);
     try {
-      const saved = await api.setAuthSources(currentParts.mojang, wireCustomSources(currentParts.sources), draft.revision);
+      const revision = conflict ? (await api.getAuthSources()).revision : draft.revision;
+      const saved = await storeSources(currentParts.mojang, wireCustomSources(currentParts.sources), revision);
+      if (!saved) {
+        setDraft((current) => current && { ...current, refused: true });
+        return;
+      }
       setDraft((current) => loadedDraft(saved, current?.items));
       setMessage({ kind: "success", text: t("saved") });
     } catch (error) {
@@ -303,6 +326,16 @@ export function AuthSourcesPage() {
       )}
 
       <p className="text-xs leading-relaxed text-muted-foreground">{t("disable_hint")}</p>
+      {conflict && (
+        <EditConflict
+          title={t("conflict_title")}
+          body={t("conflict_body")}
+          busy={busy}
+          valid={valid}
+          onLoadLatest={discard}
+          onOverwrite={requestSave}
+        />
+      )}
       {message && <MessageLine kind={message.kind} message={message.text} />}
       {draft && !valid && <InlineError message={t("invalid")} />}
 
@@ -317,7 +350,7 @@ export function AuthSourcesPage() {
                 {t("discard")}
               </Button>
             )}
-            <Button disabled={!dirty || !valid || busy} onClick={requestSave}>
+            <Button disabled={!dirty || !valid || busy || conflict} onClick={requestSave}>
               {saving ? <Loader2 className="animate-spin" /> : <Save />}
               {t(saving ? "saving" : "save")}
             </Button>

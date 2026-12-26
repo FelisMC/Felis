@@ -103,7 +103,11 @@ export function CreateUserDialog({ onCreated }: Props) {
               placeholder={t("users_create_username_placeholder")}
               className="text-sm"
               autoFocus
+              aria-describedby="create-user-username-hint"
             />
+            <p id="create-user-username-hint" className="text-xs text-muted-foreground">
+              {t("users_username_hint")}
+            </p>
           </div>
 
           <div className="space-y-2">

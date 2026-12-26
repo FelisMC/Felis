@@ -48,6 +48,8 @@
   "unsaved": "Unsaved changes · saving applies to the next login and profile lookup",
   "active": "Saved sources are active; no restart is required.",
   "defaults": "Using installation defaults. Saved panel configuration takes precedence.",
+  "conflict_title": "Authentication sources changed",
+  "conflict_body": "The stored sources changed after they were loaded. Load latest discards the current edits; Overwrite anyway replaces the stored sources with the list shown here and deletes sources that were added meanwhile.",
   "discard": "Discard changes",
   "save": "Save & apply",
   "saving": "Saving…",

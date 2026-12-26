@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Loading, ErrorState } from "@/components/States";
+import { ErrorState, Loading, RefreshError } from "@/components/States";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { api } from "@/lib/api";
-import { useAsync, useAsyncAction } from "@/lib/hooks";
+import { useAsync, useAsyncAction, usePolling } from "@/lib/hooks";
 import { requestAssertion } from "@/lib/passkey";
 
 interface ConfirmMethods {
@@ -29,6 +29,7 @@ export function MigrationCard({ userId, ...methods }: ConfirmMethods & { userId?
 
   const active = mig.data?.active === true;
   const state = active ? mig.data?.state : undefined;
+  usePolling(mig.reload, 15_000);
 
   function confirmed() {
     clear();
@@ -49,9 +50,10 @@ export function MigrationCard({ userId, ...methods }: ConfirmMethods & { userId?
 
   function renderSteps() {
     if (mig.loading && !mig.data) return <Loading label={t("migration_checking")} />;
-    if (mig.error) return <ErrorState error={mig.error} onRetry={mig.reload} />;
+    if (mig.error && !mig.data) return <ErrorState error={mig.error} onRetry={mig.reload} />;
     return (
       <>
+        {!!mig.error && <RefreshError error={mig.error} />}
         {!active && serversMoved === null && (
           <p className="text-muted-foreground">
             {t("migration_none_prefix")}

@@ -18,13 +18,15 @@ import { MigrationCard } from "./account/MigrationCard";
 import { LinkedState, LinkForm, MinecraftGuide, StaffLinkForm } from "./account/MinecraftLinkCards";
 import { PasskeysCard } from "./account/PasskeysCard";
 import { ProfileCard } from "./account/ProfileCard";
-import { lacksSignInMethod, mustKeepLastLink, mustKeepLastPasskey } from "./account/account.utils";
+import { lacksSignInMethod, mustKeepLastLink, mustKeepLastPasskey, withConfirmedEmail, type ConfirmedEmail } from "./account/account.utils";
 
 export function Account() {
   const status = useAsync(() => api.linkStatus(), []);
   const myLinks = useAsync(() => api.listMyLinks(), []);
   const passkeys = useAsync(() => api.passkeyList(), []);
-  const { identity, refresh } = useTier();
+  const { identity: known, revalidate } = useTier();
+  const [confirmedEmail, setConfirmedEmail] = useState<ConfirmedEmail | null>(null);
+  const identity = withConfirmedEmail(known, confirmedEmail);
   const isOwner = identity?.role === "owner";
   const totp = useAsync(() => api.totpStatus(), []);
   const ownerPassword = useAsync(async () => (isOwner ? api.ownerPasswordStatus() : { enabled: false }), [isOwner]);
@@ -74,6 +76,7 @@ export function Account() {
       reloadLinks();
     } catch (err) {
       setError(humanizeError(err));
+      reloadLinks();
     } finally {
       setSubmitting(false);
     }
@@ -85,6 +88,12 @@ export function Account() {
     if (verifiedUUID === pendingUnlink) setVerifiedUUID(null);
     setSessionsVersion((v) => v + 1);
     reloadLinks();
+    void revalidate();
+  }
+
+  async function adoptEmail(email: string) {
+    setConfirmedEmail({ email, before: known });
+    await revalidate();
   }
 
   const codeForm = <LinkForm code={code} setCode={setCode} submitting={submitting} error={error} onSubmit={submit} />;
@@ -92,13 +101,16 @@ export function Account() {
   function renderLink() {
     if (linked) {
       return (
-        <LinkedState
-          uuid={verifiedUUID}
-          links={links}
-          staff={identity?.is_admin === true}
-          keepLastLink={keepLastLink}
-          onRequestUnlink={setPendingUnlink}
-        />
+        <>
+          <LinkedState
+            uuid={verifiedUUID}
+            links={links}
+            staff={identity?.is_admin === true}
+            keepLastLink={keepLastLink}
+            onRequestUnlink={setPendingUnlink}
+          />
+          {!!myLinks.error && <ErrorState error={myLinks.error} onRetry={myLinks.reload} />}
+        </>
       );
     }
     if (status.loading && !status.data) return <Loading label={t("checking_link")} />;
@@ -109,7 +121,7 @@ export function Account() {
         onLinked={(uuid) => {
           setVerifiedUUID(uuid);
           reloadLinks();
-          void refresh();
+          void revalidate();
         }}
       />
     );
@@ -150,7 +162,7 @@ export function Account() {
       <EmailCard
         identity={identity}
         mailAvailable={mailAvailable}
-        refresh={refresh}
+        onVerified={adoptEmail}
         onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
       />
 
@@ -178,7 +190,7 @@ export function Account() {
         />
       )}
 
-      <AccountSessionsCard version={sessionsVersion} />
+      <AccountSessionsCard version={sessionsVersion} onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)} />
 
       <AccountAPITokensCard version={sessionsVersion} />
 

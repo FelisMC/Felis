@@ -1,5 +1,17 @@
 import type { Identity, LinkedAccount } from "@/lib/types";
 
+/** An address the server has just verified, and the identity known before that. */
+export interface ConfirmedEmail {
+  email: string;
+  before: Identity | null;
+}
+
+/** withConfirmedEmail shows a just verified address until a read of the identity brings anything new. */
+export function withConfirmedEmail(identity: Identity | null, confirmed: ConfirmedEmail | null): Identity | null {
+  if (!identity || !confirmed || confirmed.before !== identity) return identity;
+  return { ...identity, email: confirmed.email, email_verified: true };
+}
+
 /** The sign-in methods of an account besides its linked Minecraft accounts. */
 export interface SignInMethods {
   email: boolean;

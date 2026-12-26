@@ -166,6 +166,7 @@ export function LoginBindForm({
   joinAddr,
   submitting,
   error,
+  onNotStaff,
   onSubmit,
   onBack,
 }: {
@@ -174,6 +175,7 @@ export function LoginBindForm({
   joinAddr: string;
   submitting: boolean;
   error: string | null;
+  onNotStaff?: () => void;
   onSubmit: (e: SubmitEvent) => void;
   onBack: () => void;
 }) {
@@ -200,6 +202,11 @@ export function LoginBindForm({
         {joinAddr && <CopyAddress address={joinAddr} className="flex" />}
       </div>
       <InlineError message={error} />
+      {onNotStaff && (
+        <Button type="button" variant="outline" className="w-full" disabled={submitting} onClick={onNotStaff}>
+          {t("bind_not_staff")}
+        </Button>
+      )}
       <Button type="submit" className="w-full" disabled={submitting || !bindCode.trim()}>
         {submitting ? <Loader2 className="animate-spin" /> : <KeyRound />}
         {t(submitting ? "binding" : "bind_btn")}

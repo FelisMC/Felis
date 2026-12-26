@@ -17,13 +17,13 @@ interface EmailIdentity {
 export function EmailCard({
   identity,
   mailAvailable,
-  refresh,
+  onVerified,
   onSessionsInvalidated,
 }: {
   identity: EmailIdentity | null;
   /** Whether this host can send email codes. */
   mailAvailable: boolean;
-  refresh: () => Promise<void>;
+  onVerified: (email: string) => Promise<void>;
   onSessionsInvalidated: () => void;
 }) {
   const { t } = useTranslation("account");
@@ -83,8 +83,8 @@ export function EmailCard({
     setEmailVerifying(true);
     setEmailError(null);
     try {
-      await api.emailVerify(trimmedCode);
-      await refresh();
+      const { email } = await api.emailVerify(trimmedCode);
+      await onVerified(email);
       if (changingEmail) {
         // Replacing a verified address signs the other devices out.
         setChangingEmail(false);

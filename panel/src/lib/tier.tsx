@@ -8,9 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import type { Identity } from "./types";
-import { ACCESS_REFUSED_EVENT, api, SESSION_EXPIRED_EVENT } from "./api";
+import { ACCESS_REFUSED_EVENT, api, isTransient, SESSION_EXPIRED_EVENT } from "./api";
 import { deriveAuth, isTeamModeBlocked, isUnauthorized, type AuthState } from "./auth";
-import { hasUnsavedChanges, useAsyncAction } from "./hooks";
+import { confirmLeave, hasUnsavedChanges, STATUS_POLL_FAST_MS, useAsyncAction, usePolling } from "./hooks";
 
 // Only 401 signs out, and missing or malformed identity flags grant no elevated role.
 
@@ -107,7 +107,11 @@ export function TierProvider({ children }: { children: ReactNode }) {
       setSessionEnded(false);
     } catch (e) {
       const ended = isUnauthorized(e);
-      if (ticket !== seq.current || !(ended || isTeamModeBlocked(e))) return;
+      if (ticket !== seq.current) return;
+      if (!ended && !isTeamModeBlocked(e)) {
+        if (identityRef.current === null) setError(e);
+        return;
+      }
       const wasSignedIn = identityRef.current !== null;
       if (ended && wasSignedIn) setSessionEnded(true);
       if (ended && wasSignedIn && hasUnsavedChanges()) return;
@@ -123,6 +127,7 @@ export function TierProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  usePolling(() => void revalidate(), identity === null && isTransient(error) ? STATUS_POLL_FAST_MS : null);
 
   useEffect(() => {
     const onExpired = () => void revalidate();
@@ -163,14 +168,16 @@ export function useTier(): TierState {
   return useContext(TierContext);
 }
 
-/** useSignOut ends the session and re-reads the identity; a failed request keeps the session and reports why. */
+/** useSignOut asks about unsaved changes, ends the session and re-reads the identity; a failed request keeps the session and reports why. */
 export function useSignOut() {
   const { refresh } = useTier();
   const { run, busy, message } = useAsyncAction();
-  const signOut = () =>
-    run(async () => {
+  const signOut = async () => {
+    if (!(await confirmLeave())) return;
+    await run(async () => {
       await api.logout();
       await refresh();
     });
+  };
   return { signOut, signingOut: busy, error: message?.text ?? null };
 }

@@ -1,18 +1,76 @@
-import { useState } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Link, Unlink } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InlineError } from "@/components/MessageLine";
+import { sourceLabel as configuredSourceLabel } from "@/components/players/accessLists.utils";
+import { ErrorState, Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, humanizeError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { formatAbsolute } from "@/lib/format";
+import { useAsync, useAsyncAction } from "@/lib/hooks";
 import type { UserDetail } from "@/lib/types";
 
-type LinkSource = "mojang" | "thirdparty";
+function AddLinkForm({ userId, onLinked }: { userId: string; onLinked: () => void }) {
+  const { t } = useTranslation("admin");
+  const sources = useAsync(() => api.linkSources(), []);
+  const [picked, setPicked] = useState("");
+  const [player, setPlayer] = useState("");
+  const { run, busy, message } = useAsyncAction();
+
+  if (sources.loading && !sources.data) return <Loading />;
+  if (sources.error) return <ErrorState error={sources.error} onRetry={sources.reload} />;
+
+  const list = sources.data?.sources ?? [];
+  const source = list.find((item) => item.tag === picked) ?? list[0];
+
+  async function link(e: SubmitEvent) {
+    e.preventDefault();
+    if (!source || !player.trim()) return;
+    const linked = await run(() => api.linkAccount(userId, source.tag, player.trim()));
+    if (linked) onLinked();
+  }
+
+  return (
+    <form onSubmit={link} className="space-y-3 rounded-md border border-border/50 bg-muted/20 p-3">
+      <div className="flex gap-2">
+        <FormField
+          id="user-detail-player"
+          label={t("users_link_player")}
+          hint={source?.lookup_available === false ? t("player_blacklist_uuid_only") : undefined}
+          className="flex-1"
+        >
+          <Input
+            id="user-detail-player"
+            value={player}
+            disabled={busy}
+            maxLength={64}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setPlayer(e.target.value)}
+          />
+        </FormField>
+        <FormField id="user-detail-link-source" label={t("users_link_source")} className="w-32">
+          <Select value={source?.tag ?? ""} disabled={busy || !source} onValueChange={setPicked}>
+            <SelectTrigger id="user-detail-link-source"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {list.map(({ tag }) => <SelectItem key={tag} value={tag}>{configuredSourceLabel(tag, t)}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </FormField>
+      </div>
+      <InlineError message={message?.text ?? null} className="text-xs" />
+      <Button type="submit" loading={busy} disabled={!source || !player.trim()}>
+        {!busy && <Link />}
+        {t("users_link_confirm")}
+      </Button>
+    </form>
+  );
+}
 
 export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onChanged: () => void }) {
   const { t, i18n } = useTranslation("admin");
@@ -21,32 +79,19 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
   const accounts = user.linked_accounts ?? [];
   const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
-  const [newUUID, setNewUUID] = useState("");
-  const [newSource, setNewSource] = useState<LinkSource>("mojang");
-  const [adding, setAdding] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
 
   async function unlink() {
     if (!pendingUnlink) return;
-    await api.unlinkAccount(user.id, pendingUnlink);
-    onChanged();
+    try {
+      await api.unlinkAccount(user.id, pendingUnlink);
+    } finally {
+      onChanged();
+    }
   }
 
-  async function handleAdd(e: React.SubmitEvent) {
-    e.preventDefault();
-    if (!newUUID.trim()) return;
-    setAdding(true);
-    setErr(null);
-    try {
-      await api.linkAccount(user.id, newUUID.trim(), newSource);
-      setNewUUID("");
-      setShowAdd(false);
-      onChanged();
-    } catch (e) {
-      setErr(humanizeError(e));
-    } finally {
-      setAdding(false);
-    }
+  function finishAdd() {
+    setShowAdd(false);
+    onChanged();
   }
 
   return (
@@ -62,39 +107,7 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
           </Button>
         </CardHeader>
         <CardContent className="space-y-3">
-          {showAdd && (
-            <form onSubmit={handleAdd} className="space-y-3 rounded-md border border-border/50 bg-muted/20 p-3">
-              <div className="flex gap-2">
-                <div className="flex-1 space-y-2">
-                  <Label htmlFor="user-detail-uuid">{t("users_link_uuid")}</Label>
-                  <Input
-                    id="user-detail-uuid"
-                    value={newUUID}
-                    onChange={(e) => setNewUUID(e.target.value)}
-                    placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                    className="font-mono"
-                  />
-                </div>
-                <div className="grid w-28 gap-2">
-                  <Label htmlFor="user-detail-link-source">{t("users_link_source")}</Label>
-                  <Select value={newSource} onValueChange={(v) => setNewSource(v as LinkSource)}>
-                    <SelectTrigger id="user-detail-link-source">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="mojang">{t("users_link_source_mojang")}</SelectItem>
-                      <SelectItem value="thirdparty">{t("users_link_source_thirdparty")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <InlineError message={err} className="text-xs" />
-              <Button type="submit" loading={adding} disabled={!newUUID.trim()}>
-                {!adding && <Link />}
-                {t("users_link_confirm")}
-              </Button>
-            </form>
-          )}
+          {showAdd && <AddLinkForm userId={user.id} onLinked={finishAdd} />}
 
           {accounts.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("users_no_linked")}</p>

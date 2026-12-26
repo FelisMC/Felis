@@ -11,7 +11,8 @@ import { Loading, ErrorState } from "@/components/States";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { api, humanizeError } from "@/lib/api";
+import { api, humanizeError, isNotFound } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync, useClipboard } from "@/lib/hooks";
 import type { APIToken, CreatedAPIToken } from "@/lib/types";
@@ -30,11 +31,11 @@ const NORMAL_EXPIRIES: readonly Expiry[] = ["30", "90", "365"];
 const ADMIN_EXPIRIES: readonly Expiry[] = ["7", "30", "90"];
 const NAME_MAX = 64;
 const DAY_MS = 86_400_000;
-// A minute short of the day count keeps the longest choices inside the server's limit when this clock runs ahead.
+// A minute short of the day count keeps the longest choices inside the server's limit.
 const EXPIRY_MARGIN_MS = 60_000;
 
 function expiresAt(expiry: Expiry): string {
-  return new Date(Date.now() + Number(expiry) * DAY_MS - EXPIRY_MARGIN_MS).toISOString();
+  return new Date(serverNow() + Number(expiry) * DAY_MS - EXPIRY_MARGIN_MS).toISOString();
 }
 
 export function AccountAPITokensCard({ version }: { version: number }) {
@@ -48,16 +49,18 @@ export function AccountAPITokensCard({ version }: { version: number }) {
   const list = data?.tokens ?? [];
   const limit = data?.limit;
   const full = limit !== undefined && list.length >= limit;
-  const now = Date.now();
+  const now = serverNow();
   const locale = i18n.language;
 
   async function revoke(token: APIToken) {
     try {
       await api.revokeAPIToken(token.id);
-      setMessage(t("api_token_revoked", { name: token.name }));
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
     } finally {
       tokens.reload();
     }
+    setMessage(t("api_token_revoked", { name: token.name }));
   }
 
   return (
@@ -162,9 +165,9 @@ export function AccountAPITokensCard({ version }: { version: number }) {
       {creating && (
         <CreateTokenDialog
           canCreateAdmin={data?.can_create_admin === true}
-          onClose={(created) => {
+          onClose={() => {
             setCreating(false);
-            if (created) tokens.reload();
+            tokens.reload();
           }}
         />
       )}
@@ -172,7 +175,7 @@ export function AccountAPITokensCard({ version }: { version: number }) {
   );
 }
 
-function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolean; onClose: (created: boolean) => void }) {
+function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolean; onClose: () => void }) {
   const { t } = useTranslation("account");
   const [name, setName] = useState("");
   const [admin, setAdmin] = useState(false);
@@ -209,12 +212,12 @@ function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolea
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !created && !submitting) onClose(false);
+        if (!open && !created && !submitting) onClose();
       }}
     >
       <DialogContent hideClose={created !== null || submitting}>
         {created ? (
-          <CreatedKey created={created} onDone={() => onClose(true)} />
+          <CreatedKey created={created} onDone={onClose} />
         ) : (
           <form onSubmit={(e) => void submit(e)} className="grid gap-4">
             <DialogHeader>
@@ -262,7 +265,7 @@ function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolea
             )}
             <InlineError message={error} />
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => onClose(false)} disabled={submitting}>
+              <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
                 {t("common:cancel")}
               </Button>
               <Button type="submit" disabled={length === 0 || tooLong} loading={submitting}>

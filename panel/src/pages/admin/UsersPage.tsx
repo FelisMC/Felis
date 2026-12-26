@@ -25,7 +25,7 @@ import { CreateUserDialog } from "@/components/CreateUserDialog";
 import { SelfServiceQuotaCard } from "@/components/SelfServiceQuotaCard";
 import { api } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
-import { useAsync, useConfig, useSearchDebounce } from "@/lib/hooks";
+import { useAsync, useConfig, useSearchDebounce, useStepBackOnEmptyPage } from "@/lib/hooks";
 import { formatAbsolute } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { UserView } from "@/lib/types";
@@ -43,12 +43,12 @@ export function UsersPage() {
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [disabledFilter, setDisabledFilter] = useState("");
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(1);
   const pageSize = 20;
 
   function applySearch(next: string) {
     setSearch(next);
-    setPage(0);
+    setPage(1);
   }
   useSearchDebounce(query.trim(), search, applySearch);
 
@@ -59,17 +59,18 @@ export function UsersPage() {
         role: (roleFilter || undefined) as "admin" | "user" | undefined,
         disabled: (disabledFilter || undefined) as "true" | "false" | undefined,
         limit: pageSize,
-        offset: page * pageSize,
+        offset: (page - 1) * pageSize,
       }),
     [search, roleFilter, disabledFilter, page],
   );
 
   const { data, error, loading, reload } = useAsync(fetchUsers, [fetchUsers], { keepPrevious: true });
+  useStepBackOnEmptyPage(!loading && data?.users.length === 0 && page > 1, setPage);
 
   const handleSearch = (e: React.SubmitEvent) => {
     e.preventDefault();
     const next = query.trim();
-    if (next === search && page === 0) {
+    if (next === search && page === 1) {
       reload();
       return;
     }
@@ -95,7 +96,7 @@ export function UsersPage() {
 
       <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
         <SearchInput value={query} onChange={setQuery} placeholder={t("users_search_placeholder")} />
-        <Select value={roleFilter} onValueChange={(v) => { setRoleFilter(v); setPage(0); }}>
+        <Select value={roleFilter} onValueChange={(v) => { setRoleFilter(v); setPage(1); }}>
           <SelectTrigger className="w-[124px]" aria-label={t("users_filter_role")}>
             <SelectValue placeholder={t("users_filter_role_all")} />
           </SelectTrigger>
@@ -106,7 +107,7 @@ export function UsersPage() {
             <SelectItem value="user">{t("users_role_user")}</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={disabledFilter} onValueChange={(v) => { setDisabledFilter(v); setPage(0); }}>
+        <Select value={disabledFilter} onValueChange={(v) => { setDisabledFilter(v); setPage(1); }}>
           <SelectTrigger className="w-[132px]" aria-label={t("users_filter_status")}>
             <SelectValue placeholder={t("users_filter_status_all")} />
           </SelectTrigger>
@@ -161,7 +162,7 @@ export function UsersPage() {
           </Card>
 
           {totalPages > 1 && (
-            <Pagination page={page + 1} pageSize={pageSize} total={data.total} onChange={(p) => setPage(p - 1)} />
+            <Pagination page={page} pageSize={pageSize} total={data.total} onChange={setPage} />
           )}
           </>
         );

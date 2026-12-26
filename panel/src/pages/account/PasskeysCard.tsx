@@ -1,4 +1,4 @@
-import { useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { Fingerprint, KeyRound, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -47,6 +47,9 @@ export function PasskeysCard({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // Leaving the page closes the browser's passkey prompt.
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
+
   const mustKeep = (cred: PasskeyCredential) => keepLastPasskey && cred.usable;
 
   function cancelRegistration() {
@@ -76,6 +79,7 @@ export function PasskeysCard({
       setRegisterDialogOpen(false);
       setPasskeyNickname("");
     } catch (err) {
+      void passkeys.reload();
       setPasskeyError(isPasskeyRefusal(err) ? t("passkey_refused") : humanizeError(err));
     } finally {
       setRegisteringPasskey(false);
@@ -140,6 +144,7 @@ export function PasskeysCard({
                     value={passkeyNickname}
                     onChange={(e) => setPasskeyNickname(e.target.value)}
                     disabled={registeringPasskey}
+                    maxLength={100}
                     required
                   />
                 </div>

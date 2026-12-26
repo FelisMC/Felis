@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -6,53 +5,44 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { MessageLine } from "@/components/MessageLine";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { quotaCaps, quotaDraft, type QuotaDraft } from "@/components/quota.utils";
+import { quotaCaps, quotaDraft } from "@/components/quota.utils";
 import { QuotaFields } from "@/components/QuotaFields";
 import { ErrorState, Loading } from "@/components/States";
 import { api } from "@/lib/api";
-import { useAsync, useAsyncAction } from "@/lib/hooks";
+import { useAsync, useSettingsDraft } from "@/lib/hooks";
 import type { QuotaView, SelfServiceQuotaSettings } from "@/lib/types";
 
-type Mode = "default" | "custom";
-
-const modeOf = (quota: QuotaView): Mode => (quota.custom ? "custom" : "default");
+const draftOf = (quota: QuotaView) => ({ custom: quota.custom, ...quotaDraft(quota) });
 
 /** UserQuotaCard sets a user's own caps, which win over the default quota until they are removed. */
 export function UserQuotaCard({ userId }: { userId: string }) {
   const { t } = useTranslation("admin");
-  const quotas = useAsync(() => api.getUserQuotas(userId), [userId]);
+  const { query, saved, draft, dirty, busy, message, disabled, edit, discard, save } = useSettingsDraft(() => api.getUserQuotas(userId), draftOf);
   const defaults = useAsync(api.getSelfServiceQuota, []);
-  const [mode, setMode] = useState<Mode>("default");
-  const [draft, setDraft] = useState<QuotaDraft>(() => quotaDraft({}));
-  const { run, busy, message, clear } = useAsyncAction();
 
-  const saved = quotas.data;
-  useEffect(() => {
-    if (!saved) return;
-    setMode(modeOf(saved));
-    setDraft(quotaDraft(saved));
-  }, [saved]);
-
-  const caps = quotaCaps(draft);
-  const custom = mode === "custom";
-  const capsChanged = !!saved && JSON.stringify(draft) !== JSON.stringify(quotaDraft(saved));
-  const dirty = !!saved && (mode !== modeOf(saved) || (custom && capsChanged));
-
-  async function save() {
-    if (!saved) return;
-    const stored = custom
-      ? caps && (await run(() => api.setUserQuotas(userId, caps, saved.revision), t("user_quota_saved")))
-      : await run(() => api.clearUserQuotas(userId), t("user_quota_cleared"));
-    if (stored) quotas.reload();
-  }
-
-  if (quotas.loading && !saved) return <Loading label={t("common:loading")} />;
-  if (quotas.error) {
+  if (query.error) {
     return (
       <Card>
         <CardHeader><CardTitle>{t("users_quotas")}</CardTitle></CardHeader>
-        <CardContent><ErrorState error={quotas.error} onRetry={quotas.reload} /></CardContent>
+        <CardContent><ErrorState error={query.error} onRetry={query.reload} /></CardContent>
       </Card>
+    );
+  }
+  if (!saved || !draft) return <Loading label={t("common:loading")} />;
+
+  const { custom } = draft;
+  const caps = quotaCaps(draft);
+
+  // Caps typed for a user on the default quota count only while they are set to apply.
+  function choose(own: boolean) {
+    if (!own && !saved?.custom) discard();
+    else edit({ custom: own });
+  }
+
+  function submit() {
+    void save(
+      (_, { revision }) => (custom && caps ? api.setUserQuotas(userId, caps, revision) : api.clearUserQuotas(userId, revision)),
+      t(custom ? "user_quota_saved" : "user_quota_cleared"),
     );
   }
 
@@ -62,11 +52,8 @@ export function UserQuotaCard({ userId }: { userId: string }) {
         <CardTitle>{t("users_quotas")}</CardTitle>
         <SegmentedControl
           label={t("user_quota_source")}
-          value={mode}
-          onChange={(next) => {
-            setMode(next);
-            clear();
-          }}
+          value={custom ? "custom" : "default"}
+          onChange={(next) => choose(next === "custom")}
           segments={[
             { key: "default", label: t("user_quota_mode_default") },
             { key: "custom", label: t("user_quota_mode_custom") },
@@ -77,15 +64,7 @@ export function UserQuotaCard({ userId }: { userId: string }) {
         {custom ? (
           <>
             <div className="grid gap-4 sm:grid-cols-2">
-              <QuotaFields
-                idPrefix="user-quota"
-                draft={draft}
-                disabled={busy}
-                onChange={(change) => {
-                  setDraft((current) => ({ ...current, ...change }));
-                  clear();
-                }}
-              />
+              <QuotaFields idPrefix="user-quota" draft={draft} disabled={busy} onChange={edit} />
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">{t("user_quota_custom_hint")}</p>
             {!caps && <MessageLine kind="error" message={t("self_service_invalid")} />}
@@ -104,7 +83,7 @@ export function UserQuotaCard({ userId }: { userId: string }) {
         {message && <MessageLine kind={message.kind} message={message.text} />}
       </CardContent>
       <CardFooter className="justify-end">
-        <Button size="sm" disabled={!dirty || quotas.loading || (custom && !caps)} loading={busy} onClick={() => void save()}>
+        <Button size="sm" disabled={!dirty || disabled || (custom && !caps)} loading={busy} onClick={submit}>
           {!busy && <Save />}
           {t("user_quota_save")}
         </Button>
@@ -125,7 +104,7 @@ function DefaultSummary({ settings, loading }: { settings: SelfServiceQuotaSetti
         caps: t("user_quota_caps", {
           servers: cap(settings.max_servers, (n) => String(n)),
           memory: cap(settings.max_memory_mb, (n) => t("user_quota_gb", { n: n / 1024 })),
-          cpu: cap(settings.max_cpu_milli, (n) => t("user_quota_cores", { n: n / 1000 })),
+          cpu: cap(settings.max_cpu_milli, (n) => t("user_quota_cores", { n: n / 1000, count: n / 1000 })),
           storage: cap(settings.max_storage_gb, (n) => t("user_quota_gb", { n })),
         }),
       })}

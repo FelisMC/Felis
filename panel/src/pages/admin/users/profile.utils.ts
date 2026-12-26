@@ -1,4 +1,4 @@
-import { rebase } from "@/components/server-config/config.utils";
+import { rebase } from "@/lib/rebase";
 import type { PatchUserRequest, UserView } from "@/lib/types";
 
 export interface ProfileForm {

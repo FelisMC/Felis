@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { api } from "@/lib/api";
+import { api, isNotFound } from "@/lib/api";
 import { isJobFailed, isJobSucceeded } from "@/lib/domain";
 import { usePolling } from "@/lib/hooks";
+import type { NodeControlTask } from "@/lib/types";
 import { DNS_NAME_RE } from "@/pages/admin/platform/hostConfig.utils";
 
 const POLL_MS = 2000;
+/** How many unanswered checks in a row mark an address that has closed. */
+const CLOSED_AFTER = 8;
+/** How many checks in a row may miss the task before its result counts as unknown. */
+const LOST_AFTER = 3;
 const ADDRESS_RE = /^([^:]+)(:\d+)?$/;
 
 /** servedAdminHost is the admin hostname this address serves, empty while the control plane restarts or once the address is gone. */
@@ -37,32 +42,47 @@ export function ConsoleMoved() {
   const back = params.get("from") === "setup" ? "/setup" : "/admin/platform?tab=access";
   const [target, setTarget] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const silent = useRef(0);
+  const lost = useRef(0);
 
   const check = useCallback(async () => {
     const [, expected = "", port = ""] = ADDRESS_RE.exec(address) ?? [];
     if (!DNS_NAME_RE.test(expected)) return;
+    const url = `https://${expected}${port}/`;
     const portOnly = expected === window.location.hostname.toLowerCase();
-    // An address that closes with the change never serves the new hostname, so its silence marks the move.
+    // An address that closes with the change never serves the new hostname, so its lasting silence marks the move.
     const endsSilent = portOnly || closesAddress;
     const served = await servedAdminHost();
-    if (served === "" ? endsSilent : (served === expected) !== portOnly) {
-      setTarget(`https://${expected}${port}/`);
+    silent.current = served === "" ? silent.current + 1 : 0;
+    if (served !== "" && (served === expected) !== portOnly) {
+      setTarget(url);
       return;
     }
-    if (!taskId) return;
+    let task: NodeControlTask | null = null;
     try {
-      const task = await api.nodeTask(taskId);
-      if (isJobFailed(task.state)) setFailure(task.error || t("node_control_state_failed"));
-      if (endsSilent && isJobSucceeded(task.state)) setTarget(`https://${expected}${port}/`);
-    } catch {
+      task = taskId ? await api.nodeTask(taskId) : null;
+      lost.current = 0;
+    } catch (e) {
       // This address stops answering admin requests once the change applies.
+      lost.current = isNotFound(e) ? lost.current + 1 : 0;
     }
+    if (task && isJobFailed(task.state)) {
+      setFailure(task.error || t("node_control_state_failed"));
+      return;
+    }
+    if (lost.current >= LOST_AFTER) {
+      setFailure(t("console_moved_unknown"));
+      return;
+    }
+    const closed = silent.current >= CLOSED_AFTER || (task !== null && isJobSucceeded(task.state));
+    if (endsSilent && closed) setTarget(url);
+    else if (task) setTarget(null);
   }, [address, closesAddress, taskId, t]);
 
   useEffect(() => {
     void check();
   }, [check]);
-  usePolling(check, target || failure ? null : POLL_MS);
+  usePolling(check, failure ? null : POLL_MS);
 
   if (failure) {
     return (

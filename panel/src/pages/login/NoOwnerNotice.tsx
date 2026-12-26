@@ -5,9 +5,11 @@ import { AuthLayout } from "@/components/AuthLayout";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { api, humanizeError } from "@/lib/api";
+import { useConfig } from "@/lib/hooks";
 
 export function NoOwnerNotice({ onBound }: { onBound: () => void }) {
   const { t } = useTranslation("auth");
+  const setupCommand = useConfig()?.nano ? "felis nano setup" : "sudo felis setup-link";
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<string | null>(null);
 
@@ -32,7 +34,7 @@ export function NoOwnerNotice({ onBound }: { onBound: () => void }) {
     <>
       <p>{t("no_owner_step_setup")}</p>
       <code className="mt-1.5 inline-block select-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-        felis setup-link
+        {setupCommand}
       </code>
     </>,
     <p>{t("no_owner_step_link")}</p>,

@@ -38,7 +38,7 @@ export function AuthFactorsCard({
   function renderAuthenticator() {
     if (totp.error) return <ErrorState error={totp.error} onRetry={totp.reload} />;
     if (!totp.data) return <Loading />;
-    if (!totp.data.enabled) return <TOTPEnrollPane onEnrolled={totp.reload} />;
+    if (!totp.data.enabled) return <TOTPEnrollPane onEnrolled={totp.reload} onRecheck={totp.reload} />;
     return (
       <div className="space-y-3 rounded-lg border border-border p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -80,6 +80,8 @@ export function AuthFactorsCard({
           <p className="text-sm text-muted-foreground">{t("account:totp_card_desc")}</p>
 
           {renderAuthenticator()}
+
+          {isOwner && !!ownerPassword.error && <ErrorState error={ownerPassword.error} onRetry={ownerPassword.reload} />}
 
           {isOwner && ownerPassword.data && (
             <div className="space-y-3 border-t border-border pt-4">

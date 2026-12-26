@@ -7,7 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useTier } from "@/lib/tier";
 import { useBranding } from "@/lib/branding";
 import { loginReturnPath } from "@/lib/auth";
-import { api, humanizeError, isTransient } from "@/lib/api";
+import { api, errorCode, humanizeError, isTransient } from "@/lib/api";
 import { entryAddress, loadConfig } from "@/lib/config";
 import { STATUS_POLL_FAST_MS, useAsync, usePolling } from "@/lib/hooks";
 import { requestAssertion } from "@/lib/passkey";
@@ -40,6 +40,7 @@ export function Login() {
   const [countdown, setCountdown] = useState(0);
   const [bindCode, setBindCode] = useState("");
   const [bindLinked, setBindLinked] = useState(false);
+  const [staffLinkUnproven, setStaffLinkUnproven] = useState(false);
   // Op-login request_id doubles as the handle approved in-game before finishing with email code.
   const [opEmail, setOpEmail] = useState("");
   const [opRequestId, setOpRequestId] = useState<string | null>(null);
@@ -110,14 +111,14 @@ export function Login() {
     return <NoOwnerNotice onBound={onBound} />;
   }
 
-  async function handleBindSubmit(e: SubmitEvent) {
-    e.preventDefault();
+  async function redeemBindCode(notStaff: boolean) {
     const code = bindCode.trim();
     if (!code || submitting) return;
     setSubmitting(true);
     setError(null);
+    setStaffLinkUnproven(false);
     try {
-      const { signed_in } = await api.bind(code);
+      const { signed_in } = await api.bind(code, notStaff);
       if (!signed_in) {
         setBindLinked(true);
         setSubmitting(false);
@@ -127,8 +128,16 @@ export function Login() {
       navigate(next, { replace: true });
     } catch (err) {
       setError(humanizeError(err));
+      setStaffLinkUnproven(errorCode(err) === "staff_link_unconfirmed");
       setSubmitting(false);
     }
+  }
+
+  function changeBindCode(value: string) {
+    setBindCode(value);
+    if (!staffLinkUnproven) return;
+    setStaffLinkUnproven(false);
+    setError(null);
   }
 
   async function handleSendOtp() {
@@ -151,6 +160,12 @@ export function Login() {
     setOtpCode("");
     setCountdown(0);
     setError(null);
+  }
+
+  // A code already sent belongs to the address it was sent to.
+  function changeAccount(value: string) {
+    setEmail(value);
+    if (otpSent) changeEmail();
   }
 
   // Waits of an hour or more come only from the per-account sign-in limit.
@@ -191,6 +206,10 @@ export function Login() {
 
   async function handleEmailSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (!otpSent) {
+      await handleSendOtp();
+      return;
+    }
     if (!email.trim() || !otpCode.trim() || submitting) return;
     setSubmitting(true);
     setError(null);
@@ -211,15 +230,12 @@ export function Login() {
 
     const identifier = email.trim();
     try {
-      if (!identifier) {
-        const options = await api.authPasskeyDiscoverableBegin();
-        await api.authPasskeyDiscoverableFinish(options.login_id, await requestAssertion(options.publicKey));
-      } else {
-        if (!identifier.includes("@")) {
-          throw new Error(t("passkey_email_hint"));
-        }
+      if (identifier.includes("@")) {
         const options = await api.authPasskeyLoginBegin(identifier);
         await api.authPasskeyLoginFinish(identifier, await requestAssertion(options));
+      } else {
+        const options = await api.authPasskeyDiscoverableBegin();
+        await api.authPasskeyDiscoverableFinish(options.login_id, await requestAssertion(options.publicKey));
       }
 
       await refresh();
@@ -268,6 +284,7 @@ export function Login() {
     setOwnerPassword("");
     setBindCode("");
     setBindLinked(false);
+    setStaffLinkUnproven(false);
     setActiveTab(tab);
   }
 
@@ -327,7 +344,7 @@ export function Login() {
           {activeTab === "totp" && (
             <LoginTOTPForm
               email={email}
-              onEmailChange={setEmail}
+              onEmailChange={changeAccount}
               totpCode={totpCode}
               onTotpCodeChange={setTotpCode}
               submitting={submitting}
@@ -340,7 +357,7 @@ export function Login() {
           {activeTab === "password" && (
             <LoginPasswordForm
               email={email}
-              onEmailChange={setEmail}
+              onEmailChange={changeAccount}
               ownerPassword={ownerPassword}
               onOwnerPasswordChange={setOwnerPassword}
               submitting={submitting}
@@ -354,11 +371,15 @@ export function Login() {
           {activeTab === "bind" && !bindLinked && (
             <LoginBindForm
               bindCode={bindCode}
-              onBindCodeChange={setBindCode}
+              onBindCodeChange={changeBindCode}
               joinAddr={joinAddr}
               submitting={submitting}
               error={error}
-              onSubmit={(e) => void handleBindSubmit(e)}
+              onNotStaff={staffLinkUnproven ? () => void redeemBindCode(true) : undefined}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void redeemBindCode(false);
+              }}
               onBack={() => switchTab("main")}
             />
           )}
