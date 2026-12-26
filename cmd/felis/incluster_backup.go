@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/nodecontrol"
 )
 
@@ -33,7 +34,12 @@ func (c *inClusterNodeControl) backUpWorlds(ctx context.Context, req nodecontrol
 	hc := &http.Client{Timeout: backupRequestTimeout}
 	r := clusterBackupNowRun(c.cl, ns, out, out)
 	r.halt = func(ctx context.Context, name string) error {
+		store := api.NewPGRepo(c.db)
+		scheduleErr := callOffRestarts(ctx, store, name)
 		_, err := haltServer(ctx, c.cl, ns, name)
+		if scheduleErr = errors.Join(scheduleErr, callOffRestarts(ctx, store, name)); scheduleErr != nil {
+			fmt.Fprintf(out, "  %s: a scheduled run in progress may start it again: %v\n", name, scheduleErr)
+		}
 		return err
 	}
 	r.request = func(ctx context.Context, name string) error {

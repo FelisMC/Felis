@@ -131,6 +131,45 @@ func TestRestoreRefusesACorruptBundle(t *testing.T) {
 	}
 }
 
+func TestRestoreRefusesABundleOfANewerSchema(t *testing.T) {
+	pg := newFakePG(t, "alice\n")
+	dir := t.TempDir()
+	pg.flag(t, "schema", "99999\n")
+	bundle := takeBackup(t, pg, dir, t0)
+	pg.setDB(t, "current\n")
+	if _, err := restore(pg, dir, bundle, nil); err == nil || !strings.Contains(err.Error(), "newer Felis") {
+		t.Fatalf("err = %v, want a refusal that names the newer Felis", err)
+	}
+	if got := pg.db(t); got != "current\n" {
+		t.Fatalf("db = %q, want it untouched", got)
+	}
+}
+
+func TestRestoreKeepsTheBundleItRestores(t *testing.T) {
+	pg := newFakePG(t, "alice\n")
+	dir := t.TempDir()
+	var bundles []string
+	for _, when := range []time.Time{t0, t0.Add(time.Minute)} {
+		path, err := Backup(context.Background(), BackupOptions{DatabaseURL: testURL, Dir: dir, Label: LabelPreRestore, Tools: pg.tools, Now: at(when)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundles = append(bundles, path)
+	}
+	safety, err := restore(pg, dir, bundles[0], func(o *RestoreOptions) { o.Safety.Keep = 1 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{bundles[0], safety} {
+		if _, err := Verify(path); err != nil {
+			t.Errorf("after the restore: %v", err)
+		}
+	}
+	if _, err := os.Stat(bundles[1]); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s was not pruned: %v", bundles[1], err)
+	}
+}
+
 func TestRestoreKeepsASafetyBundleWithoutServers(t *testing.T) {
 	pg := newFakePG(t, "alice\n")
 	dir := t.TempDir()

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/store"
 )
 
 func writeTar(w io.Writer, mtime time.Time, manifest []byte, members []member) error {
@@ -170,6 +173,46 @@ func readBundle(path string, dumpTo io.Writer) (Manifest, error) {
 	return m, nil
 }
 
+// CheckSchema refuses a bundle whose database this build of Felis cannot start with.
+func CheckSchema(m Manifest) error {
+	migrations, err := store.LoadMigrations()
+	if err != nil {
+		return err
+	}
+	newest := migrations[len(migrations)-1].Version
+	if m.SchemaVersion <= newest {
+		return nil
+	}
+	return fmt.Errorf("the bundle comes from a newer Felis: its database schema is %d, and this Felis knows schemas up to %d; "+
+		"update Felis to %s or later, then restore it", m.SchemaVersion, newest, orDefault(m.FelisVersion, "the version that made the bundle"))
+}
+
+// Reconcile says how restored rows are fitted to the servers and archives that a database restore does not touch.
+type Reconcile string
+
+const (
+	ReconcileNone    Reconcile = ""        // an exact copy of the bundle's database
+	ReconcileInstall Reconcile = "install" // back into the installation the bundle was taken from
+	ReconcileRebuild Reconcile = "rebuild" // onto a new host
+)
+
+//go:embed carry.sql
+var carrySQL string
+
+//go:embed settle.sql
+var settleSQL string
+
+func (r Reconcile) scripts() (before, after string, err error) {
+	switch r {
+	case ReconcileNone:
+		return dropOwned, "", nil
+	case ReconcileInstall, ReconcileRebuild:
+		return "SET LOCAL felis.reconcile = '" + string(r) + "';\n" + carrySQL + dropOwned, settleSQL, nil
+	default:
+		return "", "", fmt.Errorf("unknown reconcile mode %q", string(r))
+	}
+}
+
 type RestoreOptions struct {
 	DatabaseURL string
 	Bundle      string
@@ -178,15 +221,23 @@ type RestoreOptions struct {
 	Force            bool
 	SkipSafetyBackup bool
 	Safety           BackupOptions
+	Reconcile        Reconcile
 	Tools            Tools
 	Log              io.Writer
 }
 
-var ErrClientsConnected = errors.New("other clients are connected to the database")
+var (
+	ErrClientsConnected = errors.New("other clients are connected to the database")
+	ErrSafetyBackup     = errors.New("safety backup of the current database")
+)
 
 // Restore replaces database contents atomically and returns the manifest and optional safety-bundle path.
 func Restore(ctx context.Context, o RestoreOptions) (Manifest, string, error) {
 	c, err := parseConn(o.DatabaseURL)
+	if err != nil {
+		return Manifest{}, "", err
+	}
+	before, after, err := o.Reconcile.scripts()
 	if err != nil {
 		return Manifest{}, "", err
 	}
@@ -197,7 +248,8 @@ func Restore(ctx context.Context, o RestoreOptions) (Manifest, string, error) {
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return Manifest{}, "", err
 	}
-	scratch, err := os.CreateTemp(o.Dir, ".restore-*.dump")
+	removeStaleScratch(o.Dir)
+	scratch, err := os.CreateTemp(o.Dir, scratchPrefix+"*"+scratchExt)
 	if err != nil {
 		return Manifest{}, "", err
 	}
@@ -207,6 +259,9 @@ func Restore(ctx context.Context, o RestoreOptions) (Manifest, string, error) {
 		err = cerr
 	}
 	if err != nil {
+		return m, "", err
+	}
+	if err := CheckSchema(m); err != nil {
 		return m, "", err
 	}
 	if err := listArchive(ctx, c, o.Tools, scratch.Name()); err != nil {
@@ -225,26 +280,39 @@ func Restore(ctx context.Context, o RestoreOptions) (Manifest, string, error) {
 
 	var safety string
 	if !o.SkipSafetyBackup {
-		so := o.Safety
-		so.DatabaseURL, so.Dir, so.Label, so.Tools = o.DatabaseURL, o.Dir, LabelPreRestore, o.Tools
-		if so.Log == nil {
-			so.Log = logw
+		if safety, err = takeSafetyBackup(ctx, o, logw); err != nil {
+			return m, "", err
 		}
-		// A safety bundle without cluster objects still covers everything this database-only restore replaces.
-		if safety, err = Backup(ctx, so); err != nil && !errors.Is(err, ErrServersMissing) {
-			return m, "", fmt.Errorf("safety backup of the current database: %w (pass -no-safety-backup to restore without one)", err)
-		}
-		fmt.Fprintf(logw, "felis db restore: current database saved to %s\n", safety)
 	}
 
-	if err := replay(ctx, c, o.Tools, scratch.Name()); err != nil {
-		return m, safety, err
+	replayErr := replay(ctx, c, o.Tools, scratch.Name(), before, after, logw)
+	if replayErr != nil && safety == "" {
+		return m, "", replayErr
 	}
-	// The restored dump has an older freshness record; update it to the newest on-disk bundle.
+	// The restored dump has an older freshness record, and after a failed replay the record lacks the safety backup.
 	if err := recordNewest(ctx, c, o.Tools, o.Dir); err != nil {
 		fmt.Fprintf(logw, "felis db restore: record the newest backup for the panel: %v\n", err)
 	}
-	return m, safety, nil
+	return m, safety, replayErr
+}
+
+// takeSafetyBackup saves the current database and prunes older safety bundles except the one being restored.
+func takeSafetyBackup(ctx context.Context, o RestoreOptions, logw io.Writer) (string, error) {
+	so := o.Safety
+	so.DatabaseURL, so.Dir, so.Label, so.Tools, so.Keep = o.DatabaseURL, o.Dir, LabelPreRestore, o.Tools, 0
+	if so.Log == nil {
+		so.Log = logw
+	}
+	safety, err := Backup(ctx, so)
+	// A safety bundle without cluster objects still covers everything this database-only restore replaces.
+	if err != nil && !errors.Is(err, ErrServersMissing) {
+		return "", fmt.Errorf("%w: %w", ErrSafetyBackup, err)
+	}
+	fmt.Fprintf(logw, "felis db restore: current database saved to %s\n", safety)
+	if _, err := pruneExcept(o.Dir, LabelPreRestore, o.Safety.Keep, filepath.Base(o.Bundle)); err != nil {
+		fmt.Fprintf(logw, "felis db restore: prune old %s bundles: %v\n", LabelPreRestore, err)
+	}
+	return safety, nil
 }
 
 // RecordNewest refreshes the panel's record after the bundle directory changed outside a backup.
@@ -281,7 +349,7 @@ func otherClients(ctx context.Context, c conn, t Tools) (int, error) {
 const dropOwned = "DROP OWNED BY CURRENT_USER;\n"
 
 // COMMIT follows only a successful pg_restore, so a producer failure rolls the partial stream back.
-func replay(ctx context.Context, c conn, t Tools, dump string) error {
+func replay(ctx context.Context, c conn, t Tools, dump, before, after string, logw io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	in, err := os.Open(dump)
@@ -303,15 +371,16 @@ func replay(ctx context.Context, c conn, t Tools, dump string) error {
 	}
 	w.Close()
 
-	tail := &commitAfter{gen: gen.Cmd}
+	tail := &commitAfter{gen: gen.Cmd, script: after}
 	apply := t.command(ctx, c, t.psql(), "-X", "-q", "-w", "-v", "ON_ERROR_STOP=1", "-d", t.dsn(c))
-	apply.Stdin = io.MultiReader(strings.NewReader("BEGIN;\n"+dropOwned), r, tail)
+	apply.Stdin = io.MultiReader(strings.NewReader("BEGIN;\n"+before), r, tail)
 	apply.Stdout, apply.Stderr = io.Discard, &psqlErr
 	aerr := apply.Run()
 	// Close the read end to unblock a producer after early psql failure and reap it once.
 	r.Close()
 	gerr := tail.wait()
 	if aerr == nil {
+		logWarnings(logw, psqlErr.String())
 		return nil
 	}
 	msg := "replay the dump (rolled back, the database is unchanged)"
@@ -324,9 +393,18 @@ func replay(ctx context.Context, c conn, t Tools, dump string) error {
 	return fmt.Errorf("%s: %w", msg, aerr)
 }
 
-// commitAfter emits COMMIT only after pg_restore exits successfully.
+func logWarnings(logw io.Writer, stderr string) {
+	for line := range strings.Lines(stderr) {
+		if _, msg, ok := strings.Cut(line, "WARNING:  "); ok {
+			fmt.Fprintf(logw, "felis db restore: %s\n", strings.TrimSpace(msg))
+		}
+	}
+}
+
+// commitAfter emits script and COMMIT only after pg_restore exits successfully.
 type commitAfter struct {
 	gen       *exec.Cmd
+	script    string
 	waited    bool
 	err       error
 	committed bool
@@ -345,7 +423,7 @@ func (c *commitAfter) Read(p []byte) (int, error) {
 		if err := c.wait(); err != nil {
 			return 0, err
 		}
-		c.committed, c.rest = true, []byte("COMMIT;\n")
+		c.committed, c.rest = true, []byte(c.script+"COMMIT;\n")
 	}
 	if len(c.rest) == 0 {
 		return 0, io.EOF

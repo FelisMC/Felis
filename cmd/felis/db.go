@@ -20,16 +20,17 @@ import (
 	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/retention"
+	"github.com/jackc/pgx/v5/pgconn"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const dbUsage = `usage:
   felis db backup  [-config path] [-dir dir] [-label daily|manual|...] [-keep n] [-state-dir dir]
-                   [-no-servers] [-metrics-file path]
-  felis db restore [-config path] [-dir dir] [-yes] [-force] [-no-safety-backup] <bundle>
+                   [-no-servers] [-metrics-file path] [-skip-unreachable]
+  felis db restore [-config path] [-dir dir] [-yes] [-force] [-no-safety-backup] [-recover] <bundle>
   felis db restore-cluster [-config path] [-dir dir] -task id <bundle>
-  felis db verify  [-dir dir] <bundle>
+  felis db verify  [-dir dir] [-restorable] <bundle>
   felis db delete  [-dir dir] [-config path -record] <bundle>
   felis db list    [-dir dir]
   felis db check   [-dir dir] [-max-age 26h]
@@ -157,6 +158,16 @@ func waitForDatabase(ctx context.Context, db config.DatabaseConfig, prog string,
 	return drv.Close()
 }
 
+// downDBWaits one-minute waits stay inside the five minutes Helm gives the pre-upgrade Job.
+const downDBWaits = 3
+
+// databaseUnreachable is false for a server that answered and refused the connection.
+func databaseUnreachable(err error) bool {
+	var connect *pgconn.ConnectError
+	var refused *pgconn.PgError
+	return errors.As(err, &connect) && !errors.As(err, &refused)
+}
+
 // libpqQuote renders v as a single-quoted libpq connection-string value.
 func libpqQuote(v string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
@@ -169,6 +180,7 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	stateDir := fs.String("state-dir", dbbackup.DefaultStateDir, `host state directory to bundle ("" for none)`)
 	noServers := fs.Bool("no-servers", false, "leave the MinecraftServer objects out of the bundle")
 	metrics := fs.String("metrics-file", "", "node-exporter textfile to rewrite on success (e.g. /var/lib/node_exporter/textfile_collector/felis_db_backup.prom)")
+	skipUnreachable := fs.Bool("skip-unreachable", false, "succeed without a bundle when nothing answers at the database's address for three minutes")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -200,8 +212,16 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if err := waitForDatabase(ctx, db, "db backup", stderr); err != nil {
+	err = waitForDatabase(ctx, db, "db backup", stderr)
+	for wait := 1; *skipUnreachable && databaseUnreachable(err) && wait < downDBWaits; wait++ {
+		err = waitForDatabase(ctx, db, "db backup", stderr)
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "felis db backup: %v\n", err)
+		if *skipUnreachable && databaseUnreachable(err) {
+			fmt.Fprintln(stderr, "felis db backup: nothing answers at the database's address, so no bundle was written")
+			return 0
+		}
 		return 1
 	}
 	path, err := dbbackup.Backup(ctx, o)
@@ -236,6 +256,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	force := fs.Bool("force", false, "restore even while other clients are connected")
 	noSafety := fs.Bool("no-safety-backup", false, "skip the bundle of the current database taken first")
 	stateDir := fs.String("state-dir", dbbackup.DefaultStateDir, "host state directory for the safety bundle")
+	intoEmpty := fs.Bool("recover", false, "restore into the empty database that took the place of a damaged one (used by the host's felis db recover)")
 	arg, ok := parseWithArg(fs, args)
 	if !ok {
 		return 2
@@ -269,20 +290,34 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
-	_, safety, err := dbbackup.Restore(ctx, dbbackup.RestoreOptions{
-		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: *dir, Force: *force, SkipSafetyBackup: *noSafety,
+	opts := dbbackup.RestoreOptions{
+		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: *dir, Force: *force || *intoEmpty, SkipSafetyBackup: *noSafety || *intoEmpty,
 		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], StateDir: *stateDir,
 			Version: version, ExportServers: serverExport(cfg.K8s.Namespace)},
 		Log: stderr,
-	})
+	}
+	if *intoEmpty {
+		opts.Reconcile = dbbackup.ReconcileInstall
+		if err := waitForDatabase(ctx, db, "db restore", stderr); err != nil {
+			fmt.Fprintf(stderr, "felis db restore: %v\n", err)
+			return 1
+		}
+	}
+	_, safety, err := dbbackup.Restore(ctx, opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db restore: %v\n", err)
 		if errors.Is(err, dbbackup.ErrClientsConnected) {
 			fmt.Fprintf(stderr, "  sudo k3s kubectl -n %s scale deployment felis-api felis-operator --replicas=0\n", platform.ControlNamespace())
 		}
+		if errors.Is(err, dbbackup.ErrSafetyBackup) {
+			fmt.Fprintln(stderr, "  nothing was restored; add -no-safety-backup to restore without a safety backup")
+		}
 		return 1
 	}
 	fmt.Fprintf(stdout, "felis db restore: restored %s (schema %d)\n", filepath.Base(bundle), m.SchemaVersion)
+	if *intoEmpty {
+		return 0
+	}
 	if safety != "" {
 		fmt.Fprintf(stdout, "  the database as it was before is in %s\n", safety)
 	}
@@ -293,6 +328,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 }
 
 func dbVerify(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writer) int {
+	restorable := fs.Bool("restorable", false, "also fail for a bundle of a newer Felis, which this one cannot restore")
 	arg, ok := parseWithArg(fs, args)
 	if !ok {
 		return 2
@@ -308,6 +344,13 @@ func dbVerify(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		return 1
 	}
 	printVerifiedBundle(stdout, filepath.Base(bundle), m)
+	if !*restorable {
+		return 0
+	}
+	if err := dbbackup.CheckSchema(m); err != nil {
+		fmt.Fprintf(stderr, "felis db verify: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
@@ -557,11 +600,17 @@ func dbDelete(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		fmt.Fprint(stderr, dbUsage)
 		return 2
 	}
-	if err := dbbackup.Delete(*dir, arg); err != nil {
+	err := dbbackup.Delete(*dir, arg)
+	gone := *record && errors.Is(err, dbbackup.ErrNoBundle)
+	if err != nil && !gone {
 		fmt.Fprintf(stderr, "felis db delete: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "deleted %s from %s\n", arg, *dir)
+	if gone {
+		fmt.Fprintf(stdout, "%s was already gone from %s\n", arg, *dir)
+	} else {
+		fmt.Fprintf(stdout, "deleted %s from %s\n", arg, *dir)
+	}
 	if !*record {
 		return 0
 	}

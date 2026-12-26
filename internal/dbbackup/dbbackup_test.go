@@ -50,7 +50,7 @@ q=""
 while [ $# -gt 0 ]; do case "$1" in -c) q="$2"; shift;; esac; shift; done
 if [ -n "$q" ]; then
   case "$q" in
-    *schema_migrations*) echo 21;;
+    *schema_migrations*) cat "$D/schema" 2>/dev/null || echo 21;;
     *pg_stat_activity*) cat "$D/clients" 2>/dev/null || echo 0;;
     *"FROM users"*) cat "$D/counts" 2>/dev/null || echo "3|2";;
   esac
@@ -58,7 +58,7 @@ if [ -n "$q" ]; then
 fi
 cat > "$D/psql.in"
 # The freshness record is its own psql call; keep it apart from the replay.
-if grep -q platform_settings "$D/psql.in"; then
+if ! head -n 1 "$D/psql.in" | grep -q '^BEGIN;$'; then
   mv "$D/psql.in" "$D/record.stdin"; cp "$D/psql.args" "$D/record.args"; exit 0
 fi
 mv "$D/psql.in" "$D/psql.stdin"
@@ -172,14 +172,21 @@ var t0 = time.Date(2026, 9, 24, 3, 30, 0, 0, time.UTC)
 
 func (pg *fakePG) recorded(t *testing.T) Status {
 	t.Helper()
-	args, _ := os.ReadFile(filepath.Join(pg.dir, "record.args"))
+	script, err := os.ReadFile(filepath.Join(pg.dir, "record.stdin"))
+	if errors.Is(err, os.ErrNotExist) {
+		return Status{}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	var st Status
-	for _, a := range strings.Split(string(args), "\n") {
-		if v, ok := strings.CutPrefix(a, "v="); ok {
-			if err := json.Unmarshal([]byte(v), &st); err != nil {
-				t.Fatal(err)
-			}
-		}
+	_, v, _ := strings.Cut(string(script), "', '")
+	v, _, ok := strings.Cut(v, "'::jsonb")
+	if !ok {
+		t.Fatalf("freshness record script = %s", script)
+	}
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(v, "''", "'")), &st); err != nil {
+		t.Fatal(err)
 	}
 	return st
 }
@@ -263,10 +270,6 @@ func failingExport(context.Context) ([]byte, error) {
 	return nil, errors.New("connection refused")
 }
 
-func hasServers(m Manifest) bool {
-	return slices.ContainsFunc(m.Files, func(f ManifestEntry) bool { return f.Name == serversEntry })
-}
-
 func TestBackupRequiringServersWritesNothing(t *testing.T) {
 	pg := newFakePG(t, "x\n")
 	dir := t.TempDir()
@@ -291,7 +294,7 @@ func TestBackupRequiringServersWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, err := Verify(path); err != nil || !hasServers(m) || m.ServersError != "" {
+	if m, err := Verify(path); err != nil || !m.HasServers() || m.ServersError != "" {
 		t.Errorf("manifest = %+v, %v", m, err)
 	}
 }
@@ -548,11 +551,25 @@ func TestListPruneCheck(t *testing.T) {
 	if _, err := Backup(context.Background(), BackupOptions{DatabaseURL: testURL, Dir: only, Label: LabelManual, Tools: pg.tools, Now: at(t0), Record: true}); err != nil {
 		t.Fatal(err)
 	}
-	if args, _ := os.ReadFile(filepath.Join(pg.dir, "record.args")); !strings.Contains(string(args), `"label":"manual"`) || strings.Contains(string(args), "daily_at") {
-		t.Errorf("record without a daily bundle = %s", args)
+	if st := pg.recorded(t); st.Label != LabelManual || !st.DailyAt.IsZero() {
+		t.Errorf("record without a daily bundle = %+v", st)
 	}
 	if _, err := Check(only, 26*time.Hour, t0); err == nil || !strings.HasPrefix(err.Error(), "no daily database backup in "+only) {
 		t.Errorf("Check with a fresh manual bundle alone = %v", err)
+	}
+}
+
+func TestAPostdatedBundleDoesNotPushOutNewerOnes(t *testing.T) {
+	pg := newFakePG(t, "x\n")
+	dir := t.TempDir()
+	takeBackup(t, pg, dir, time.Now().Add(48*time.Hour))
+	path, err := Backup(context.Background(), BackupOptions{DatabaseURL: testURL, Dir: dir, Label: LabelManual, Keep: 1, Tools: pg.tools})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := List(dir)
+	if err != nil || len(all) != 1 || all[0].Path != path {
+		t.Fatalf("bundles left = %+v, %v; want only the one just taken, %s", all, err, path)
 	}
 }
 

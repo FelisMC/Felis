@@ -187,6 +187,14 @@ func (c *inClusterNodeControl) copyJobLog(ctx context.Context, name string, out 
 }
 
 func (c *inClusterNodeControl) restoreDatabase(ctx context.Context, id, bundle string, job *batchv1.Job, out io.Writer) error {
+	running, err := c.runningOffsiteSync(ctx)
+	if err != nil {
+		return err
+	}
+	if running != "" {
+		return fmt.Errorf("nothing was restored: off-site copy Job %s is still running and uses the database; "+
+			"start the restore again once it has ended, or end it on the host with: sudo k3s kubectl -n %s delete job %s", running, c.controlNS, running)
+	}
 	if err := c.keepNow(ctx); err != nil {
 		return fmt.Errorf("keep the task across the restart the restore brings: %w", err)
 	}
@@ -208,23 +216,24 @@ func (c *inClusterNodeControl) awaitKeptJob(ctx context.Context, id, name string
 	if _, err := c.waitJob(ctx, name); err != nil {
 		return err
 	}
-	if t, err := (clusterTasks{cl: c.cl, ns: c.controlNS}).get(ctx, id); err == nil && t.State != nodecontrol.TaskStateRunning {
-		io.WriteString(out, t.Log)
-		if t.State == nodecontrol.TaskStateFailed {
-			return errors.New(t.Error)
-		}
-		if t.Request.Action == nodecontrol.ActionRestoreHost {
-			c.mirrorRebuiltTools(ctx, out)
-		}
-		return nil
+	t, err := (clusterTasks{cl: c.cl, ns: c.controlNS}).await(ctx, id)
+	if err != nil || t.State == nodecontrol.TaskStateRunning {
+		c.copyJobLog(ctx, name, out)
+		return fmt.Errorf("the %s Job ended without recording its outcome; check that felis-api and felis-operator run again", name)
 	}
-	c.copyJobLog(ctx, name, out)
-	return fmt.Errorf("the %s Job ended without recording its outcome; check that felis-api and felis-operator run again", name)
+	io.WriteString(out, t.Log)
+	if t.Request.Action == nodecontrol.ActionRestoreHost {
+		c.mirrorRebuiltTools(ctx, out)
+	}
+	if t.State == nodecontrol.TaskStateFailed {
+		return errors.New(t.Error)
+	}
+	return nil
 }
 
 // resumeKept follows a restore or rebuild a replaced felis-api pod started.
 func (c *inClusterNodeControl) resumeKept(t nodecontrol.Task) {
-	defer c.release()
+	defer c.release(t.Request.Action)
 	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout(t.Request.Action))
 	defer cancel()
 	var log bytes.Buffer
@@ -261,6 +270,19 @@ func (k clusterTasks) get(ctx context.Context, id string) (nodecontrol.Task, err
 		}
 	}
 	return nodecontrol.Task{}, nodecontrol.ErrNotFound
+}
+
+// await is get, repeated while the Kubernetes API does not answer.
+func (k clusterTasks) await(ctx context.Context, id string) (nodecontrol.Task, error) {
+	for {
+		t, err := k.get(ctx, id)
+		if err == nil || errors.Is(err, nodecontrol.ErrNotFound) || apierrors.IsNotFound(err) {
+			return t, err
+		}
+		if waitCtx(ctx, dbJobPoll) != nil {
+			return t, err
+		}
+	}
 }
 
 func (k clusterTasks) finish(ctx context.Context, id string, taskErr error, log string) error {
@@ -313,7 +335,7 @@ func dbRestoreCluster(fs *flag.FlagSet, dir *string, args []string, stdout, stde
 	ctx, cancel := signalTimeout(75 * time.Minute)
 	defer cancel()
 	return runClusterTask(ctx, cl, ns, *taskID, "felis db restore-cluster", func(ctx context.Context, out io.Writer) error {
-		return restoreClusterDatabase(ctx, cl, ns, *cfgPath, resolveBundle(*dir, arg), *dir, false, out)
+		return restoreClusterDatabase(ctx, cl, ns, *cfgPath, resolveBundle(*dir, arg), *dir, dbbackup.ReconcileInstall, out)
 	}, stdout, stderr)
 }
 
@@ -348,12 +370,16 @@ func runClusterTask(ctx context.Context, cl client.Client, ns, taskID, prog stri
 	return status
 }
 
-func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, bundle, dir string, skipSafety bool, out io.Writer) error {
+// restoreClusterDatabase stops felis-api and felis-operator only for a bundle this install can start with; a rebuild takes no safety backup.
+func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, bundle, dir string, mode dbbackup.Reconcile, out io.Writer) error {
 	m, err := dbbackup.Verify(bundle)
 	if err != nil {
 		return err
 	}
 	printVerifiedBundle(out, filepath.Base(bundle), m)
+	if err := dbbackup.CheckSchema(m); err != nil {
+		return err
+	}
 	db, err := dbDatabase(cfgPath)
 	if err != nil {
 		return err
@@ -369,9 +395,9 @@ func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, 
 		return err
 	}
 	opts := dbbackup.RestoreOptions{
-		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: dir, SkipSafetyBackup: skipSafety,
-		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], Version: version},
-		Log:    out,
+		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: dir, SkipSafetyBackup: mode == dbbackup.ReconcileRebuild,
+		Safety:    dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], Version: version},
+		Reconcile: mode, Log: out,
 	}
 	for try := 1; ; try++ {
 		_, safety, err := dbbackup.Restore(ctx, opts)
@@ -384,6 +410,9 @@ func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, 
 				return err
 			}
 			continue
+		}
+		if errors.Is(err, dbbackup.ErrSafetyBackup) {
+			return fmt.Errorf("%w; nothing was restored. If the database itself is damaged, run on a controller: sudo felis db recover -yes %s", err, filepath.Base(bundle))
 		}
 		if err != nil {
 			return err

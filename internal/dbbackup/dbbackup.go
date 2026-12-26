@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,7 +37,9 @@ const (
 	manifestEntry = "MANIFEST.json"
 	dumpEntry     = "db.dump"
 	stateEntry    = "state"
-	serversEntry  = "k8s/minecraftservers.json"
+
+	// ServersEntry lists the MinecraftServer objects.
+	ServersEntry = "k8s/minecraftservers.json"
 
 	// FactorKeyEntry holds the key the TOTP secrets in the dump are sealed with.
 	FactorKeyEntry = "k8s/felis-factor-key"
@@ -46,7 +49,21 @@ const (
 	sumExt       = ".sha256"
 	stampLayout  = "20060102T150405Z"
 	formatV1     = 1
+
+	// chartDatabase is both the Service and the Deployment of the chart's PostgreSQL.
+	chartDatabase = "felis-postgres"
+
+	scratchPrefix = ".restore-"
+	scratchExt    = ".dump"
+	scratchMaxAge = 24 * time.Hour
+
+	clockTolerance = 10 * time.Minute
 )
+
+// Postdated reports whether a bundle carries a later time than its host's clock can explain.
+func Postdated(created, now time.Time) bool {
+	return created.After(now.Add(clockTolerance))
+}
 
 // stateSkip lists state files left out of a bundle; bootstrap.done would make a fresh host look installed.
 var stateSkip = map[string]bool{"bootstrap.done": true}
@@ -151,6 +168,11 @@ type Manifest struct {
 	Files         []ManifestEntry `json:"files"`
 	Counts        *Counts         `json:"counts,omitempty"` // nil when not recorded
 	ServersError  string          `json:"servers_error,omitempty"`
+}
+
+// HasServers reports whether the bundle carries the MinecraftServer objects.
+func (m Manifest) HasServers() bool {
+	return slices.ContainsFunc(m.Files, func(f ManifestEntry) bool { return f.Name == ServersEntry })
 }
 
 type Counts struct {
@@ -277,6 +299,9 @@ func dumpHint(err error, db DatabaseInfo, t Tools) string {
 	su := "sudo -u postgres psql"
 	if len(t.Exec) > 0 {
 		su = "sudo " + strings.Join(t.Exec, " ") + " psql -U postgres"
+	} else if ns, ok := strings.CutPrefix(db.Host, chartDatabase+"."); ok {
+		ns, _, _ = strings.Cut(ns, ".")
+		su = "sudo k3s kubectl -n " + ns + " exec deploy/" + chartDatabase + " -- psql -U postgres"
 	}
 	kind, name := strings.ToUpper(m[1]), m[2]
 	return fmt.Sprintf("\n  %s %s belongs to another role, so %s cannot dump it. Hand it over with\n"+
@@ -304,6 +329,7 @@ func ParseBundleName(name string) (time.Time, string, bool) {
 	return t, label, true
 }
 
+// List returns dir's bundles newest first, with postdated ones at the end.
 func List(dir string) ([]Bundle, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -327,7 +353,11 @@ func List(dir string) ([]Bundle, error) {
 		}
 		out = append(out, Bundle{Name: e.Name(), Path: filepath.Join(dir, e.Name()), Label: label, Created: t, Size: info.Size()})
 	}
+	now := time.Now()
 	sort.Slice(out, func(i, j int) bool {
+		if late := Postdated(out[j].Created, now); late != Postdated(out[i].Created, now) {
+			return late
+		}
 		if !out[i].Created.Equal(out[j].Created) {
 			return out[i].Created.After(out[j].Created)
 		}
@@ -348,6 +378,10 @@ func Newest(bundles []Bundle, label string) (Bundle, bool) {
 
 // Prune deletes all but the newest keep bundles of label, with their sidecars.
 func Prune(dir, label string, keep int) ([]string, error) {
+	return pruneExcept(dir, label, keep, "")
+}
+
+func pruneExcept(dir, label string, keep int, spared string) ([]string, error) {
 	if keep <= 0 {
 		return nil, nil
 	}
@@ -358,7 +392,7 @@ func Prune(dir, label string, keep int) ([]string, error) {
 	var removed []string
 	n := 0
 	for _, b := range all {
-		if b.Label != label {
+		if b.Label != label || b.Name == spared {
 			continue
 		}
 		if n++; n <= keep {
@@ -373,7 +407,10 @@ func Prune(dir, label string, keep int) ([]string, error) {
 	return removed, nil
 }
 
-var ErrNewestBundle = errors.New("the newest database backup is the latest restore point and cannot be deleted; take a new one first")
+var (
+	ErrNewestBundle = errors.New("the newest database backup is the latest restore point and cannot be deleted; take a new one first")
+	ErrNoBundle     = errors.New("no such database backup")
+)
 
 // Delete removes a bundle and its sidecar under the directory lock; it refuses the newest bundle.
 func Delete(dir, name string) error {
@@ -402,7 +439,7 @@ func Delete(dir, name string) error {
 		_ = os.Remove(b.Path + sumExt)
 		return nil
 	}
-	return fmt.Errorf("no database backup %s in %s", name, dir)
+	return fmt.Errorf("%w: %s in %s", ErrNoBundle, name, dir)
 }
 
 func lockDir(dir string) (func(), error) {
@@ -425,6 +462,20 @@ func removeStalePartials(dir string) {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), "."+bundlePrefix) && strings.HasSuffix(e.Name(), ".partial") {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	removeStaleScratch(dir)
+}
+
+// removeStaleScratch drops the dump of a restore that was killed; the age spares one still in use.
+func removeStaleScratch(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), scratchPrefix) || !strings.HasSuffix(e.Name(), scratchExt) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > scratchMaxAge {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
@@ -469,7 +520,7 @@ func collectBackupMembers(ctx context.Context, o BackupOptions, dump string, m *
 			m.ServersError = err.Error()
 			fmt.Fprintf(logw, "felis db backup: MinecraftServer objects not included: %v\n", err)
 		} else {
-			members = append(members, bytesMember(serversEntry, data))
+			members = append(members, bytesMember(ServersEntry, data))
 		}
 	}
 	if o.FactorKey != "" {
@@ -629,9 +680,10 @@ func record(ctx context.Context, c conn, t Tools, st Status) error {
 	if err != nil {
 		return err
 	}
-	cmd := t.command(ctx, c, t.psql(), "-X", "-q", "-w", "-v", "ON_ERROR_STOP=1", "-v", "v="+string(v), "-d", t.dsn(c))
-	// psql interpolates :'v' only in script input, never in -c.
-	cmd.Stdin = strings.NewReader("INSERT INTO platform_settings (key, value) VALUES ('" + StatusKey + "', :'v'::jsonb)\n" +
+	cmd := t.command(ctx, c, t.psql(), "-X", "-q", "-w", "-v", "ON_ERROR_STOP=1", "-d", t.dsn(c))
+	// The list outgrows Linux's 128 KiB limit on one argument, so it travels in the script.
+	cmd.Stdin = strings.NewReader("INSERT INTO platform_settings (key, value) VALUES ('" + StatusKey + "', '" +
+		strings.ReplaceAll(string(v), "'", "''") + "'::jsonb)\n" +
 		"ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n")
 	_, err = run(cmd)
 	return err
