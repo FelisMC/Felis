@@ -136,6 +136,17 @@ class Words {
   }
 }
 
+// Chromium drops its requests whenever the runner gains or loses a network interface.
+const NET_CHANGED = "net::ERR_NETWORK_CHANGED";
+
+async function visit(page, to, timeout = 30000) {
+  const open = () => page.goto(BASE + to, { waitUntil: "domcontentloaded", timeout });
+  await open().catch((err) => {
+    if (!String(err).includes(NET_CHANGED)) throw err;
+    return open();
+  });
+}
+
 class Watch {
   constructor(page) {
     this.open = new Set();
@@ -152,7 +163,7 @@ class Watch {
     page.on("requestfailed", (req) => {
       this.open.delete(req);
       const why = req.failure()?.errorText ?? "";
-      if (why !== "net::ERR_ABORTED") this.faults.push(`request failed: ${address(req)} ${why}`);
+      if (why !== "net::ERR_ABORTED" && why !== NET_CHANGED) this.faults.push(`request failed: ${address(req)} ${why}`);
     });
     page.on("response", (res) => {
       const line = `HTTP ${res.status()} ${address(res.request())}`;
@@ -263,7 +274,7 @@ class Desk {
   }
 
   async go(to, see) {
-    await this.page.goto(BASE + to, { waitUntil: "domcontentloaded" });
+    await visit(this.page, to);
     if (see) await this.see(see, { secs: 30 });
   }
 
@@ -452,7 +463,7 @@ async function look(desk, { path: to, at, see, css = null, waiting = false, brok
   const text = field ? null : see;
   if (to) {
     watch.reset();
-    await page.goto(BASE + to, { waitUntil: "domcontentloaded", timeout: 45000 });
+    await visit(page, to, 45000);
   }
   const banned = ["common:crash_title", ...REFUSALS, ...(broken ? [] : ["common:try_again"])].filter((key) => words.forms(key).length);
   const facts = {

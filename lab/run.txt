@@ -1,20 +1,3 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: deep-fix
-multinode rocky10 ubuntu2404 rocky9
-multinode ubuntu2404 rocky10 debian13
-panel ubuntu2404 careful
-panel ubuntu2404 walk community
-panel rocky9 walk team
 panel rocky9 admin
-ha ubuntu2404 ubuntu2404 debian13
-offsite rocky9 ubuntu2404
-chaos ubuntu2404 host
-chaos rocky9 services
-coverage ubuntu2404 community
-ops rocky9 credentials
-ops debian13 disk
-dirty rocky9 killed
-access ubuntu2404 caddy
-images rocky9 build
-nano ubuntu2404
-distro rocky10
