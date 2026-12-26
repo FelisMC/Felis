@@ -1,8 +1,11 @@
 import type { SubmitEvent } from "react";
 import { Loader2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ListRefreshButton, LoadError } from "@/components/players/shared";
 import { SearchInput } from "@/components/SearchInput";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import type { AsyncState } from "@/lib/hooks";
+import type { PlayersResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function LuckPermsPlayerSidebar({
@@ -10,8 +13,7 @@ export function LuckPermsPlayerSidebar({
   onSearchQueryChange,
   onSearch,
   submitting,
-  playersLoading,
-  onlinePlayers,
+  roster,
   selectedPlayer,
   onSelectPlayer,
 }: {
@@ -19,25 +21,33 @@ export function LuckPermsPlayerSidebar({
   onSearchQueryChange: (value: string) => void;
   onSearch: (e: SubmitEvent) => void;
   submitting: boolean;
-  playersLoading: boolean;
-  onlinePlayers: string[];
+  roster: AsyncState<PlayersResult | null>;
   selectedPlayer: string;
   onSelectPlayer: (player: string) => void;
 }) {
   const { t } = useTranslation("servers");
+  const onlinePlayers = roster.data?.players ?? [];
+  const online = roster.data?.online ?? 0;
 
   function renderOnlinePlayersList() {
-    if (playersLoading && onlinePlayers.length === 0) {
+    if (roster.loading && onlinePlayers.length === 0) {
       return (
         <div className="flex justify-center py-6">
           <Loader2 className="h-5 w-5 animate-spin text-primary" />
         </div>
       );
     }
+    if (roster.error) {
+      return (
+        <div className="px-2 py-4">
+          <LoadError message={t("access_online_load_error")} error={roster.error} />
+        </div>
+      );
+    }
     if (onlinePlayers.length === 0) {
       return (
         <p className="text-xs text-muted-foreground/60 text-center py-8 italic select-none">
-          {t("access_online_empty")}
+          {online > 0 ? t("access_online_names_unavailable", { count: online }) : t("access_online_empty")}
         </p>
       );
     }
@@ -83,10 +93,11 @@ export function LuckPermsPlayerSidebar({
           />
         </form>
       </div>
-      <div className="px-4 py-1 shrink-0 bg-muted/40 border-y border-border/30">
+      <div className="flex items-center justify-between px-4 py-1 shrink-0 bg-muted/40 border-y border-border/30">
         <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
           {t("access_online_title")}
         </span>
+        <ListRefreshButton loading={roster.loading} onClick={roster.reload} />
       </div>
       <CardContent className="p-2 overflow-y-auto max-h-48 lg:max-h-none flex-1 space-y-0.5 min-h-0">
         {renderOnlinePlayersList()}

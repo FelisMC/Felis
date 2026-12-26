@@ -4,9 +4,10 @@ import { HelpCircle, Loader2, Moon, ShieldAlert, Snowflake, type LucideIcon } fr
 import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, type StartFailure } from "@/components/phase.utils";
 import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
+import { serverNow } from "@/lib/clock";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { cpuLimitMilli, cpuUsage, limitsInForce, measuredDisk, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
-import { diagnoseHibernation, diagnoseStartup, type HibernationDiagnosis, type TechnicalDetailEntry } from "@/lib/serverDiagnosis";
+import { crashDetails, diagnoseHibernation, diagnoseStartup, type HibernationDiagnosis } from "@/lib/serverDiagnosis";
 import type { Phase, ServerHibernation, ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -40,13 +41,13 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
   const cpuText = cpuUsage(t, data.cpuMilli, limits.cpu);
   const memText = memoryUsage(data.memoryBytes, limits.memory);
   const diskText = disk ? `${formatBytes(disk.usedBytes)} / ${formatBytes(disk.limitBytes)}` : "—";
-  const playersText =
-    data.phase === "Running" && !data.playerCountUnknown ? `${data.playersOnline} / ${data.playersMax}` : "—";
+  const playersKnown = data.phase === "Running" && !data.playerCountUnknown;
+  const playersText = playersKnown ? `${data.playersOnline} / ${data.playersMax}` : "—";
 
   const cpuPct = percent(data.cpuMilli, cpuLimitMilli(limits.cpu));
   const memPct = percent(data.memoryBytes, memoryLimit(limits.memory));
   const diskPct = percent(disk?.usedBytes, disk?.limitBytes);
-  const playerPct = data.phase === "Running" ? percent(data.playersOnline, data.playersMax) : 0;
+  const playerPct = playersKnown ? percent(data.playersOnline, data.playersMax) : 0;
 
   const cells = [
     { key: "cpu", label: t("usage_cpu"), value: cpuText, pct: cpuPct, accent: true, to: `/servers/${name}/monitor` },
@@ -170,7 +171,7 @@ export function StartupStrip({
   onRetry: () => void;
 }) {
   const { t } = useTranslation("servers");
-  const waited = startup.startedAt ? Math.max(0, Math.floor((Date.now() - new Date(startup.startedAt).getTime()) / 1000)) : null;
+  const waited = startup.startedAt ? Math.max(0, Math.floor((serverNow() - new Date(startup.startedAt).getTime()) / 1000)) : null;
   const diagnosis = diagnoseStartup(startup);
   const hint = startupHint(diagnosis?.suggestionKey, startup.stage === "failed");
   return (
@@ -242,12 +243,7 @@ export function FailedStartNotice({
   const { t } = useTranslation("servers");
   const retrying = failure === "retrying";
   const titleId = useId();
-  const details: TechnicalDetailEntry[] = [];
-  if (data.lastCrash) {
-    details.push({ labelKey: "diag_detail_reason", value: data.lastCrash.reason || "Error" });
-    details.push({ labelKey: "diag_detail_exit_code", value: String(data.lastCrash.exitCode) });
-    details.push({ labelKey: "diag_detail_at", value: data.lastCrash.at });
-  }
+  const details = data.lastCrash ? crashDetails(data.lastCrash) : [];
   const startupDiag = data.startup ? diagnoseStartup(data.startup) : null;
   const actionKind = startupDiag?.actionKind ?? (data.lastCrash?.reason === "OOMKilled" || data.lastCrash?.exitCode === 137 ? "settings" : undefined);
 

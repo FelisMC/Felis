@@ -11,6 +11,11 @@ import { rconReply, type Feedback } from "./accessLists.utils";
 
 type RowAction = "kick" | "ban";
 
+const OUTCOME: Record<RowAction, { changed: string; unchanged: string }> = {
+  kick: { changed: "access_kicked", unchanged: "access_kick_absent" },
+  ban: { changed: "access_banned", unchanged: "access_ban_already" },
+};
+
 // Refresh rosters manually to avoid issuing repeated RCON commands per viewer.
 export function OnlineSection({ name, defaultOpen = true }: { name: string; defaultOpen?: boolean }) {
   const { t } = useTranslation("servers");
@@ -44,13 +49,8 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
           action === "kick"
             ? await api.accessKick(name, playerName)
             : await api.accessBan(name, playerName, { joined: true });
-        setFb({
-          kind: "ok",
-          ...rconReply(
-            res.output,
-            t(action === "kick" ? "access_kicked" : "access_banned", { player: playerName }),
-          ),
-        });
+        const text = OUTCOME[action][res.changed ? "changed" : "unchanged"];
+        setFb({ kind: "ok", ...rconReply(res.output, t(text, { player: playerName })) });
         reload(); // the player just left — refresh so the roster reflects it
       } catch (e) {
         setFb({ kind: "err", msg: humanizeError(e) });

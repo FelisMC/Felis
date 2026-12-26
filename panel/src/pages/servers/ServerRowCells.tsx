@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { canOperateRole, isReadonlyRole } from "@/lib/ownership";
 import { cn } from "@/lib/utils";
 import { ClaimAction, SystemServiceLabel } from "./ServerRowActions";
-import { isClaimable, isLive, rowAccessRole, type UnifiedServer } from "./servers.utils";
+import { isClaimable, playersKnown, rowAccessRole, type UnifiedServer } from "./servers.utils";
 
 export interface RowSelection {
   checked: boolean;
@@ -58,7 +58,7 @@ export function OwnerLabel({
 }
 
 export function PlayersLabel({ server }: { server: UnifiedServer }) {
-  if (!isLive(server.phase)) return <span className="text-muted-foreground/35">—</span>;
+  if (!playersKnown(server)) return <span className="text-muted-foreground/35">—</span>;
   return (
     <span className="inline-flex items-baseline gap-1 whitespace-nowrap tabular-nums">
       <span className="font-medium text-foreground">{server.playersOnline}</span>

@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, humanizeError } from "@/lib/api";
+import { sameValue } from "@/lib/rebase";
 import type { ServerExtraPort, ServerExtraPortRequest, ServerSettingsBase, ServerStartupSettings } from "@/lib/types";
-import { extraPortsValid, sameValue, STARTUP_KEYS, type ExtraPortDraft } from "./config.utils";
+import { extraPortsValid, STARTUP_KEYS, type ExtraPortDraft } from "./config.utils";
 
 function portDraftOf(portsKey: string): ExtraPortDraft[] {
   return (JSON.parse(portsKey) as ServerExtraPort[]).map(({ protocol, port }) => ({ protocol, port: String(port) }));

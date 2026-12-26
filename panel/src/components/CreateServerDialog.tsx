@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
+import { RetryNote } from "@/components/RetryNote";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -10,10 +11,10 @@ import { EulaCheckbox } from "@/components/SoftwarePicker";
 import { entryOf } from "@/components/image.utils";
 import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/software.utils";
 import { uploadFile } from "@/components/files/uploadFile";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
 import { formatBytes } from "@/lib/format";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { isDistributedConfig } from "@/lib/capabilities";
 import type { RuntimeConfig } from "@/lib/config";
 import { deriveServerSlug, serverNameIssue } from "@/lib/naming";
@@ -48,14 +49,16 @@ interface Props {
 
 export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, triggerLabel }: Props) {
   const { t } = useTranslation("servers");
-  const { features } = useFeatures();
+  const { features, loaded, reload: reloadFeatures } = useFeatures();
   const teamMode = features.mode === "team";
   const staff = !self;
+  const modeKnown = !staff || loaded;
   const canUseImages = staff && features.customImages;
   const showOwner = staff && !teamMode;
 
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<"software" | "image">("software");
+  const modeRead = useAsync(() => (open && !modeKnown ? reloadFeatures() : Promise.resolve()), [open, modeKnown]);
   const images = useAsync(() => (open && canUseImages ? api.listImages() : Promise.resolve(null)), [open, canUseImages]);
   const distributed = isDistributedConfig(cfg);
   const nodes = useAsync(() => (open && staff && distributed ? api.nodes() : Promise.resolve(null)), [open, staff, distributed]);
@@ -63,7 +66,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   const fleetUsage = useAsync(() => (open && staff ? api.fleetUsage({ freeMemory: true }) : Promise.resolve(null)), [open, staff]);
   const { identity, isOwner } = useTier();
 
-  const [form, setForm] = useState<CreateServerForm>(() => createInitialForm(staff, teamMode));
+  const [draft, setForm] = useState<CreateServerForm>(() => createInitialForm(staff, teamMode));
   const [slugTouched, setSlugTouched] = useState(false);
   const [subTouched, setSubTouched] = useState(false);
   const [showSlugFields, setShowSlugFields] = useState(false);
@@ -78,6 +81,13 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   const [jarFile, setJarFile] = useState<File | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<number | null>(null);
+  const upload = useRef<AbortController | null>(null);
+
+  // Leaving the page stops the jar upload.
+  useEffect(() => () => upload.current?.abort(), []);
+
+  // The proposed policy follows the runtime mode until one is chosen.
+  const form = policyTouched ? draft : { ...draft, autostartPolicy: defaultPolicy(!staff, teamMode) };
 
   function set<K extends keyof CreateServerForm>(k: K, v: CreateServerForm[K]) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -105,12 +115,13 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
       subdomain: "",
       displayName: "",
       cpu: null,
-      autostartPolicy: defaultPolicy(!staff, teamMode),
     }));
     setSlugTouched(false);
     setSubTouched(false);
     setShowSlugFields(false);
     setPolicyTouched(false);
+    setOwner("me");
+    setOwnerUser(null);
     setSoftware(EMPTY_SOFTWARE);
     setEula(false);
     setJarFile(null);
@@ -118,16 +129,16 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   }
 
   function openChange(next: boolean) {
-    if (!next && submitting) return;
+    if (!next && submitting && !created) return;
     setOpen(next);
     onOpenChange?.(next);
     if (next) {
       setError(null);
-      if (!policyTouched) {
-        setForm((f) => ({ ...f, autostartPolicy: defaultPolicy(!staff, teamMode) }));
-      }
       if (!canUseImages && source !== "software") setSource("software");
     } else if (created) {
+      upload.current?.abort();
+      setSubmitting(false);
+      setUploaded(null);
       reset();
       onCreated();
     }
@@ -153,6 +164,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
 
   const ownerId = resolveOwnerId(showOwner, owner, identity?.user_id, ownerUser?.id);
   const uploadJar = useSoftware && software.type === "custom" && !!jarFile;
+  useUnsavedGuard(submitting && uploadJar, "upload");
   const blocker = createFormBlocker({
     form,
     software,
@@ -167,9 +179,11 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
     ownerUserPresent: !!ownerUser,
     resources,
   });
-  const canSubmit = !submitting && (!!created || (blocker === null && !resources.hostTooSmall));
+  const canSubmit = !submitting && (!!created || (modeKnown && blocker === null && !resources.hostTooSmall));
 
   async function submit() {
+    const controller = new AbortController();
+    upload.current = controller;
     setSubmitting(true);
     setError(null);
     let name = created;
@@ -178,20 +192,29 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
         await createServer();
         name = form.name;
       }
-      if (uploadJar && jarFile) {
+      if (uploadJar && jarFile && !controller.signal.aborted) {
         setCreated(name);
         setUploaded(0);
-        await uploadFile(name, software.jar.trim(), jarFile, { onProgress: setUploaded });
+        await uploadFile(name, software.jar.trim(), jarFile, {
+          overwrite: created !== null,
+          onProgress: setUploaded,
+          signal: controller.signal,
+        });
       }
+      if (controller.signal.aborted) return;
       setOpen(false);
       onOpenChange?.(false);
       reset();
       onCreated();
     } catch (e) {
+      if (controller.signal.aborted) return;
+      if (!name && errorCode(e) === "request_outcome_unknown") onCreated();
       setError(name ? t("create_server_upload_failed", { error: humanizeError(e) }) : humanizeError(e));
     } finally {
-      setSubmitting(false);
-      setUploaded(null);
+      if (!controller.signal.aborted) {
+        setSubmitting(false);
+        setUploaded(null);
+      }
     }
   }
 
@@ -221,13 +244,19 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
           {triggerLabel ?? t("create_server_btn")}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
+        onEscapeKeyDown={(e) => { if (submitting) e.preventDefault(); }}
+      >
         <DialogHeader>
           <DialogTitle>{t(self ? "self_create_title" : "create_server_title")}</DialogTitle>
           <DialogDescription>{t(resolveDialogDescKey(!!self, canUseImages))}</DialogDescription>
         </DialogHeader>
 
         <fieldset disabled={!!created} className="grid min-w-0 gap-4">
+          {!created && !modeKnown && !modeRead.loading && (
+            <RetryNote message={t("create_server_mode_failed")} onRetry={modeRead.reload} />
+          )}
           {resources.hostTooSmall && (
             <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">
               {t("errors:host_too_small")}
@@ -356,9 +385,9 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
           onCancel={() => openChange(false)}
           onConfirm={submit}
           disabled={!canSubmit}
-          loading={submitting}
+          loading={submitting && !created}
           cancelLabel={t(created ? "create_server_close" : "create_server_cancel")}
-          confirmLabel={t(created ? "create_server_retry_upload" : "create_server_submit")}
+          confirmLabel={t(created && !submitting ? "create_server_retry_upload" : "create_server_submit")}
           confirmVariant="default"
         />
       </DialogContent>

@@ -1,6 +1,7 @@
 import { useState, useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { SystemSpace } from "@/lib/capabilities";
 import { splitImageRef } from "@/lib/format";
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { useFeatures } from "@/lib/features";
@@ -61,6 +62,11 @@ export interface ServerConfigProps {
   onUpdated: () => void;
 }
 
+function startupHintKey(serverName: string, isOwner: boolean): string {
+  if (loginOwnerOnly(serverName, isOwner)) return "edit_startup_owner_only";
+  return serverName === SystemSpace.Login ? "edit_startup_login_hint" : "edit_startup_hint";
+}
+
 /** ServerConfigForm edits a server's parameters in place: on the settings page with a save bar, or inside a dialog with its footer. */
 export function ServerConfigForm({
   serverName,
@@ -89,12 +95,15 @@ export function ServerConfigForm({
   onUpdated,
   inDialog = false,
   onDone,
+  onDirtyChange,
   network,
   resourcesHint,
 }: ServerConfigProps & {
   inDialog?: boolean;
   /** onDone closes the dialog after a save or a cancel. */
   onDone?: () => void;
+  /** Reports whether closing now loses edits or interrupts a save. */
+  onDirtyChange?: (dirty: boolean) => void;
   /** network adds rows the page manages itself to the network section. */
   network?: ReactNode;
   resourcesHint?: string;
@@ -126,7 +135,7 @@ export function ServerConfigForm({
   const tagsKey = JSON.stringify(currentTags);
   const [tagDraft, setTagDraft] = useState("");
   useEffect(() => setTagDraft(""), [serverName]);
-  const { form, tagsBase, setField, discardForm, commitForm } = useServerForm(serverName, {
+  const { form, stored, setField, discardForm, commitForm } = useServerForm(serverName, {
     displayName: currentDisplayName,
     tags: currentTags,
     autostartPolicy: currentPolicy,
@@ -142,6 +151,7 @@ export function ServerConfigForm({
     notify: currentNotify,
     startTimeout: currentStartTimeout,
   });
+  const storedCpu = stored.cpu.trim();
 
   const drafts = useStartupDraft(serverName, currentExtraPorts);
   const { error, setError, submitting, uploaded, executeSave } = useServerConfigSave(serverName);
@@ -172,10 +182,11 @@ export function ServerConfigForm({
     jarFile,
     currentDisplayName,
     currentPolicy,
-    currentImage,
+    // A save can leave these two as the server had them: a tag at the same digest, or another way to write the same limit.
+    currentImage: stored.image,
+    currentCpu: storedCpu,
     currentMemoryGiB,
     currentStorageGiB,
-    currentCpu,
     currentIdleStop,
     currentIdleAction,
     currentResume,
@@ -193,7 +204,9 @@ export function ServerConfigForm({
     softwareConfirmed,
     eula,
   });
-  useUnsavedGuard(!inDialog && state.hasChanges);
+  const dirty = state.hasChanges || submitting;
+  useUnsavedGuard(dirty, submitting ? "save" : "changes");
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   async function submit() {
     const payload = buildServerPatchPayload({
@@ -214,7 +227,7 @@ export function ServerConfigForm({
       storageChanged: state.storageChanged,
       storageGiB: state.storageGiB,
       cpu: state.cpu,
-      currentCpu,
+      currentCpu: storedCpu,
       currentIdleStop,
       currentIdleAction,
       currentResume,
@@ -237,7 +250,7 @@ export function ServerConfigForm({
       canSubmit: state.canSubmit,
       tagsChanged,
       nextTags,
-      tagsBase,
+      tagsBase: stored.tags,
       jarUpload: state.jarUpload,
       jarPath: software.jar.trim(),
       admin,
@@ -292,6 +305,7 @@ export function ServerConfigForm({
           onSoftwareChange={setSoftware}
           jarFile={jarFile}
           onJarFileChange={(file) => { setJarFile(file); setError(null); }}
+          softwareIncomplete={state.softwareIncomplete}
           softwareMoves={state.softwareMoves}
           softwareConfirmed={softwareConfirmed}
           onSoftwareConfirmedChange={setSoftwareConfirmed}
@@ -300,6 +314,8 @@ export function ServerConfigForm({
           currentImage={currentImage}
           pinnedBuild={splitImageRef(currentImage).short}
           imagesLoading={images.loading}
+          imagesError={images.error}
+          onRetryImages={images.reload}
           enabledImages={enabledImages}
           imageChanged={state.imageChanged}
           imageConfirmed={imageConfirmed}
@@ -327,6 +343,7 @@ export function ServerConfigForm({
 
         <NetworkAndStartupSection
           inDialog={inDialog}
+          startupHint={t(startupHintKey(serverName, isOwner))}
           startupLocked={loginOwnerOnly(serverName, isOwner)}
           network={network}
           submitting={submitting}
@@ -352,12 +369,13 @@ export function ServerConfigForm({
           appliesAtRestart={
             drafts.launchChanged ||
             state.memoryChanged ||
-            state.cpu !== currentCpu ||
+            state.cpu !== storedCpu ||
             state.softwareChanged ||
             !!state.jarUpload ||
             state.imageChanged ||
             form.idleAction !== currentIdleAction
           }
+          restartHint={t(serverName === SystemSpace.Login ? "edit_login_applies_at_once" : "edit_startup_restart_hint")}
           currentPhase={currentPhase}
           uploaded={uploaded}
           jarUploadSize={state.jarUpload?.size ?? null}

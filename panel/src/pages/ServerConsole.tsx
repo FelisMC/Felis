@@ -31,7 +31,7 @@ export function ServerConsole() {
   const cfg = useConfig();
   const { isAdmin, isOwner } = useTier();
   const { t } = useTranslation("servers");
-  const savedLogs = !error && data.desiredState === "Stopped" && !data.ready && !["Running", "Starting", "Stopping"].includes(data.phase);
+  const savedLogs = data.desiredState === "Stopped" && !data.ready && !["Running", "Starting", "Stopping"].includes(data.phase);
   const commandable = !error && data.desiredState === "Running" && ["Starting", "Running"].includes(data.phase);
   const streamable = ["Running", "Stopping", "Hibernating", "Hibernated"].includes(data.phase) ||
     ((data.phase === "Starting" || data.phase === "Failed") && data.startup?.logsAvailable !== false);

@@ -39,18 +39,22 @@ export function useLuckPermsEditor({
     setHistory([]);
   }
 
-  function selectPlayer(player: string) {
+  function openPlayer(player: string) {
+    if (player === selectedPlayer) reloadLp();
     onSelectedPlayerChange(player);
-    setSearchQuery(player);
     setFormFeedback(null);
+  }
+
+  function selectPlayer(player: string) {
+    openPlayer(player);
+    setSearchQuery(player);
   }
 
   function handleSearch(e: SubmitEvent) {
     e.preventDefault();
     const query = searchQuery.trim();
     if (query && MC_NAME.test(query)) {
-      onSelectedPlayerChange(query);
-      setFormFeedback(null);
+      openPlayer(query);
     } else {
       setFormFeedback({ kind: "err", msg: t("luckperms_error_invalid_player") });
     }
@@ -84,6 +88,7 @@ export function useLuckPermsEditor({
       });
       return true;
     } catch (err) {
+      reloadLp();
       setFormFeedback({ kind: "err", msg: humanizeError(err) });
       return false;
     } finally {
@@ -177,6 +182,7 @@ export function useLuckPermsEditor({
         reloadLp();
       }
     } catch (err) {
+      if (selectedPlayer === item.player) reloadLp();
       setFormFeedback({ kind: "err", msg: t("luckperms_revert_failed", { reason: humanizeError(err) }) });
     } finally {
       setSubmitting(false);

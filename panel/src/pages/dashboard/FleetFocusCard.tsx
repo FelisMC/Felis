@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { PhaseBadge } from "@/components/PhaseBadge";
 import { startFailure } from "@/components/phase.utils";
 import { joinAddress, type RuntimeConfig } from "@/lib/config";
+import { canOperateRole, isReadonlyRole } from "@/lib/ownership";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
 import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { MyServerView } from "@/lib/types";
-import { isLive } from "../servers/servers.utils";
+import { playersKnown, rowAccessRole } from "../servers/servers.utils";
 
 type FocusTab = "attention" | "running" | "all";
 
@@ -138,7 +139,9 @@ export function FleetFocusCard({
                 const cpu = cpuUsage(t, s.cpuMilli, s.cpu);
                 const mem = memoryUsage(s.memoryBytes, s.memory);
                 const resource = cpu !== "—" || mem !== "—" ? `${cpu} · ${mem}` : "—";
-                const target = s.owned || isAdmin ? `/servers/${s.name}` : "/servers";
+                const role = rowAccessRole(s, isAdmin);
+                const canOperate = canOperateRole(role);
+                const target = canOperate || isReadonlyRole(role) ? `/servers/${s.name}` : "/servers";
                 return (
                   <li
                     key={s.name}
@@ -160,7 +163,7 @@ export function FleetFocusCard({
                       <PhaseBadge phase={phase} failure={startFailure(s)} autoRestarts={s.autoRestarts} />
                     </div>
                     <div className="font-mono text-muted-foreground tabular-nums">
-                      {isLive(phase) ?`${s.playersOnline} / ${s.playersMax}` : "—"}
+                      {playersKnown({ ...s, phase }) ? `${s.playersOnline} / ${s.playersMax}` : "—"}
                     </div>
                     <div
                       className={cn("truncate font-mono text-[11px] text-muted-foreground tabular-nums", resourceColClass)}
@@ -169,18 +172,12 @@ export function FleetFocusCard({
                       {resource}
                     </div>
                     <div className="flex justify-end">
-                      {s.owned || isAdmin ? (
-                        <Button variant="outline" size="sm" asChild className="h-6 px-2 text-[11px]">
-                          <Link to={`/servers/${s.name}`}>
-                            <Terminal />
-                            {t("servers:console")}
-                          </Link>
-                        </Button>
-                      ) : (
-                        <Button variant="outline" size="sm" asChild className="h-6 px-2 text-[11px]">
-                          <Link to="/servers">{t("dashboard:manage")}</Link>
-                        </Button>
-                      )}
+                      <Button variant="outline" size="sm" asChild className="h-6 px-2 text-[11px]">
+                        <Link to={target}>
+                          {canOperate && <Terminal />}
+                          {t(canOperate ? "servers:console" : "dashboard:manage")}
+                        </Link>
+                      </Button>
                     </div>
                   </li>
                 );

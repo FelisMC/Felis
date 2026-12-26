@@ -89,6 +89,10 @@ export function isLive(phase: Phase): boolean {
   return phase === ServerPhase.Running || phase === ServerPhase.Starting || phase === ServerPhase.Stopping;
 }
 
+export function playersKnown(s: Pick<UnifiedServer, "phase" | "playerCountUnknown">): boolean {
+  return isLive(s.phase) && !s.playerCountUnknown;
+}
+
 export function policyLabelKey(policy: AutostartPolicy, teamMode: boolean): string {
   if (policy === "ownerOnly" && teamMode) return "policy_manual";
   return POLICY_KEY[policy];
@@ -101,6 +105,15 @@ export function savedPageSize(): number {
   } catch {
     return PAGE_SIZES[0];
   }
+}
+
+/** ownedNames is equal for two lists as long as the caller owns the same servers in both. */
+export function ownedNames(servers: readonly MyServerView[]): string {
+  return servers
+    .filter((s) => s.owned)
+    .map((s) => s.name)
+    .sort()
+    .join(" ");
 }
 
 function byName(a: UnifiedServer, b: UnifiedServer): number {
@@ -123,7 +136,7 @@ function compareBy(key: SortKey): (a: UnifiedServer, b: UnifiedServer) => number
   }
 }
 
-export function rowAccessRole(s: UnifiedServer, isAdmin: boolean): EffectiveAccessRole {
+export function rowAccessRole(s: Pick<UnifiedServer, "accessRole" | "owned">, isAdmin: boolean): EffectiveAccessRole {
   if (s.accessRole) return s.accessRole;
   if (isAdmin) return AccessRoles.Admin;
   return s.owned ? AccessRoles.Owner : AccessRoles.None;
@@ -226,7 +239,7 @@ export interface FleetStats {
 }
 
 export function computeFleetStats(
-  servers: readonly Pick<UnifiedServer, "phase" | "desiredState" | "playersOnline" | "playersMax">[],
+  servers: readonly Pick<UnifiedServer, "phase" | "desiredState" | "playersOnline" | "playersMax" | "playerCountUnknown">[],
 ): FleetStats {
   const counts: Record<Phase, number> = {
     Running: 0,
@@ -242,6 +255,7 @@ export function computeFleetStats(
   let playersMax = 0;
   for (const s of servers) {
     counts[shownPhase(s)]++;
+    if (s.playerCountUnknown) continue;
     playersOnline += s.playersOnline;
     playersMax += s.playersMax;
   }

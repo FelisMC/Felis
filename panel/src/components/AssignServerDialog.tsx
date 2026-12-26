@@ -40,14 +40,22 @@ interface Props {
 
 export function AssignServerDialog({ open, onOpenChange, server, user, onAssigned }: Props) {
   const { t } = useTranslation("admin");
+  const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" hideClose={busy}>
         <DialogHeader>
           <DialogTitle>{t("assign_title")}</DialogTitle>
           <DialogDescription>{t("assign_desc")}</DialogDescription>
         </DialogHeader>
-        <AssignForm server={server} user={user} onClose={() => onOpenChange(false)} onAssigned={onAssigned} />
+        <AssignForm
+          server={server}
+          user={user}
+          busy={busy}
+          setBusy={setBusy}
+          onClose={() => onOpenChange(false)}
+          onAssigned={onAssigned}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -63,11 +71,15 @@ async function previewAssignment(serverName: string, userId: string) {
 function AssignForm({
   server,
   user,
+  busy,
+  setBusy,
   onClose,
   onAssigned,
 }: {
   server?: AssignServer;
   user?: AssignUser;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onClose: () => void;
   onAssigned: () => void;
 }) {
@@ -76,7 +88,6 @@ function AssignForm({
   const [pickedServer, setPickedServer] = useState<AssignServer | null>(null);
   const [pickedUser, setPickedUser] = useState<AssignUser | null>(null);
   const [allowOver, setAllowOver] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const target = server ?? pickedServer;
   const assignee = user ?? pickedUser;
@@ -108,7 +119,7 @@ function AssignForm({
       onAssigned();
     } catch (e) {
       setError(humanizeError(e));
-      if (errorCode(e) === "conflict") {
+      if (["conflict", "quota_exceeded"].includes(errorCode(e) ?? "")) {
         setAllowOver(false);
         preview.reload();
       }
@@ -120,8 +131,13 @@ function AssignForm({
   const round = (n: number) => Number(n.toFixed(2));
   const amount = (resource: QuotaExcess["resource"], n: number) => {
     if (resource === "servers") return String(n);
-    if (resource === "cpu_milli") return t("user_quota_cores", { n: round(n / 1000) });
+    if (resource === "cpu_milli") return t("user_quota_cores", { n: round(n / 1000), count: round(n / 1000) });
     return t("user_quota_gb", { n: round(n / 1024) });
+  };
+  const excessText = (o: QuotaExcess) => {
+    const limit = amount(o.resource, o.limit);
+    if (o.unlimited) return t("assign_over_cpu_unlimited", { limit });
+    return t(`assign_over_${o.resource}`, { after: amount(o.resource, o.after), limit });
   };
 
   return (
@@ -170,9 +186,7 @@ function AssignForm({
           </p>
           <ul className="list-disc space-y-0.5 pl-9 text-foreground">
             {over.map((o) => (
-              <li key={o.resource}>
-                {t(`assign_over_${o.resource}`, { after: amount(o.resource, o.after), limit: amount(o.resource, o.limit) })}
-              </li>
+              <li key={o.resource}>{excessText(o)}</li>
             ))}
           </ul>
           <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
@@ -252,26 +266,31 @@ export function UserPicker({ exclude, picked, onPick }: { exclude?: string; pick
   const rows = (users.data?.users ?? []).filter((u) => !u.disabled && userIdentity(u) !== exclude);
 
   return (
-    <Picker
-      id="assign-find-user"
-      label={t("assign_find_user")}
-      filter={filter}
-      onFilter={setFilter}
-      loading={users.loading && !users.data}
-      error={users.error}
-      emptyText={t("assign_no_users")}
-      empty={rows.length === 0}
-    >
-      {rows.map((u) => (
-        <PickRow
-          key={u.id}
-          selected={picked?.id === u.id}
-          onClick={() => onPick({ id: u.id, label: u.username, identity: userIdentity(u) })}
-          title={u.username}
-          detail={u.email ?? ""}
-        />
-      ))}
-    </Picker>
+    <div className="grid gap-2">
+      <Picker
+        id="assign-find-user"
+        label={t("assign_find_user")}
+        filter={filter}
+        onFilter={setFilter}
+        loading={users.loading && !users.data}
+        error={users.error}
+        emptyText={t("assign_no_users")}
+        empty={rows.length === 0}
+      >
+        {rows.map((u) => (
+          <PickRow
+            key={u.id}
+            selected={picked?.id === u.id}
+            onClick={() => onPick({ id: u.id, label: u.username, identity: userIdentity(u) })}
+            title={u.username}
+            detail={u.email ?? ""}
+          />
+        ))}
+      </Picker>
+      {picked && !rows.some((u) => u.id === picked.id) && (
+        <p className="text-sm">{t("assign_picked_user", { user: picked.label })}</p>
+      )}
+    </div>
   );
 }
 

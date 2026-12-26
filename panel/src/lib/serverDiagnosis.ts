@@ -1,4 +1,4 @@
-import type { ServerHibernation, ServerStatus } from "@/lib/types";
+import type { CrashInfo, ServerHibernation, ServerStatus } from "@/lib/types";
 
 export type DiagnosisActionKind = "settings" | "files" | "retry";
 
@@ -50,6 +50,8 @@ function classifyStartupReason(reason: string, message: string, container?: stri
   if (reason === "Unschedulable") {
     if (message.includes("Insufficient memory")) return { summaryKey: "startup_memory", actionKind: "settings" };
     if (message.includes("Insufficient cpu")) return { summaryKey: "diag_unschedulable_cpu", actionKind: "settings" };
+    if (message.includes("disk-pressure")) return { summaryKey: "diag_unschedulable_disk" };
+    if (message.includes("Too many pods")) return { summaryKey: "diag_unschedulable_pods" };
     if (/persistentvolumeclaim|unbound|volume|storage/i.test(message)) {
       return { summaryKey: "diag_unschedulable_volume", actionKind: "settings" };
     }
@@ -103,6 +105,16 @@ export function diagnoseHibernation(hibernation: ServerHibernation): Hibernation
   };
 }
 
+export function crashDetails(crash: Partial<CrashInfo> & Pick<CrashInfo, "at">, fallbackReason = "Error"): TechnicalDetailEntry[] {
+  const details: TechnicalDetailEntry[] = [{ labelKey: "diag_detail_reason", value: crash.reason || fallbackReason }];
+  // The platform records these ends without an exit code, which arrives as 0.
+  const uncoded = crash.reason === "Unresponsive" || crash.reason === "ScratchFull";
+  const exited = crash.exitCode !== undefined && !(uncoded && crash.exitCode === 0);
+  if (exited) details.push({ labelKey: "diag_detail_exit_code", value: String(crash.exitCode) });
+  details.push({ labelKey: "diag_detail_at", value: crash.at });
+  return details;
+}
+
 export function diagnoseRecovery(data: ServerStatus): RecoveryDiagnosis | null {
   const stop = data.desiredState === "Stopped" ? data.autoStop : undefined;
   const crash = data.lastCrash;
@@ -126,23 +138,16 @@ export function diagnoseRecovery(data: ServerStatus): RecoveryDiagnosis | null {
         ],
       };
     }
-    const details: TechnicalDetailEntry[] = [{ labelKey: "diag_detail_reason", value: crash?.reason || stop.reason }];
-    if (crash) details.push({ labelKey: "diag_detail_exit_code", value: String(crash.exitCode) });
-    details.push({ labelKey: "diag_detail_at", value: crash?.at ?? stop.at });
     return {
       actionKind: crash?.reason === "OOMKilled" || crash?.exitCode === 137 || stop.reason === "CrashLimit" ? "settings" : undefined,
-      details,
+      details: crashDetails(crash ?? stop, stop.reason),
     };
   }
 
   if (data.phase === "Running" && data.recentCrashes && crash) {
     return {
       actionKind: crash.reason === "OOMKilled" || crash.exitCode === 137 ? "settings" : undefined,
-      details: [
-        { labelKey: "diag_detail_reason", value: crash.reason || "Error" },
-        { labelKey: "diag_detail_exit_code", value: String(crash.exitCode) },
-        { labelKey: "diag_detail_at", value: crash.at },
-      ],
+      details: crashDetails(crash),
     };
   }
 

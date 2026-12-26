@@ -24,6 +24,12 @@ export function listedName(p: ListedPlayer): string {
   return p.name || shortUUID(p.uuid);
 }
 
+/** The end of a temporary ban as an ISO time; null for a permanent ban. */
+export function banEnd(p: ListedPlayer): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{2})(\d{2})$/.exec(p.expires ?? "");
+  return m ? `${m[1]}T${m[2]}${m[3]}:${m[4]}` : null;
+}
+
 /** Lowercased names carried by more than one entry; those rows also show a UUID prefix. */
 export function repeatedNames(players: ListedPlayer[]): Set<string> {
   const seen = new Set<string>();

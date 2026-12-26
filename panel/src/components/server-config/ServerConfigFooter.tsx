@@ -11,6 +11,7 @@ const KEEPS_POD: ReadonlySet<Phase | undefined> = new Set(["Running", "Hibernati
 export function ServerConfigFooter({
   inDialog,
   appliesAtRestart,
+  restartHint,
   currentPhase,
   uploaded,
   jarUploadSize,
@@ -24,6 +25,8 @@ export function ServerConfigFooter({
 }: {
   inDialog: boolean;
   appliesAtRestart: boolean;
+  /** Says when changes to a running server take effect. */
+  restartHint: string;
   currentPhase?: Phase;
   uploaded: number | null;
   jarUploadSize: number | null;
@@ -45,7 +48,7 @@ export function ServerConfigFooter({
         <div className="space-y-1">
           {showRestartHint && (
             <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
-              {t("edit_startup_restart_hint")}
+              {restartHint}
             </p>
           )}
           {showUploadProgress && (

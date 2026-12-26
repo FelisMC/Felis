@@ -28,11 +28,10 @@ export function ServerLuckPerms() {
   usePolling(reload, phase === "Running" ? STATUS_POLL_SLOW_MS : STATUS_POLL_FAST_MS);
 
   const running = canManage && phase === "Running";
-  const { data: playersData, loading: playersLoading } = useAsync(
+  const roster = useAsync(
     () => (running ? api.accessPlayers(name) : Promise.resolve(null)),
     [name, running],
   );
-  const onlinePlayers = playersData?.players ?? [];
 
   const [selectedPlayer, setSelectedPlayer] = useState("");
   const { data: lpInfo, error: lpError, loading: lpLoading, reload: reloadLp } = useAsync(
@@ -55,7 +54,7 @@ export function ServerLuckPerms() {
     return (
       <>
         {header}
-        <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />
+        <NotYours title={t("luckperms_not_yours_title")} body={t("luckperms_not_yours_body")} />
       </>
     );
   }
@@ -89,13 +88,21 @@ export function ServerLuckPerms() {
           onSearchQueryChange={editor.setSearchQuery}
           onSearch={editor.handleSearch}
           submitting={editor.submitting}
-          playersLoading={playersLoading}
-          onlinePlayers={onlinePlayers}
+          roster={roster}
           selectedPlayer={selectedPlayer}
           onSelectPlayer={editor.selectPlayer}
         />
 
         <div className="lg:col-span-3 space-y-6">
+          {editor.formFeedback && (
+            <Callout
+              tone={FEEDBACK_TONE[editor.formFeedback.kind]}
+              className="whitespace-pre-wrap break-all animate-in fade-in duration-200"
+            >
+              {editor.formFeedback.msg}
+            </Callout>
+          )}
+
           {!selectedPlayer ? (
             <Card className="flex flex-col items-center justify-center py-5 lg:py-24 text-center border-dashed lg:min-h-[500px]">
               <Shield className="h-9 w-9 lg:h-14 lg:w-14 text-muted-foreground/15 mb-2 lg:mb-4 animate-pulse" />
@@ -145,15 +152,6 @@ export function ServerLuckPerms() {
               )}
 
               {lpInfo?.truncated && <Callout>{t("luckperms_truncated")}</Callout>}
-
-              {editor.formFeedback && (
-                <Callout
-                  tone={FEEDBACK_TONE[editor.formFeedback.kind]}
-                  className="whitespace-pre-wrap break-all animate-in fade-in duration-200"
-                >
-                  {editor.formFeedback.msg}
-                </Callout>
-              )}
 
               {editable && (
                 <>

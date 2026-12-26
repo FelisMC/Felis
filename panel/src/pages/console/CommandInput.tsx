@@ -88,7 +88,8 @@ export function CommandInput({ name, command, setCommand, echo }: Props) {
   }, [sending]);
 
   const onKeyDown = useCallback((e: KeyboardEvent<HTMLInputElement>) => {
-    if (composingRef.current) return;
+    // Safari ends the composition before the keydown that accepted the text and marks that key only with code 229.
+    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
     const h = historyRef.current;
     if (e.key === "Enter") {
       e.preventDefault();

@@ -29,13 +29,16 @@ export function Dashboard() {
     [isAdmin],
     { coalesce: true },
   );
-  usePolling(servers.reload, SERVERS_POLL_MS);
   const link = useAsync(() => api.linkStatus(), []);
   const images = useAsync(() => (isAdmin && features.customImages ? api.listImages() : Promise.resolve([])), [isAdmin, features.customImages]);
   // Keeps the onboarding card and its dialog mounted while a create or upload is under way.
   const [creating, setCreating] = useState(false);
-  const shouldCheckQuota = !isAdmin && features.mode !== "team" && (creating || (!servers.loading && servers.data?.length === 0));
+  const shouldCheckQuota = !isAdmin && features.mode !== "team" && (creating || servers.data?.length === 0);
   const quota = useAsync(() => (shouldCheckQuota ? api.myServerQuota() : Promise.resolve(null)), [shouldCheckQuota]);
+  usePolling(() => {
+    servers.reload();
+    if (quota.error) quota.reload();
+  }, SERVERS_POLL_MS);
 
   const { t } = useTranslation(["dashboard", "admin"]);
 
@@ -59,7 +62,7 @@ export function Dashboard() {
         </div>
         <CreateServerDialog
           cfg={cfg}
-          self={selfCreate ? { quota: selfCreate } : undefined}
+          self={quota.data ? { quota: quota.data } : undefined}
           triggerLabel={t("empty_onboarding_cta")}
           onOpenChange={setCreating}
           onCreated={() => {

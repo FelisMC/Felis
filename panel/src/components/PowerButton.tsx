@@ -10,6 +10,7 @@ import { isDisabledLobbyServer } from "@/lib/capabilities";
 import { diskBlockedText } from "@/lib/diskRefusal";
 import { DesiredState as DesiredStates, isServerLive, ServerPhase } from "@/lib/domain";
 import { useCapabilities } from "@/lib/features";
+import { useConfirmArmed } from "@/lib/hooks";
 import type { DesiredState, Phase, RetireState, ServerDiskUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -55,6 +56,11 @@ const IN_PROGRESS_LABEL_KEY: Record<"wake" | "stop" | "restart", string> = {
 function resolveConfirmLabelKey(isBusy: boolean, confirming: "stop" | "restart"): string {
   if (isBusy) return IN_PROGRESS_LABEL_KEY[confirming];
   return confirming;
+}
+
+function resolveConfirmQuestionKey(confirming: "stop" | "restart", players: number, countUnknown: boolean): string {
+  if (players > 0) return `${confirming}_confirm_players`;
+  return countUnknown ? `${confirming}_confirm_unknown` : `${confirming}_confirm_none`;
 }
 
 function resolveConfirmIcon(isBusy: boolean, confirming: "stop" | "restart", spinner: React.ReactNode): React.ReactNode {
@@ -107,6 +113,7 @@ export function PowerButton({
   const [busy, setBusy] = useState<"wake" | "stop" | "restart" | null>(null);
   const [submitted, setSubmitted] = useState<"wake" | "stop" | "restart" | null>(null);
   const [confirming, setConfirming] = useState<"stop" | "restart" | null>(null);
+  const armed = useConfirmArmed(confirming !== null);
   const [error, setError] = useState<string | null>(null);
   const changed = useRef(onChanged);
   useEffect(() => {
@@ -316,9 +323,7 @@ export function PowerButton({
     control = (
       <div role="alert" className="flex animate-pop-in flex-wrap items-center justify-end gap-2">
         <span className="text-xs font-medium text-foreground">
-          {players > 0
-            ? t(`${confirming}_confirm_players`, { count: players })
-            : t(`${confirming}_confirm_unknown`)}
+          {t(resolveConfirmQuestionKey(confirming, players, playerCountUnknown === true), { count: players })}
         </span>
         <Button size={size} variant="outline" onClick={() => setConfirming(null)} disabled={busy !== null}>
           {t("common:cancel")}
@@ -327,7 +332,7 @@ export function PowerButton({
           size={size}
           variant="destructive"
           onClick={() => void run(confirming)}
-          disabled={busy !== null || (diskFull && confirming === "restart")}
+          disabled={busy !== null || !armed || (diskFull && confirming === "restart")}
         >
           {resolveConfirmIcon(busy === confirming, confirming, spinner)}
           {t(resolveConfirmLabelKey(busy === confirming, confirming))}

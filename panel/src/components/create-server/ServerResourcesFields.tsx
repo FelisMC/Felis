@@ -10,12 +10,12 @@ import {
   formatCores,
   formatLeftGiB,
   resolveMemoryToneClass,
-  type CpuQuotaState,
+  type CpuLimitState,
   type ResourceIssue,
 } from "./createServer.utils";
 
 interface ServerResourcesFieldsProps {
-  cpu: CpuQuotaState | null;
+  cpu: CpuLimitState | null;
   memory: string;
   storage: string;
   autostartPolicy: AutostartPolicy;
@@ -33,12 +33,13 @@ interface ServerResourcesFieldsProps {
   onPolicyChange: (next: AutostartPolicy) => void;
 }
 
-function CpuLimitField({ cpu, onChange }: { cpu: CpuQuotaState; onChange: (next: string) => void }) {
+function CpuLimitField({ cpu, onChange }: { cpu: CpuLimitState; onChange: (next: string) => void }) {
   const { t } = useTranslation("servers");
-  const left = formatCores(cpu.leftMilli);
 
   function hintText(): string {
     if (cpu.issue === "invalid") return t("create_server_cpu_invalid");
+    if (cpu.leftMilli === null) return t("create_server_cpu_hint_optional");
+    const left = formatCores(cpu.leftMilli);
     if (cpu.issue === "quota") return t("create_server_cpu_over_quota", { left });
     return t("create_server_cpu_hint_left", { left });
   }

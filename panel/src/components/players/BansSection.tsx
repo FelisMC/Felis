@@ -5,9 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
+import { formatAbsolute, isExpired } from "@/lib/format";
 import type { ListedPlayer } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
-import { changeFeedback, listedName } from "./accessLists.utils";
+import { banEnd, changeFeedback, listedName } from "./accessLists.utils";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton } from "./shared";
 import type { Feedback } from "./accessLists.utils";
 
@@ -15,7 +18,7 @@ const BANNED = { changed: "servers:access_banned", unchanged: "servers:access_ba
 const PARDONED = { changed: "servers:access_pardoned", unchanged: "servers:access_ban_absent" };
 
 export function BansSection({ name, defaultOpen = false }: { name: string; defaultOpen?: boolean }) {
-  const { t } = useTranslation("servers");
+  const { t, i18n } = useTranslation("servers");
   const list = useOpenedList(() => api.accessBanList(name), name, defaultOpen);
   const entry = usePlayerEntry(name, list.opened);
   const [armed, setArmed] = useState(false);
@@ -67,38 +70,53 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
     [name, reload, t],
   );
 
-  const renderRow = (p: ListedPlayer, repeated: boolean) => (
-    <div key={p.uuid} className={LIST_ROW} title={p.reason}>
-      <span className="flex min-w-0 items-center gap-2">
-        <Ban className="h-3.5 w-3.5 shrink-0 text-destructive/70" />
-        <ListedName player={p} repeated={repeated} className="text-muted-foreground line-through decoration-destructive/30" />
-      </span>
-      {confirming === p.uuid ? (
-        <InlineConfirm
-          open={true}
-          confirming={pardoning !== null}
-          onConfirm={() => pardon(p)}
-          onCancel={() => setConfirming(null)}
-          confirmLabel={t("access_pardon_btn")}
-          cancelLabel={t("access_cancel")}
-          size="sm"
-          className="flex shrink-0 items-center gap-1"
-        />
-      ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          className="shrink-0 gap-1 px-2"
-          onClick={() => setConfirming(p.uuid)}
-          disabled={pardoning !== null}
-          aria-label={t("access_pardon_player", { player: listedName(p) })}
-        >
-          <Undo2 />
-          <span>{t("access_pardon_btn")}</span>
-        </Button>
-      )}
-    </div>
-  );
+  const renderRow = (p: ListedPlayer, repeated: boolean) => {
+    const ends = banEnd(p);
+    const ended = ends !== null && isExpired(ends, serverNow());
+    return (
+      <div key={p.uuid} className={LIST_ROW} title={p.reason}>
+        <span className="flex min-w-0 items-center gap-2">
+          <Ban className="h-3.5 w-3.5 shrink-0 text-destructive/70" />
+          <span className="flex min-w-0 flex-col">
+            <ListedName
+              player={p}
+              repeated={repeated}
+              className={cn("text-muted-foreground", !ended && "line-through decoration-destructive/30")}
+            />
+            {ends && (
+              <span className="text-[11px] text-muted-foreground">
+                {t(ended ? "access_ban_ended" : "access_ban_until", { time: formatAbsolute(ends, i18n.language) })}
+              </span>
+            )}
+          </span>
+        </span>
+        {confirming === p.uuid ? (
+          <InlineConfirm
+            open={true}
+            confirming={pardoning !== null}
+            onConfirm={() => pardon(p)}
+            onCancel={() => setConfirming(null)}
+            confirmLabel={t("access_pardon_btn")}
+            cancelLabel={t("access_cancel")}
+            size="sm"
+            className="flex shrink-0 items-center gap-1"
+          />
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0 gap-1 px-2"
+            onClick={() => setConfirming(p.uuid)}
+            disabled={pardoning !== null}
+            aria-label={t("access_pardon_player", { player: listedName(p) })}
+          >
+            <Undo2 />
+            <span>{t("access_pardon_btn")}</span>
+          </Button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <CollapsibleSection

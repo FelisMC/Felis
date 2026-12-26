@@ -2,6 +2,7 @@ import { AlertTriangle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AssignServerDialog } from "@/components/AssignServerDialog";
 import { ImageSelect } from "@/components/ImageSelect";
+import { RetryNote } from "@/components/RetryNote";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SoftwareIdentity } from "@/components/SoftwareIdentity";
 import { EulaCheckbox, SoftwarePicker } from "@/components/SoftwarePicker";
@@ -10,13 +11,14 @@ import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { humanizeError } from "@/lib/api";
 import { splitImageRef } from "@/lib/format";
 import { DISPLAY_NAME_MAX } from "@/lib/naming";
 import { MAX_SERVER_TAGS, MAX_SERVER_TAG_LENGTH } from "@/lib/tags";
 import type { ServerSoftware, WhitelistImage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { choiceOf, softwareSummary, type EditServerForm } from "./config.utils";
-import { SettingRow, SettingsSection } from "./SettingsLayout";
+import { ImageLabel, SettingRow, SettingsSection } from "./SettingsLayout";
 
 function imagePlaceholderKey(loading: boolean, hasImages: boolean) {
   if (loading) return "create_server_image_loading";
@@ -77,6 +79,7 @@ export function GeneralAndSoftwareSection({
   onSoftwareChange,
   jarFile,
   onJarFileChange,
+  softwareIncomplete,
   softwareMoves,
   softwareConfirmed,
   onSoftwareConfirmedChange,
@@ -85,6 +88,8 @@ export function GeneralAndSoftwareSection({
   currentImage,
   pinnedBuild,
   imagesLoading,
+  imagesError,
+  onRetryImages,
   enabledImages,
   imageChanged,
   imageConfirmed,
@@ -118,6 +123,7 @@ export function GeneralAndSoftwareSection({
   onSoftwareChange: (next: SoftwareChoice) => void;
   jarFile: File | null;
   onJarFileChange: (file: File | null) => void;
+  softwareIncomplete: boolean;
   softwareMoves: boolean;
   softwareConfirmed: boolean;
   onSoftwareConfirmedChange: (checked: boolean) => void;
@@ -126,12 +132,20 @@ export function GeneralAndSoftwareSection({
   currentImage: string;
   pinnedBuild: string;
   imagesLoading: boolean;
+  imagesError: unknown;
+  onRetryImages: () => void;
   enabledImages: WhitelistImage[];
   imageChanged: boolean;
   imageConfirmed: boolean;
   onImageConfirmedChange: (checked: boolean) => void;
 }) {
   const { t } = useTranslation("servers");
+
+  function dropSoftwareChoice() {
+    onChangingSoftwareChange(false);
+    onSoftwareChange(choiceOf(currentSoftware));
+    onJarFileChange(null);
+  }
 
   function renderSoftwareControl() {
     if (pickingSoftware) {
@@ -145,6 +159,7 @@ export function GeneralAndSoftwareSection({
             onJarFile={onJarFileChange}
             jarServer={serverName}
           />
+          {softwareIncomplete && <p className="text-xs text-muted-foreground">{t("edit_server_software_incomplete")}</p>}
           {softwareMoves && (
             <ChangeConfirm
               warning={t("edit_server_software_warning")}
@@ -160,8 +175,7 @@ export function GeneralAndSoftwareSection({
               size="sm"
               className="justify-self-start"
               onClick={() => {
-                onChangingSoftwareChange(false);
-                onSoftwareChange(choiceOf(currentSoftware));
+                dropSoftwareChoice();
                 if (!currentSoftware) onSourceChange("image");
               }}
             >
@@ -304,8 +318,7 @@ export function GeneralAndSoftwareSection({
                 value={source}
                 onChange={(k) => {
                   onSourceChange(k);
-                  onChangingSoftwareChange(false);
-                  onSoftwareChange(choiceOf(currentSoftware));
+                  dropSoftwareChoice();
                 }}
                 segments={[
                   { key: "software", label: t("software_source_software") },
@@ -316,11 +329,19 @@ export function GeneralAndSoftwareSection({
           </SettingRow>
         )}
 
-        {source === "software" || !canEditImage ? (
+        {systemService && !canEditImage && (
+          <SettingRow label={t("create_server_image")}>
+            <p className="text-sm lg:text-right">
+              <ImageLabel imageRef={currentImage} />
+            </p>
+          </SettingRow>
+        )}
+        {!systemService && (source === "software" || !canEditImage) && (
           <SettingRow label={t("edit_server_software")} hint={t("settings_software_hint")} block={pickingSoftware}>
             {renderSoftwareControl()}
           </SettingRow>
-        ) : (
+        )}
+        {canEditImage && (systemService || source === "image") && (
           <SettingRow
             label={t("create_server_image")}
             htmlFor="edit-server-image"
@@ -335,6 +356,9 @@ export function GeneralAndSoftwareSection({
                 placeholder={t(imagePlaceholderKey(imagesLoading, enabledImages.length > 0))}
                 onChange={(v) => onSetField("image", v)}
               />
+              {!!imagesError && (
+                <RetryNote message={t("create_server_image_failed", { reason: humanizeError(imagesError) })} onRetry={onRetryImages} />
+              )}
               {imageChanged && (
                 <ChangeConfirm
                   warning={t("edit_server_image_warning")}

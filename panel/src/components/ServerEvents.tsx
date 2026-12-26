@@ -13,6 +13,7 @@ function crashCause(t: TFunction,reason: string | undefined, exitCode: number): 
   if (reason === "OOMKilled") return t("crash_cause_oom");
   if (reason === "Completed") return t("crash_cause_clean");
   if (reason === "Unresponsive") return t("crash_cause_unresponsive");
+  if (reason === "ScratchFull") return t("crash_cause_scratch");
   return t("crash_cause_exit", { code: exitCode });
 }
 
@@ -88,7 +89,7 @@ export function RecoveryNotice({
   if (stop && stop.reason !== "Idle" && stop.reason !== "Exited") {
     const disk = stop.reason === "DiskFull";
     const crashed = !disk && stop.reason !== "HostRestarted";
-    const at = disk ? stop.at : crash?.at ?? stop.at;
+    const at = crashed ? crash?.at ?? stop.at : stop.at;
     let titleKey = "autostop_host_title";
     let nextKey = "autostop_host_next";
     let body = t("autostop_host_body", { when: when(stop.at) });

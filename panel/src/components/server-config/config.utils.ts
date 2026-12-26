@@ -3,6 +3,7 @@ import { EMPTY_SOFTWARE,LOADERS, softwareReady, softwareRequest, type SoftwareCh
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/gib.utils";
 import { imageReady } from "@/components/image.utils";
 import type { api } from "@/lib/api";
+import { rebase, sameValue } from "@/lib/rebase";
 import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
 import type {
   AutostartPolicy,
@@ -14,10 +15,10 @@ import type {
   ServerStartupSettings,
 } from "@/lib/types";
 
-/** cpuValid accepts cores ("2", "1.5"), millicores ("500m") or empty for no limit. */
+/** cpuValid accepts cores down to a thousandth ("2", "1.5"), millicores ("500m") or empty for no limit. */
 function cpuValid(cpu: string): boolean {
   if (cpu === "") return true;
-  const m = /^(\d+(?:\.\d+)?)(m?)$/.exec(cpu);
+  const m = /^(\d+(?:\.\d{1,3})?)(m?)$/.exec(cpu);
   return m !== null && Number(m[1]) > 0 && (m[2] === "" || !m[1].includes("."));
 }
 
@@ -61,14 +62,6 @@ export interface EditServerForm {
   notify: ServerNotify;
   /** Whole minutes as typed. */
   startTimeout: string;
-}
-
-export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/** rebase takes over newly stored values for every field that still equals the one it started from. */
-export function rebase<T extends object>(edited: T, stored: T, next: T): T {
-  const kept = (Object.keys(next) as (keyof T)[]).filter((key) => !sameValue(edited[key], stored[key]));
-  return { ...next, ...Object.fromEntries(kept.map((key) => [key, edited[key]])) };
 }
 
 /** rebaseForm takes over newly stored values for every field the user has not edited. */
@@ -182,22 +175,25 @@ export function evaluateServerFormState(input: {
 }) {
   const displayName = input.form.displayName.trim();
   const cpu = input.form.cpu.trim();
-  const cpuOk = cpuValid(cpu);
-  const pickingSoftware = input.source === "software" && (input.changingSoftware || !input.currentSoftware);
+  const cpuOk = cpu === input.currentCpu || cpuValid(cpu);
+  const source = input.systemService ? "image" : input.source;
+  const pickingSoftware = source === "software" && (input.changingSoftware || !input.currentSoftware);
   const jarUpload = pickingSoftware && input.software.type === "custom" ? input.jarFile : null;
   const cur = choiceOf(input.currentSoftware);
-  const softwareChanged =
+  const softwareTouched =
     pickingSoftware &&
-    softwareReady(input.software) &&
+    input.software.type !== "" &&
     (input.software.type !== cur.type ||
       input.software.minecraftVersion !== cur.minecraftVersion ||
       input.software.build !== cur.build ||
       input.software.java !== cur.java ||
       input.software.jar.trim() !== cur.jar);
+  const softwareIncomplete = softwareTouched && !softwareReady(input.software);
+  const softwareChanged = softwareTouched && !softwareIncomplete;
   const softwareMoves =
     softwareChanged &&
     (!input.currentSoftware || input.software.type !== cur.type || input.software.minecraftVersion !== cur.minecraftVersion);
-  const imageChanged = input.canEditImage && input.source === "image" && input.form.image !== input.currentImage;
+  const imageChanged = input.canEditImage && source === "image" && input.form.image !== input.currentImage;
 
   const memoryGiB = parseGiB(input.form.memory);
   const memoryOk = memoryGiB !== null && memoryGiB >= 1;
@@ -212,8 +208,8 @@ export function evaluateServerFormState(input: {
 
   const maxCrash = countUpTo(input.form.maxCrash, MAX_CRASH_RESTARTS);
   const startTimeout = countUpTo(input.form.startTimeout, MAX_START_TIMEOUT_MINUTES);
-  const startTimeoutChanged = !input.systemService && input.form.startTimeout.trim() !== input.currentStartTimeout;
-  const maxCrashChanged = input.form.crashRestart && input.form.maxCrash.trim() !== input.currentMaxCrash;
+  const startTimeoutChanged = !input.systemService && Number(input.form.startTimeout) !== Number(input.currentStartTimeout);
+  const maxCrashChanged = input.form.crashRestart && Number(input.form.maxCrash) !== Number(input.currentMaxCrash);
   const notifyChanges = NOTIFY_KEYS.filter((k) => input.form.notify[k] !== input.currentNotify[k]);
   const recoveryChanged =
     !input.systemService &&
@@ -231,7 +227,7 @@ export function evaluateServerFormState(input: {
     displayName !== input.currentDisplayName ||
     input.form.autostartPolicy !== input.currentPolicy ||
     imageChanged ||
-    softwareChanged ||
+    softwareTouched ||
     !!jarUpload ||
     memoryChanged ||
     storageChanged ||
@@ -250,6 +246,8 @@ export function evaluateServerFormState(input: {
     (!input.extraPortsChanged || input.extraPortsOk) &&
     !input.submitting &&
     (!imageChanged || (imageReady(input.form.image) && input.imageConfirmed)) &&
+    (!jarUpload || softwareReady(input.software)) &&
+    !softwareIncomplete &&
     (!softwareMoves || input.softwareConfirmed) &&
     (!softwareChanged || !!input.currentSoftware || input.eula);
 
@@ -259,6 +257,7 @@ export function evaluateServerFormState(input: {
     cpuOk,
     pickingSoftware,
     jarUpload,
+    softwareIncomplete,
     softwareChanged,
     softwareMoves,
     imageChanged,

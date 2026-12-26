@@ -20,7 +20,8 @@ export function useServerForm(serverName: string, current: EditServerForm) {
 
   return {
     form,
-    tagsBase: stored.tags,
+    /** The values the edit started from; after a save the saved ones, until the server's own arrive. */
+    stored,
     setField<K extends keyof EditServerForm>(key: K, value: EditServerForm[K]) {
       setState((previous) => ({ ...previous, form: { ...previous.form, [key]: value } }));
     },

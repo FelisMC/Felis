@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import {
   collectAvailableTags,
   computeFleetStats,
   filterAndSortServers,
+  ownedNames,
   PAGE_SIZE_KEY,
   PAGE_SIZES,
   PHASES,
@@ -62,6 +63,19 @@ export function ServersPage() {
   const selfCreate =
     !isAdmin && quota.data && (quota.data.canCreate || quota.data.reason === "quota_full") ? quota.data : null;
   const blocked = isAdmin ? null : createBlock(caps.loaded, teamMode, quota.data);
+  const reloadQuota = quota.reload;
+  const reloadAll = () => {
+    reload();
+    reloadQuota();
+  };
+
+  const owned = data?.kind === "mine" ? ownedNames(data.servers) : null;
+  const countedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (owned === null) return;
+    if (countedRef.current !== null && countedRef.current !== owned) reloadQuota();
+    countedRef.current = owned;
+  }, [owned, reloadQuota]);
 
   const [query, setQuery] = useState("");
   const [phaseFilter, setPhaseFilter] = useState<Phase | "all">("all");
@@ -113,8 +127,7 @@ export function ServersPage() {
   const cards = usePageRefresh();
   const refresh = () => {
     setRefreshing(true);
-    reload();
-    quota.reload();
+    reloadAll();
     cards.refresh();
   };
 
@@ -197,9 +210,7 @@ export function ServersPage() {
               <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
             </Button>
             {isAdmin && cfg && <CreateServerDialog cfg={cfg} onCreated={reload} />}
-            {selfCreate && cfg && (
-              <CreateServerDialog cfg={cfg} self={{ quota: selfCreate }} onCreated={() => { reload(); quota.reload(); }} />
-            )}
+            {selfCreate && cfg && <CreateServerDialog cfg={cfg} self={{ quota: selfCreate }} onCreated={reloadAll} />}
           </div>
         }
       />
@@ -338,7 +349,7 @@ export function ServersPage() {
                   setTagFilter([]);
                   setPage(1);
                 }}
-                onReload={reload}
+                onReload={reloadAll}
               />
 
               {totalPages > 1 && (

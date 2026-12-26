@@ -67,16 +67,18 @@ function parseCores(text: string): number | null {
   return /^\d+(\.\d{1,3})?$/.test(trimmed) ? Math.round(Number(trimmed) * 1000) : null;
 }
 
-export interface CpuQuotaState {
+export interface CpuLimitState {
   value: string;
   milli: number | null;
-  leftMilli: number;
+  /** The CPU left in the quota; null for an administrator, who may leave the limit empty. */
+  leftMilli: number | null;
   issue: ResourceIssue;
 }
 
-/** computeCpuQuota is null unless the quota caps total CPU, which makes a limit mandatory. */
-function computeCpuQuota(input: string | null, quota: ServerQuota | undefined): CpuQuotaState | null {
-  if (quota?.limits?.max_cpu_milli == null) return null;
+/** computeCpuLimit is null for an account whose quota leaves CPU uncapped. */
+function computeCpuLimit(input: string | null, quota: ServerQuota | undefined): CpuLimitState | null {
+  if (!quota) return optionalCpuLimit(input ?? "");
+  if (quota.limits?.max_cpu_milli == null) return null;
   const leftMilli = Math.max(0, quota.limits.max_cpu_milli - quota.usage.cpu_milli);
   const value = input ?? formatCores(Math.min(CPU_DEFAULT_MILLI, leftMilli));
   const milli = parseCores(value);
@@ -89,8 +91,13 @@ function computeCpuQuota(input: string | null, quota: ServerQuota | undefined): 
   return { value, milli, leftMilli, issue };
 }
 
+function optionalCpuLimit(value: string): CpuLimitState {
+  const milli = parseCores(value);
+  return { value, milli, leftMilli: null, issue: value.trim() === "" || milli ? null : "invalid" };
+}
+
 interface ComputedResourceState {
-  cpu: CpuQuotaState | null;
+  cpu: CpuLimitState | null;
   limits: ServerQuota["limits"] | null;
   quotaUsage: ServerQuota["usage"] | undefined;
   memoryLeft: number;
@@ -165,7 +172,7 @@ export function computeResourceState({
     !distributed && hosts.length > 0 && hosts.every((n) => !!n.capacity && n.capacity < MIN_GAME_HOST_BYTES);
 
   return {
-    cpu: computeCpuQuota(cpuInput, selfQuota),
+    cpu: computeCpuLimit(cpuInput, selfQuota),
     limits,
     quotaUsage,
     memoryLeft,
@@ -318,6 +325,7 @@ export function buildAdminServerPayload({
     ...(distributed ? { nodeName: form.nodeName } : {}),
     memory: gibQuantity(resources.memoryGiB!),
     storage: gibQuantity(resources.storageGiB!),
+    ...(resources.cpu?.milli ? { resources: { cpu: `${resources.cpu.milli}m` } } : {}),
     autostartPolicy: form.autostartPolicy,
     ...(useSoftware ? { software: softwareRequest(software), acceptEula: eula } : { image }),
     ...(ownerId ? { ownerId } : {}),

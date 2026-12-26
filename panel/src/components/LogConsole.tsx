@@ -3,7 +3,7 @@ import { ArrowDown, RotateCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { InlineError } from "@/components/MessageLine";
 import { Button } from "@/components/ui/button";
-import { humanizeError, streamRefusal } from "@/lib/api";
+import { humanizeError, isTransient, streamRefusal } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { useLogStream } from "@/lib/useLogStream";
@@ -20,15 +20,10 @@ const LEVEL_CLASS: Record<LogLevel, string> = {
 };
 
 const PIN_THRESHOLD_PX = 24;
+const REDIAL_DELAY_MS = 5_000;
 
-function emptyLogMessage(
-  t: (key: string) => string,
-  status: StreamStatus,
-  starting: boolean,
-  retryable: boolean,
-  hiddenCount: number,
-): string {
-  if (status === "ended" && (!starting || !retryable)) return t("log_ended_empty");
+function emptyLogMessage(t: (key: string) => string, over: boolean, starting: boolean, hiddenCount: number): string {
+  if (over) return t("log_ended_empty");
   if (hiddenCount > 0) return t("log_rcon_only");
   return t(starting ? "log_starting_wait" : "log_waiting");
 }
@@ -122,13 +117,17 @@ export function LogConsole({ url, className, live = true, starting = false, onWr
     onWriter(write);
     return () => onWriter(null);
   }, [onWriter, write]);
+  const closed = status === "ended" && retryable;
+  const probing = closed && !starting;
+  const probe = useAsync(() => (probing ? streamRefusal(url) : Promise.resolve(null)), [probing, url]);
+  const refusal = probe.error;
+  const passing = probing && !probe.loading && (refusal === null || isTransient(refusal));
+  const redialing = passing || (closed && starting);
   useEffect(() => {
-    if (!starting || !retryable || status !== "ended") return;
-    const timer = window.setTimeout(reconnect, 5000);
+    if (!redialing) return;
+    const timer = window.setTimeout(reconnect, REDIAL_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [starting, retryable, status, reconnect]);
-  const refused = status === "ended" && retryable && !starting;
-  const refusal = useAsync(() => (refused ? streamRefusal(url) : Promise.resolve(null)), [refused, url]).error;
+  }, [redialing, reconnect]);
   const [showRcon, setShowRcon] = useState(false);
   const visibleLines = useMemo(() => showRcon ? lines : lines.filter((line) => !RCON_LIFECYCLE.test(line.text)), [lines, showRcon]);
   const hiddenCount = lines.length - visibleLines.length;
@@ -155,7 +154,7 @@ export function LogConsole({ url, className, live = true, starting = false, onWr
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-[#09090b]", className)}>
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#121215] px-3 py-1.5">
-        <StatusIndicator status={starting && retryable && status === "ended" ? "reconnecting" : status} />
+        <StatusIndicator status={redialing ? "reconnecting" : status} />
         <div className="flex items-center gap-1.5">
           <RconToggle shown={showRcon} hidden={hiddenCount} onToggle={() => setShowRcon((shown) => !shown)} />
           {status === "ended" && (
@@ -189,7 +188,7 @@ export function LogConsole({ url, className, live = true, starting = false, onWr
         >
           {visibleLines.length === 0 ? (
             <p className="select-none py-8 text-center text-zinc-600">
-              {live ? emptyLogMessage(t, status, starting, retryable, hiddenCount) : t("console_waiting_logs")}
+              {live ? emptyLogMessage(t, status === "ended" && !redialing, starting, hiddenCount) : t("console_waiting_logs")}
             </p>
           ) : (
             chunks.map((chunk) => <LogChunk key={chunk.key} lines={chunk.lines} />)

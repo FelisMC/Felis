@@ -21,6 +21,7 @@ import { SettingRow, SettingsSection, StartupArgumentList } from "./SettingsLayo
 
 export function NetworkAndStartupSection({
   inDialog,
+  startupHint,
   startupLocked,
   network,
   submitting,
@@ -41,6 +42,7 @@ export function NetworkAndStartupSection({
   onSetStartupField,
 }: {
   inDialog: boolean;
+  startupHint: string;
   startupLocked: boolean;
   network?: ReactNode;
   submitting: boolean;
@@ -179,7 +181,7 @@ export function NetworkAndStartupSection({
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title={t("edit_startup_title")} description={t(startupLocked ? "edit_startup_owner_only" : "edit_startup_hint")}>
+      <SettingsSection title={t("edit_startup_title")} description={startupHint}>
         {!startupLocked && (
           <div className={cn(!inDialog && "px-5 py-4")}>
             <Button

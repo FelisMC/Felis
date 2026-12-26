@@ -3,7 +3,7 @@ import { parseFormatting, type Segment } from "./mcformat";
 /** LogLevel is the coarse severity used only for tinting a line. */
 export type LogLevel = "error" | "warn" | "info" | "debug" | "plain";
 
-// Native transient retries use reconnecting; fatal closure requires manual reconnection.
+// reconnecting is the browser's own retry; ended stays until the stream is opened again.
 export type StreamStatus = "connecting" | "open" | "reconnecting" | "ended";
 
 /** seq is a monotonic id for stable React keys. */
