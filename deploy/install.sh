@@ -14,6 +14,8 @@ Controller:
 Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
   ... | sudo bash -s -- --worker --version vX.Y.Z --cli-sha256 <sha256>
+  ... | sudo bash -s -- --worker --dev
+The options have to fit the controller; `sudo felis node token` prints the command for it. --dev is for a controller installed with --dev.
 --cli-sha256 checks the felis CLI against the checksum `sudo felis node token` prints on the controller; it needs that controller's --version.
 Rerunning the worker command on a joined worker updates its k3s; it stays joined.
 Rerunning the controller command after a worker joins turns on multi-node mode.
@@ -21,6 +23,7 @@ Rerunning the controller command after a worker joins turns on multi-node mode.
 Controller high availability (fresh installs; three or more controllers):
   first controller:   ... | sudo bash -s -- --ha
   another controller: ... | sudo bash -s -- --join-controller --server https://<controller-ip>:6443 --token-file <file> [--peer <controller-ip>]...
+  Add --dev to both commands as long as the latest release has no controller high availability; v0.1.0 has none.
   The token file holds /var/lib/rancher/k3s/server/token from a controller; --peer names each other controller when firewalld runs,
   and on a worker (with --worker) each controller.
 EOF
@@ -30,6 +33,10 @@ case ":$PATH:" in
   *:/usr/local/bin:*) ;;
   *) export PATH="/usr/local/bin:$PATH" ;;
 esac
+# kubectl and helm act on this host's k3s, whatever cluster the caller's shell names.
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+# Helm prefers these settings to KUBECONFIG.
+unset ${!HELM_KUBE@}
 
 # installed_namespace prints the control namespace the felis command of an earlier install uses.
 installed_namespace() {
@@ -59,6 +66,9 @@ SWAP_FILE="${SWAP_DIR}/swapfile"
 SWAP_UNIT=var-lib-felis-swap-swapfile.swap
 SWAPPINESS_FILE=/etc/sysctl.d/99-zz-felis-swappiness.conf
 LOCK_FILE=/run/felis-install.lock
+# PORTS_OPENED lists the ports Felis opened in firewalld, one "<zone> <port>/<protocol>" per line, which an uninstall closes.
+PORTS_OPENED=/var/lib/felis/firewalld-ports
+# PORTS_OPEN_BEFORE is the record of earlier installers: the ports that were open in the default zone before Felis.
 PORTS_OPEN_BEFORE=/var/lib/felis/ports-open-before
 # HA_MODE is "init" for the first controller of a highly available cluster and "join" for each further one.
 HA_MODE=""
@@ -107,7 +117,7 @@ done
 log() { printf '[felis] %s\n' "$*"; }
 die() { printf '[felis] ERROR: %s\n' "$*" >&2; exit 1; }
 download() {
-  curl -fsSL --retry 5 --retry-connrefused "$@"
+  curl -fsSL --connect-timeout 20 --retry 5 --retry-connrefused "$@"
 }
 
 WORK_DIR="$(mktemp -d)"
@@ -193,14 +203,16 @@ release_sum() {
 
 resolve_latest_release_tag() {
   local url tag
-  url="$(download -I -o /dev/null -w '%{url_effective}' "https://github.com/${FELIS_REPO}/releases/latest")" || return 1
+  url="$(download -m 30 --retry 1 -I -o /dev/null -w '%{url_effective}' "https://github.com/${FELIS_REPO}/releases/latest")" \
+    || die "could not read the latest release of ${FELIS_REPO} from github.com; check that this host reaches github.com, then rerun"
   tag="${url##*/}"
-  is_valid_semver_tag "$tag" || return 1
+  is_valid_semver_tag "$tag" || die "no stable Felis release found for ${FELIS_REPO}; pass --version vX.Y.Z or --dev"
   printf '%s\n' "$tag"
 }
 
 if [ -z "$CHANNEL" ]; then
-  CHANNEL="$(resolve_latest_release_tag)" || die "no stable Felis release found for ${FELIS_REPO}; pass --version vX.Y.Z or --dev"
+  log "looking up the latest release of ${FELIS_REPO}..."
+  CHANNEL="$(resolve_latest_release_tag)" || exit 1
   log "the stable channel is ${CHANNEL}"
 fi
 
@@ -212,18 +224,36 @@ firewall_add() {
   firewall-cmd --permanent "${@/--add-/--query-}" >/dev/null 2>&1 || firewall-cmd --permanent "$@" >/dev/null
 }
 
+# zone_towards prints the firewalld zone of the interface that leads to the address or CIDR $1, or to the internet without one.
+zone_towards() {
+  local target="${1:-1.1.1.1}" dev zone=""
+  dev="$({ ip route get "${target%/*}" 2>/dev/null || true; } | awk 'NR == 1 { for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1) }')"
+  [ -z "$dev" ] || zone="$(firewall-cmd --get-zone-of-interface="$dev" 2>/dev/null)" || zone=""
+  printf '%s\n' "${zone:-$(firewall-cmd --get-default-zone)}"
+}
+
 # allow_from opens each port/protocol pair after the first argument to that address or CIDR.
 allow_from() {
-  local addr="$1" family=ipv4 spec
+  local addr="$1" family=ipv4 zone spec
   shift
   [[ "$addr" != *:* ]] || family=ipv6
+  zone="$(zone_towards "$addr")"
   for spec in "$@"; do
-    firewall_add --add-rich-rule="rule family=\"${family}\" source address=\"${addr}\" port port=\"${spec%/*}\" protocol=\"${spec#*/}\" accept"
+    firewall_add --zone="$zone" --add-rich-rule="rule family=\"${family}\" source address=\"${addr}\" port port=\"${spec%/*}\" protocol=\"${spec#*/}\" accept"
   done
 }
 
 firewalld_active() {
   command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null
+}
+
+# nftables_filters succeeds when an input chain of nftables drops or rejects whatever its rules do not accept.
+nftables_filters() {
+  { nft list ruleset 2>/dev/null || true; } | awk '
+    /hook input/ { input = 1 }
+    /^[[:space:]]*}/ { input = 0 }
+    input && (/policy drop/ || /^[[:space:]]*(counter (packets [0-9]+ bytes [0-9]+ )?)?(drop|reject)/) { found = 1 }
+    END { exit !found }'
 }
 
 # host_firewall names the firewall that filters connections to this host.
@@ -232,7 +262,7 @@ host_firewall() {
     printf 'firewalld\n'
   elif command -v ufw >/dev/null 2>&1 && [[ "$(LC_ALL=C ufw status 2>/dev/null || true)" == "Status: active"* ]]; then
     printf 'ufw\n'
-  elif { iptables -S INPUT 2>/dev/null || true; } | grep -E '^(-P INPUT DROP|-A INPUT -j (DROP|REJECT))' >/dev/null; then
+  elif { iptables -S INPUT 2>/dev/null || true; } | grep -E '^(-P INPUT DROP|-A INPUT -j (DROP|REJECT))' >/dev/null || nftables_filters; then
     printf 'filtered\n'
   else
     printf 'none\n'
@@ -253,12 +283,28 @@ panel_access() {
   fi
 }
 
+# panel_port prints the node port the panel is served on, or the chart's default before Felis is installed.
+panel_port() {
+  local port
+  port="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get service felis-api -o jsonpath='{.spec.ports[0].nodePort}' --request-timeout=10s 2>/dev/null || true)"
+  printf '%s\n' "${port:-30443}"
+}
+
+# game_port prints the port players connect to, or the chart's default before Felis is installed; the proxy is a DaemonSet under high availability.
+game_port() {
+  local port
+  port="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get deployments,daemonsets -l app.kubernetes.io/name=felis,app.kubernetes.io/component=velocity \
+    -o jsonpath='{.items[*].spec.template.spec.containers[*].ports[*].hostPort}' --request-timeout=10s 2>/dev/null || true)"
+  port="${port%% *}"
+  printf '%s\n' "${port:-25565}"
+}
+
 # explain_firewall prints what a firewall the installer does not manage must admit; blocked Pod ranges keep felis-api from becoming Ready.
 explain_firewall() {
   local rule rules=("allow from 10.42.0.0/16" "allow from 10.43.0.0/16")
   if [ "$MODE" = "controller" ]; then
-    rules=("allow 25565/tcp" "${rules[@]}")
-    [ "$(panel_access)" != "direct" ] || rules=("allow 30443/tcp" "${rules[@]}")
+    rules=("allow $(game_port)/tcp" "${rules[@]}")
+    [ "$(panel_access)" != "direct" ] || rules=("allow $(panel_port)/tcp" "${rules[@]}")
   fi
   case "$(host_firewall)" in
     ufw)
@@ -268,7 +314,7 @@ explain_firewall() {
       done
       ;;
     filtered)
-      log "WARNING: iptables on this host rejects connections it has no rule for, and the installer does not change it; make it:"
+      log "WARNING: the iptables or nftables rules of this host reject connections they do not name, and the installer does not change them; add rules that:"
       for rule in "${rules[@]}"; do
         log "  ${rule}"
       done
@@ -284,39 +330,53 @@ explain_firewall() {
 
 # report_public_ports names what a cloud security group or router in front of this host must admit.
 report_public_ports() {
-  local port
-  port="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get service felis-api -o jsonpath='{.spec.ports[0].nodePort}' 2>/dev/null || true)"
-  port="${port:-30443}"
+  local game panel
+  game="$(game_port)"
+  panel="$(panel_port)"
   case "$(panel_access)" in
-    tunnel) log "open to the internet: 25565/tcp (game); the panel is served through Cloudflare Tunnel and needs no open port." ;;
-    proxy) log "open to the internet: 25565/tcp (game), and 80/tcp and 443/tcp on the reverse proxy; let only the proxy reach ${port}/tcp." ;;
-    *) log "open to the internet, in the cloud provider's security group and any firewall in front of this host: 25565/tcp (game) and ${port}/tcp (panel)." ;;
+    tunnel) log "open to the internet: ${game}/tcp (game); the panel is served through Cloudflare Tunnel and needs no open port." ;;
+    proxy) log "open to the internet: ${game}/tcp (game), and 80/tcp and 443/tcp on the reverse proxy; let only the proxy reach ${panel}/tcp." ;;
+    *) log "open to the internet, in the cloud provider's security group and any firewall in front of this host: ${game}/tcp (game) and ${panel}/tcp (panel)." ;;
   esac
   log "servers with extra ports also need the ports the panel shows (30000-32767)."
 }
 
-# remember_open_ports records which of Felis's ports are open before the first install, so an uninstall leaves those open.
-remember_open_ports() {
-  local port
-  [ ! -e "$PORTS_OPEN_BEFORE" ] && [ ! -e /usr/local/bin/felis ] || return 0
-  mkdir -p "${PORTS_OPEN_BEFORE%/*}"
-  : > "$PORTS_OPEN_BEFORE"
-  for port in 30443/tcp 25565/tcp; do
-    ! firewall-cmd --permanent --query-port="$port" >/dev/null 2>&1 || printf '%s\n' "$port" >> "$PORTS_OPEN_BEFORE"
-  done
+# start_port_record creates PORTS_OPENED with the ports an earlier installer opened, which it did in the default zone.
+start_port_record() {
+  local zone port
+  [ ! -e "$PORTS_OPENED" ] || return 0
+  mkdir -p "${PORTS_OPENED%/*}"
+  : > "${PORTS_OPENED}.new"
+  if [ -e "$PORTS_OPEN_BEFORE" ] || [ -e /usr/local/bin/felis ]; then
+    zone="$(firewall-cmd --get-default-zone)"
+    for port in 30443/tcp 25565/tcp; do
+      ! grep -qsxF "$port" "$PORTS_OPEN_BEFORE" || continue
+      ! firewall-cmd --permanent --zone="$zone" --query-port="$port" >/dev/null 2>&1 || printf '%s %s\n' "$zone" "$port" >> "${PORTS_OPENED}.new"
+    done
+  fi
+  mv "${PORTS_OPENED}.new" "$PORTS_OPENED"
+}
+
+# open_port opens port $2 in the firewalld zone $1 and records it, unless it is open there already.
+open_port() {
+  local zone="$1" port="$2"
+  ! firewall-cmd --permanent --zone="$zone" --query-port="$port" >/dev/null 2>&1 || return 0
+  grep -qxF "${zone} ${port}" "$PORTS_OPENED" || printf '%s %s\n' "$zone" "$port" >> "$PORTS_OPENED"
+  firewall-cmd --permanent --zone="$zone" --add-port="$port" >/dev/null
 }
 
 configure_firewalld_for_k3s() {
-  local peer
+  local zone peer
   if ! firewalld_active; then
     explain_firewall
     return 0
   fi
   log "configuring firewalld for k3s overlay..."
   if [ "$MODE" = "controller" ]; then
-    remember_open_ports
-    [ "$(panel_access)" != "direct" ] || firewall_add --add-port=30443/tcp
-    firewall_add --add-port=25565/tcp
+    start_port_record
+    zone="$(zone_towards)"
+    [ "$(panel_access)" != "direct" ] || open_port "$zone" "$(panel_port)/tcp"
+    open_port "$zone" "$(game_port)/tcp"
   fi
   firewall_add --zone=trusted --add-source=10.42.0.0/16
   firewall_add --zone=trusted --add-source=10.43.0.0/16
@@ -455,6 +515,9 @@ ensure_swap() {
     log "leaving the host's swap as it is; delete ${NO_SWAP_MARK} and rerun to have a swap file created."
     return 0
   fi
+  if [ -d /sys/fs/cgroup/system.slice ] && [ ! -e /sys/fs/cgroup/system.slice/memory.reclaim ]; then
+    log "WARNING: this kernel ($(uname -r)) cannot move a server's memory to swap, so idle servers stop instead of hibernating. Linux 5.19 or later can."
+  fi
   ensure_swap_space
   ensure_swappiness
 }
@@ -479,9 +542,15 @@ set -euo pipefail
 
 NS="\${FELIS_NAMESPACE:-${NAMESPACE}}"
 WORKER_INSTALL='${WORKER_INSTALL}'
+
+$(declare -f zone_towards)
 EOF
   cat >> /usr/local/bin/felis <<'EOF'
+
 KUBECTL="/usr/local/bin/k3s kubectl"
+if [ -r /etc/rancher/k3s/k3s.yaml ]; then
+  export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+fi
 
 parse_ttl_seconds() {
   local rest="$1" total=0 num
@@ -500,33 +569,42 @@ parse_ttl_seconds() {
 }
 
 snapshot_node_names() {
-  local names="|" n
-  for n in $($KUBECTL get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true); do
+  local nodes names="|" n
+  nodes="$($KUBECTL get nodes -o jsonpath='{.items[*].metadata.name}')" || return 1
+  for n in $nodes; do
     names="${names}${n}|"
   done
   printf '%s\n' "$names"
 }
 
+# start_token_reaper revokes join token $1 once as many workers outside the list $3 are Ready as join tokens are open, or at the time $2.
 start_token_reaper() {
   local tok_id="$1" deadline="$2" existing="$3"
   local jp='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}'
   local script='
-    tok_id="$1"; deadline="$2"; existing="$3"; jp="$4"
+    tok_id="$1"; deadline="$2"; existing="$3"; jp="$4"; join_token="$5"
     while [ "$(date +%s)" -le "$deadline" ]; do
       sleep 2
+      descriptions="$(/usr/local/bin/k3s kubectl -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token -o "jsonpath={.items[*].data.description}" 2>/dev/null)" || continue
+      open=0
+      for description in $descriptions; do
+        [ "$description" != "$join_token" ] || open=$((open + 1))
+      done
+      joined=0
       while IFS=" " read -r name ready; do
-        [ -n "$name" ] || continue
         [ "$ready" = "True" ] || continue
         case "$existing" in
           *"|${name}|"*) continue ;;
         esac
-        /usr/local/bin/k3s token delete "$tok_id" >/dev/null 2>&1 || true
-        exit 0
-      done < <(/usr/local/bin/k3s kubectl get nodes -o "jsonpath=${jp}" 2>/dev/null || true)
+        joined=$((joined + 1))
+      done < <(/usr/local/bin/k3s kubectl get nodes -l "!node-role.kubernetes.io/control-plane" -o "jsonpath=${jp}" 2>/dev/null || true)
+      [ "$joined" -eq 0 ] || [ "$joined" -lt "$open" ] || break
     done
     /usr/local/bin/k3s token delete "$tok_id" >/dev/null 2>&1 || true
   '
-  systemd-run --quiet --no-block --unit="felis-token-reap-${tok_id}" /usr/bin/env bash -c "$script" _ "$tok_id" "$deadline" "$existing" "$jp" >/dev/null 2>&1 || true
+  # systemd expands ${name} in the arguments of a transient service, and $$ stands for a plain dollar sign.
+  script="${script//\$/\$\$}"
+  systemd-run --quiet --no-block --unit="felis-token-reap-${tok_id}" /usr/bin/env bash -c "$script" _ "$tok_id" "$deadline" "$existing" "$jp" "$(printf 'felis-worker-join' | base64)" >/dev/null 2>&1 || true
 }
 
 handle_node_token() {
@@ -577,13 +655,13 @@ handle_node_token() {
   fi
 
   if [ -n "$out_file" ] && ! ( umask 077 && set -C && : > "$out_file" ) 2>/dev/null; then
-    printf 'felis node token: cannot create %s: it already exists, or its folder does not\n' "$out_file" >&2
+    printf 'felis node token: cannot create %s: it already exists (delete the file of an earlier token first), or its folder does not\n' "$out_file" >&2
     exit 1
   fi
 
   local existing_nodes tok tok_short tok_id deadline
-  existing_nodes="$(snapshot_node_names)"
-  if ! tok="$(/usr/local/bin/k3s token create --ttl "${ttl_secs}s" --description "felis-worker-join")"; then
+  if ! existing_nodes="$(snapshot_node_names)" \
+    || ! tok="$(/usr/local/bin/k3s token create --ttl "${ttl_secs}s" --description "felis-worker-join")"; then
     [ -z "$out_file" ] || rm -f "$out_file"
     exit 1
   fi
@@ -596,17 +674,19 @@ handle_node_token() {
 
   if [ -n "$out_file" ]; then
     printf '%s\n' "$tok" > "$out_file"
-    printf 'Join token written to %s (ID %s, expires in %ss, single-use)\n' "$out_file" "$tok_id" "$ttl_secs" >&2
+    printf 'Join token written to %s (ID %s, expires in %ss).\n' "$out_file" "$tok_id" "$ttl_secs" >&2
   else
     printf '%s\n' "$tok"
-    printf 'Join token created (ID %s, expires in %ss; revoked after first worker becomes Ready).\n' "$tok_id" "$ttl_secs" >&2
+    printf 'Join token created (ID %s, expires in %ss).\n' "$tok_id" "$ttl_secs" >&2
   fi
+  printf 'It is for one worker: it is revoked once as many new workers are Ready as join tokens are open.\n' >&2
   if [ -n "$WORKER_INSTALL" ]; then
-    printf 'Install the worker software at this controller'"'"'s release; the CLI must match the checksum recorded here:\n  %s\n' "$WORKER_INSTALL" >&2
+    printf 'On the worker, install the software with this command, so that its version fits this controller:\n  %s\n' "$WORKER_INSTALL" >&2
   fi
   printf 'On the worker, pass the token by file or stdin (avoid --token in argv):\n' >&2
   printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token\n' >&2
   printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file -\n' >&2
+  [ -z "$out_file" ] || printf 'Once the worker has joined, delete the token file on both machines.\n' >&2
 }
 
 ipv6_hextet_count() {
@@ -693,23 +773,160 @@ handle_node_peer() {
     printf 'felis node %s: firewalld is not active; configure %s for %s manually\n' "$action" "$ports" "$peer" >&2
     exit 1
   fi
-  local spec port proto rule
-  for spec in "${specs[@]}"; do
-    port="${spec%%:*}"
-    proto="${spec#*:}"
-    rule="rule family=\"${family}\" source address=\"${peer}\" port port=\"${port}\" protocol=\"${proto}\" accept"
-    if [[ "$action" == allow-* ]]; then
-      firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1 || firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
-    elif firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
-      firewall-cmd --permanent --remove-rich-rule="$rule" >/dev/null
-    fi
+  local zones zone spec rule
+  zones="$(zone_towards "$peer")"
+  [[ "$action" == allow-* ]] || zones="$(firewall-cmd --permanent --get-zones)"
+  for zone in $zones; do
+    for spec in "${specs[@]}"; do
+      rule="rule family=\"${family}\" source address=\"${peer}\" port port=\"${spec%%:*}\" protocol=\"${spec#*:}\" accept"
+      if [[ "$action" == allow-* ]]; then
+        firewall-cmd --permanent --zone="$zone" --query-rich-rule="$rule" >/dev/null 2>&1 || firewall-cmd --permanent --zone="$zone" --add-rich-rule="$rule" >/dev/null
+      elif firewall-cmd --permanent --zone="$zone" --query-rich-rule="$rule" >/dev/null 2>&1; then
+        firewall-cmd --permanent --zone="$zone" --remove-rich-rule="$rule" >/dev/null
+      fi
+    done
   done
   firewall-cmd --reload >/dev/null
   if [[ "$action" == allow-* ]]; then
-    printf 'Allowed %s from %s\n' "$ports" "$peer"
+    printf 'Allowed %s from %s in the firewalld zone %s\n' "$ports" "$peer" "$zones"
   else
     printf 'Revoked %s access from %s\n' "$ports" "$peer"
   fi
+}
+
+# run_db_job runs the database backup Job's pod with the changes $2 under the name $1, shows its log, and fails unless it succeeds within $3 seconds.
+run_db_job() {
+  local name="$1" pod="$2" deadline manifest state=""
+  deadline=$(( $(date +%s) + $3 ))
+  manifest="$($KUBECTL -n "$NS" create job "$name" --from=cronjob/felis-db-backup --dry-run=client -o json \
+    | $KUBECTL patch --local -f - -o json -p "{\"spec\":{\"backoffLimit\":0,\"template\":{\"spec\":${pod}}}}")" || return 1
+  $KUBECTL -n "$NS" create -f - <<< "$manifest" >/dev/null || return 1
+  while [ -z "$state" ] && [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 2
+    state="$($KUBECTL -n "$NS" get job "$name" -o 'jsonpath={.status.conditions[?(@.status=="True")].type}' 2>/dev/null || true)"
+  done
+  $KUBECTL -n "$NS" logs "job/${name}" -c db-backup --tail=-1 || true
+  case "$state" in
+    *Complete*|*SuccessCriteriaMet*)
+      return 0
+      ;;
+    "")
+      printf 'felis db recover: the Job %s did not finish in time and is removed\n' "$name" >&2
+      $KUBECTL -n "$NS" get pods -l "job-name=${name}" -o wide >&2 || true
+      $KUBECTL -n "$NS" delete job "$name" --cascade=foreground --timeout=2m >/dev/null || true
+      ;;
+  esac
+  return 1
+}
+
+# wait_stopped waits until felis-api, felis-operator and felis-postgres have no pod left.
+wait_stopped() {
+  local deadline left
+  deadline=$(( $(date +%s) + 300 ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if left="$($KUBECTL -n "$NS" get pods -l 'app.kubernetes.io/name=felis,app.kubernetes.io/component in (api,operator,postgres)' -o name)" && [ -z "$left" ]; then
+      return 0
+    fi
+    sleep 2
+  done
+  printf 'felis db recover: still running after 5 minutes: %s\n' "$left" >&2
+  return 1
+}
+
+# start_deployment scales $1 to one replica and waits $2 seconds for it to be ready.
+start_deployment() {
+  local deadline
+  $KUBECTL -n "$NS" scale deployment "$1" --replicas=1 >/dev/null || return 1
+  deadline=$(( $(date +%s) + $2 ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if [ "$($KUBECTL -n "$NS" get deployment "$1" -o 'jsonpath={.status.readyReplicas}' 2>/dev/null || true)" = 1 ]; then
+      return 0
+    fi
+    sleep 3
+  done
+  printf 'felis db recover: %s is not ready; see: sudo k3s kubectl -n %s describe pod -l app.kubernetes.io/component=%s\n' "$1" "$NS" "${1#felis-}" >&2
+  return 1
+}
+
+explain_db_recover() {
+  cat <<'STEPS'
+felis db recover replaces a damaged platform database with a backup of this installation:
+  1. it checks the backup, while everything goes on running
+  2. it stops felis-api, felis-operator and felis-postgres; running game servers go on
+  3. it keeps the damaged files on the database volume, as pgdata-damaged-<time>
+  4. it restores the backup into a new database and starts the platform again
+What the platform recorded after the backup is lost, such as accounts, settings and the
+list of newer world backups. Worlds stay as they are.
+STEPS
+}
+
+recovery_unfinished() {
+  printf '\nfelis db recover: not finished, and the platform is stopped. Run the command again, with this backup or another one.\n' >&2
+  if [ -n "$recovery_aside" ]; then
+    printf 'Leave the platform stopped until the command succeeds; it has no usable database before that.\n' >&2
+    printf 'The damaged files are in %s on the volume felis-postgres-data, or still in pgdata if moving them failed.\n' "$recovery_aside" >&2
+    return 0
+  fi
+  printf 'Unless an earlier run already moved the damaged files away, the platform also starts on the database as it is now:\n  sudo k3s kubectl -n %s scale deployment felis-postgres felis-api felis-operator --replicas=1\n' "$NS" >&2
+}
+
+recover_database() {
+  local bundle="" confirmed=0 stamp aside
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -yes|--yes) confirmed=1 ;;
+      -h|-help|--help)
+        explain_db_recover
+        return 0
+        ;;
+      *)
+        if [ -n "$bundle" ] || [[ ! "$1" =~ ^felis-db-[0-9]{8}T[0-9]{6}Z-[a-z0-9-]+\.tar$ ]]; then
+          printf 'felis db recover: %q is not the name of one database backup (usage: felis db recover [-yes] [<backup>])\n' "$1" >&2
+          return 2
+        fi
+        bundle="$1"
+        ;;
+    esac
+    shift
+  done
+  if ! $KUBECTL -n "$NS" get cronjob felis-db-backup -o name >/dev/null; then
+    printf 'felis db recover: this needs the CronJob felis-db-backup, which holds the database backups\n' >&2
+    return 1
+  fi
+  stamp="$(date -u +%Y%m%dt%H%M%Sz)"
+  if [ -z "$bundle" ] || [ "$confirmed" = 0 ]; then
+    explain_db_recover
+    printf '\nDatabase backups of this installation, newest first:\n'
+    run_db_job "felis-db-recover-list-${stamp}" '{"containers":[{"name":"db-backup","args":["db","list","-dir","/var/backups/felis"]}]}' 600 || return 1
+    printf '\nTo go on: sudo felis db recover -yes %s\n' "${bundle:-<backup>}"
+    return 0
+  fi
+
+  printf 'Checking %s\n' "$bundle"
+  run_db_job "felis-db-recover-check-${stamp}" "{\"containers\":[{\"name\":\"db-backup\",\"args\":[\"db\",\"verify\",\"-dir\",\"/var/backups/felis\",\"-restorable\",\"${bundle}\"]}]}" 1800 || return 1
+
+  recovery_aside=""
+  trap recovery_unfinished EXIT
+  printf 'Stopping felis-api, felis-operator and felis-postgres\n'
+  $KUBECTL -n "$NS" scale deployment felis-api felis-operator felis-postgres --replicas=0 >/dev/null || return 1
+  wait_stopped || return 1
+
+  aside="pgdata-damaged-${stamp}"
+  printf 'Keeping the damaged files\n'
+  recovery_aside="$aside"
+  run_db_job "felis-db-recover-aside-${stamp}" "{\"securityContext\":{\"runAsUser\":999,\"runAsGroup\":999,\"fsGroup\":999},\"containers\":[{\"name\":\"db-backup\",\"command\":[\"/bin/sh\",\"-c\"],\"args\":[\"cd /var/backups/felis || exit 1; [ -e pgdata ] || exit 0; mv pgdata ${aside} && echo The damaged files are in ${aside} on the volume felis-postgres-data\"]}],\"volumes\":[{\"name\":\"backups\",\"persistentVolumeClaim\":{\"claimName\":\"felis-postgres-data\"}}]}" 900 || return 1
+
+  printf 'Creating a new database\n'
+  start_deployment felis-postgres 900 || return 1
+  printf 'Restoring %s\n' "$bundle"
+  run_db_job "felis-db-recover-restore-${stamp}" "{\"containers\":[{\"name\":\"db-backup\",\"args\":[\"db\",\"restore\",\"-config\",\"/etc/felis/felis.toml\",\"-dir\",\"/var/backups/felis\",\"-recover\",\"-yes\",\"${bundle}\"]}]}" 5400 || return 1
+  recovery_aside=""
+
+  printf 'Starting the platform\n'
+  $KUBECTL -n "$NS" scale deployment felis-operator --replicas=1 >/dev/null || return 1
+  trap - EXIT
+  start_deployment felis-api 900 || return 1
+  printf 'The platform runs on %s again. Sign in and check the servers; all sessions were ended.\n' "$bundle"
 }
 
 case "${1:-}" in
@@ -747,6 +964,8 @@ Usage:
                                  Move the installation to a new root domain
   felis server-migrate start|status|retry|abort -name <server> ...
                                  Move a stopped server to another worker
+  felis db recover [-yes] [<backup>]
+                                 Replace a damaged platform database with a backup; without -yes, list the backups
   felis break-glass              Open emergency break-glass console
   felis version                  Show running Felis version
   felis <subcommand> [args...]   Run any felis subcommand inside deploy/felis-api
@@ -793,6 +1012,13 @@ USAGE
           -p "[{\"op\":\"add\",\"path\":\"${args_path}\",\"value\":\"-only\"},{\"op\":\"add\",\"path\":\"${args_path}\",\"value\":\"${only}\"}]" \
       | $KUBECTL -n "$NS" create -f -
     exit 0
+    ;;
+  db)
+    if [ "${2:-}" = recover ]; then
+      shift 2
+      recover_database "$@"
+      exit 0
+    fi
     ;;
   logs)
     shift
@@ -867,29 +1093,75 @@ EOF
   chmod 0755 /usr/local/bin/felis
 }
 
-install_felis_cli() {
-  if [ -x /usr/local/bin/felis ] && { [ -z "$CLI_SHA256" ] || [ "$(sha256_file /usr/local/bin/felis)" = "$CLI_SHA256" ]; }; then
-    log "felis CLI already installed"
-    return 0
+# installed_cli_version prints the version stamp of the felis CLI on this worker, or nothing without a working one.
+installed_cli_version() {
+  { timeout 10 /usr/local/bin/felis version 2>/dev/null || true; } | awk 'NR == 1 && $1 == "felis" { print $2 }'
+}
+
+# download_snapshot_cli writes the felis CLI of the current build of main to $1; its image is the only place that publishes one.
+download_snapshot_cli() {
+  local out="$1" owner="${FELIS_REPO%%/*}" layer="${WORK_DIR}/felis-layer.tgz" repository registry token manifest digest
+  local types="application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json"
+  types="${types}, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+  repository="${owner,,}/felis"
+  registry="https://ghcr.io/v2/${repository}"
+  token="$(download "https://ghcr.io/token?service=ghcr.io&scope=repository:${repository}:pull" | sed -n 's/.*"token": *"\([^"]*\)".*/\1/p')"
+  [ -n "$token" ] || return 1
+  manifest="$(download -H "Authorization: Bearer ${token}" -H "Accept: ${types}" "${registry}/manifests/dev")" || return 1
+  if [[ "$manifest" == *'"manifests"'* ]]; then
+    digest="$(grep -Eo '"(digest|architecture)": *"[^"]*"' <<< "$manifest" \
+      | awk -F'"' -v arch="$arch" '$2 == "digest" { digest = $4 } $2 == "architecture" && $4 == arch && !found { print digest; found = 1 }')"
+    [ -n "$digest" ] || return 1
+    manifest="$(download -H "Authorization: Bearer ${token}" -H "Accept: ${types}" "${registry}/manifests/${digest}")" || return 1
   fi
-  local base_url asset url sums_url expected_sha
-  asset="felis-linux-${arch}"
-  if [[ "$CHANNEL" == v* ]]; then
-    base_url="https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}"
-  else
+  # The Dockerfile copies the CLI last, so the search starts at the last layer.
+  while IFS= read -r digest; do
+    download -H "Authorization: Bearer ${token}" "${registry}/blobs/${digest}" -o "$layer" || return 1
+    [ "sha256:$(sha256_file "$layer")" = "$digest" ] || return 1
+    ! tar -xzOf "$layer" usr/local/bin/felis > "$out" 2>/dev/null || return 0
+  done < <(grep -Eo '"digest": *"sha256:[0-9a-f]{64}"' <<< "$manifest" | cut -d'"' -f4 | tac)
+  return 1
+}
+
+install_felis_cli() {
+  local have base_url asset="felis-linux-${arch}" url sums_url expected_sha="$CLI_SHA256" order=0
+  have="$(installed_cli_version)"
+  if [ "$CHANNEL" = "dev" ]; then
+    log "downloading the felis CLI (${arch}) of the current build of main..."
+    if download_snapshot_cli "${WORK_DIR}/felis"; then
+      install -m 0755 "${WORK_DIR}/felis" /usr/local/bin/felis
+      return 0
+    fi
+    if [ -n "$have" ]; then
+      log "WARNING: could not read the felis CLI of the current build of main from ghcr.io; the installed one (${have}) stays."
+      return 0
+    fi
+    log "WARNING: could not read the felis CLI of the current build of main from ghcr.io; installing the one of the latest release. If 'felis node join' fails with it, run sudo systemctl stop k3s-agent before the next try."
     base_url="https://github.com/${FELIS_REPO}/releases/latest/download"
+  else
+    base_url="https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}"
+  fi
+  if [ -n "$have" ] && [ -z "$CLI_SHA256" ]; then
+    newer_than_release "$have" "$CHANNEL" || order=$?
+    if [ "$order" -ne 1 ]; then
+      log "the installed felis CLI (${have}) stays: it is newer than ${CHANNEL}, or api.github.com did not tell which one is newer. Rerun with --dev for the current build of main."
+      return 0
+    fi
   fi
   url="${base_url}/${asset}"
   sums_url="${base_url}/SHA256SUMS"
-  log "downloading felis CLI (${arch}) and verifying SHA256..."
-  if [ -n "$CLI_SHA256" ]; then
-    expected_sha="$CLI_SHA256"
-  else
-    download "$sums_url" -o "${WORK_DIR}/SHA256SUMS" \
-      || die "failed to download ${sums_url}; ensure a GitHub Release with SHA256SUMS exists or place felis at /usr/local/bin/felis"
-    expected_sha="$(release_sum "$asset" < "${WORK_DIR}/SHA256SUMS")"
+  if [ -z "$expected_sha" ] && ! download "$sums_url" -o "${WORK_DIR}/SHA256SUMS"; then
+    [ -n "$have" ] || die "failed to download ${sums_url}; ensure a GitHub Release with SHA256SUMS exists or place felis at /usr/local/bin/felis"
+    log "WARNING: could not download ${sums_url}; the installed felis CLI (${have}) stays."
+    return 0
   fi
+  [ -n "$expected_sha" ] || expected_sha="$(release_sum "$asset" < "${WORK_DIR}/SHA256SUMS")"
   [[ "$expected_sha" =~ ^[0-9a-f]{64}$ ]] || die "missing or invalid checksum entry for ${asset} in ${sums_url}"
+  if [ -n "$have" ] && [ "$(sha256_file /usr/local/bin/felis)" = "$expected_sha" ]; then
+    log "felis CLI already installed"
+    return 0
+  fi
+  log "downloading felis CLI (${arch}) and verifying SHA256..."
   download "$url" -o "${WORK_DIR}/${asset}" \
     || die "failed to download felis CLI from ${url}; ensure a GitHub Release exists or place felis at /usr/local/bin/felis"
   verify_sha256 "${WORK_DIR}/${asset}" "$expected_sha" "$asset"
@@ -905,6 +1177,19 @@ link_host_commands() {
         || log "WARNING: could not link /usr/bin/${name}; if sudo does not find ${name}, run sudo /usr/local/bin/${name}"
     fi
   done
+}
+
+# k3s_fault prints the last fatal error the service $1 (k3s without one) logged in the past five minutes, or the last error when none was fatal.
+k3s_fault() {
+  { journalctl -u "${1:-k3s}" --since -5min --no-pager -o cat 2>/dev/null || true; } |
+    awk '/level=fatal/ { fatal = $0 } /level=error/ { error = $0 } END { print (fatal ? fatal : error) }'
+}
+
+# die_k3s stops with $1 and the reason the service $2 (k3s without one) logged.
+die_k3s() {
+  local what="$1" service="${2:-k3s}" fault
+  fault="$(k3s_fault "$service")"
+  die "${what}${fault:+ (k3s: ${fault})}; see: systemctl status ${service} and journalctl -u ${service} -n 50"
 }
 
 run_verified_k3s_installer() {
@@ -924,7 +1209,7 @@ run_verified_k3s_installer() {
     INSTALL_K3S_VERSION="$K3S_VERSION" \
     INSTALL_K3S_SELINUX_WARN=true \
     INSTALL_K3S_EXEC="server --disable traefik --disable servicelb" \
-    sh "$script"
+    sh "$script" || die_k3s "k3s ${K3S_VERSION} was not installed or did not start"
   fi
 }
 
@@ -940,7 +1225,7 @@ install_k3s_binary() {
   install -m 0755 "${dir}/${asset}" /usr/local/bin/k3s
   chcon -u system_u -r object_r -t container_runtime_exec_t /usr/local/bin/k3s >/dev/null 2>&1 || true
   if systemctl is-active --quiet "$service"; then
-    systemctl restart "$service"
+    systemctl restart "$service" || die_k3s "${service} did not start with k3s ${K3S_VERSION}" "$service"
   fi
 }
 
@@ -975,7 +1260,7 @@ controller_k3s_version() {
   local kubeconfig=/var/lib/rancher/k3s/agent/kubelet.kubeconfig
   [ -f "$kubeconfig" ] || return 0
   { /usr/local/bin/k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s version -o json 2>/dev/null || true; } \
-    | sed -n 's/.*"gitVersion": *"\([^"]*\)".*/\1/p' | tail -n1
+    | sed -n '/"serverVersion"/,$ s/.*"gitVersion": *"\([^"]*\)".*/\1/p'
 }
 
 # helm_too_old is true for Helm before 3.14, which lacks --reset-then-reuse-values.
@@ -1028,19 +1313,38 @@ release_installed() {
   [ -n "$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get secret -l owner=helm,name=felis -o name --request-timeout=10s 2>/dev/null || true)" ]
 }
 
-# check_ports_free stops an install that has no Felis release yet while another program listens on the panel or game port, whose connections Felis would take over.
+# port_holder prints the program that listens on the TCP port $1, or nothing while the port is free.
+port_holder() {
+  local busy holder
+  busy="$(ss -Hltnp "sport = :$1" 2>/dev/null || true)"
+  [ -n "$busy" ] || return 0
+  holder="$(sed -n 's/.*users:(("\([^"]*\)",pid=\([0-9]*\).*/\1 (pid \2)/p' <<< "$busy")"
+  holder="${holder%%$'\n'*}"
+  printf '%s\n' "${holder:-another program}"
+}
+
+# check_ports_free stops a first install while another program listens on the panel port, the game port or a port a new k3s needs.
 check_ports_free() {
-  local spec port busy holder
+  local spec port holder
   ! release_installed || return 0
   command -v ss >/dev/null 2>&1 || return 0
   for spec in 30443:panel 25565:'game proxy'; do
     port="${spec%%:*}"
-    busy="$(ss -Hltnp "sport = :${port}" 2>/dev/null || true)"
-    [ -n "$busy" ] || continue
-    holder="$(sed -n 's/.*users:(("\([^"]*\)",pid=\([0-9]*\).*/\1 (pid \2)/p' <<< "$busy")"
-    holder="${holder%%$'\n'*}"
-    die "${holder:-another program} listens on port ${port}/tcp, where Felis serves its ${spec#*:} and would take over that program's connections; stop it or move it to another port, then rerun"
+    holder="$(port_holder "$port")"
+    [ -z "$holder" ] \
+      || die "${holder} listens on port ${port}/tcp, where Felis serves its ${spec#*:} and would take over that program's connections; stop it or move it to another port, then rerun"
   done
+  ! systemctl cat k3s >/dev/null 2>&1 || return 0
+  for port in 6443 10250; do
+    holder="$(port_holder "$port")"
+    [ -z "$holder" ] || die "${holder} listens on port ${port}/tcp, which k3s needs; stop it or move it to another port, then rerun. Nothing was changed"
+  done
+}
+
+# require_k3s_kubeconfig stops while k3s runs here without the kubeconfig this installer reads, since every look at the cluster would find it empty.
+require_k3s_kubeconfig() {
+  [ ! -f "$KUBECONFIG" ] && systemctl is-active --quiet k3s || return 0
+  die "k3s runs on this host without ${KUBECONFIG}, which this installer needs. If k3s writes its kubeconfig to another path (--write-kubeconfig or K3S_KUBECONFIG_OUTPUT), link ${KUBECONFIG} to that file; otherwise restart k3s so it writes the file. Then rerun. Felis was not changed"
 }
 
 # require_kernel_modules stops when the running Red Hat kernel lacks the netfilter modules k3s needs.
@@ -1071,29 +1375,46 @@ refuse_foreign_namespaces() {
     || die "the namespace ${NAMESPACE} already holds what Felis did not create (${held//$'\n'/ }); rerun with FELIS_NAMESPACE=<another name> set after sudo. Nothing in it was changed"
 }
 
-# check_update_window stops a rerun before the maintenance window set in the panel opens; an API that is down or lacks the check stops nothing.
+WINDOW_CHECKED=0
+
+# check_update_window stops a rerun before the maintenance window set in the panel opens, ending its message with $1; an API that is down or lacks the check stops nothing.
 check_update_window() {
-  local out
-  [ "${FELIS_IGNORE_MAINTENANCE_WINDOW:-0}" != 1 ] || return 0
+  local unchanged="$1" out
+  [ "${FELIS_IGNORE_MAINTENANCE_WINDOW:-0}" != 1 ] && [ "$WINDOW_CHECKED" = 0 ] || return 0
   if out="$(timeout 30 /usr/local/bin/k3s kubectl -n "$NAMESPACE" exec --pod-running-timeout=10s deploy/felis-api -c api -- \
     /usr/local/bin/felis update --window-check 2>&1)"; then
+    WINDOW_CHECKED=1
     [ -z "$out" ] || log "$out"
     return 0
   fi
   # kubectl also exits 1 when it cannot run the command, so its last line tells the two apart.
   [[ "$out" == *"command terminated with exit code 1" ]] || return 0
   die "${out%$'\n'*}
-  To update this host now, rerun with FELIS_IGNORE_MAINTENANCE_WINDOW=1 set after sudo. Nothing was changed"
+  To update this host now, rerun with FELIS_IGNORE_MAINTENANCE_WINDOW=1 set after sudo. ${unchanged}"
+}
+
+# recheck_update_window repeats the check for up to a minute after this run started k3s, because felis-api answers later than the cluster does.
+recheck_update_window() {
+  local deadline=$((SECONDS + 60)) replicas
+  check_update_window "$1"
+  [ "$K3S_STARTED" = 1 ] && [ "${FELIS_IGNORE_MAINTENANCE_WINDOW:-0}" != 1 ] || return 0
+  replicas="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get deployment felis-api --ignore-not-found -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+  [ "${replicas:-0}" -gt 0 ] || return 0
+  while [ "$WINDOW_CHECKED" = 0 ] && [ "$SECONDS" -lt "$deadline" ]; do
+    sleep 2
+    check_update_window "$1"
+  done
+  [ "$WINDOW_CHECKED" = 1 ] || log "WARNING: felis-api did not answer, so this run continues without a check of the maintenance window."
 }
 
 # installed_version prints the version stamp of the Felis this cluster runs: a release tag, or dev-<commit> for a build of main.
 installed_version() {
   command -v helm >/dev/null 2>&1 || return 0
-  { KUBECONFIG=/etc/rancher/k3s/k3s.yaml timeout 30 helm history felis -n "$NAMESPACE" -o json 2>/dev/null || true; } \
+  { timeout 30 helm history felis -n "$NAMESPACE" -o json 2>/dev/null || true; } \
     | tr '}' '\n' | sed -n 's/.*"status":"deployed".*"app_version":"\([^"]*\)".*/\1/p' | tail -n1
 }
 
-# newer_than_release succeeds when the version stamp $1 is known to be newer than the release $2; GitHub orders a build of main and a release by their commits.
+# newer_than_release succeeds when the version stamp $1 is newer than the release $2, and returns 2 when GitHub, asked about a build of main, gives no answer.
 newer_than_release() {
   local have="$1" release="$2" tilde='~' order
   if is_valid_semver_tag "$have"; then
@@ -1102,17 +1423,24 @@ newer_than_release() {
     return
   fi
   [[ "$have" =~ ^dev-([0-9a-f]{7,40})$ ]] || return 1
-  order="$(download -m 30 --retry 0 "https://api.github.com/repos/${FELIS_REPO}/compare/${release}...${BASH_REMATCH[1]}?per_page=1" 2>/dev/null \
+  order="$(download -m 30 --retry 1 "https://api.github.com/repos/${FELIS_REPO}/compare/${release}...${BASH_REMATCH[1]}?per_page=1" 2>/dev/null \
     | grep -Eo '"status": *"(ahead|behind|identical|diverged)"' || true)"
+  [ -n "$order" ] || return 2
   [[ "${order%%$'\n'*}" == *'"ahead"' ]]
 }
 
-# refuse_downgrade stops a run that would put an older release over the installed Felis; an order that cannot be determined stops nothing.
+# refuse_downgrade stops a run that would put an older release over the installed Felis, or one of unknown age unless FELIS_SKIP_VERSION_CHECK=1 is set.
 refuse_downgrade() {
-  local have advice
+  local have advice order=0
   [ "$CHANNEL" != "dev" ] || return 0
   have="$(installed_version)"
-  [ -n "$have" ] && newer_than_release "$have" "$CHANNEL" || return 0
+  [ -n "$have" ] || return 0
+  newer_than_release "$have" "$CHANNEL" || order=$?
+  [ "$order" -ne 1 ] || return 0
+  if [ "$order" -eq 2 ]; then
+    [ "${FELIS_SKIP_VERSION_CHECK:-0}" != 1 ] || return 0
+    die "this installation runs the development snapshot ${have}, and api.github.com did not tell whether ${CHANNEL} is newer; an older version cannot use the database of a newer one. Rerun once this host reaches api.github.com, or with --dev to update to the newest development snapshot. If you know that ${CHANNEL} is newer, rerun with FELIS_SKIP_VERSION_CHECK=1 set after sudo. Felis was not changed"
+  fi
   case "$have" in
     dev-*) advice="Rerun with --dev to update to the newest development snapshot, or wait for a release that is newer than the installed snapshot" ;;
     *) advice="Rerun with --version ${have} or a newer release" ;;
@@ -1138,16 +1466,36 @@ require_longhorn_space() {
   die "the disk that holds ${LONGHORN_DIR} has ${size} GiB with ${avail} GiB free; a controller of a highly available cluster needs a disk of at least ${need_size} GiB with at least ${need_free} GiB free. Each controller keeps a full copy of the platform's volumes (${HA_VOLUMES_GIB} GiB), and Longhorn leaves part of the disk unused. Enlarge the disk or mount another one at ${LONGHORN_DIR}, then rerun. Nothing was changed"
 }
 
+# refuse_release_without_ha stops --ha and --join-controller before k3s is installed when the chart of the chosen release has no high availability.
+refuse_release_without_ha() {
+  local values
+  [ -n "$HA_MODE" ] && [ "$CHANNEL" != "dev" ] || return 0
+  values="$(helm show values "$CHART_OCI" --version "${CHANNEL#v}")" || die "could not read the Felis chart ${CHANNEL#v} from ${CHART_OCI}; rerun this installer"
+  grep -q '^controllerHA:' <<< "$values" \
+    || die "Felis ${CHANNEL} has no high availability for controllers; rerun with --dev added, or with the --version of a release that has it. k3s and Felis were not changed"
+}
+
+# drop_unused_ha_settings removes what a failed --ha or --join-controller run left in the k3s settings, which would make this plain installation a highly available one.
+drop_unused_ha_settings() {
+  [ -z "$HA_MODE" ] && [ -f "$HA_CONFIG" ] && [ ! -d "$K3S_ETCD_DIR" ] && ! systemctl is-active --quiet k3s || return 0
+  log "removing the k3s settings an unfinished --ha or --join-controller run left; this run installs a single controller."
+  systemctl stop k3s >/dev/null 2>&1 || true
+  rm -f "$HA_CONFIG" /etc/rancher/k3s/felis-server-token
+}
+
 require_kernel_modules
 if [ "$MODE" = "controller" ]; then
   ! systemctl cat k3s-agent >/dev/null 2>&1 \
     || die "this host is a k3s worker (k3s-agent.service), which a controller cannot share; remove it first with: sudo /usr/local/bin/k3s-agent-uninstall.sh"
+  require_k3s_kubeconfig
   check_ports_free
   refuse_foreign_namespaces
   refuse_downgrade
   require_longhorn_space
-  check_update_window
+  check_update_window "Nothing was changed"
   install_helm
+  refuse_release_without_ha
+  drop_unused_ha_settings
 elif systemctl cat k3s >/dev/null 2>&1; then
   die "this host runs a k3s server (k3s.service), which a worker cannot share; install the worker on another host, or uninstall that k3s first"
 fi
@@ -1155,19 +1503,89 @@ fi
 configure_firewalld_for_k3s
 ensure_swap
 
+# configure_registry_mirror lets the containerd of the service $1 pull server images from the registry in namespace $2 through its Service address $3.
+configure_registry_mirror() {
+  local service="${1:-k3s}" ns="${2:-$NAMESPACE}" ip="${3:-}" file=/etc/rancher/k3s/registries.yaml tmp
+  [ -n "$ip" ] || ip="$(/usr/local/bin/k3s kubectl -n "$ns" get service registry -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
+  if [ -z "$ip" ]; then
+    log "WARNING: could not read the registry Service address; servers cannot start until ${file} mirrors registry.${ns}.svc:5000."
+    return 0
+  fi
+  [[ "$ip" != *:* ]] || ip="[${ip}]"
+  tmp="$(mktemp)"
+  printf 'mirrors:\n  "registry.%s.svc:5000":\n    endpoint:\n      - "http://%s:5000"\n' "$ns" "$ip" > "$tmp"
+  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
+  if [ -f "$file" ] && ! { [ "$(wc -l < "$file")" = 4 ] && grep -qxF "  \"registry.${ns}.svc:5000\":" "$file"; }; then
+    rm -f "$tmp"
+    grep -qF "\"http://${ip}:5000\"" "$file" \
+      || log "WARNING: ${file} has other mirrors; add registry.${ns}.svc:5000 -> http://${ip}:5000 to it and restart ${service} so servers can start."
+    return 0
+  fi
+  install -m 0600 "$tmp" "$file"
+  rm -f "$tmp"
+  log "restarting ${service} to load the registry mirror (registry.${ns}.svc:5000 -> http://${ip}:5000)..."
+  systemctl restart "$service" || die_k3s "${service} did not start again with the registry mirror" "$service"
+  [ "$service" != k3s ] || wait_node_ready 60 || die_k3s "k3s did not come back after loading the registry mirror"
+}
+
+# refresh_worker_mirror gives this joined worker the address of the registry, which changes when Felis is installed again.
+refresh_worker_mirror() {
+  local found=""
+  for _ in $(seq 1 10); do
+    found="$(/usr/local/bin/k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig --request-timeout=10s get services -A \
+      -l app.kubernetes.io/name=felis,app.kubernetes.io/component=registry \
+      -o jsonpath='{range .items[*]}{.metadata.namespace} {.spec.clusterIP}{"\n"}{end}' 2>/dev/null)" && break
+    sleep 2
+  done
+  if [[ "$found" =~ ^([a-z0-9-]+)\ ([0-9A-Fa-f.:]+)$ ]]; then
+    configure_registry_mirror k3s-agent "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    return 0
+  fi
+  log "WARNING: could not read the address of the Felis registry; if servers on this worker stay in ImagePullBackOff, rerun this command once Felis runs on the controller."
+}
+
+NODE_NAME_FILE=/etc/rancher/k3s/config.yaml.d/05-node-name.yaml
+
+# pin_node_name writes $1 as the k3s node name unless the settings already hold one, so renaming the host does not register a second node.
+pin_node_name() {
+  local tmp units=/etc/systemd/system
+  [ ! -f "$NODE_NAME_FILE" ] || return 0
+  if grep -qsE '^(node-name|with-node-id):' /etc/rancher/k3s/config.yaml /etc/rancher/k3s/config.yaml.d/*.yaml \
+    || grep -qsE -- '--node-name|--with-node-id|K3S_NODE_NAME' "$units"/k3s.service "$units"/k3s.service.env "$units"/k3s-agent.service "$units"/k3s-agent.service.env; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$NODE_NAME_FILE")"
+  tmp="$(mktemp)"
+  printf 'node-name: "%s"\n' "$1" > "$tmp"
+  install -m 0600 "$tmp" "$NODE_NAME_FILE"
+  rm -f "$tmp"
+}
+
+# running_node_name prints the name k3s runs this host as, or nothing while the cluster does not answer.
+running_node_name() {
+  { /usr/local/bin/k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig --request-timeout=10s auth whoami \
+    -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true; } | sed -n 's/^system:node://p'
+}
+
 if [ "$MODE" = "worker" ]; then
   have="$(installed_k3s_version)"
   controller="$(controller_k3s_version)"
   joined=false
-  if [ -f /var/lib/rancher/k3s/agent/kubelet.kubeconfig ]; then
+  if [ -f /var/lib/rancher/k3s/agent/kubelet.kubeconfig ] && systemctl cat k3s-agent >/dev/null 2>&1; then
     joined=true
     log "this worker has already joined a controller; updating its software."
+    node_name="$(running_node_name)"
+    [ -z "$node_name" ] || pin_node_name "$node_name"
   fi
-  if [ ! -x /usr/local/bin/k3s ] || ! systemctl cat k3s-agent >/dev/null 2>&1; then
+  if ! systemctl cat k3s-agent >/dev/null 2>&1; then
     log "installing k3s agent binary ${K3S_VERSION} (not started yet)..."
     run_verified_k3s_installer worker
   elif [ -z "$have" ]; then
-    log "the k3s binary is damaged; installing k3s ${K3S_VERSION} again..."
+    log "the k3s binary is missing or damaged; installing k3s ${K3S_VERSION} again..."
     install_k3s_binary k3s-agent
   elif [ "$joined" = "true" ] && [ -z "$controller" ] && [ "$have" != "$K3S_VERSION" ]; then
     log "WARNING: could not read the controller's k3s version; k3s on this worker stays at ${have}. Rerun once the controller answers."
@@ -1182,10 +1600,14 @@ if [ "$MODE" = "worker" ]; then
   if [ "$joined" = "true" ] && [ -z "$have" ]; then
     log "WARNING: could not read the controller's k3s version; this worker now runs k3s ${K3S_VERSION}. If the controller runs an older k3s, update the controller."
   fi
+  if [ "$joined" = "true" ]; then
+    systemctl enable --now --no-block k3s-agent >/dev/null 2>&1 || die_k3s "could not start k3s-agent" k3s-agent
+  fi
   install_shell_profile
   install_felis_cli
   link_host_commands
   if [ "$joined" = "true" ]; then
+    refresh_worker_mirror
     log "worker software updated; this worker stays joined and needs no new token or approval."
   else
     log "worker software installed."
@@ -1197,27 +1619,10 @@ if [ "$MODE" = "worker" ]; then
   exit 0
 fi
 
-NODE_NAME_FILE=/etc/rancher/k3s/config.yaml.d/05-node-name.yaml
-
 controller_node_name() {
   local name
   name="$(awk -F'"' '/^node-name:/ { print $2; exit }' "$NODE_NAME_FILE" 2>/dev/null || true)"
   printf '%s\n' "${name:-$(uname -n | tr '[:upper:]' '[:lower:]')}"
-}
-
-# pin_node_name writes $1 as the k3s node name unless the settings already hold one, so renaming the host does not register a second node.
-pin_node_name() {
-  local tmp
-  [ ! -f "$NODE_NAME_FILE" ] || return 0
-  if grep -qsE '^node-name:' /etc/rancher/k3s/config.yaml /etc/rancher/k3s/config.yaml.d/*.yaml \
-    || grep -qsE -- '--node-name|K3S_NODE_NAME' /etc/systemd/system/k3s.service /etc/systemd/system/k3s.service.env; then
-    return 0
-  fi
-  mkdir -p "$(dirname "$NODE_NAME_FILE")"
-  tmp="$(mktemp)"
-  printf 'node-name: "%s"\n' "$1" > "$tmp"
-  install -m 0600 "$tmp" "$NODE_NAME_FILE"
-  rm -f "$tmp"
 }
 
 # first_node_of_host prints the oldest control-plane node registered from the machine that runs node $1.
@@ -1239,8 +1644,7 @@ reclaim_renamed_node() {
     pin_node_name "$current"
     return 0
   fi
-  running="$(/usr/local/bin/k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true)"
-  running="${running#system:node:}"
+  running="$(running_node_name)"
   if [ ! -f "$NODE_NAME_FILE" ]; then
     # A k3s that has just started under a new name registers its node a moment later.
     wait_node_ready 30 "${running:-$current}" || true
@@ -1251,24 +1655,42 @@ reclaim_renamed_node() {
   pinned="$(sed -n 's/^node-name: "\(.*\)"$/\1/p' "$NODE_NAME_FILE")"
   [ -n "$pinned" ] && [ -n "$running" ] && [ "$pinned" != "$running" ] || return 0
   log "k3s runs this host as ${running}, but its volumes are on ${pinned}; restarting k3s as ${pinned}..."
-  systemctl restart k3s
-  wait_node_ready 90 "$pinned" || die "k3s node ${pinned} did not become Ready after the restart; see: journalctl -u k3s -n 50"
+  systemctl restart k3s || die_k3s "k3s did not start again"
+  wait_node_ready 90 "$pinned" || die_k3s "the k3s node ${pinned} did not become Ready after the restart"
   /usr/local/bin/k3s kubectl delete node "$running" --wait=false >/dev/null 2>&1 || true
+}
+
+# foreign_node_address prints an address the node $1 registered that this host does not hold.
+foreign_node_address() {
+  local registered held a
+  registered="$(/usr/local/bin/k3s kubectl get node "$1" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
+  held="$({ ip -o addr show 2>/dev/null || true; } | awk '{ split($4, a, "/"); print a[1] }')"
+  [ -n "$held" ] || return 0
+  for a in $registered; do
+    grep -qxF "$a" <<< "$held" || { printf '%s\n' "$a"; return 0; }
+  done
 }
 
 # follow_host_address restarts k3s when this node still carries an address the host no longer holds, so it registers the current one.
 follow_host_address() {
-  local node registered held a
-  node="$(controller_node_name)"
-  registered="$(/usr/local/bin/k3s kubectl get node "$node" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
-  held="$(ip -o addr show 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }')"
-  for a in $registered; do
-    if ! grep -qxF "$a" <<< "$held"; then
-      log "this host no longer holds ${a}, the address its k3s node registered; restarting k3s so the node takes the current address..."
-      systemctl restart k3s
-      return 0
-    fi
+  local gone
+  gone="$(foreign_node_address "$(controller_node_name)")"
+  [ -n "$gone" ] || return 0
+  log "this host no longer holds ${gone}, the address its k3s node registered; restarting k3s so the node takes the current address..."
+  systemctl restart k3s || die_k3s "k3s did not start again"
+}
+
+# refuse_taken_node_name stops a controller whose name belongs to another machine of the cluster, because k3s would never register this host.
+refuse_taken_node_name() {
+  local name
+  [ "$HA_MODE" = "join" ] || ha_installed || return 0
+  name="$(controller_node_name)"
+  for _ in $(seq 1 30); do
+    [ -n "$(foreign_node_address "$name")" ] && [ -z "$(running_node_name)" ] || return 0
+    sleep 2
   done
+  rm -f "$NODE_NAME_FILE"
+  die "the cluster already has a node named ${name} on another host, so k3s does not register this one. Give this host a name of its own (sudo hostnamectl set-hostname <name>), then rerun this installer with the same options. Felis was not changed"
 }
 
 # Felis admits only kubelets that register quarantined, and a restarted controller registers again; its existing Node keeps its own taints.
@@ -1307,7 +1729,13 @@ configure_ha_k3s() {
   rm -f "$tmp"
 }
 
-if [ -n "$HA_MODE" ] && [ -f /etc/rancher/k3s/k3s.yaml ] && ! ha_installed; then
+# runs_without_ha succeeds when this host already has a k3s that --ha and --join-controller must leave alone: one that has run without them, or one this installer did not set up.
+runs_without_ha() {
+  ! ha_installed || return 1
+  [ -f "$KUBECONFIG" ] || { systemctl cat k3s >/dev/null 2>&1 && [ ! -f "$HA_CONFIG" ] && [ ! -f "$NODE_NAME_FILE" ]; }
+}
+
+if [ -n "$HA_MODE" ] && runs_without_ha; then
   die "this host already runs k3s without Felis's high availability, which starts from a fresh install: copy the backups off-site and rebuild the installation on controllers installed with --ha (https://docs.felismc.com/en/guide/distributed#controller-ha)"
 fi
 if [ -n "$HA_MODE" ]; then
@@ -1321,10 +1749,13 @@ fi
 start_k3s() {
   systemctl is-active --quiet k3s && return 0
   log "k3s is not running; starting it..."
-  systemctl enable --now --no-block k3s >/dev/null 2>&1 || die "could not start k3s; see: journalctl -u k3s -n 50"
+  systemctl enable --now --no-block k3s >/dev/null 2>&1 || die_k3s "could not start k3s"
+  K3S_STARTED=1
 }
 
-if [ -f /etc/rancher/k3s/k3s.yaml ] && systemctl cat k3s >/dev/null 2>&1; then
+K3S_STARTED=0
+NAME_CHANGED=0
+if systemctl cat k3s >/dev/null 2>&1; then
   have="$(installed_k3s_version)"
   if [ -z "$have" ]; then
     log "the k3s binary is missing; installing k3s ${K3S_VERSION} for the existing service..."
@@ -1337,15 +1768,24 @@ if [ -f /etc/rancher/k3s/k3s.yaml ] && systemctl cat k3s >/dev/null 2>&1; then
     log "k3s ${have} already installed"
   fi
   start_k3s
-  follow_host_address
+  if { [ "$HA_MODE" = "join" ] || ha_installed; } && [ ! -f "$NODE_NAME_FILE" ]; then
+    # An earlier run dropped a name another machine uses, and this host registers with its current one.
+    pin_node_name "$(uname -n | tr '[:upper:]' '[:lower:]')"
+    [ ! -f "$NODE_NAME_FILE" ] || NAME_CHANGED=1
+  fi
+  if [ "$NAME_CHANGED" = 1 ]; then
+    systemctl restart --no-block k3s || die_k3s "could not restart k3s"
+  else
+    follow_host_address
+  fi
 else
   pin_node_name "$(uname -n | tr '[:upper:]' '[:lower:]')"
   log "installing k3s controller ${K3S_VERSION}..."
   run_verified_k3s_installer controller
+  K3S_STARTED=1
 fi
 
 install_shell_profile
-export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 # label_controller_nodes marks the controllers; under high availability it also gives each one a Longhorn disk and admits a joined one.
 label_controller_nodes() {
@@ -1364,21 +1804,31 @@ label_controller_nodes() {
   done
 }
 
-# wait_node_ready polls $1 times, two seconds apart, until one of the nodes named after it (or any node) is Ready.
+# wait_node_ready polls $1 times, two seconds apart, until one of the nodes named after it (or any node) is Ready, cordoned or not.
 wait_node_ready() {
   local tries="$1"
   shift
   for _ in $(seq 1 "$tries"); do
-    /usr/local/bin/k3s kubectl get nodes "$@" 2>/dev/null | grep " Ready " >/dev/null && return 0
+    /usr/local/bin/k3s kubectl get nodes "$@" 2>/dev/null | awk '$2 ~ /^Ready(,|$)/ { ready = 1 } END { exit !ready }' && return 0
     sleep 2
   done
   return 1
 }
 
-# k3s_fault prints the last fatal error k3s logged in the past five minutes, or the last error when none was fatal.
-k3s_fault() {
-  { journalctl -u k3s --since -5min --no-pager -o cat 2>/dev/null || true; } |
-    awk '/level=fatal/ { fatal = $0 } /level=error/ { error = $0 } END { print (fatal ? fatal : error) }'
+controller_count() {
+  { /usr/local/bin/k3s kubectl get nodes -l node-role.kubernetes.io/control-plane -o name 2>/dev/null || true; } | wc -l
+}
+
+# report_cordon stops on the only controller while it is closed to new Pods, where nothing this run installs could start; another controller can run the platform.
+report_cordon() {
+  local node
+  node="$(controller_node_name)"
+  [ "$(/usr/local/bin/k3s kubectl get node "$node" -o jsonpath='{.spec.unschedulable}' 2>/dev/null || true)" = "true" ] || return 0
+  if [ "$(controller_count)" -gt 1 ]; then
+    log "WARNING: this controller is cordoned and starts no Pods; open it again with: sudo k3s kubectl uncordon ${node}"
+    return 0
+  fi
+  die "this controller is cordoned, so the platform could not start on it again; run: sudo k3s kubectl uncordon ${node}, then rerun. Felis was not changed"
 }
 
 # refuse_join_without_ha stops a controller that joined a cluster whose Felis runs without high availability.
@@ -1390,19 +1840,24 @@ refuse_join_without_ha() {
   die "Felis on this cluster was installed without --ha and takes no further controller. Take this host out again in this order: sudo /usr/local/bin/k3s kubectl --server ${JOIN_SERVER} delete node $(controller_node_name) && sudo /usr/local/bin/k3s-uninstall.sh. Several controllers need an installation started with --ha (https://docs.felismc.com/en/guide/distributed#controller-ha)"
 }
 
-# A joining controller waits for its own node; the others are Ready already.
+# A controller that registers under a new name waits for its own node; the others are Ready already.
 READY_NODE=()
-[ "$HA_MODE" != "join" ] || READY_NODE=("$(controller_node_name)")
+if [ "$HA_MODE" = "join" ] || [ "$NAME_CHANGED" = 1 ]; then
+  READY_NODE=("$(controller_node_name)")
+fi
 log "waiting for k3s node to become Ready..."
 if ! wait_node_ready 90 "${READY_NODE[@]+"${READY_NODE[@]}"}"; then
-  fault="$(k3s_fault)"
-  die "k3s node did not become Ready in time${fault:+ (k3s: ${fault})}; see: systemctl status k3s and journalctl -u k3s -n 50"
+  require_k3s_kubeconfig
+  die_k3s "k3s node did not become Ready in time"
 fi
 # The first checks found nothing on a k3s that was stopped or not installed yet.
 refuse_foreign_namespaces
 refuse_downgrade
+refuse_taken_node_name
 refuse_join_without_ha
+recheck_update_window "k3s runs on this host, and Felis was not changed"
 reclaim_renamed_node
+report_cordon
 label_controller_nodes
 
 # allow_cluster_peers opens this controller to every other controller and worker, which a highly available cluster reaches it from.
@@ -1458,6 +1913,44 @@ install_iscsi() {
   fi
 }
 
+# helm_record prints the status of the newest revision of the Helm release $1 in the namespace $2 and the Unix time of its last change.
+helm_record() {
+  { /usr/local/bin/k3s kubectl -n "$2" get secret -l "owner=helm,name=$1" \
+    -o jsonpath='{range .items[*]}{.metadata.labels.version} {.metadata.labels.status} {.metadata.labels.createdAt} {.metadata.labels.modifiedAt}{"\n"}{end}' 2>/dev/null || true; } \
+    | sort -n | awk 'END { print $2, ($4 > $3 ? $4 : $3) }'
+}
+
+# remove_felis_programs deletes the control plane's workloads, into which Helm would only merge the chart, and gives the database time to close its files.
+remove_felis_programs() {
+  /usr/local/bin/k3s kubectl -n "$NAMESPACE" delete deployments,daemonsets,cronjobs -l app.kubernetes.io/name=felis || return 1
+  /usr/local/bin/k3s kubectl -n "$NAMESPACE" wait --for=delete pod -l app.kubernetes.io/name=felis,app.kubernetes.io/component=postgres --timeout=2m >/dev/null 2>&1 || true
+}
+
+# recover_stuck_helm_release clears what an interrupted install, upgrade or uninstall left of the Helm release $1 in the namespace $2.
+recover_stuck_helm_release() {
+  local release="$1" ns="$2" status changed controllers started="$SECONDS" limit=1200 waiting=""
+  controllers="$(controller_count)"
+  while read -r status changed < <(helm_record "$release" "$ns") && [[ "$status" =~ ^(pending-|uninstalling$) ]]; do
+    [ "$controllers" -gt 1 ] && [ $(( $(date +%s) - ${changed:-0} )) -lt "$limit" ] && [ $(( SECONDS - started )) -lt "$limit" ] || break
+    [ -n "$waiting" ] || log "the Helm release ${release} is ${status}, so another controller may still be working on it; waiting for up to $(( limit / 60 )) minutes..."
+    waiting=1
+    sleep 5
+  done
+  case "$status" in
+    pending-install|uninstalling)
+      log "an install or uninstall of ${release} was interrupted (${status}); installing over what it left..."
+      [ "$release" != felis ] || remove_felis_programs || return 1
+      # Without its records Helm installs the release anew and takes over the objects that are still there.
+      /usr/local/bin/k3s kubectl -n "$ns" delete secret -l "owner=helm,name=${release}"
+      ;;
+    pending-upgrade|pending-rollback)
+      # Deleting the unfinished revision's record lets this run upgrade from the last revision without re-applying an older manifest.
+      log "an upgrade of ${release} was interrupted (${status}); discarding its unfinished Helm revision..."
+      /usr/local/bin/k3s kubectl -n "$ns" delete secret -l "owner=helm,name=${release},status=${status}"
+      ;;
+  esac
+}
+
 # install_longhorn keeps the controllers' volumes as Longhorn replicas; worker volumes stay on the default local-path class.
 install_longhorn() {
   local chart="${WORK_DIR}/longhorn-${LONGHORN_VERSION}.tgz" controller=felis.node-restriction.kubernetes.io/role=controller apply
@@ -1465,6 +1958,7 @@ install_longhorn() {
   download "https://github.com/longhorn/charts/releases/download/longhorn-${LONGHORN_VERSION}/longhorn-${LONGHORN_VERSION}.tgz" -o "$chart" \
     || die "failed to download the Longhorn ${LONGHORN_VERSION} chart"
   verify_sha256 "$chart" "$LONGHORN_CHART_SHA256" "Longhorn chart ${LONGHORN_VERSION}"
+  recover_stuck_helm_release longhorn longhorn-system || die "could not clear the interrupted Helm release longhorn; rerun this installer once k3s answers"
   log "installing Longhorn ${LONGHORN_VERSION} on the controllers..."
   if ! helm upgrade --install longhorn "$chart" --namespace longhorn-system --create-namespace \
     --set persistence.defaultClass=false \
@@ -1484,23 +1978,6 @@ if ha_installed; then
   install_iscsi
   install_longhorn
 fi
-
-# recover_stuck_helm_release clears a Helm release that an interrupted install or upgrade left pending.
-recover_stuck_helm_release() {
-  local status
-  status="$(helm history felis -n "$NAMESPACE" --max 1 -o json 2>/dev/null | sed -n 's/.*"status":"\([^"]*\)".*/\1/p' || true)"
-  case "$status" in
-    pending-install)
-      log "previous install was interrupted (${status}); cleaning up stuck Helm release..."
-      helm uninstall felis -n "$NAMESPACE" --no-hooks
-      ;;
-    pending-upgrade|pending-rollback)
-      # Deleting the unfinished revision's record lets this run upgrade from the last revision without re-applying an older manifest.
-      log "previous upgrade was interrupted (${status}); discarding its unfinished Helm revision..."
-      /usr/local/bin/k3s kubectl -n "$NAMESPACE" delete secret -l "owner=helm,name=felis,status=${status}"
-      ;;
-  esac
-}
 
 # host_cidrs prints a single-host CIDR for each IP address on stdin and drops other lines.
 host_cidrs() {
@@ -1574,13 +2051,19 @@ public_address_args() {
 
 # server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included, and off the ranges the release already denies.
 server_egress_deny_args() {
+  local release stored="" nodes
+  release="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get secret -l owner=helm,name=felis -o name --request-timeout=30s)" \
+    || die "could not read the Helm release felis; rerun this installer"
+  [ -z "$release" ] || stored="$(helm get values felis -n "$NAMESPACE" -o json)" \
+    || die "could not read the values of the Helm release felis; rerun this installer"
+  nodes="$(/usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[*]}{.address}{"\n"}{end}{end}')" \
+    || die "could not read the addresses of the k3s nodes; rerun this installer"
   {
-    helm get values felis -n "$NAMESPACE" -o json 2>/dev/null \
-      | sed -n 's/.*"serverEgressDenyCIDRs":\[\([^]]*\)\].*/\1/p' | tr -d '" ' | tr ',' '\n' || true
+    sed -n 's/.*"serverEgressDenyCIDRs":\[\([^]]*\)\].*/\1/p' <<< "$stored" | tr -d '" ' | tr ',' '\n'
     {
       printf '%s\n' "${PUBLIC_ADDRESS_ARGS[@]+"${PUBLIC_ADDRESS_ARGS[@]##*=}"}"
       ip -o addr show scope global 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" { split($4, a, "/"); print a[1] }'
-      /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[*]}{.address}{"\n"}{end}{end}' 2>/dev/null
+      printf '%s\n' "$nodes"
     } | host_cidrs
   } | list_set_args networkPolicies.serverEgressDenyCIDRs
 }
@@ -1608,7 +2091,7 @@ apply_chart_crds() {
 run_helm() {
   local chart="$1" apply
   shift
-  recover_stuck_helm_release
+  recover_stuck_helm_release felis "$NAMESPACE" || return 1
   apply_chart_crds "$chart" || return 1
   apply="$(helm_apply_flag)"
   helm upgrade --install felis "$chart" \
@@ -1617,29 +2100,56 @@ run_helm() {
     ${apply:+"$apply"} "$@"
 }
 
+# restore_reclaim_policies gives the volumes that an uninstall set to Retain the reclaim policy it noted on them.
+restore_reclaim_policies() {
+  local volumes pv policy
+  volumes="$(/usr/local/bin/k3s kubectl get pv \
+    -o jsonpath='{range .items[?(@.status.phase=="Bound")]}{.metadata.name} {.metadata.annotations.felis\.lolicon\.best/reclaim-policy}{"\n"}{end}')" \
+    || { log "WARNING: could not list the volumes, so those an uninstall set to Retain keep their directories when their servers are deleted; run this install command again."; return 0; }
+  while read -r pv policy; do
+    [ -n "$policy" ] || continue
+    /usr/local/bin/k3s kubectl patch pv "$pv" \
+      -p "{\"metadata\":{\"annotations\":{\"felis.lolicon.best/reclaim-policy\":null}},\"spec\":{\"persistentVolumeReclaimPolicy\":\"${policy}\"}}" >/dev/null \
+      || log "WARNING: could not set the volume ${pv} back to ${policy}; run this install command again."
+  done <<< "$volumes"
+}
+
+# announce_mode names the mode this run deploys, as far as the chart values $1 of $2 have it; Helm would ignore a mode the chart does not know.
+announce_mode() {
+  local values="$1" version="$2"
+  if ha_installed; then
+    grep -q '^controllerHA:' <<< "$values" \
+      || die "the controllers of this cluster are highly available, and Felis ${version} has no such mode; rerun with --dev, or with the --version of a release that has it. Felis was not changed"
+    log "the controllers are highly available; deploying in multi-node mode with replicated volumes."
+  elif [ "${#DISTRIBUTED_ARGS[@]}" -gt 0 ] && grep -q '^distributed:' <<< "$values"; then
+    log "a worker node has joined; deploying in multi-node mode."
+  elif [ "${#DISTRIBUTED_ARGS[@]}" -gt 0 ]; then
+    log "WARNING: a worker node has joined, but Felis ${version} has no multi-node mode, so all servers stay on this controller."
+  fi
+}
+
 # deploy_chart installs one published chart after checking that it pins its image by digest and, for a release, names that release.
 deploy_chart() {
-  local version="$1" release="$2" dir chart app_version
+  local version="$1" release="$2" dir chart app_version values
   shift 2
   dir="$(mktemp -d -p "$WORK_DIR")"
   helm pull "$CHART_OCI" --version "$version" -d "$dir" >/dev/null || die "could not pull the Felis chart ${version} from ${CHART_OCI}"
   chart="$(find "$dir" -maxdepth 1 -name '*.tgz' -print -quit)"
   app_version="$(helm show chart "$chart" | awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }')"
-  if { [ -n "$release" ] && [ "$app_version" != "$release" ]; } || ! grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$' < <(helm show values "$chart"); then
+  values="$(helm show values "$chart")"
+  if { [ -n "$release" ] && [ "$app_version" != "$release" ]; } || ! grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$' <<< "$values"; then
     die "the chart ${version} at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
   fi
+  announce_mode "$values" "$app_version"
   run_helm "$chart" "$@" || die "Helm deployment of ${chart##*/} failed; see the Helm output above"
+  restore_reclaim_policies
 }
 
 WORKER_INSTALL=""
 mapfile -t PUBLIC_ADDRESS_ARGS < <(public_address_args)
-mapfile -t EGRESS_DENY_ARGS < <(server_egress_deny_args)
+egress_deny="$(server_egress_deny_args)" || exit 1
+mapfile -t EGRESS_DENY_ARGS < <(printf '%s' "$egress_deny")
 mapfile -t DISTRIBUTED_ARGS < <(distributed_args)
-if ha_installed; then
-  log "the controllers are highly available; deploying in multi-node mode with replicated volumes."
-elif [ "${#DISTRIBUTED_ARGS[@]}" -gt 0 ]; then
-  log "a worker node has joined; deploying in multi-node mode."
-fi
 HELM_EULA_ARGS=()
 if [ "$ACCEPT_EULA" = "true" ]; then
   HELM_EULA_ARGS=(--set "velocity.lobbyEula=true")
@@ -1650,10 +2160,11 @@ if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.
   deploy_chart '>=0.0.0-main.0 <0.0.0-n' "" "${HELM_ARGS[@]}"
+  WORKER_INSTALL="curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/main/deploy/install.sh | sudo bash -s -- --worker --dev"
 else
   log "deploying Felis (${CHANNEL}) via Helm..."
   deploy_chart "${CHANNEL#v}" "$CHANNEL" "${HELM_ARGS[@]}"
-  worker_sha="$(download "https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/SHA256SUMS" | release_sum "felis-linux-${arch}" || true)"
+  worker_sha="$(download -m 30 --retry 1 "https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/SHA256SUMS" | release_sum "felis-linux-${arch}" || true)"
   if [[ "$worker_sha" =~ ^[0-9a-f]{64}$ ]]; then
     WORKER_INSTALL="curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/${CHANNEL}/deploy/install.sh | sudo bash -s -- --worker --version ${CHANNEL} --cli-sha256 ${worker_sha}"
   else
@@ -1661,46 +2172,49 @@ else
   fi
 fi
 
+WORKER_COMMAND="${WORKER_INSTALL:-curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/main/deploy/install.sh | sudo bash -s -- --worker}"
+
 install_controller_cli_wrapper
 link_host_commands
 
-# configure_registry_mirror lets containerd pull server images from the in-cluster registry through its Service address.
-configure_registry_mirror() {
-  local file=/etc/rancher/k3s/registries.yaml ip tmp
-  ip="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get service registry -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
-  if [ -z "$ip" ]; then
-    log "WARNING: could not read the registry Service address; servers cannot start until ${file} mirrors registry.${NAMESPACE}.svc:5000."
-    return 0
+# report_old_mirrors names the nodes that still pull from the registry address in the mirror $1 when this run replaced it.
+report_old_mirrors() {
+  local workers
+  [ "$HA_MODE" != "join" ] && [ "$1" != "$(cat /etc/rancher/k3s/registries.yaml 2>/dev/null || true)" ] || return 0
+  workers="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
+  if [ -n "$workers" ]; then
+    log "WARNING: the platform's registry has a new address, which these workers need before servers can start on them: ${workers// /, }"
+    log "  give it to each one by running on it: ${WORKER_COMMAND}"
   fi
-  tmp="$(mktemp)"
-  printf 'mirrors:\n  "registry.%s.svc:5000":\n    endpoint:\n      - "http://%s:5000"\n' "$NAMESPACE" "$ip" > "$tmp"
-  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
-    rm -f "$tmp"
-    return 0
-  fi
-  # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
-  if [ -f "$file" ] && ! { [ "$(wc -l < "$file")" = 4 ] && grep -qxF "  \"registry.${NAMESPACE}.svc:5000\":" "$file"; }; then
-    rm -f "$tmp"
-    grep -qF "\"http://${ip}:5000\"" "$file" \
-      || log "WARNING: ${file} has other mirrors; add registry.${NAMESPACE}.svc:5000 -> http://${ip}:5000 to it and restart k3s so servers can start."
-    return 0
-  fi
-  install -m 0600 "$tmp" "$file"
-  rm -f "$tmp"
-  log "restarting k3s to load the registry mirror (registry.${NAMESPACE}.svc:5000 -> http://${ip}:5000)..."
-  systemctl restart k3s
-  wait_node_ready 60 || die "k3s did not come back after loading the registry mirror"
+  [ "$(controller_count)" -le 1 ] || log "WARNING: the other controllers need the new address of the platform's registry too; run this install command on each of them."
 }
 
+mirror_before="$(cat /etc/rancher/k3s/registries.yaml 2>/dev/null || true)"
 configure_registry_mirror
+report_old_mirrors "$mirror_before"
+
+# api_updated succeeds when at least one Ready Pod of felis-api belongs to the version just deployed.
+api_updated() {
+  local generation observed replicas updated ready
+  IFS='|' read -r generation observed replicas updated ready < <(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get deploy felis-api \
+    -o jsonpath='{.metadata.generation}|{.status.observedGeneration}|{.status.replicas}|{.status.updatedReplicas}|{.status.readyReplicas}{"\n"}' 2>/dev/null) || return 1
+  [ "$generation" = "$observed" ] && [ "${updated:-0}" -ge 1 ] && [ "${ready:-0}" -gt "$(( ${replicas:-0} - ${updated:-0} ))" ]
+}
+
+# report_postgres prints the log of a database that is not Ready, because felis-api starts only after it.
+report_postgres() {
+  local state
+  state="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get deploy felis-postgres -o jsonpath='ready={.status.readyReplicas}' 2>/dev/null || true)"
+  [ "$state" = "ready=" ] || return 0
+  log "felis-api waits for PostgreSQL, which is not Ready; its recent logs:"
+  /usr/local/bin/k3s kubectl -n "$NAMESPACE" logs deploy/felis-postgres --all-containers --tail=20 2>/dev/null || true
+}
 
 wait_for_api_ready() {
   log "waiting for felis-api to become Ready..."
   local last_state=""
   for _ in $(seq 1 100); do
-    local ready
-    ready="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get deploy felis-api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
-    if [ "${ready:-0}" -ge 1 ] 2>/dev/null; then
+    if api_updated; then
       log "felis-api is Ready."
       return 0
     fi
@@ -1720,6 +2234,7 @@ wait_for_api_ready() {
   done
   log "felis-api did not become Ready in time; current pods:"
   /usr/local/bin/k3s kubectl -n "$NAMESPACE" get pods || true
+  report_postgres
   return 1
 }
 
@@ -1734,14 +2249,44 @@ report_lagging_workers() {
     | awk -v want="$want" 'NF == 2 && $2 != want { printf "%s%s (%s)", sep, $1, $2; sep = ", " }')"
   [ -n "$want" ] && [ -n "$lagging" ] || return 0
   log "WARNING: these workers run a different k3s than this controller (${want}): ${lagging}"
-  log "  update each one by running on it: ${WORKER_INSTALL:-curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/main/deploy/install.sh | sudo bash -s -- --worker}"
+  log "  update each one by running on it: ${WORKER_COMMAND}"
 }
 
 report_lagging_workers
 
+# report_worker_firewalls names what the workers of the cluster have to open for a controller that has just joined.
+report_worker_firewalls() {
+  local workers address
+  [ "$HA_MODE" = "join" ] || return 0
+  workers="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
+  address="$(/usr/local/bin/k3s kubectl get node "$(controller_node_name)" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
+  address="${address%% *}"
+  [ -n "$workers" ] && [ -n "$address" ] || return 0
+  log "WARNING: the firewall of each worker must admit 8472/udp from this controller (${address}), or players who enter here cannot reach its servers: ${workers// /, }"
+  log "  on a worker with firewalld, run: ${WORKER_COMMAND} --peer ${address}"
+  log "  on a worker with ufw, run: sudo ufw allow from ${address} to any port 8472 proto udp"
+}
+
+report_worker_firewalls
+
+# daily_backup_recent succeeds when a daily database backup finished within the last day; one more would push out the oldest of those kept.
+daily_backup_recent() {
+  local since now
+  since="$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)"
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  {
+    /usr/local/bin/k3s kubectl -n "$NAMESPACE" get cronjob felis-db-backup -o jsonpath='{.status.lastSuccessfulTime}{" scheduled\n"}'
+    /usr/local/bin/k3s kubectl -n "$NAMESPACE" get jobs -o jsonpath='{range .items[*]}{.status.completionTime}{" "}{.spec.template.spec.containers[0].args}{"\n"}{end}'
+  } 2>/dev/null | awk -v since="$since" -v now="$now" '/^[0-9]/ && ($2 == "scheduled" || /"-label","daily"/) && $1 >= since && $1 <= now { recent = 1 } END { exit !recent }'
+}
+
 # Run the nightly jobs once now: servers need the Java runtimes, and the panel starts with a backup and a version record.
 for job in felis-build-tools felis-db-backup felis-update-check; do
   /usr/local/bin/k3s kubectl -n "$NAMESPACE" get cronjob "$job" >/dev/null 2>&1 || continue
+  if [ "$job" = "felis-db-backup" ] && daily_backup_recent; then
+    log "the daily database backup of the last 24 hours stays the newest one; no further one is made now."
+    continue
+  fi
   /usr/local/bin/k3s kubectl -n "$NAMESPACE" create job "${job}-install-$(date +%s)" --from="cronjob/${job}" >/dev/null \
     || log "WARNING: could not start ${job} now; it runs on its schedule."
 done

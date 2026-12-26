@@ -1,4 +1,4 @@
-# Needs FELIS_DB_PASSWORD, FELIS_SERVICE_TOKEN and FELIS_FACTOR_KEY set, and ./felis.toml and ./certs/tls.{crt,key} readable by UID 65532.
+# Needs FELIS_DB_PASSWORD, FELIS_SERVICE_TOKEN, FELIS_FACTOR_KEY and, for an [smtp] login, FELIS_SMTP_PASSWORD; UID 65532 reads ./felis.toml and ./certs/tls.{crt,key}.
 
 # Pin FELIS_TAG to a release tag, optionally as tag@sha256:<digest>, in production.
 x-felis-image: &felis_image ghcr.io/felismc/felis:${FELIS_TAG:-latest}
@@ -50,6 +50,9 @@ services:
     environment:
       FELIS_SERVICE_TOKEN: ${FELIS_SERVICE_TOKEN:?set FELIS_SERVICE_TOKEN}
       FELIS_FACTOR_KEY: ${FELIS_FACTOR_KEY:?set FELIS_FACTOR_KEY (at least 32 chars)}
+      FELIS_SMTP_PASSWORD: ${FELIS_SMTP_PASSWORD:-}
+    # Longer than the 30 seconds felis nano gives logins in progress to finish.
+    stop_grace_period: 40s
     ports:
       - "127.0.0.1:8081:8081"
       - "8443:8443"

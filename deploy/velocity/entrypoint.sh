@@ -8,6 +8,8 @@ SECRET="${FELIS_FORWARDING_SECRET:-}"
 # A heap set in the panel wins over the one the chart sets.
 XMX="${FELIS_PANEL_XMX:-${VELOCITY_XMX:-512M}}"
 LOGIN="${FELIS_LOGIN_SERVER:-login}"
+# The platform's proxy routes joins on an install without a root domain as well.
+export FELIS_PROXY_MODE="${FELIS_PROXY_MODE:-routing}"
 
 fail() {
   echo "felis-velocity: $*" >&2
@@ -79,6 +81,8 @@ try = ["${LOGIN}"]
 
 [advanced]
 haproxy-protocol = false
+# Milliseconds between two logins from one address, which a household or a tunnel service shares.
+login-ratelimit = 500
 # Velocity would let every backend kick or move any player over this channel.
 bungee-plugin-message-channel = false
 
