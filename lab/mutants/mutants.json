@@ -3508,5 +3508,68 @@
     "file": "internal/api/audit.go",
     "old": "\ta.auditKept = append(a.auditKept, e)",
     "new": "\t_ = e"
+  },
+  {
+    "name": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart in gamesettings.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "writeFileMode(kept, fileedit.RedactProps(content))",
+    "new": "writeFileMode(kept, append(fileedit.RedactProps(nil), content...))"
+  },
+  {
+    "name": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart in gamesettings.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "return !bytes.HasSuffix(content, []byte(\"]\"))",
+    "new": "return len(content) < 1"
+  },
+  {
+    "name": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart in gamesettings.go (3)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "return len(content) == 0",
+    "new": "return false"
+  },
+  {
+    "name": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart in gamesettings.go (4)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "if err != nil || !settingsLost(name, content) {",
+    "new": "if err == nil && !settingsLost(name, content) {"
+  },
+  {
+    "name": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart in gamesettings.go (5)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "|| !settingsLost(name, content) {",
+    "new": "|| content == nil {"
+  },
+  {
+    "name": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart in gamesettings.go (6)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "const blankBytes = \"\\x00 \\t\\r\\n\"",
+    "new": "const blankBytes = \" \\t\\r\\n\""
+  },
+  {
+    "name": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart in gamesettings.go (7)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestSettingsEmptiedByAPowerFailureComeBackAtTheNextStart",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "len(bytes.Trim(content, blankBytes)) > 0",
+    "new": "len(bytes.Trim(content, blankBytes)) < 0"
   }
 ]

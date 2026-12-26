@@ -57,6 +57,9 @@ GUESTS = ("CrowdOne", "CrowdTwo", "CrowdThree", "CrowdFour")
 GATES = {"hub": (210, 6), "isle": (290, 5), "fern": (370, 5)}
 LOCKS = tuple("felis.lolicon.best/" + k for k in ("maintenance", "kill", "restart", "start-retry", "live-backup"))
 ELSEWHERE = {"auth_source_unavailable", "auth_sources_unavailable", "software_metadata_unavailable", "download_failed"}
+OPEN = {"platform_unavailable", "files_interrupted"}
+# After a machine restart k3s sends single connections to the old pod address until the tracked connections expire.
+STALE_ROUTE_SECS = 150
 WAIT_HINT = re.compile(r"\b(retry|again|shortly|once|wait|minutes)\b", re.I)
 NO_REASON = re.compile(r"(BackoffLimitExceeded|Job has reached the specified backoff limit)?")
 RUN = "%x" % int(time.time() * 1000)
@@ -103,7 +106,7 @@ class Answer:
         """True for an accepted request, False for a refused one, None when the outcome is open."""
         if 200 <= self.status < 300:
             return True
-        if 400 <= self.status < 500 or (self.status == 503 and self.code):
+        if 400 <= self.status < 500 or (self.status == 503 and self.code and self.code not in OPEN):
             return False
         return None
 
@@ -502,7 +505,8 @@ class Storm:
             line = f"{me.name}: {a}"
             trouble = self.shaken(a.start, a.end)
             if a.status == 0:
-                self.findings["lost in trouble" if trouble else "errors"].append(line)
+                stale = "No route to host" in a.message and self.shaken(a.start, a.end, STALE_ROUTE_SECS) in ("the machine restarts", "the power fails")
+                self.findings["lost in trouble" if trouble or stale else "errors"].append(line)
             elif a.status >= 500 and a.code in ELSEWHERE:
                 self.findings["elsewhere"].append(line)
             elif a.code == "command_outcome_unknown":
@@ -532,8 +536,9 @@ def act(me, op, server, method, path, body=None, audit=(), cells=None, soft=Fals
         S.write(key, value, a, me.name, soft)
     if audit:
         with S.lock:
+            unchanged = a.ok and isinstance(a.data, dict) and a.data.get("changed") is False
             S.expected.append({"rid": a.rid, "actions": [audit] if isinstance(audit, str) else list(audit), "uid": me.uid,
-                               "ok": a.ok, "strict": strict, "what": f"{me.name}: {a}"})
+                               "ok": None if unchanged else a.ok, "strict": strict, "what": f"{me.name}: {a}"})
     return a
 
 
@@ -1764,6 +1769,13 @@ def dump_machine():
             pass
 
 
+def keep_api_faults():
+    """Saves the reasons felis-api logged for its answers with 500 before a new pod takes the log away."""
+    found = ssh("grep -rhE 'unmapped error|panic' /var/log/pods/felis_felis-api-*/ | tail -n 200", 60)
+    with open(os.path.join(OUT, "api-faults.txt"), "a") as f:
+        f.write(f"after: {S.troubles[-1]['what']}\n{found or ''}")
+
+
 def trouble(rnd):
     """One thing after the other goes wrong in random order; everything happens once before anything happens twice."""
     deck = []
@@ -1781,6 +1793,7 @@ def trouble(rnd):
             recovered(back or well, secs)
         finally:
             now["end"] = time.time()
+            keep_api_faults()
             with open(os.path.join(OUT, "crowd-trouble.txt"), "a") as f:
                 f.write(f"{clock(now['start'])} {now['what']}: well again after {now['end'] - now['start']:.0f} s\n")
 

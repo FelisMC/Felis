@@ -180,6 +180,11 @@ check "a restart is accepted" felis api main POST "$api/alpha/restart"
 check "the restart brings a new process" renewed alpha "$before" 420
 check "an edited max-players applies after the restart" worlds run alpha list "max of 7 "
 check "the edits stay in the file and the platform keeps its own port" worlds has-properties alpha max-players=7 "motd=lab edit" server-port=25565
+check "alpha stops" worlds down alpha
+check "lab: a power failure leaves the settings empty and the ban list cut off" root "$h" "cd $(vol alpha) && : > server.properties && printf '[{\"uuid\":' > banned-players.json"
+check "alpha starts with damaged settings" worlds up alpha
+check "its settings are those of the last start" worlds has-properties alpha max-players=7 "motd=lab edit" server-port=25565
+check "the cut off ban list is kept aside" root "$h" "ls -l $(vol alpha)/banned-players.json.invalid"
 evidence files
 
 say "a frozen server is stopped by force"

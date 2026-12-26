@@ -519,17 +519,26 @@ part_storage() {
   people
   images_on "$h"
 
-  say "credentials that must not be saved"
+  img ctx "$CTX/early.tgz" marker early
   img ctx "$CTX/before.tgz" marker before
   img ctx "$CTX/first.tgz" marker first
   img ctx "$CTX/second.tgz" padded 70
-  check "a pack on the local store" img create ben before
-  check "its upload" img upload ben before "$CTX/before.tgz"
+
+  say "uploads that are still needed"
+  check "a pack on the local store" img create ben early
+  check "its upload" img upload ben early "$CTX/early.tgz"
+  check "the store stays while the pack waits for review" node_refuses "$(store 7070 felis lab-access lab-secret-key)" 'wait for review'
+  check "the pack is approved" img approve early
+  check "the store stays while the build needs the pack" node_refuses "$(store 7070 felis lab-access lab-secret-key)" 'builds still use'
+  check "the build succeeds" img ended early succeeded 1500
+
+  say "credentials that must not be saved"
   store_refused "a wrong secret key is refused with the reason" credential "$(store 7070 felis lab-access wrong-secret-key)"
   store_refused "a bucket that does not exist is refused with the reason" bucket "$(store 7070 nowhere lab-access lab-secret-key)"
   store_refused "credentials that can only read are refused with the reason" 'writ|denied|read.only|credential' "$(store 7071 felis lab-reader lab-reader-key)"
   check "after the refusals the local store is still set" stored_on local
-  check "and takes uploads" img upload ben before "$CTX/before.tgz"
+  check "and takes uploads" submitted late marker late
+  check "the build from it succeeds" img ended late succeeded 1500
 
   say "the bucket"
   check "the bucket is taken over" switch_store "$(store 7070 felis lab-access lab-secret-key)" s3
@@ -537,8 +546,9 @@ part_storage() {
   check "a new pack" img create ben first
   check "its upload" img upload ben first "$CTX/first.tgz"
   check "the bucket holds the same bytes" in_bucket first
-  check "a pack from before the change can be uploaded again" img upload ben before "$CTX/before.tgz"
-  check "and is then in the bucket" in_bucket before
+  check "another pack that waits for review" img create ben before
+  check "its upload to the bucket" img upload ben before "$CTX/before.tgz"
+  check "the bucket holds it too" in_bucket before
   check "the admin approves a pack from the bucket" img approve first
   check "it is built" img ended first succeeded 1500
 
