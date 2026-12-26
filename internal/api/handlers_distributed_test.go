@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/distributed"
+	"felis.lolicon.best/internal/placement"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -42,7 +44,7 @@ func (d *fakeDistribution) Nodes(context.Context) ([]distributed.Node, error) {
 
 func (d *fakeDistribution) ValidateNode(_ context.Context, name string) error {
 	if name != "b" && !d.targets[name] {
-		return errors.New("not approved")
+		return fmt.Errorf("%w: node %q is not approved", placement.ErrNotAdmitted, name)
 	}
 	return nil
 }

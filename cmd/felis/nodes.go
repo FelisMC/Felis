@@ -3,16 +3,32 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+const (
+	agentConfigDir   = "/etc/rancher/k3s/config.yaml.d"
+	workerConfigFile = "10-felis-worker.yaml"
+)
+
+var (
+	workerNodeName  = regexp.MustCompile(`(?m)^node-name:\s*["']?([^"'\s]+)`)
+	otherNodeNaming = regexp.MustCompile(`(?m)^(?:node-name|with-node-id):|--node-name|--with-node-id|K3S_NODE_NAME`)
 )
 
 func cmdNode(args []string, stdout, stderr io.Writer) int {
@@ -33,7 +49,7 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("node join", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	name := fs.String("name", "", "stable worker node name")
+	name := fs.String("name", "", "node name of this worker; when empty, the name it joined with before, else its host name")
 	controlNS := fs.String("control-namespace", "", "namespace of the control plane; found in the cluster when empty")
 	server := fs.String("server", "", "controller endpoint (IP or https://address:6443)")
 	token := fs.String("token", "", "deprecated/disabled (use --token-file or stdin)")
@@ -67,6 +83,82 @@ func normalizeControllerURL(raw string) (string, error) {
 	return s, nil
 }
 
+// joinNodeName returns the given name, else the one this host joined with before, else its host name; it is empty when other k3s settings name the node.
+func joinNodeName(name string) (string, error) {
+	if name = strings.TrimSpace(name); name != "" {
+		return name, nil
+	}
+	config, err := os.ReadFile(filepath.Join(agentConfigDir, workerConfigFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	joined := lastJoinedName()
+	if m := workerNodeName.FindSubmatch(config); m != nil && joinedAs(string(m[1]), joined) {
+		return string(m[1]), nil
+	}
+	named, err := nodeNamedElsewhere()
+	if err != nil || named {
+		return "", err
+	}
+	if joined != "" {
+		return joined, nil
+	}
+	host, err := os.Hostname()
+	return strings.ToLower(host), err
+}
+
+// joinedAs reports whether the joined node has the configured name, to which with-node-id appends an ID.
+func joinedAs(configured, joined string) bool {
+	return strings.HasPrefix(joined+"-", strings.ToLower(configured)+"-")
+}
+
+// nodeNamedElsewhere reports whether k3s settings outside the join's own file name the node.
+func nodeNamedElsewhere() (bool, error) {
+	files, err := filepath.Glob(filepath.Join(agentConfigDir, "*.y*ml"))
+	if err != nil {
+		return false, err
+	}
+	files = append(files, "/etc/rancher/k3s/config.yaml", "/etc/systemd/system/k3s-agent.service", "/etc/systemd/system/k3s-agent.service.env")
+	for _, file := range files {
+		if filepath.Base(file) == workerConfigFile {
+			continue
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		if otherNodeNaming.Match(raw) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// lastJoinedName reads the node name from the kubelet's certificate, so it needs no answer from the controller.
+func lastJoinedName() string {
+	cfg, err := clientcmd.BuildConfigFromFlags("", agentKubeconfig)
+	if err != nil {
+		return ""
+	}
+	raw, err := os.ReadFile(cfg.CertFile)
+	if err != nil {
+		return ""
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return ""
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return ""
+	}
+	name, found := strings.CutPrefix(cert.Subject.CommonName, "system:node:")
+	if !found {
+		return ""
+	}
+	return name
+}
+
 func writeWorkerAgentConfig(configDir, tokenPath, nodeName, serverURL, token string) error {
 	if err := os.MkdirAll(configDir, 0o750); err != nil {
 		return err
@@ -84,7 +176,7 @@ func writeWorkerAgentConfig(configDir, tokenPath, nodeName, serverURL, token str
 	}
 	fmt.Fprintf(&sb, "token-file: %q\n", tokenPath)
 	sb.WriteString("node-taint:\n  - \"felis.lolicon.best/unapproved=true:NoSchedule\"\n")
-	return os.WriteFile(filepath.Join(configDir, "10-felis-worker.yaml"), []byte(sb.String()), 0o600)
+	return os.WriteFile(filepath.Join(configDir, workerConfigFile), []byte(sb.String()), 0o600)
 }
 
 func isInteractiveInput(f *os.File) bool {
@@ -202,7 +294,15 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile, co
 		fmt.Fprintln(stderr, "node join:", err)
 		return 2
 	}
-	if err := writeWorkerAgentConfig("/etc/rancher/k3s/config.yaml.d", "/etc/rancher/k3s/felis-worker-token", strings.TrimSpace(name), serverURL, tok); err != nil {
+	nodeName, err := joinNodeName(name)
+	if err != nil {
+		fmt.Fprintln(stderr, "node join: read this worker's node name:", err)
+		return 1
+	}
+	if nodeName != "" {
+		fmt.Fprintf(stderr, "This worker's node name is %s.\n", nodeName)
+	}
+	if err := writeWorkerAgentConfig(agentConfigDir, "/etc/rancher/k3s/felis-worker-token", nodeName, serverURL, tok); err != nil {
 		fmt.Fprintln(stderr, "node join: write k3s-agent config:", err)
 		return 1
 	}

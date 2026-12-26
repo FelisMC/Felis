@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -16,14 +17,18 @@ import (
 // ErrNodeLost marks a world on a node that is offline or was removed from the cluster.
 var ErrNodeLost = errors.New("the node holding the world is lost")
 
+// ErrNotAdmitted marks a node that is unknown, offline, cordoned or not approved.
+var ErrNotAdmitted = errors.New("the node cannot be used")
+
+// ErrDiskFull marks a node that takes no new Pods because its disk is full or was a few minutes ago.
+var ErrDiskFull = errors.New("the node's disk is full")
+
 const (
 	LabelRole      = "felis.node-restriction.kubernetes.io/role"
 	LabelIdentity  = "felis.node-restriction.kubernetes.io/identity"
 	LabelApproved  = "felis.node-restriction.kubernetes.io/approved"
 	RoleController = "controller"
 	RoleWorker     = "worker"
-	// AnnotationFelisVersion records the build last installed on a node.
-	AnnotationFelisVersion = "felis.lolicon.best/felis-version"
 
 	LabelK8sControlPlane = "node-role.kubernetes.io/control-plane"
 	LabelK8sMaster       = "node-role.kubernetes.io/master"
@@ -109,6 +114,23 @@ func Online(n *corev1.Node) bool {
 	return false
 }
 
+// DiskFull reports that the named node, or any node for an empty name, takes no new Pods for want of disk space.
+func DiskFull(ctx context.Context, r client.Reader, name string) bool {
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes); err != nil {
+		return false
+	}
+	return slices.ContainsFunc(nodes.Items, func(n corev1.Node) bool {
+		return (name == "" || n.Name == name) && diskPressure(&n)
+	})
+}
+
+func diskPressure(n *corev1.Node) bool {
+	return slices.ContainsFunc(n.Status.Conditions, func(c corev1.NodeCondition) bool {
+		return c.Type == corev1.NodeDiskPressure && c.Status == corev1.ConditionTrue
+	})
+}
+
 // Admitted requires an online node with matching identity and an approved role under NodeRestriction.
 func Admitted(n *corev1.Node, controller string) bool {
 	if !Online(n) || n.Labels[LabelIdentity] != n.Name {
@@ -125,11 +147,11 @@ func Admitted(n *corev1.Node, controller string) bool {
 
 func Worker(ctx context.Context, r client.Reader, name string) error {
 	var n corev1.Node
-	if err := r.Get(ctx, types.NamespacedName{Name: name}, &n); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Name: name}, &n); client.IgnoreNotFound(err) != nil {
 		return err
 	}
 	if n.Labels[LabelRole] != RoleWorker || !Admitted(&n, "") || n.Spec.Unschedulable {
-		return fmt.Errorf("node %q is not an online, approved worker", name)
+		return fmt.Errorf("%w: node %q is not an online, approved worker", ErrNotAdmitted, name)
 	}
 	return nil
 }
@@ -174,7 +196,7 @@ func usable(ctx context.Context, r client.Reader, node, controller string) error
 	case !Online(&n):
 		return fmt.Errorf("%w: node %q is offline", ErrNodeLost, node)
 	case !Admitted(&n, controller):
-		return fmt.Errorf("node %q is not approved", node)
+		return fmt.Errorf("%w: node %q is not approved", ErrNotAdmitted, node)
 	}
 	return nil
 }

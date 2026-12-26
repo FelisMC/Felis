@@ -196,7 +196,6 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 			return err
 		}
 		previous, err := readOperation(&s)
-		resume := ""
 		switch {
 		case err == nil && !previous.Settled():
 			if previous.Kind == KindFailover {
@@ -208,13 +207,18 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 					op = previous
 					return nil
 				case same && previous.Backup.Ref == backup.Ref:
+					if err := m.attemptEnded(ctx, &s, previous); err != nil {
+						return err
+					}
 					op = previous
 					op.retry()
 					return m.save(ctx, &s, op, true)
 				}
-				resume = previous.Resume
 			}
-			// Discard unfinished work that depends on the lost source or a failed target.
+			// The previous operation is given up first, so a later attempt gets past a failed removal of its target volume.
+			if err := m.giveUp(ctx, &s, &previous, ""); err != nil {
+				return err
+			}
 			if err := m.discard(ctx, previous); err != nil {
 				return err
 			}
@@ -226,7 +230,7 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 		op = Operation{
 			ID: id, Kind: KindFailover, Server: server, State: OpStateFencing, Stage: OpStateFencing,
 			SourceNode: source, TargetNode: target, SourcePVC: s.WorldPVC(), TargetPVC: "world-" + server + "-f" + id[:12],
-			Backup: backup, Owner: owner, Started: now, Updated: now, Resume: resume,
+			Backup: backup, Owner: owner, Started: now, Updated: now,
 		}
 		if s.Spec.DesiredState == v1alpha1.DesiredRunning {
 			op.Resume = string(v1alpha1.DesiredRunning)
@@ -245,7 +249,7 @@ func (m *Manager) KeepStopped(ctx context.Context, server string) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var s v1alpha1.MinecraftServer
 		if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: server}, &s); err != nil {
-			return err
+			return client.IgnoreNotFound(err)
 		}
 		op, err := readOperation(&s)
 		if errors.Is(err, ErrNotFound) {
@@ -260,6 +264,11 @@ func (m *Manager) KeepStopped(ctx context.Context, server string) error {
 		op.Resume = ""
 		return m.save(ctx, &s, op, true)
 	})
+}
+
+// downloadsBackup reports an export Job that reads the archive of a backup and no world.
+func downloadsBackup(j *batchv1.Job) bool {
+	return j.Labels[maintenance.LabelManagedBy] == "felis-export" && j.Labels[maintenance.LabelExportMode] == maintenance.ExportModeBackup
 }
 
 // fence removes unfinished maintenance Jobs and waits for node fencing and Pod removal.
@@ -289,7 +298,7 @@ func (m *Manager) fence(ctx context.Context, s *v1alpha1.MinecraftServer, op *Op
 	background := metav1.DeletePropagationBackground
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
-		if maintenance.JobFinished(j) {
+		if maintenance.JobFinished(j) || downloadsBackup(j) {
 			continue
 		}
 		if err := m.Client.Delete(ctx, j, &client.DeleteOptions{PropagationPolicy: &background}); client.IgnoreNotFound(err) != nil {
@@ -307,15 +316,6 @@ func (m *Manager) fence(ctx context.Context, s *v1alpha1.MinecraftServer, op *Op
 	op.State = OpStateRestoring
 	op.Stage = op.State
 	return m.save(ctx, s, *op, true)
-}
-
-// giveUp ends a failover that has not touched the world and lets the server run on its own node again.
-func (m *Manager) giveUp(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, why string) error {
-	before := s.DeepCopy()
-	op.State = OpStateAborted
-	op.Error = why
-	op.restoreDesired(s)
-	return m.saveFrom(ctx, before, s, *op, false)
 }
 
 // FencePending includes nodes with remaining server Pods even if they are already fenced.
@@ -404,9 +404,11 @@ func (m *Manager) FailoverTarget(ctx context.Context) (string, error) {
 type Loss struct {
 	Since   time.Time
 	Removed bool
+	// Fenced nodes are being failed over already, although a server can still be waiting for its failover.
+	Fenced bool
 }
 
-// LostNodes lists unfenced offline nodes and removed nodes that servers are still placed on.
+// LostNodes lists offline nodes and removed nodes that servers are still placed on.
 func (m *Manager) LostNodes(ctx context.Context) (lost map[string]Loss, controllerOnline bool, err error) {
 	var nodes corev1.NodeList
 	if err := m.Client.List(ctx, &nodes); err != nil {
@@ -420,14 +422,14 @@ func (m *Manager) LostNodes(ctx context.Context) (lost map[string]Loss, controll
 			controllerOnline = true
 			continue
 		}
-		if placement.Online(n) || Fenced(n) || (n.Labels[placement.LabelRole] != placement.RoleWorker && !(controller && m.HA)) {
+		if placement.Online(n) || (n.Labels[placement.LabelRole] != placement.RoleWorker && !(controller && m.HA)) {
 			continue
 		}
 		since := time.Time{}
 		if t := lostSince(n); t != nil {
 			since = *t
 		}
-		lost[n.Name] = Loss{Since: since}
+		lost[n.Name] = Loss{Since: since, Fenced: Fenced(n)}
 	}
 	removed, err := m.removedNodes(ctx, nodes.Items)
 	if err != nil {

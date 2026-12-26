@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/distributed"
 )
@@ -85,46 +85,92 @@ func podMigrationManager(cfgPath string) (*distributed.Manager, error) {
 
 func runMigrationAction(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, int, error) {
 	switch action {
-	case "start":
-		owner, err := lookupMigrationServerOwner(ctx, cfgPath, name, stderr)
-		if err != nil {
-			return distributed.Operation{}, 1, err
-		}
-		op, err := m.BeginMigration(ctx, name, target, owner)
-		return op, 1, err
 	case "status":
 		op, err := m.Migration(ctx, name, id)
 		return op, 1, err
-	case "retry":
+	case "start":
+	case "retry", "abort":
 		if id == "" {
-			return distributed.Operation{}, 2, errors.New("retry requires --id")
+			return distributed.Operation{}, 2, fmt.Errorf("%s requires --id", action)
 		}
-		op, err := m.RetryMigration(ctx, name, id)
-		return op, 1, err
-	case "abort":
-		if id == "" {
-			return distributed.Operation{}, 2, errors.New("abort requires --id")
-		}
-		op, err := m.AbortMigration(ctx, name, id)
-		return op, 1, err
 	default:
 		return distributed.Operation{}, 2, errors.New("unknown migration operation")
 	}
+	op, err := changeMigration(ctx, m, action, name, target, id, cfgPath, stderr)
+	return op, 1, err
 }
 
-func lookupMigrationServerOwner(ctx context.Context, cfgPath, name string, stderr io.Writer) (string, error) {
+func changeMigration(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, error) {
 	host, err := config.Load(cfgPath)
 	if err != nil {
-		return "", err
+		return distributed.Operation{}, err
 	}
 	drv, err := openPodStore(ctx, host.Database.URL, "migration", stderr)
 	if err != nil {
-		return "", err
+		return distributed.Operation{}, err
 	}
 	defer drv.Close()
-	var owner sql.NullString
-	if err := drv.DB().QueryRowContext(ctx, "SELECT owner_id FROM servers WHERE name=$1 AND deleted_at IS NULL AND retire_requested_at IS NULL", name).Scan(&owner); err != nil {
+	repo := api.NewPGRepo(drv.DB())
+
+	var op distributed.Operation
+	details := map[string]string{}
+	auditAction := "server.migrate"
+	switch action {
+	case "start":
+		details["target_node"] = target
+		op, err = startMigration(ctx, m, repo, name, target)
+	case "retry":
+		auditAction = "server.migrate.retry"
+		op, err = retryMigration(ctx, m, repo, name, id)
+	case "abort":
+		auditAction = "server.migrate.abort"
+		op, err = m.AbortMigration(ctx, name, id)
+	default:
+		err = errors.New("unknown migration operation")
+	}
+	if err != nil {
+		return distributed.Operation{}, err
+	}
+	details["migration"] = op.ID
+	if err := auditMigration(ctx, repo, auditAction, name, details); err != nil {
+		fmt.Fprintf(stderr, "felis server-migrate: warning: the audit row was not written: %v\n", err)
+	}
+	return op, nil
+}
+
+func startMigration(ctx context.Context, m *distributed.Manager, repo *api.PGRepo, name, target string) (distributed.Operation, error) {
+	owner, err := movableServerOwner(ctx, repo, name)
+	if err != nil {
+		return distributed.Operation{}, err
+	}
+	return m.BeginMigration(ctx, name, target, owner)
+}
+
+func retryMigration(ctx context.Context, m *distributed.Manager, repo *api.PGRepo, name, id string) (distributed.Operation, error) {
+	if _, err := movableServerOwner(ctx, repo, name); err != nil {
+		return distributed.Operation{}, err
+	}
+	return m.RetryMigration(ctx, name, id)
+}
+
+// movableServerOwner refuses a server that felis-api would not move either.
+func movableServerOwner(ctx context.Context, repo *api.PGRepo, name string) (string, error) {
+	rec, err := repo.ServerByName(ctx, name)
+	if errors.Is(err, api.ErrNotFound) || (err == nil && (rec.Retire != nil || rec.RemovalStarted)) {
+		return "", fmt.Errorf("no server named %q, or it is being deleted", name)
+	}
+	if err != nil {
 		return "", err
 	}
-	return owner.String, nil
+	return rec.OwnerID, nil
+}
+
+func auditMigration(ctx context.Context, repo *api.PGRepo, action, server string, details map[string]string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	payload, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	return repo.Audit(ctx, api.AuditEntry{Actor: "command-line", Source: "command-line", Action: action, ServerName: server, Payload: payload})
 }

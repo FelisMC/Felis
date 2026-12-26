@@ -8,6 +8,7 @@ import (
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/placement"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
@@ -79,7 +80,7 @@ func (a *API) handleMigration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if rec.Retire != nil {
+	if rec.leaving() {
 		writeError(w, r, errServerRetiring)
 		return
 	}
@@ -91,7 +92,7 @@ func (a *API) handleMigration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Distribution.ValidateNode(r.Context(), body.TargetNode); err != nil {
-		writeError(w, r, newError(400, "bad_node", "%v", err))
+		writeError(w, r, targetNodeError(err))
 		return
 	}
 	op, err := a.Distribution.BeginMigration(r.Context(), rec.Name, body.TargetNode, rec.OwnerID)
@@ -123,7 +124,7 @@ func (a *API) handleMigrationRetry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if rec.Retire != nil {
+	if rec.leaving() {
 		writeError(w, r, errServerRetiring)
 		return
 	}
@@ -150,6 +151,26 @@ func (a *API) handleMigrationAbort(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, op)
 }
 
+// targetNodeError blames the chosen node only when the cluster answered that it cannot be used.
+func targetNodeError(err error) error {
+	if errors.Is(err, placement.ErrNotAdmitted) {
+		return newError(http.StatusBadRequest, "bad_node", "%v", err)
+	}
+	return err
+}
+
+// worldNodeError maps the state of the node that holds a world, or returns nil for any other error.
+func worldNodeError(err error) *apiError {
+	switch {
+	case errors.Is(err, placement.ErrNodeLost):
+		return newError(http.StatusServiceUnavailable, "node_unavailable", nodeOfflineDetail)
+	case errors.Is(err, placement.ErrNotAdmitted):
+		return newError(http.StatusServiceUnavailable, "node_unavailable", nodeWithheldDetail)
+	default:
+		return nil
+	}
+}
+
 func writeMigrationError(w http.ResponseWriter, r *http.Request, err error) {
 	var held *distributed.HeldError
 	switch {
@@ -171,6 +192,8 @@ func writeMigrationError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, r, newError(400, "bad_node", "%v", err))
 	case errors.Is(err, distributed.ErrTargetOffline):
 		writeError(w, r, newError(503, "node_unavailable", "%v", err))
+	case errors.Is(err, placement.ErrNodeLost), errors.Is(err, placement.ErrNotAdmitted):
+		writeError(w, r, worldNodeError(err))
 	case errors.Is(err, distributed.ErrNoWorld):
 		writeError(w, r, errNoWorldVolume())
 	case errors.Is(err, distributed.ErrNotFound), apierrors.IsNotFound(err):

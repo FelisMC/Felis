@@ -69,7 +69,7 @@ type action struct {
 
 var (
 	bundlePattern  = regexp.MustCompile(`^felis-db-[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*\.tar$`)
-	domainPattern  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	domainPattern  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])$`)
 	serverPattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	bucketPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 	regionPattern  = regexp.MustCompile(`^[a-zA-Z0-9-]{0,64}$`)
@@ -81,8 +81,10 @@ var (
 	releasePattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]{1,40})?$`)
 	commitPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	accessAudRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,256}$`)
-	rotatableKinds = []string{"velocity", "limbo", "build", "ops", "registry", "forwarding", "db"}
+	rotatableKinds = []string{"velocity", "limbo", "build", "ops", "mod", "registry", "forwarding", "db"}
 )
+
+const maxServerNames = 500
 
 func nodeAction(check func(Request) error) action {
 	return action{blocking: true, confirm: true, timeout: 45 * time.Minute, check: check}
@@ -191,8 +193,12 @@ func (r Request) Validate() error {
 		if !slices.Contains(a.params, k) {
 			return fmt.Errorf("unsupported parameter %q", k)
 		}
-		if len(v) > 4096 {
-			return fmt.Errorf("parameter %q is too long", k)
+		limit := 4096
+		if k == "servers" {
+			limit = maxServerNames * 33
+		}
+		if len(v) > limit {
+			return fmt.Errorf("parameter %q must not exceed %d bytes", k, limit)
 		}
 	}
 	for k, v := range r.Secrets {
@@ -363,8 +369,8 @@ func checkBackupNow(r Request) error {
 		return nil
 	}
 	names := strings.Split(servers, ",")
-	if len(names) > 500 {
-		return errors.New("too many servers")
+	if len(names) > maxServerNames {
+		return fmt.Errorf("name at most %d servers, or set \"all\" to \"true\"", maxServerNames)
 	}
 	for _, n := range names {
 		if !serverPattern.MatchString(n) {

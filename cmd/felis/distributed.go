@@ -25,15 +25,18 @@ func distributionManager(cl client.Client, cfg *config.Config, image string) (*d
 	return &distributed.Manager{Client: cl, Namespace: cfg.K8s.Namespace, Image: image, Controller: controller, HA: os.Getenv("FELIS_CONTROLLER_HA") == "true", Archive: archivetransfer.Client{URL: url, Root: cfg.Archive.LocalPath, Key: key}, Resolve: placement.Resolve(cl, cfg.K8s.Namespace, controller)}, nil
 }
 
+// reconcileDistribution keeps a slow archive check from holding up migrations and failovers.
 func reconcileDistribution(ctx context.Context, m *distributed.Manager, stderr io.Writer) {
+	go repeatEvery(ctx, "distributed backup", m.SettleBackups, stderr)
+	repeatEvery(ctx, "migration", m.ReconcileMigrations, stderr)
+}
+
+func repeatEvery(ctx context.Context, name string, step func(context.Context) error, stderr io.Writer) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
-		if err := m.SettleBackups(ctx); err != nil {
-			fmt.Fprintln(stderr, "distributed backup:", err)
-		}
-		if err := m.ReconcileMigrations(ctx); err != nil {
-			fmt.Fprintln(stderr, "migration:", err)
+		if err := step(ctx); err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		}
 		select {
 		case <-ctx.Done():

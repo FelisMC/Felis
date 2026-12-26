@@ -21,6 +21,7 @@ const (
 
 var ErrBusy = errors.New("a node operation is already running")
 var ErrNotFound = errors.New("node operation not found")
+var ErrNoOffsiteKey = errors.New("no off-site key is kept")
 var namePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var targetPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@:-]{0,252}$`)
 
@@ -49,17 +50,19 @@ type Request struct {
 }
 
 type Task struct {
-	ID         string          `json:"id"`
-	Request    Request         `json:"request"`
-	Actor      string          `json:"actor"`
-	State      TaskState       `json:"state"`
-	Stage      string          `json:"stage"`
-	StartedAt  time.Time       `json:"startedAt"`
-	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Log        string          `json:"log,omitempty"`
-	Result     json.RawMessage `json:"result,omitempty"`
-	Artifact   string          `json:"artifact,omitempty"`
+	ID      string  `json:"id"`
+	Request Request `json:"request"`
+	// SecretNames lists the credentials the request came with, whose values are not kept.
+	SecretNames []string        `json:"secretNames,omitempty"`
+	Actor       string          `json:"actor"`
+	State       TaskState       `json:"state"`
+	Stage       string          `json:"stage"`
+	StartedAt   time.Time       `json:"startedAt"`
+	FinishedAt  *time.Time      `json:"finishedAt,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	Log         string          `json:"log,omitempty"`
+	Result      json.RawMessage `json:"result,omitempty"`
+	Artifact    string          `json:"artifact,omitempty"`
 }
 
 const MaxResult = 256 << 10

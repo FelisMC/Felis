@@ -65,6 +65,7 @@ func TestAutomaticFailoverLeavesNodesThatWentOfflineTogether(t *testing.T) {
 		moved bool
 	}{
 		{"another node lost seconds later", distributed.Loss{Since: start.Add(-30 * time.Second)}, false},
+		{"another node lost and already failed over", distributed.Loss{Since: start.Add(-20 * time.Minute), Fenced: true}, false},
 		{"another node lost at an unknown time", distributed.Loss{}, false},
 		{"another node broken for weeks", distributed.Loss{Since: start.Add(-21 * 24 * time.Hour)}, true},
 	} {

@@ -1,12 +1,15 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/nodecontrol"
@@ -89,6 +92,11 @@ func (a *API) handleRetryNodeTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(409, "conflict", "only failed node tasks can be retried"))
 		return
 	}
+	if len(task.SecretNames) > 0 {
+		writeError(w, r, newError(400, "bad_request", "the credentials of this task (%s) are not kept; start a new task with them",
+			strings.Join(task.SecretNames, ", ")))
+		return
+	}
 	a.startNodeTask(w, r, task.Request)
 }
 func setupAllowedNodeAction(action nodecontrol.Action) bool {
@@ -145,7 +153,7 @@ func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecont
 		writeNodeControlError(w, r, err)
 		return
 	}
-	a.audit(r, nodeTaskAuditAction(req.Action), task.ID)
+	a.auditDetail(r, nodeTaskAuditAction(req.Action), nodeTaskTarget(task), map[string]any{"task": task.ID})
 	writeJSON(w, http.StatusAccepted, task)
 }
 
@@ -154,6 +162,29 @@ func nodeTaskAuditAction(action nodecontrol.Action) string {
 		return "platform.node." + string(action)
 	}
 	return "platform.host." + string(action)
+}
+
+// nodeTaskTarget names the node or server a task works on, or the task itself for the whole platform.
+func nodeTaskTarget(t nodecontrol.Task) string {
+	return cmp.Or(t.Request.Name, t.Request.Params["server"], t.ID)
+}
+
+// AuditRestoredTask records a finished restore in the audit log it put in place, unless that log already names the task.
+func AuditRestoredTask(ctx context.Context, repo Repo, t nodecontrol.Task) error {
+	action := nodeTaskAuditAction(t.Request.Action)
+	known, err := repo.ListAudit(ctx, AuditQuery{Action: action, Keyword: t.ID, Limit: 1})
+	if err != nil || len(known) > 0 {
+		return err
+	}
+	e := AuditEntry{Actor: t.Actor, ActorUserID: t.Actor, Source: "internal", Action: action, ServerName: nodeTaskTarget(t),
+		Payload: auditPayload(map[string]any{"task": t.ID, "started_at": t.StartedAt, "finished_at": t.FinishedAt, "state": t.State})}
+	switch u, err := repo.UserByID(ctx, t.Actor); {
+	case err == nil:
+		e.Actor = cmp.Or(u.Username, u.ID)
+	case !errors.Is(err, ErrNotFound):
+		return err
+	}
+	return repo.Audit(ctx, e)
 }
 
 // commandLineActions are the tasks the felis command inside the cluster starts with the ops token.
@@ -198,7 +229,8 @@ func (a *API) handleInternalStartNodeTask(w http.ResponseWriter, r *http.Request
 		writeNodeControlError(w, r, err)
 		return
 	}
-	a.auditEntry(r, AuditEntry{Actor: commandLineActor, Source: internalSource(r), Action: nodeTaskAuditAction(req.Action), ServerName: task.ID})
+	a.auditEntry(r, AuditEntry{Actor: commandLineActor, Source: internalSource(r), Action: nodeTaskAuditAction(req.Action),
+		ServerName: nodeTaskTarget(task), Payload: auditPayload(map[string]any{"task": task.ID})})
 	writeJSON(w, http.StatusAccepted, task)
 }
 
@@ -216,7 +248,10 @@ func writeNodeControlError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, r, newError(409, "node_operation_busy", "a node task is already running"))
 	case errors.Is(err, nodecontrol.ErrNotFound):
 		writeError(w, r, newError(404, "not_found", "node task not found"))
+	case errors.Is(err, nodecontrol.ErrNoOffsiteKey):
+		writeError(w, r, newError(404, "not_found", "no off-site key is kept"))
 	default:
+		log.Printf("api: %s %s: node control (request_id=%s): %v", r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
 		writeError(w, r, newError(503, "node_control_unavailable", "node operations are unavailable; check the felis-api logs"))
 	}
 }

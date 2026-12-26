@@ -14,13 +14,16 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/archivetransfer"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -197,11 +200,105 @@ func TestMigrationRetryNeedsAReachableSourceWorld(t *testing.T) {
 		t.Fatalf("AbortMigration: %v", err)
 	}
 	requireSourceWorld(t, m)
-	var s v1alpha1.MinecraftServer
-	if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: "survival"}, &s); err != nil {
-		t.Fatalf("get server: %v", err)
-	}
+	requireServerOnSourceWorld(t, m)
+}
+
+func requireServerOnSourceWorld(t *testing.T, m *Manager) {
+	t.Helper()
+	s := survival(t, m)
 	if s.WorldPVC() != sourceWorld || s.Spec.NodeName != "w1" {
 		t.Errorf("server uses %s on %s, want %s on w1", s.WorldPVC(), s.Spec.NodeName, sourceWorld)
 	}
+}
+
+func survival(t *testing.T, m *Manager) *v1alpha1.MinecraftServer {
+	t.Helper()
+	var s v1alpha1.MinecraftServer
+	if err := m.Client.Get(context.Background(), types.NamespacedName{Namespace: m.Namespace, Name: "survival"}, &s); err != nil {
+		t.Fatalf("get server: %v", err)
+	}
+	return &s
+}
+
+func targetVolumeOf(t *testing.T, m *Manager) *corev1.PersistentVolumeClaim {
+	t.Helper()
+	var pvc corev1.PersistentVolumeClaim
+	if err := m.Client.Get(context.Background(), types.NamespacedName{Namespace: m.Namespace, Name: targetWorld}, &pvc); err != nil {
+		t.Fatalf("target volume: %v", err)
+	}
+	return &pvc
+}
+
+func TestServerNeverSwitchesToAVolumeThatIsBeingDeleted(t *testing.T) {
+	ctx := context.Background()
+	m, op, _ := migrationWithDamagedArchive(t)
+	pvc := targetVolumeOf(t, m)
+	pvc.Finalizers = []string{"kubernetes.io/pvc-protection"}
+	if err := m.Client.Update(ctx, pvc); err != nil {
+		t.Fatalf("protect the target volume: %v", err)
+	}
+	if err := m.Client.Delete(ctx, pvc); err != nil {
+		t.Fatalf("delete the target volume: %v", err)
+	}
+	op.State, op.Stage, op.Error = OpStateSwitching, OpStateSwitching, ""
+	if err := m.save(ctx, survival(t, m), op, true); err != nil {
+		t.Fatalf("save migration: %v", err)
+	}
+
+	reconcileMigration(t, m)
+
+	requireServerOnSourceWorld(t, m)
+	requireSourceWorld(t, m)
+}
+
+func TestMigrationRetryWaitsForThePodThatStillWritesTheTargetWorld(t *testing.T) {
+	ctx := context.Background()
+	m, op, _ := migrationWithDamagedArchive(t)
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "restore", Namespace: m.Namespace, Labels: map[string]string{
+			v1alpha1.LabelServer: "survival", MigrationAnnotation: op.ID,
+		}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	if err := m.Client.Create(ctx, pod); err != nil {
+		t.Fatalf("create the Pod: %v", err)
+	}
+	if _, err := m.RetryMigration(ctx, "survival", op.ID); !errors.Is(err, ErrAttemptEnding) {
+		t.Fatalf("RetryMigration beside the running Pod = %v, want ErrAttemptEnding", err)
+	}
+	if err := m.Client.Delete(ctx, pod); err != nil {
+		t.Fatalf("delete the Pod: %v", err)
+	}
+	if _, err := m.RetryMigration(ctx, "survival", op.ID); err != nil {
+		t.Fatalf("RetryMigration after the Pod ended: %v", err)
+	}
+}
+
+func TestAbandonedMigrationReleasesTheServerWhenItsCopyCannotBeDeletedYet(t *testing.T) {
+	ctx := context.Background()
+	m, op, _ := migrationWithDamagedArchive(t)
+	kubernetes := m.Client
+	m.Client = interceptor.NewClient(kubernetes.(client.WithWatch), interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, o client.Object, opts ...client.DeleteOption) error {
+			if _, ok := o.(*corev1.PersistentVolumeClaim); ok {
+				return context.DeadlineExceeded
+			}
+			return c.Delete(ctx, o, opts...)
+		},
+	})
+	if _, err := m.AbortMigration(ctx, "survival", op.ID); err != nil {
+		t.Fatalf("AbortMigration: %v", err)
+	}
+	if lock := survival(t, m).Annotations[maintenance.Annotation]; lock != "" {
+		t.Errorf("the world is still locked: %s", lock)
+	}
+	requireServerOnSourceWorld(t, m)
+
+	m.Client = kubernetes
+	reconcileMigration(t, m)
+	var pvc corev1.PersistentVolumeClaim
+	if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: targetWorld}, &pvc); !apierrors.IsNotFound(err) {
+		t.Errorf("target volume after the next pass: %v, want it deleted", err)
+	}
+	requireSourceWorld(t, m)
 }

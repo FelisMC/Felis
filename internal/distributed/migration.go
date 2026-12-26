@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -65,16 +66,16 @@ type HeldError struct{ Kind string }
 
 func (e *HeldError) Error() string { return "world maintenance in progress: " + e.Kind }
 
+func (e *HeldError) Unwrap() error { return ErrNotQuiet }
+
 type Node struct {
-	Name         string   `json:"name"`
-	Role         string   `json:"role"`
-	Ready        bool     `json:"ready"`
-	Approved     bool     `json:"approved"`
-	Addresses    []string `json:"addresses"`
-	Architecture string   `json:"architecture"`
-	// FelisVersion is empty for nodes whose agent does not report one.
+	Name         string     `json:"name"`
+	Role         string     `json:"role"`
+	Ready        bool       `json:"ready"`
+	Approved     bool       `json:"approved"`
+	Addresses    []string   `json:"addresses"`
+	Architecture string     `json:"architecture"`
 	K3sVersion   string     `json:"k3sVersion"`
-	FelisVersion string     `json:"felisVersion,omitempty"`
 	Fenced       bool       `json:"fenced"`
 	LostSince    *time.Time `json:"lostSince,omitempty"`
 	// Removed marks a node deleted from the cluster while servers are still placed on it.
@@ -88,7 +89,7 @@ func (m *Manager) Nodes(ctx context.Context) ([]Node, error) {
 	}
 	out := make([]Node, 0, len(list.Items))
 	for _, n := range list.Items {
-		info := Node{Name: n.Name, Role: n.Labels[placement.LabelRole], Ready: placement.Online(&n), Approved: n.Labels[placement.LabelApproved] == "true" && !n.Spec.Unschedulable, Addresses: []string{}, Architecture: n.Status.NodeInfo.Architecture, K3sVersion: n.Status.NodeInfo.KubeletVersion, FelisVersion: n.Annotations[placement.AnnotationFelisVersion]}
+		info := Node{Name: n.Name, Role: n.Labels[placement.LabelRole], Ready: placement.Online(&n), Approved: n.Labels[placement.LabelApproved] == "true" && !n.Spec.Unschedulable, Addresses: []string{}, Architecture: n.Status.NodeInfo.Architecture, K3sVersion: n.Status.NodeInfo.KubeletVersion}
 		info.Fenced = Fenced(&n)
 		if !info.Ready {
 			info.LostSince = lostSince(&n)
@@ -116,7 +117,7 @@ func (m *Manager) ValidateNode(ctx context.Context, name string) error {
 	var n corev1.Node
 	if err := m.Client.Get(ctx, types.NamespacedName{Name: name}, &n); err == nil && (name == m.Controller || n.Labels[placement.LabelRole] == placement.RoleController) {
 		if !placement.Admitted(&n, m.Controller) || n.Spec.Unschedulable {
-			return fmt.Errorf("controller %q is not online and schedulable", name)
+			return fmt.Errorf("%w: controller %q is not online and schedulable", placement.ErrNotAdmitted, name)
 		}
 		return nil
 	}
@@ -142,12 +143,19 @@ type Operation struct {
 	Attempt    int                     `json:"attempt"`
 	Kind       string                  `json:"kind,omitempty"`
 	Resume     string                  `json:"resume,omitempty"`
+	// Repeated means that a failed restore was already started again without a person.
+	Repeated bool `json:"-"`
 }
 
-// Persist owner without exposing it in the public operation view.
+// persistedOperation stores the fields that the public operation view hides.
 type persistedOperation struct {
 	Operation
-	OwnerID string `json:"ownerId"`
+	OwnerID  string `json:"ownerId"`
+	Repeated bool   `json:"repeated,omitempty"`
+}
+
+func (o Operation) encode() ([]byte, error) {
+	return json.Marshal(persistedOperation{Operation: o, OwnerID: o.Owner, Repeated: o.Repeated})
 }
 
 func (o Operation) Settled() bool {
@@ -159,6 +167,7 @@ func (o *Operation) retry() {
 	o.State = o.Stage
 	o.Error = ""
 	o.Attempt++
+	o.Repeated = false
 }
 
 // restoreDesired returns the server to the state a failover stopped it from.
@@ -176,8 +185,9 @@ func readOperation(s *v1alpha1.MinecraftServer) (Operation, error) {
 	if err := json.Unmarshal([]byte(s.Annotations[MigrationAnnotation]), &stored); err != nil {
 		return Operation{}, err
 	}
-	stored.Operation.Owner = stored.OwnerID
-	return stored.Operation, nil
+	op := stored.Operation
+	op.Owner, op.Repeated = stored.OwnerID, stored.Repeated
+	return op, nil
 }
 
 func (m *Manager) Migration(ctx context.Context, server, id string) (Operation, error) {
@@ -202,12 +212,51 @@ func (m *Manager) quiet(ctx context.Context, s *v1alpha1.MinecraftServer, own ..
 	}
 	// Even terminal maintenance Pods must have exited before a new attempt writes its PVC.
 	for _, p := range pods.Items {
-		allowed := len(own) > 0 && p.Labels[MigrationAnnotation] == own[0]
-		if p.Labels[v1alpha1.LabelComponent] == "server" || (!allowed && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed) {
+		if p.Labels[v1alpha1.LabelComponent] == "server" {
 			return ErrNotQuiet
 		}
+		allowed := (len(own) > 0 && p.Labels[MigrationAnnotation] == own[0]) || onlyReads(p.Labels)
+		if allowed || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if kind, holds := podKind(p.Labels); holds {
+			return &HeldError{Kind: kind}
+		}
+		return ErrNotQuiet
 	}
 	return nil
+}
+
+// onlyReads reports a file or export Pod whose mode never writes a world.
+func onlyReads(labels map[string]string) bool {
+	switch labels[maintenance.LabelManagedBy] {
+	case "felis-files", "felis-export":
+		_, holds := podKind(labels)
+		return !holds
+	default:
+		return false
+	}
+}
+
+// podKind names the maintenance a Job's Pod belongs to; the Pod that uploads a backup has the labels of an export.
+func podKind(labels map[string]string) (string, bool) {
+	kind, holds := maintenance.JobKind(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Labels: labels}})
+	if kind == maintenance.KindExport && labels[LabelTransfer] == "true" {
+		return maintenance.KindBackup, true
+	}
+	return kind, holds
+}
+
+// attemptEnded refuses a retry while a Pod of the failed attempt can still write the target world; fencing starts none.
+func (m *Manager) attemptEnded(ctx context.Context, s *v1alpha1.MinecraftServer, op Operation) error {
+	if op.Stage == OpStateFencing {
+		return nil
+	}
+	err := m.quiet(ctx, s)
+	if errors.Is(err, ErrNotQuiet) {
+		return ErrAttemptEnding
+	}
+	return err
 }
 
 func (m *Manager) BeginMigration(ctx context.Context, server, target, owner string) (Operation, error) {
@@ -221,6 +270,9 @@ func (m *Manager) BeginMigration(ctx context.Context, server, target, owner stri
 			return err
 		}
 		if previous, err := readOperation(&s); err == nil && !previous.Settled() {
+			if previous.State == OpStateFailed {
+				return fmt.Errorf("%w: its last attempt failed; retry or abandon it", ErrBusy)
+			}
 			if previous.TargetNode == target {
 				op = previous
 				return nil
@@ -319,7 +371,7 @@ func (m *Manager) save(ctx context.Context, s *v1alpha1.MinecraftServer, op Oper
 
 func (m *Manager) saveFrom(ctx context.Context, before, s *v1alpha1.MinecraftServer, op Operation, lock bool) error {
 	op.Updated = time.Now().UTC()
-	raw, err := json.Marshal(persistedOperation{Operation: op, OwnerID: op.Owner})
+	raw, err := op.encode()
 	if err != nil {
 		return err
 	}
@@ -359,12 +411,12 @@ func (m *Manager) RetryMigration(ctx context.Context, server, id string) (Operat
 		if err := m.quiet(ctx, &s, op.ID); err != nil {
 			return err
 		}
-		if err := m.ValidateNode(ctx, op.TargetNode); err != nil {
+		if err := m.ValidateNode(ctx, op.TargetNode); errors.Is(err, placement.ErrNotAdmitted) {
 			return fmt.Errorf("%w: %w", ErrTargetOffline, err)
-		}
-		if err := m.quiet(ctx, &s); errors.Is(err, ErrNotQuiet) {
-			return ErrAttemptEnding
 		} else if err != nil {
+			return err
+		}
+		if err := m.attemptEnded(ctx, &s, op); err != nil {
 			return err
 		}
 		if op.Stage == OpStateRestoring && op.Backup.Ref == "" {
@@ -394,7 +446,10 @@ func (m *Manager) canArchiveAgain(ctx context.Context, s *v1alpha1.MinecraftServ
 	if op.Kind == KindFailover {
 		return errors.New("a failover has no source world to read, choose another backup")
 	}
-	if err := m.sourceInPlace(ctx, s, op); err != nil {
+	if err := sourceInPlace(s, op); err != nil {
+		return err
+	}
+	if err := m.sourceOnline(ctx, op); err != nil {
 		return err
 	}
 	var pvc corev1.PersistentVolumeClaim
@@ -404,15 +459,14 @@ func (m *Manager) canArchiveAgain(ctx context.Context, s *v1alpha1.MinecraftServ
 	return m.volumeOnNode(ctx, pvc.Spec.VolumeName, op.SourceNode)
 }
 
-// sourceInPlace requires the server to be on its source world, and that world's node to be online.
-func (m *Manager) sourceInPlace(ctx context.Context, s *v1alpha1.MinecraftServer, op Operation) error {
+func sourceInPlace(s *v1alpha1.MinecraftServer, op Operation) error {
 	if s.WorldPVC() != op.SourcePVC || (s.Spec.NodeName != "" && s.Spec.NodeName != op.SourceNode) {
 		return errors.New("source placement changed during migration")
 	}
-	// A failover's source is lost by definition; its world comes from a backup.
-	if op.Kind == KindFailover {
-		return nil
-	}
+	return nil
+}
+
+func (m *Manager) sourceOnline(ctx context.Context, op Operation) error {
 	var source corev1.Node
 	if err := m.Client.Get(ctx, types.NamespacedName{Name: op.SourceNode}, &source); err != nil {
 		return err
@@ -423,7 +477,7 @@ func (m *Manager) sourceInPlace(ctx context.Context, s *v1alpha1.MinecraftServer
 	return nil
 }
 
-// AbortMigration removes an uncommitted target and releases its lock without requiring the target node online.
+// AbortMigration releases the lock before it removes the uncommitted target, and needs no node online; ReconcileMigrations repeats a failed removal.
 func (m *Manager) AbortMigration(ctx context.Context, server, id string) (Operation, error) {
 	var op Operation
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -448,18 +502,24 @@ func (m *Manager) AbortMigration(ctx context.Context, server, id string) (Operat
 		if s.WorldPVC() != op.SourcePVC || op.TargetPVC == op.SourcePVC {
 			return errors.New("source placement changed during migration")
 		}
-		if err := m.discard(ctx, op); err != nil {
-			return err
-		}
-		before := s.DeepCopy()
-		op.State = OpStateAborted
-		op.Error = ""
-		op.restoreDesired(&s)
-		return m.saveFrom(ctx, before, &s, op, false)
+		return m.giveUp(ctx, &s, &op, "")
 	})
+	if err == nil {
+		_ = m.discard(ctx, op)
+	}
 	return op, err
 }
 
+// giveUp ends an operation before its switch and lets the server run on its own world again.
+func (m *Manager) giveUp(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, why string) error {
+	before := s.DeepCopy()
+	op.State = OpStateAborted
+	op.Error = why
+	op.restoreDesired(s)
+	return m.saveFrom(ctx, before, s, *op, false)
+}
+
+// discard deletes the Jobs and the uncommitted target volume of an operation.
 func (m *Manager) discard(ctx context.Context, op Operation) error {
 	var jobs batchv1.JobList
 	if err := m.Client.List(ctx, &jobs, client.InNamespace(m.Namespace), client.MatchingLabels{MigrationAnnotation: op.ID}); err != nil {
@@ -479,8 +539,8 @@ func (m *Manager) discard(ctx context.Context, op Operation) error {
 	if err != nil {
 		return err
 	}
-	if pvc.Labels[MigrationAnnotation] != op.ID {
-		return errors.New("target PVC identity mismatch")
+	if pvc.Labels[MigrationAnnotation] != op.ID || !pvc.DeletionTimestamp.IsZero() {
+		return nil
 	}
 	return client.IgnoreNotFound(m.Client.Delete(ctx, &pvc))
 }
@@ -501,38 +561,55 @@ func (m *Manager) ReconcileMigrations(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if op.Settled() {
-			if err := m.expireMigrationJobs(ctx, op.ID); err != nil {
-				errs = append(errs, err)
-			}
-			continue
-		}
-		if op.State == OpStateFailed {
-			continue
-		}
-		err = m.advance(ctx, s, &op)
-		if err != nil {
-			if apierrors.IsConflict(err) {
-				continue
-			}
-			if errors.Is(err, backup.ErrCorrupt) {
-				errs = append(errs, m.dropArchive(ctx, &op))
-			}
-			op.Stage = op.State
-			op.State = OpStateFailed
-			op.Error = err.Error()
-			if saveErr := m.save(ctx, s, op, true); saveErr != nil {
-				errs = append(errs, saveErr)
-			}
+		switch {
+		case op.Settled():
+			errs = append(errs, m.tidy(ctx, s, op))
+		case op.State != OpStateFailed:
+			errs = append(errs, m.step(ctx, s, &op))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// tidy removes what an abandoned operation left behind and lets the Jobs of a finished one expire.
+func (m *Manager) tidy(ctx context.Context, s *v1alpha1.MinecraftServer, op Operation) error {
+	if op.State == OpStateAborted && s.WorldPVC() != op.TargetPVC {
+		return m.discard(ctx, op)
+	}
+	return m.expireMigrationJobs(ctx, op.ID)
+}
+
+// step advances an operation once and ends it as failed when the error cannot pass by itself.
+func (m *Manager) step(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
+	err := m.advance(ctx, s, op)
+	if err == nil {
+		delete(m.troubledSince, op.ID)
+		return nil
+	}
+	if apierrors.IsConflict(err) {
+		return nil
+	}
+	if m.mayPass(op.ID, err) {
+		return fmt.Errorf("migration or failover of %s: %w", op.Server, err)
+	}
+	delete(m.troubledSince, op.ID)
+	var dropErr error
+	if errors.Is(err, backup.ErrCorrupt) {
+		dropErr = m.dropArchive(ctx, op)
+	}
+	op.Stage = op.State
+	op.State = OpStateFailed
+	op.Error = err.Error()
+	return errors.Join(dropErr, m.save(ctx, s, *op, true))
 }
 
 func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, name string) error {
 	var j batchv1.Job
 	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-backup"}, &j)
 	if apierrors.IsNotFound(err) {
+		if err := m.sourceOnline(ctx, *op); err != nil {
+			return err
+		}
 		job, t, secretName, token, err := m.uploadJob(op.Server, op.SourcePVC, op.SourceNode, name+"-backup", worldexport.HalfRestoredRefuse)
 		if err != nil {
 			return err
@@ -551,7 +628,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 		return err
 	}
 	if !maintenance.JobFinished(&j) {
-		return nil
+		return m.sourceOnline(ctx, *op)
 	}
 	if !jobSucceeded(&j) {
 		return errors.New("migration backup job failed")
@@ -562,7 +639,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 	}
 	rec, err := m.Archive.Receipt(ctx, t.ID)
 	if err != nil {
-		return fmt.Errorf("migration backup has no durable receipt: %w", err)
+		return passingError{fmt.Errorf("migration backup has no durable receipt: %w", err)}
 	}
 	if rec.Ref != t.Ref || rec.SHA256 == "" {
 		return errors.New("migration backup receipt mismatch")
@@ -571,7 +648,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 		return errors.New("backup recorder unavailable")
 	}
 	if err = m.Record(ctx, Backup{ID: t.ID, Server: op.Server, Owner: op.Owner, Reason: backupjob.ReasonMigration, TakenAt: j.CreationTimestamp.Time, Receipt: rec}); err != nil {
-		return err
+		return passingError{err}
 	}
 	op.Backup = rec
 	op.State = OpStateRestoring
@@ -580,38 +657,14 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 }
 
 func (m *Manager) advanceRestoring(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, name string) error {
-	if err := m.ensureTarget(ctx, s, op); err != nil {
-		return err
-	}
+	name += "-restore"
 	var j batchv1.Job
-	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-restore"}, &j)
+	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name}, &j)
 	if apierrors.IsNotFound(err) {
-		p := restore.JobParams{
-			Server: op.Server, WorldPVC: op.TargetPVC, BackupRef: op.Backup.Ref, SHA256: op.Backup.SHA256,
-			ArchiveStore: "tarLocal", Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image,
-			WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: 2 * time.Hour,
-		}
-		p, err = m.restoreParams(ctx, p)
-		if err != nil {
+		if waits, err := m.restoreWaits(ctx, s, op); waits || err != nil {
 			return err
 		}
-		// Record missing legacy digests from the archive store before verifying the restore.
-		if op.Kind == KindFailover && op.Backup.SHA256 == "" {
-			op.Backup.SHA256 = p.SHA256
-			return m.save(ctx, s, *op, true)
-		}
-		job, err := restore.RestoreJob(p)
-		if err != nil {
-			return err
-		}
-		job.Name = name + "-restore"
-		m.pin(&job.Spec.Template.Spec, op.TargetNode)
-		job.Labels[LabelTransfer] = "true"
-		job.Spec.Template.Labels[LabelTransfer] = "true"
-		job.Labels[MigrationAnnotation] = op.ID
-		job.Spec.Template.Labels[MigrationAnnotation] = op.ID
-		job.Spec.TTLSecondsAfterFinished = nil
-		return m.createJobWithSecret(ctx, job, p.TokenSecretName, restore.TokenSecretKey, p.Token)
+		return m.startRestore(ctx, s, op, name)
 	}
 	if err != nil {
 		return err
@@ -620,14 +673,14 @@ func (m *Manager) advanceRestoring(ctx context.Context, s *v1alpha1.MinecraftSer
 		return nil
 	}
 	if !jobSucceeded(&j) {
-		return errors.New("target restore or read-back verification failed")
+		return m.repeatRestore(ctx, s, op, m.restoreError(ctx, &j))
 	}
 	// Job Complete alone is not enough for a RWO handoff: all its processes must be gone.
 	if err := m.quiet(ctx, s); err != nil {
 		return nil
 	}
-	var pvc corev1.PersistentVolumeClaim
-	if err = m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.TargetPVC}, &pvc); err != nil {
+	pvc, err := m.targetVolume(ctx, op)
+	if err != nil {
 		return err
 	}
 	if err = m.volumeOnNode(ctx, pvc.Spec.VolumeName, op.TargetNode); err != nil {
@@ -638,7 +691,70 @@ func (m *Manager) advanceRestoring(ctx context.Context, s *v1alpha1.MinecraftSer
 	return m.save(ctx, s, *op, true)
 }
 
+// restoreWaits reports whether a Pod of the last attempt still exists or another restore is filling the disk of the target node.
+func (m *Manager) restoreWaits(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) (bool, error) {
+	if err := m.quiet(ctx, s); errors.Is(err, ErrNotQuiet) {
+		return true, nil
+	} else if err != nil {
+		return false, err
+	}
+	var restores batchv1.JobList
+	if err := m.Client.List(ctx, &restores, client.InNamespace(m.Namespace), client.MatchingLabels{maintenance.LabelManagedBy: "felis-restore"}); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(restores.Items, func(j batchv1.Job) bool {
+		return j.Spec.Template.Spec.NodeSelector[placement.LabelIdentity] == op.TargetNode && !maintenance.JobFinished(&j)
+	}), nil
+}
+
+func (m *Manager) startRestore(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, name string) error {
+	if err := m.ensureTarget(ctx, s, op); err != nil {
+		return err
+	}
+	p, err := m.restoreParams(ctx, restore.JobParams{
+		Server: op.Server, WorldPVC: op.TargetPVC, BackupRef: op.Backup.Ref, SHA256: op.Backup.SHA256,
+		ArchiveStore: "tarLocal", Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image,
+		WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: backup.JobDeadline(op.Backup.Size),
+	})
+	if err != nil {
+		return passingError{err}
+	}
+	// Record missing legacy digests from the archive store before verifying the restore.
+	if op.Kind == KindFailover && op.Backup.SHA256 == "" {
+		op.Backup.SHA256 = p.SHA256
+		return m.save(ctx, s, *op, true)
+	}
+	job, err := restore.RestoreJob(p)
+	if err != nil {
+		return err
+	}
+	job.Name = name
+	m.pin(&job.Spec.Template.Spec, op.TargetNode)
+	job.Labels[LabelTransfer] = "true"
+	job.Spec.Template.Labels[LabelTransfer] = "true"
+	job.Labels[MigrationAnnotation] = op.ID
+	job.Spec.Template.Labels[MigrationAnnotation] = op.ID
+	job.Spec.TTLSecondsAfterFinished = nil
+	return m.createJobWithSecret(ctx, job, p.TokenSecretName, restore.TokenSecretKey, p.Token)
+}
+
+// repeatRestore starts a failed restore once more by itself, because an interrupted download fails its Job.
+func (m *Manager) repeatRestore(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, failure error) error {
+	if op.Repeated || passing(failure) || errors.Is(failure, backup.ErrCorrupt) {
+		return failure
+	}
+	op.Repeated = true
+	op.Attempt++
+	return m.save(ctx, s, *op, true)
+}
+
 func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
+	if _, err := m.targetVolume(ctx, op); apierrors.IsNotFound(err) || errors.Is(err, errTargetDeleted) {
+		op.State = OpStateRestoring
+		return errTargetDeleted
+	} else if err != nil {
+		return err
+	}
 	var sts appsv1.StatefulSet
 	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: s.Name}, &sts)
 	if err == nil {
@@ -667,7 +783,7 @@ func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftSer
 	committed.State = OpStateSucceeded
 	committed.Stage = OpStateSucceeded
 	committed.Updated = time.Now().UTC()
-	raw, err := json.Marshal(persistedOperation{Operation: committed, OwnerID: op.Owner})
+	raw, err := committed.encode()
 	if err != nil {
 		return err
 	}
@@ -686,7 +802,7 @@ const nodePatience = 5 * time.Minute
 // awaitsNode reports whether a node the operation needs went offline within nodePatience.
 func (m *Manager) awaitsNode(ctx context.Context, op *Operation) (bool, error) {
 	needed := []string{op.TargetNode}
-	if op.Kind != KindFailover {
+	if op.State == OpStateBackingUp {
 		needed = append(needed, op.SourceNode)
 	}
 	for _, name := range needed {
@@ -718,7 +834,7 @@ func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *
 		return err
 	}
 	if !op.Switched {
-		if err := m.sourceInPlace(ctx, s, *op); err != nil {
+		if err := sourceInPlace(s, *op); err != nil {
 			return err
 		}
 	}
@@ -735,21 +851,30 @@ func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *
 	}
 }
 
-func (m *Manager) ensureTarget(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
+var errTargetDeleted = errors.New("the target volume was deleted; retry to restore the world again")
+
+// targetVolume returns the target volume of an operation unless it is being deleted.
+func (m *Manager) targetVolume(ctx context.Context, op *Operation) (*corev1.PersistentVolumeClaim, error) {
 	var pvc corev1.PersistentVolumeClaim
-	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.TargetPVC}, &pvc)
-	if err == nil {
-		if pvc.Labels[MigrationAnnotation] != op.ID {
-			return errors.New("target PVC identity mismatch")
-		}
-		return nil
+	if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.TargetPVC}, &pvc); err != nil {
+		return nil, err
 	}
-	if !apierrors.IsNotFound(err) {
+	if pvc.Labels[MigrationAnnotation] != op.ID {
+		return nil, errors.New("target PVC identity mismatch")
+	}
+	if !pvc.DeletionTimestamp.IsZero() {
+		return nil, errTargetDeleted
+	}
+	return &pvc, nil
+}
+
+func (m *Manager) ensureTarget(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
+	if _, err := m.targetVolume(ctx, op); !apierrors.IsNotFound(err) {
 		return err
 	}
 	// Use the source claim size and class, falling back to the server spec if the claim is gone.
 	var source corev1.PersistentVolumeClaim
-	err = m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.SourcePVC}, &source)
+	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.SourcePVC}, &source)
 	if apierrors.IsNotFound(err) && op.Kind == KindFailover {
 		if class := s.Spec.Storage.StorageClassName; class != "" {
 			source.Spec.StorageClassName = &class
@@ -764,7 +889,7 @@ func (m *Manager) ensureTarget(ctx context.Context, s *v1alpha1.MinecraftServer,
 	if size.IsZero() {
 		size = resource.MustParse("8Gi")
 	}
-	pvc = corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: op.TargetPVC, Namespace: m.Namespace, Labels: map[string]string{maintenance.LabelServer: s.Name, MigrationAnnotation: op.ID}}, Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: source.Spec.StorageClassName, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: size}}}}
+	pvc := corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: op.TargetPVC, Namespace: m.Namespace, Labels: map[string]string{maintenance.LabelServer: s.Name, MigrationAnnotation: op.ID}}, Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: source.Spec.StorageClassName, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: size}}}}
 	return m.Client.Create(ctx, &pvc)
 }
 

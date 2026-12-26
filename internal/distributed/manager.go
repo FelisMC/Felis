@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -54,6 +56,8 @@ type Manager struct {
 	Record func(context.Context, Backup) error
 	// Damaged takes an archive that did not read back intact out of the restorable copies.
 	Damaged func(ctx context.Context, ref string) error
+	// troubledSince is when an operation, by ID, first met its passing errors; only ReconcileMigrations uses it.
+	troubledSince map[string]time.Time
 }
 
 func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) error {
@@ -77,6 +81,9 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	if err != nil {
 		return err
 	}
+	if p.Deadline > 0 {
+		job.Spec.ActiveDeadlineSeconds = new(int64(p.Deadline / time.Second))
+	}
 	if p.Live {
 		// A running server: copy the world on its node first, then upload the copy.
 		if err := backupjob.MakeLive(job, "world", "/world", m.Image); err != nil {
@@ -91,6 +98,9 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	job.Annotations = map[string]string{archivetransfer.Annotation: string(raw)}
 	job.Labels[maintenance.LabelManagedBy] = "felis-backup"
 	job.Labels[maintenance.LabelArchivePending] = "true"
+	if p.Live {
+		job.Labels[maintenance.LabelWorldCopied] = maintenance.WorldCopyUnconfirmed
+	}
 	if reason == backupjob.ReasonScheduled || reason == backupjob.ReasonReplica {
 		job.Labels[backupjob.LabelReason] = reason
 	}
@@ -128,7 +138,10 @@ func (m *Manager) createJobWithSecret(ctx context.Context, job *batchv1.Job, sec
 		return err
 	}
 	if err := m.Client.Create(ctx, job); err != nil {
-		_ = m.Client.Delete(ctx, secret)
+		if !apierrors.IsAlreadyExists(err) {
+			m.deleteDetached(ctx, job)
+		}
+		m.deleteDetached(ctx, secret)
 		return err
 	}
 	if job.UID != "" {
@@ -144,21 +157,28 @@ func (m *Manager) createJobWithSecret(ctx context.Context, job *batchv1.Job, sec
 			BlockOwnerDeletion: &block,
 		}}
 		if err := m.Client.Patch(ctx, secret, patch); err != nil {
-			_ = m.Client.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground))
-			_ = m.Client.Delete(ctx, secret)
+			m.deleteDetached(ctx, job)
+			m.deleteDetached(ctx, secret)
 			return err
 		}
 	}
 	return nil
 }
 
+// deleteDetached also works after the caller has gone; a Job may exist although its creation returned an error.
+func (m *Manager) deleteDetached(ctx context.Context, o client.Object) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_ = m.Client.Delete(ctx, o, client.PropagationPolicy(metav1.DeletePropagationBackground))
+}
+
 func (m *Manager) uploadJob(server, claim, node, name string, halfRestored worldexport.HalfRestored) (*batchv1.Job, archivetransfer.Ticket, string, string, error) {
-	t, url, token, err := m.Archive.Issue(server, http.MethodPut, "", "", 2*time.Hour)
+	t, url, token, err := m.Archive.Issue(server, http.MethodPut, "", "", backup.MaxJobDeadline)
 	if err != nil {
 		return nil, t, "", "", err
 	}
 	secretName := transferTokenSecretName(t.ID)
-	job, err := worldexport.ExportJob(worldexport.JobParams{Server: server, ID: t.ID[:16], Mode: worldexport.ModeWorld, WorldPVC: claim, TargetURL: url, TokenSecretName: secretName, Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image, WorldsRoot: "/world", Deadline: 2 * time.Hour})
+	job, err := worldexport.ExportJob(worldexport.JobParams{Server: server, ID: t.ID[:16], Mode: worldexport.ModeWorld, WorldPVC: claim, TargetURL: url, TokenSecretName: secretName, Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image, WorldsRoot: "/world", Deadline: backup.MaxJobDeadline})
 	if err != nil {
 		return nil, t, "", "", err
 	}
@@ -182,19 +202,31 @@ func (m *Manager) pin(p *corev1.PodSpec, node string) {
 	p.NodeSelector = map[string]string{placement.LabelIdentity: node}
 }
 
+// archiveDigest checks only that an archive with a recorded digest exists, because its restore Job verifies the download; any other archive is read in full.
+func (m *Manager) archiveDigest(ctx context.Context, ref, recorded string) (string, error) {
+	if recorded == "" {
+		rec, err := m.Archive.Inspect(ctx, ref)
+		return rec.SHA256, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, err := m.Archive.Size(ctx, filepath.Base(ref))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("%w: %s is missing", backup.ErrCorrupt, ref)
+	}
+	return recorded, err
+}
+
 func (m *Manager) restoreParams(ctx context.Context, p restore.JobParams) (restore.JobParams, error) {
-	rec, err := m.Archive.Inspect(ctx, p.BackupRef)
+	sum, err := m.archiveDigest(ctx, p.BackupRef, p.SHA256)
 	if err != nil {
 		return p, err
 	}
-	if p.SHA256 != "" && p.SHA256 != rec.SHA256 {
-		return p, fmt.Errorf("%w: %s: sha256 %s, recorded %s", backup.ErrCorrupt, p.BackupRef, rec.SHA256, p.SHA256)
-	}
-	t, url, token, err := m.Archive.Issue(p.Server, http.MethodGet, p.BackupRef, rec.SHA256, 2*time.Hour)
+	t, url, token, err := m.Archive.Issue(p.Server, http.MethodGet, p.BackupRef, sum, backup.MaxJobDeadline)
 	if err != nil {
 		return p, err
 	}
-	p.SourceURL, p.Token, p.TokenSecretName, p.SHA256, p.MaxBytes = url, token, transferTokenSecretName(t.ID), rec.SHA256, m.Archive.Limit
+	p.SourceURL, p.Token, p.TokenSecretName, p.SHA256, p.MaxBytes = url, token, transferTokenSecretName(t.ID), sum, m.Archive.Limit
 	if p.MaxBytes <= 0 {
 		p.MaxBytes = archivetransfer.DefaultLimit
 	}
@@ -221,19 +253,93 @@ type pinnedClient struct {
 	manager *Manager
 }
 
+// Create refuses a restore Job unless something holds its world until the Job itself does.
 func (c *pinnedClient) Create(ctx context.Context, o client.Object, opts ...client.CreateOption) error {
-	if j, ok := o.(*batchv1.Job); ok {
-		c.manager.pin(&j.Spec.Template.Spec, c.node)
-		j.Labels[LabelTransfer] = "true"
-		j.Spec.Template.Labels[LabelTransfer] = "true"
+	j, ok := o.(*batchv1.Job)
+	if !ok {
+		return c.Client.Create(ctx, o, opts...)
 	}
-	return c.Client.Create(ctx, o, opts...)
+	c.manager.pin(&j.Spec.Template.Spec, c.node)
+	j.Labels[LabelTransfer] = "true"
+	j.Spec.Template.Labels[LabelTransfer] = "true"
+	ctx, cancel := context.WithTimeout(ctx, holdMargin)
+	defer cancel()
+	if err := c.manager.heldForRestore(ctx, j.Labels[maintenance.LabelServer]); err != nil {
+		return err
+	}
+	err := c.Client.Create(ctx, o, opts...)
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		c.manager.deleteUnclearRestore(ctx, j)
+	}
+	return err
+}
+
+// Delete also works after the caller has gone, because it cleans up after a failed creation.
+func (c *pinnedClient) Delete(ctx context.Context, o client.Object, opts ...client.DeleteOption) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return c.Client.Delete(ctx, o, opts...)
+}
+
+// deleteUnclearRestore removes a restore Job that exists although its creation failed, recognised by the ticket address in its arguments.
+func (m *Manager) deleteUnclearRestore(ctx context.Context, job *batchv1.Job) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	var stored batchv1.Job
+	if m.Client.Get(ctx, client.ObjectKeyFromObject(job), &stored) != nil {
+		return
+	}
+	if !slices.Equal(stored.Spec.Template.Spec.Containers[0].Args, job.Spec.Template.Spec.Containers[0].Args) {
+		return
+	}
+	_ = m.Client.Delete(ctx, &stored, client.Preconditions{UID: &stored.UID}, client.PropagationPolicy(metav1.DeletePropagationBackground))
+}
+
+// ErrWorldReleased means the server was started, or the hold on its world ran out, before the restore Job was created.
+var ErrWorldReleased = errors.New("the server was started or its world was released before the restore could begin")
+
+// holdMargin bounds the creation of a restore Job, and the hold on the world must last at least as long.
+const holdMargin = 30 * time.Second
+
+func (m *Manager) heldForRestore(ctx context.Context, server string) error {
+	var s v1alpha1.MinecraftServer
+	if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: server}, &s); err != nil {
+		return err
+	}
+	if s.Status.Ready || (s.Spec.DesiredState != "" && s.Spec.DesiredState != v1alpha1.DesiredStopped) {
+		return ErrWorldReleased
+	}
+	var jobs batchv1.JobList
+	if err := m.Client.List(ctx, &jobs, client.InNamespace(m.Namespace), client.MatchingLabels{maintenance.LabelServer: server}); err != nil {
+		return err
+	}
+	kind, held := maintenance.Holder(server, s.Annotations, jobs.Items, time.Now().Add(holdMargin))
+	if !held || kind != maintenance.KindRestore {
+		return ErrWorldReleased
+	}
+	return nil
+}
+
+// restoreError returns backup.ErrCorrupt when the failed Job of a restore found its archive damaged.
+func (m *Manager) restoreError(ctx context.Context, job *batchv1.Job) error {
+	var pods corev1.PodList
+	if err := m.Client.List(ctx, &pods, client.InNamespace(m.Namespace), client.MatchingLabels{batchv1.JobNameLabel: job.Name}); err != nil {
+		return err
+	}
+	for i := range pods.Items {
+		for _, c := range pods.Items[i].Status.ContainerStatuses {
+			if t := c.State.Terminated; t != nil && t.ExitCode == maintenance.ExitCorruptArchive {
+				return fmt.Errorf("%w: the restore found it damaged", backup.ErrCorrupt)
+			}
+		}
+	}
+	return errors.New("target restore or read-back verification failed")
 }
 
 // archiveDiscard replaces "true" in LabelArchivePending, so a failed backup stays listed here without holding the world.
 const archiveDiscard = "discard"
 
-// SettleBackups can be retried after a restart, because Jobs stay until their row is recorded.
+// SettleBackups can be retried after a restart, because Jobs stay until their row is recorded and the restore behind them is settled.
 func (m *Manager) SettleBackups(ctx context.Context) error {
 	var list batchv1.JobList
 	if err := m.Client.List(ctx, &list, client.InNamespace(m.Namespace), client.HasLabels{maintenance.LabelArchivePending}); err != nil {
@@ -250,14 +356,19 @@ func (m *Manager) SettleBackups(ctx context.Context) error {
 		if !uploadEnded(j, time.Now()) {
 			continue
 		}
+		if jobSucceeded(j) && j.Labels[maintenance.LabelWorldCopied] == maintenance.WorldCopyUnconfirmed {
+			errs = append(errs, m.dropUnconfirmable(ctx, j, p.Ticket.Server))
+			continue
+		}
 		if err := m.settleUpload(ctx, j, p); err != nil {
 			errs = append(errs, err, m.releaseFailedUpload(ctx, j))
 			continue
 		}
 		before := j.DeepCopy()
 		delete(j.Labels, maintenance.LabelArchivePending)
-		ttl := int32(600)
-		j.Spec.TTLSecondsAfterFinished = &ttl
+		if !maintenance.RestorePending(j) {
+			j.Spec.TTLSecondsAfterFinished = new(maintenance.TTLAfter(j, time.Now(), 10*time.Minute))
+		}
 		if err := m.Client.Patch(ctx, j, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			errs = append(errs, err)
 		}
@@ -265,9 +376,26 @@ func (m *Manager) SettleBackups(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// settleUpload records the archive of a successful Job and deletes what a failed one stored.
+// dropUnconfirmable gives up the copy of a running server once the freeze that felis-api confirms it with is gone.
+func (m *Manager) dropUnconfirmable(ctx context.Context, job *batchv1.Job, server string) error {
+	var ms v1alpha1.MinecraftServer
+	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: server}, &ms)
+	if client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	if err == nil && ms.Annotations[v1alpha1.AnnotationLiveBackup] != "" {
+		return nil
+	}
+	before := job.DeepCopy()
+	job.Labels[maintenance.LabelWorldCopied] = "true"
+	job.Annotations[maintenance.AnnotationBackupDropped] = maintenance.BackupDroppedSavingResumed
+	// The lock keeps a copy that was confirmed after this Job was listed.
+	return m.Client.Patch(ctx, job, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+}
+
+// settleUpload records the archive of a successful Job and deletes what a failed or abandoned one stored.
 func (m *Manager) settleUpload(ctx context.Context, job *batchv1.Job, p pendingBackup) error {
-	if jobSucceeded(job) {
+	if jobSucceeded(job) && job.Annotations[maintenance.AnnotationBackupDropped] == "" {
 		return m.recordUpload(ctx, job, p)
 	}
 	return m.Archive.Delete(ctx, backup.ArchiveRef(p.Ticket.Ref))
@@ -383,10 +511,18 @@ func (a *RemoteArchiver) Archive(ctx context.Context, server, pvc string) (backu
 		}
 		select {
 		case <-ctx.Done():
-			return backup.Archived{}, ctx.Err()
+			return backup.Archived{}, errors.Join(ctx.Err(), m.dropUpload(ctx, j, t.Ref))
 		case <-ticker.C:
 		}
 	}
+}
+
+// dropUpload ends an abandoned transfer and removes the archive it may have stored.
+func (m *Manager) dropUpload(ctx context.Context, job *batchv1.Job, ref string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	err := m.Client.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground))
+	return errors.Join(client.IgnoreNotFound(err), m.Archive.Delete(ctx, backup.ArchiveRef(ref)))
 }
 
 // collectArchive deletes an archive it cannot return.
@@ -403,5 +539,5 @@ func (m *Manager) collectArchive(ctx context.Context, job *batchv1.Job, t archiv
 	}
 	// Delete the finished Job so its pod releases the world volume; the Job's TTL covers a failed delete.
 	_ = m.Client.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground))
-	return backup.Archived{Ref: backup.ArchiveRef(rec.Ref), Size: rec.Size, SHA256: rec.SHA256}, nil
+	return backup.Archived{Ref: backup.ArchiveRef(rec.Ref), Size: rec.Size, SHA256: rec.SHA256, SkippedCount: rec.SkippedEntries, Software: rec.Software}, nil
 }
