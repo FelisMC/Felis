@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// scheduleStepTimeout bounds a manual run's first step, which outlives the request, and covers a live backup's flush.
+	// scheduleStepTimeout bounds the wait for a command's reply; claimedStale must exceed it.
 	scheduleStepTimeout = 4 * time.Minute
 	scheduleAnswerAfter = 20 * time.Second
 )
@@ -81,6 +81,9 @@ func (a *API) handleListSchedules(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []Schedule{}
 	}
+	for i := range list {
+		list[i].CreatedBy = maskStaffAddress(list[i].CreatedBy)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"server": rec.Name, "schedules": list, "limit": maxSchedulesPerServer})
 }
 
@@ -95,7 +98,7 @@ func (a *API) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFromContext(r.Context())
-	s := &Schedule{Server: rec.Name, OwnerID: rec.OwnerID, CreatedBy: auditActor(p), AuthorID: p.UserID}
+	s := &Schedule{Server: rec.Name, OwnerID: rec.OwnerID, CreatedBy: staffIdentity(p), AuthorID: p.UserID}
 	if err := in.apply(s, a.now()); err != nil {
 		writeError(w, r, err)
 		return
@@ -150,6 +153,7 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditSchedule(r, "schedule.update", s)
+	s.CreatedBy = maskStaffAddress(s.CreatedBy)
 	writeJSON(w, http.StatusOK, s)
 }
 
@@ -175,7 +179,7 @@ func (a *API) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleRunSchedule skips player warnings and preserves the next scheduled time; later steps continue in the background.
+// handleRunSchedule skips player warnings and keeps the next run, except that a schedule at its last allowed run turns off.
 func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 	rec, ok := a.scheduleServer(w, r)
 	if !ok {
@@ -212,7 +216,7 @@ func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditSchedule(r, "schedule.run_now", s)
-	markClaimed(s, now)
+	a.markClaimed(s, now)
 	if err := a.beginManualRun(ctx, s); err != nil {
 		writeError(w, r, err)
 		return
@@ -222,16 +226,17 @@ func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	after.CreatedBy = maskStaffAddress(after.CreatedBy)
 	writeJSON(w, http.StatusAccepted, after)
 }
 
 // beginManualRun waits only briefly for the first step, which carries on in the background.
 func (a *API) beginManualRun(ctx context.Context, s *Schedule) error {
 	id, server := s.ID, s.Server
+	// The passes that clear these nodes may run in another replica.
+	a.ticks.fullNodes.Clear()
 	done := make(chan error, 1)
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, scheduleStepTimeout)
-		defer cancel()
 		err := a.beginStep(ctx, s)
 		if err != nil {
 			log.Printf("api: schedule %d of %s: %v", id, server, err)

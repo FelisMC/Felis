@@ -13,16 +13,22 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
+	"felis.lolicon.best/internal/rcon"
 )
 
 // Run positions are persisted so API restarts resume; a failed run starts again a server it took down.
 
 const (
-	phaseClaimed        = "claimed"
-	phaseQueued         = "queued"
-	phaseDelaying       = "delaying"
+	phaseClaimed  = "claimed"
+	phaseQueued   = "queued"
+	phaseDelaying = "delaying"
+	// phaseTakingDown records that the run may have stopped the server, before it does.
+	phaseTakingDown     = "taking_down"
+	phaseRestartNotice  = "restart_notice"
+	phaseRestarting     = "restarting"
 	phaseStopping       = "stopping"
 	phaseBackupStopping = "backup_stopping"
 	phaseBackupWaiting  = "backup_waiting"
@@ -36,15 +42,17 @@ const (
 
 const (
 	scheduleMissGrace = 10 * time.Minute
-	// claimedStale must exceed scheduleStepTimeout.
+	// claimedStale must exceed scheduleStepTimeout and an attempt at a live backup.
 	claimedStale = 5 * time.Minute
 	queueWait    = 2 * time.Hour
 	// liveRetryWait is how long a run retries a live backup that nothing else on the server or its node holds up.
 	liveRetryWait = 3 * time.Minute
 	stopWait      = 15 * time.Minute
 	// backupWait must exceed the backup Job deadline.
-	backupWait = 45 * time.Minute
+	backupWait = backup.MaxJobDeadline + 15*time.Minute
 	startWait  = 15 * time.Minute
+	// returnWait is how long a run keeps trying to start its server again while something other than the world holds it up.
+	returnWait = 45 * time.Minute
 	// backupJobSkew tolerates clock differences between the API and Kubernetes.
 	backupJobSkew       = 2 * time.Minute
 	scheduleWarnHorizon = 30
@@ -55,34 +63,23 @@ const (
 	scheduleRunAction = "schedule.run"
 )
 
-// RunSchedules isolates failures so one schedule does not block others.
-func (a *API) RunSchedules(ctx context.Context) error {
-	if a.Schedules == nil {
-		return nil
-	}
-	now := a.now()
-	due, err := a.Schedules.DueSchedules(ctx, now.Add(scheduleWarnHorizon*time.Minute))
-	if err != nil {
-		return fmt.Errorf("list the due schedules: %w", err)
-	}
-	for i := range due {
-		d := &due[i]
-		if err := a.tickSchedule(ctx, d, now); err != nil {
-			log.Printf("api: schedule %d of %s: %v", d.ID, d.Server, err)
-		}
-	}
-	return nil
-}
-
 const (
 	staleScheduleDetail      = "the server has a new owner since this schedule was saved; save it again to use it"
 	authorGoneScheduleDetail = "the account that last saved this schedule lost access to the server; save it again to use it"
+	missedDetail             = "the task could not be run within 10 minutes of its time"
+	switchedOffDetail        = "the task was switched off before the run finished"
 	stoppedByHandDetail      = "someone stopped the server before the run finished"
 	stoppedForBackupDetail   = "the server was stopped for the backup"
 	stayedStoppedDetail      = "; the server stayed stopped because "
+	startedAgainDetail       = "; the server was started again"
 )
 
-// runMoved reports whether the run left the position the tick read, which live backups of other servers can make minutes old.
+// joinDetail shortens earlier, to no less than half of the room, so that ending is kept.
+func joinDetail(earlier, ending string) string {
+	return truncateUTF8(earlier, max(maxScheduleDetail/2, maxScheduleDetail-len(ending))) + ending
+}
+
+// runMoved reports whether the run left the position the pass read, which an earlier task of the server can make minutes old.
 func (a *API) runMoved(ctx context.Context, s *Schedule) (bool, error) {
 	if s.RunState == "" {
 		return false, nil
@@ -97,11 +94,13 @@ func (a *API) runMoved(ctx context.Context, s *Schedule) (bool, error) {
 	return current.RunState != s.RunState || current.RunStep != s.RunStep, nil
 }
 
-func (a *API) tickSchedule(ctx context.Context, d *DueSchedule, now time.Time) error {
+// tickSchedule records no missed run while the clock settles, because the time may still jump.
+func (a *API) tickSchedule(ctx context.Context, d *DueSchedule, settling bool) error {
 	s := &d.Schedule
 	if moved, err := a.runMoved(ctx, s); err != nil || moved {
 		return err
 	}
+	now := a.now()
 	if s.RunState == phaseReturning {
 		return a.advanceRun(ctx, s, now)
 	}
@@ -120,23 +119,26 @@ func (a *API) tickSchedule(ctx context.Context, d *DueSchedule, now time.Time) e
 	}
 	next := s.upcoming(now)
 	if now.Sub(due) > scheduleMissGrace {
-		_, err := a.Schedules.MissScheduleRun(ctx, s.ID, due, next,
-			"felis-api was not running at the scheduled time")
+		if settling {
+			return nil
+		}
+		_, err := a.Schedules.MissScheduleRun(ctx, s.ID, due, next, missedDetail)
 		return err
 	}
 	ok, err := a.Schedules.ClaimScheduleRun(ctx, s.ID, &due, next, now)
 	if err != nil || !ok {
 		return err
 	}
-	markClaimed(s, now)
+	a.markClaimed(s, now)
 	return a.beginStep(ctx, s)
 }
 
-// markClaimed mirrors a successful ClaimScheduleRun in memory.
-func markClaimed(s *Schedule, now time.Time) {
+// markClaimed mirrors a successful ClaimScheduleRun in memory and forgets an earlier run with the same count.
+func (a *API) markClaimed(s *Schedule, now time.Time) {
 	s.RunStep, s.RunState, s.RunResume, s.RunStepAt = 0, phaseClaimed, false, new(now)
 	s.RunCount++
 	s.LastResult, s.LastDetail = "", ""
+	a.liveFailing.Delete(scheduleRun{s.ID, s.RunCount})
 }
 
 func (a *API) warnRun(ctx context.Context, s *Schedule, due, now time.Time) error {
@@ -195,24 +197,40 @@ func (a *API) beginCommandStep(ctx context.Context, s *Schedule, pos RunPos, ste
 	case errors.Is(err, ErrMaintenanceInProgress):
 		return a.waitTurn(ctx, s, pos)
 	case err != nil:
-		return a.failRun(ctx, s, pos, "could not check what the world is used for: "+err.Error())
+		return a.retryLookup(ctx, s, pos, "check what the world is used for", err)
 	}
-	// A command is sent only from claimed, the phase that is never begun again.
-	if pos.Phase == phaseQueued {
-		sending := RunPos{s.RunStep, phaseClaimed}
-		if err := a.moveRun(ctx, s, pos, sending, "", ""); err != nil || s.RunState != phaseClaimed {
-			return err
-		}
-		pos = sending
+	pos, ok, err := a.claimStep(ctx, s, pos)
+	if err != nil || !ok {
+		return err
 	}
-	out, err := a.Console.RunCommand(ctx, s.Server, step.Command)
-	if errors.Is(err, ErrConsoleUnavailable) {
+	out, err := a.runStepCommand(ctx, s.Server, step.Command)
+	switch {
+	case err == nil:
+		return a.stepDone(ctx, s, pos, stripFormatting(out))
+	case errors.Is(err, rcon.ErrDial):
 		return a.failRun(ctx, s, pos, "the server console could not be reached")
+	case consoleOutcomeUnknown(err):
+		return a.failRun(ctx, s, pos, "the server did not answer the command in time; the command may have run")
 	}
-	if err != nil {
-		return a.failRun(ctx, s, pos, "the command failed: "+err.Error())
+	return a.failRun(ctx, s, pos, "the command failed: "+err.Error())
+}
+
+func (a *API) runStepCommand(ctx context.Context, server, command string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, scheduleStepTimeout)
+	defer cancel()
+	return a.Console.RunCommand(ctx, server, command)
+}
+
+// claimStep moves the run to claimed, the phase that is never begun again; ok is false when it lost its place.
+func (a *API) claimStep(ctx context.Context, s *Schedule, pos RunPos) (claimed RunPos, ok bool, err error) {
+	if pos.Phase == phaseClaimed {
+		return pos, true, nil
 	}
-	return a.stepDone(ctx, s, pos, stripFormatting(out))
+	claimed = RunPos{s.RunStep, phaseClaimed}
+	if err := a.moveRun(ctx, s, pos, claimed, "", ""); err != nil || s.RunState != phaseClaimed {
+		return pos, false, err
+	}
+	return claimed, true, nil
 }
 
 func (a *API) beginPowerDownStep(ctx context.Context, s *Schedule, pos RunPos, step ScheduleStep, info *ServerInfo, running bool) error {
@@ -222,8 +240,23 @@ func (a *API) beginPowerDownStep(ctx context.Context, s *Schedule, pos RunPos, s
 	if !running && !info.hibernated() {
 		return a.alreadyThere(ctx, s, pos, "the server was already stopped")
 	}
-	if why := startRefusal(info); why != "" && startsAgain(s) {
-		return a.failRun(ctx, s, pos, why)
+	if startsAgain(s) {
+		if why := startRefusal(info); why != "" {
+			return a.failRun(ctx, s, pos, why)
+		}
+		if waiting, err := a.waitUntilStartable(ctx, s, pos); err != nil || waiting {
+			return err
+		}
+	}
+	if backsUpWhileDown(s) {
+		release, err := a.awaitBackupTurn(ctx, s, pos, info.NodeName)
+		if release == nil {
+			return err
+		}
+		defer release()
+	}
+	if step.Type == StepRestart && serverIsRunning(*info) {
+		return a.beginRestart(ctx, s, pos, info)
 	}
 	if step.Type != StepRestart && lastStep(s) {
 		if err := a.takeDown(ctx, s.Server, step.Type); err != nil {
@@ -231,7 +264,7 @@ func (a *API) beginPowerDownStep(ctx context.Context, s *Schedule, pos RunPos, s
 		}
 		return a.stepDone(ctx, s, pos, "")
 	}
-	return a.downThen(ctx, s, pos, phaseStopping, step.Type)
+	return a.downThen(ctx, s, pos)
 }
 
 func (a *API) beginBackupStep(ctx context.Context, s *Schedule, pos RunPos, info *ServerInfo, running bool) error {
@@ -247,15 +280,23 @@ func (a *API) beginBackupStep(ctx context.Context, s *Schedule, pos RunPos, info
 			if he, ok := err.(*apiError); ok && he.status == http.StatusInsufficientStorage {
 				return a.failRun(ctx, s, pos, he.msg)
 			}
-			return a.failRun(ctx, s, pos, "could not read the backup store size: "+err.Error())
+			return a.retryLookup(ctx, s, pos, "read the backup store size", err)
 		}
 	}
 	exists, err := a.Cluster.WorldVolumeExists(ctx, s.Server)
 	if err != nil {
-		return a.failRun(ctx, s, pos, "could not look up the world volume: "+err.Error())
+		return a.retryLookup(ctx, s, pos, "look up the world volume", err)
 	}
 	if !exists {
 		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server has no world yet")
+	}
+	// A run that already stopped the server backs it up at once.
+	if !s.RunResume {
+		release, err := a.awaitBackupTurn(ctx, s, pos, info.NodeName)
+		if release == nil {
+			return err
+		}
+		defer release()
 	}
 	if running {
 		return a.backUpRunning(ctx, s, pos, info)
@@ -274,6 +315,50 @@ func (a *API) waitTurn(ctx context.Context, s *Schedule, pos RunPos) error {
 	return a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseQueued}, "", "")
 }
 
+// retryLookup keeps a step that has not acted yet queued after a failed lookup, also while felis-api shuts down.
+func (a *API) retryLookup(ctx context.Context, s *Schedule, pos RunPos, what string, err error) error {
+	log.Printf("api: schedule %d of %s waits: could not %s: %v", s.ID, s.Server, what, err)
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	return a.waitTurn(ctx, s, pos)
+}
+
+// awaitOtherRuns keeps the step queued behind the server's other runs; once a backup has copied the world, only a further backup still waits for it.
+func (a *API) awaitOtherRuns(ctx context.Context, s *Schedule, pos RunPos) (waiting bool, err error) {
+	others, err := a.Schedules.OtherRunsWorking(ctx, s.Server, s.ID)
+	if err != nil {
+		return true, a.retryLookup(ctx, s, pos, "look up the server's other tasks", err)
+	}
+	if len(others) == 0 {
+		return false, nil
+	}
+	backsUp := backsUpWhileDown(s)
+	if backsUp && !s.RunResume && slices.ContainsFunc(others, backingUp) {
+		// Queued again, the run waits without a time limit.
+		return true, a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseQueued}, "", "")
+	}
+	if backsUp || slices.ContainsFunc(others, needsServer) {
+		return true, a.waitTurn(ctx, s, pos)
+	}
+	switch err := a.Cluster.CheckFileAccess(ctx, s.Server); {
+	case errors.Is(err, ErrMaintenanceInProgress):
+		return true, a.waitTurn(ctx, s, pos)
+	case err != nil && !errors.Is(err, ErrNotFound):
+		return true, a.retryLookup(ctx, s, pos, "check what the world is used for", err)
+	}
+	return false, nil
+}
+
+// backingUp reports a run that waits for its backup Job.
+func backingUp(s Schedule) bool {
+	return s.RunState == phaseBackingUp || s.RunState == phaseBackupRestart
+}
+
+// needsServer reports a run that does more with the server than wait for its backup Job.
+func needsServer(s Schedule) bool {
+	return s.RunState != phaseBackingUp || s.RunResume || startsAgain(&s)
+}
+
 // beginStep begins the step the run is at, from claimed or queued.
 func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 	pos := RunPos{s.RunStep, s.RunState}
@@ -282,12 +367,8 @@ func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 		return a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseDelaying}, "", "")
 	}
 	if step.Type != StepCommand {
-		busy, err := a.Schedules.OtherRunWorking(ctx, s.Server, s.ID)
-		if err != nil {
-			return a.failRun(ctx, s, pos, "could not look up the server's other tasks: "+err.Error())
-		}
-		if busy {
-			return a.waitTurn(ctx, s, pos)
+		if waiting, err := a.awaitOtherRuns(ctx, s, pos); err != nil || waiting {
+			return err
 		}
 	}
 	info, err := a.Cluster.GetServer(ctx, s.Server)
@@ -295,7 +376,7 @@ func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server no longer exists")
 	}
 	if err != nil {
-		return a.failRun(ctx, s, pos, "could not read the server: "+err.Error())
+		return a.retryLookup(ctx, s, pos, "read the server", err)
 	}
 	running := info.DesiredState == string(v1alpha1.DesiredRunning)
 
@@ -336,17 +417,44 @@ func (a *API) takeDown(ctx context.Context, server, step string) error {
 	return a.Cluster.SetDesiredState(ctx, server, v1alpha1.DesiredStopped)
 }
 
-// downThen persists phase before stopping so a crash between the two does not lose the server's running intent.
-func (a *API) downThen(ctx context.Context, s *Schedule, pos RunPos, phase, step string) error {
+// downThen records the stop before it looks at the server again, so that a stop by a person either ends the run or is seen here.
+func (a *API) downThen(ctx context.Context, s *Schedule, pos RunPos) error {
 	s.RunResume = true
-	to := RunPos{s.RunStep, phase}
-	if err := a.moveRun(ctx, s, pos, to, "", ""); err != nil || s.RunState != phase {
+	down := RunPos{s.RunStep, phaseTakingDown}
+	if err := a.moveRun(ctx, s, pos, down, "", ""); err != nil || s.RunState != phaseTakingDown {
 		return err
 	}
-	if err := a.takeDown(ctx, s.Server, step); err != nil {
-		return a.failRun(ctx, s, to, "could not stop the server: "+err.Error())
+	info, err := a.Cluster.GetServer(ctx, s.Server)
+	if errors.Is(err, ErrNotFound) {
+		return a.endRun(ctx, s, down, ScheduleSkipped, "the server no longer exists")
 	}
-	return nil
+	if err != nil {
+		// Nothing was sent, so the step begins again; the move also succeeds while felis-api shuts down.
+		s.RunResume = false
+		back, cancel := detachedCleanupCtx(ctx)
+		defer cancel()
+		return errors.Join(err, a.moveRun(back, s, down, RunPos{s.RunStep, phaseQueued}, "", ""))
+	}
+	if info.DesiredState != string(v1alpha1.DesiredStopped) {
+		return a.sendStop(ctx, s, down)
+	}
+	s.RunResume = false
+	if s.Steps[s.RunStep].Type == StepBackup {
+		return a.moveRun(ctx, s, down, RunPos{s.RunStep, phaseQueued}, "", "")
+	}
+	return a.endRun(ctx, s, down, ScheduleSkipped, stoppedByHandDetail)
+}
+
+// sendStop stops the server for the current step and waits for it in the step's own phase.
+func (a *API) sendStop(ctx context.Context, s *Schedule, pos RunPos) error {
+	phase, step := phaseStopping, s.Steps[s.RunStep].Type
+	if step == StepBackup {
+		phase, step = phaseBackupStopping, StepStop
+	}
+	if err := a.takeDown(ctx, s.Server, step); err != nil {
+		return a.failRun(ctx, s, pos, "could not stop the server: "+err.Error())
+	}
+	return a.moveRun(ctx, s, pos, RunPos{s.RunStep, phase}, "", "")
 }
 
 // startRefusal explains why the disk quota would keep a stopped server down; it is empty when nothing does.
@@ -360,17 +468,39 @@ func startRefusal(info *ServerInfo) string {
 	return diskRefusal(diskFullDetail, info.Disk)
 }
 
-// startsAgain reports whether the run starts the server again after taking it down in the current step.
+// startsAgain reports whether the run still starts the server, in a restart step it is at or in a later start step.
 func startsAgain(s *Schedule) bool {
+	if s.RunStep < 0 || s.RunStep >= len(s.Steps) {
+		return false
+	}
 	return s.Steps[s.RunStep].Type == StepRestart ||
-		slices.ContainsFunc(s.Steps[s.RunStep+1:], func(step ScheduleStep) bool { return step.Type == StepStart })
+		slices.ContainsFunc(s.Steps[s.RunStep:], func(step ScheduleStep) bool { return step.Type == StepStart })
 }
 
-func (a *API) stopForBackup(ctx context.Context, s *Schedule, pos RunPos, info *ServerInfo) error {
+// backsUpWhileDown reports whether the server, once stopped at the current step, stays down until a backup step.
+func backsUpWhileDown(s *Schedule) bool {
+	for _, step := range s.Steps[s.RunStep:] {
+		switch step.Type {
+		case StepBackup:
+			return true
+		case StepStart, StepRestart:
+			return false
+		}
+	}
+	return false
+}
+
+// stopForBackup does not wait for the world after a silent console, because the hold is then this run's own.
+func (a *API) stopForBackup(ctx context.Context, s *Schedule, pos RunPos, info *ServerInfo, silent bool) error {
 	if why := startRefusal(info); why != "" {
 		return a.failRun(ctx, s, pos, why)
 	}
-	return a.downThen(ctx, s, pos, phaseBackupStopping, StepStop)
+	if !silent {
+		if waiting, err := a.waitUntilStartable(ctx, s, pos); err != nil || waiting {
+			return err
+		}
+	}
+	return a.downThen(ctx, s, pos)
 }
 
 // moveRun advances the run and mirrors the move in s; a lost race leaves s unchanged.
@@ -382,6 +512,7 @@ func (a *API) moveRun(ctx context.Context, s *Schedule, from, to RunPos, result,
 	}
 	s.RunStep, s.RunState, s.RunStepAt = to.Step, to.Phase, new(now)
 	s.LastResult, s.LastDetail = cmp.Or(result, s.LastResult), cmp.Or(detail, s.LastDetail)
+	a.ticks.phases.Store(s.ID, phaseStart{stepAt: now, seen: now})
 	return nil
 }
 
@@ -405,7 +536,7 @@ func (a *API) advanceRun(ctx context.Context, s *Schedule, now time.Time) error 
 	if s.RunStep < 0 || s.RunStep >= len(s.Steps) {
 		return a.endRun(ctx, s, pos, ScheduleFailed, "the run points past the last step")
 	}
-	waited := now.Sub(*s.RunStepAt)
+	waited := a.phaseWaited(s, now)
 	switch s.RunState {
 	case phaseClaimed:
 		if waited < claimedStale {
@@ -424,6 +555,12 @@ func (a *API) advanceRun(ctx context.Context, s *Schedule, now time.Time) error 
 			return nil
 		}
 		return a.stepDone(ctx, s, pos, "")
+	case phaseTakingDown:
+		return a.sendStop(ctx, s, pos)
+	case phaseRestartNotice:
+		return a.advanceRestartNotice(ctx, s, pos, waited)
+	case phaseRestarting:
+		return a.advanceRestarting(ctx, s, pos, waited)
 	case phaseStopping, phaseBackupStopping, phaseBackupWaiting:
 		return a.advanceStopping(ctx, s, pos, waited)
 	case phaseBackingUp, phaseBackupRestart:
@@ -534,7 +671,7 @@ func (a *API) advanceBackingUp(ctx context.Context, s *Schedule, pos RunPos, wai
 		case JobState(job.State) == JobStateRunning && waited < backupWait:
 			return nil
 		case JobState(job.State) == JobStateRunning:
-			result, detail = ScheduleFailed, "the backup did not finish within 45 minutes"
+			result, detail = ScheduleFailed, "the backup did not finish in time"
 		case JobState(job.State) == JobStateFailed:
 			result, detail = ScheduleFailed, strings.TrimSpace("the backup failed: "+job.Message)
 		}
@@ -557,11 +694,11 @@ func (a *API) advanceBackingUp(ctx context.Context, s *Schedule, pos RunPos, wai
 }
 
 func (a *API) advanceStarting(ctx context.Context, s *Schedule, pos RunPos, waited time.Duration) error {
-	outcome, why, err := a.startScheduled(ctx, s.Server)
+	outcome, why, err := a.startForRun(ctx, s)
 	if errors.Is(err, ErrNotFound) {
 		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server no longer exists")
 	}
-	if outcome == startBlocked && waited < startWait {
+	if (outcome == startBlocked || outcome == startHeld) && waited < startWait {
 		return err
 	}
 	if outcome == startDone {
@@ -570,17 +707,44 @@ func (a *API) advanceStarting(ctx context.Context, s *Schedule, pos RunPos, wait
 	if outcome == startRetiring && s.Steps[s.RunStep].Type == StepStart {
 		return a.endRun(ctx, s, pos, ScheduleSkipped, why)
 	}
+	alreadyFailed := s.LastResult == ScheduleFailed
 	detail := "could not start the server: " + why
-	if s.LastResult == ScheduleFailed {
-		detail = s.LastDetail + stayedStoppedDetail + why
+	if outcome == startHeld && s.RunResume {
+		if alreadyFailed {
+			detail = ""
+		}
+		return a.bringBack(ctx, s, pos, ScheduleFailed, detail)
+	}
+	if alreadyFailed {
+		detail = joinDetail(s.LastDetail, stayedStoppedDetail+why)
 	}
 	return a.endRun(ctx, s, pos, ScheduleFailed, detail)
+}
+
+// startForRun starts the server and stops it again when a stop by a person ended the run in the meantime.
+func (a *API) startForRun(ctx context.Context, s *Schedule) (outcome startOutcome, why string, err error) {
+	outcome, why, err = a.startScheduled(ctx, s.Server)
+	if outcome != startDone {
+		return outcome, why, err
+	}
+	current, err := a.Schedules.GetSchedule(ctx, s.Server, s.ID)
+	if err != nil {
+		log.Printf("api: schedule %d: look for a stop of %s by hand: %v", s.ID, s.Server, err)
+		return startDone, "", nil
+	}
+	if current.RunState != "" || !strings.HasSuffix(current.LastDetail, stoppedByHandDetail) {
+		return startDone, "", nil
+	}
+	if err := a.takeDown(ctx, s.Server, StepStop); err != nil {
+		log.Printf("api: schedule %d: stop %s again after a stop by hand: %v", s.ID, s.Server, err)
+	}
+	return startDone, "", nil
 }
 
 func (a *API) serverStarted(ctx context.Context, s *Schedule, pos RunPos) error {
 	s.RunResume = false
 	if s.LastResult == ScheduleFailed {
-		return a.endRun(ctx, s, pos, ScheduleFailed, s.LastDetail+"; the server was started again")
+		return a.endRun(ctx, s, pos, ScheduleFailed, joinDetail(s.LastDetail, startedAgainDetail))
 	}
 	detail := s.LastDetail
 	if s.Steps[s.RunStep].Type == StepBackup {
@@ -622,30 +786,32 @@ const (
 	startDone startOutcome = iota
 	// startBlocked may clear by itself, so the run tries again until its deadline.
 	startBlocked
+	// startHeld is a blocked start whose world is in use, possibly for the length of a backup, or could not be looked at.
+	startHeld
 	startRefused
 	startRetiring
 )
 
-// startScheduled bypasses the player cooldown; every outcome but startDone comes with a reason, startBlocked also with any error to log.
+// startScheduled bypasses the player cooldown; every outcome but startDone comes with a reason, startHeld also with any error to log.
 func (a *API) startScheduled(ctx context.Context, name string) (outcome startOutcome, why string, err error) {
 	rec, err := a.Repo.ServerByName(ctx, name)
 	if err != nil {
-		return startBlocked, err.Error(), err
+		return startHeld, err.Error(), err
 	}
-	if rec.Retire != nil {
+	if rec.leaving() {
 		return startRetiring, "the server is being given up or deleted", nil
 	}
 	info, err := a.Cluster.GetServer(ctx, name)
 	if err != nil {
-		return startBlocked, err.Error(), err
+		return startHeld, err.Error(), err
 	}
 	policy, _, err := a.readWakePolicy(ctx)
 	if err != nil {
-		return startBlocked, err.Error(), err
+		return startHeld, err.Error(), err
 	}
 	ok, err := a.withinRunningCap(ctx, info, policy.MaxRunningServers)
 	if err != nil {
-		return startBlocked, err.Error(), err
+		return startHeld, err.Error(), err
 	}
 	if !ok {
 		return startBlocked, "the cluster is at its running-server cap", nil
@@ -661,13 +827,13 @@ func (a *API) startScheduled(ctx context.Context, name string) (outcome startOut
 	case err == nil:
 		return startDone, "", nil
 	case errors.As(err, &busy):
-		return startBlocked, "the world is busy with " + maintenanceLabel(busy.Kind), nil
+		return startHeld, "the world is busy with " + maintenanceLabel(busy.Kind), nil
 	case errors.As(err, &refused) && refused.code == "disk_full":
 		return startRefused, refused.msg, nil
 	case errors.As(err, &refused):
 		return startBlocked, refused.msg, nil
 	}
-	return startBlocked, err.Error(), err
+	return startHeld, err.Error(), err
 }
 
 // failRun ends the run as failed, after starting again a server this run took down.
@@ -686,19 +852,18 @@ func (a *API) bringBack(ctx context.Context, s *Schedule, pos RunPos, result, de
 	return a.advanceReturning(ctx, s, to, 0)
 }
 
-// advanceReturning waits as long as a backup may still hold the world.
+// advanceReturning waits for a held world as long as a backup may hold it.
 func (a *API) advanceReturning(ctx context.Context, s *Schedule, pos RunPos, waited time.Duration) error {
-	outcome, why, err := a.startScheduled(ctx, s.Server)
-	if errors.Is(err, ErrNotFound) {
+	outcome, why, err := a.startForRun(ctx, s)
+	switch {
+	case errors.Is(err, ErrNotFound):
 		return a.endRun(ctx, s, pos, s.LastResult, s.LastDetail)
-	}
-	if outcome == startBlocked && waited < backupWait {
+	case outcome == startHeld && waited < backupWait, outcome == startBlocked && waited < returnWait:
 		return err
+	case outcome == startDone:
+		return a.endRun(ctx, s, pos, s.LastResult, joinDetail(s.LastDetail, startedAgainDetail))
 	}
-	if outcome == startDone {
-		return a.endRun(ctx, s, pos, s.LastResult, s.LastDetail+"; the server was started again")
-	}
-	return a.endRun(ctx, s, pos, s.LastResult, s.LastDetail+stayedStoppedDetail+why)
+	return a.endRun(ctx, s, pos, s.LastResult, joinDetail(s.LastDetail, stayedStoppedDetail+why))
 }
 
 func (a *API) endRun(ctx context.Context, s *Schedule, pos RunPos, result, detail string) error {
@@ -709,6 +874,7 @@ func (a *API) endRun(ctx context.Context, s *Schedule, pos RunPos, result, detai
 		return err
 	}
 	a.liveFailing.Delete(scheduleRun{s.ID, s.RunCount})
+	a.ticks.phases.Delete(s.ID)
 	a.writeAudit(ctx, AuditEntry{
 		Actor: scheduleActor, Source: scheduleActor, Action: scheduleRunAction, ServerName: s.Server,
 		Payload: auditPayload(map[string]any{"schedule": s.ID, "step": pos.Step, "result": result, "detail": detail}),
@@ -739,7 +905,7 @@ func (a *API) backUpRunning(ctx context.Context, s *Schedule, pos RunPos, info *
 		return err
 	}
 	if _, _, ok := a.liveBackupParts(); !ok {
-		return a.stopForBackup(ctx, s, pos, info)
+		return a.stopForBackup(ctx, s, pos, info, false)
 	}
 	err = a.startLiveBackup(ctx, s.Server, owner, backupjob.ReasonScheduled)
 	if err == nil {
@@ -751,7 +917,7 @@ func (a *API) backUpRunning(ctx context.Context, s *Schedule, pos RunPos, info *
 	switch {
 	case mustStopForBackup(err, info, lasting):
 		log.Printf("api: schedule %d could not back %s up while it runs (%v); stopping it for the backup", s.ID, s.Server, err)
-		return a.stopForBackup(ctx, s, pos, info)
+		return a.stopForBackup(ctx, s, pos, info, errors.Is(err, errLiveBackupConsole))
 	case lasting:
 		return a.failRun(ctx, s, pos, "could not start the backup: "+err.Error())
 	case !held:
@@ -814,6 +980,9 @@ func (a *API) currentScheduleOwner(ctx context.Context, s *Schedule, pos RunPos)
 	rec, err := a.Repo.ServerByName(ctx, s.Server)
 	if errors.Is(err, ErrNotFound) {
 		return "", true, a.endRun(ctx, s, pos, ScheduleSkipped, "the server no longer exists")
+	}
+	if err != nil && pos.Phase == phaseClaimed {
+		return "", true, a.retryLookup(ctx, s, pos, "look up the owner of the server", err)
 	}
 	if err != nil {
 		return "", true, err

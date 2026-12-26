@@ -121,24 +121,32 @@ type ServerSchedules interface {
 	GetSchedule(ctx context.Context, server string, id int64) (*Schedule, error)
 	// CreateSchedule fills ID and CreatedAt, or returns ErrScheduleLimit at the per-server limit.
 	CreateSchedule(ctx context.Context, s *Schedule, limit int) error
-	// UpdateSchedule clears the warning marker and refuses changes during a run.
+	// UpdateSchedule clears the warning marker and refuses changes during a run, except that switching an enabled s off ends a waiting run and starts again a server it stopped.
 	UpdateSchedule(ctx context.Context, s *Schedule) error
-	// DeleteSchedule refuses deletion during a run, except while it waits for its turn without having taken the server down.
+	// DeleteSchedule refuses deletion during a run, except while it waits without having taken the server down.
 	DeleteSchedule(ctx context.Context, server string, id int64) error
 
 	// DueSchedules includes enabled live-server schedules due by horizon and all runs in progress.
 	DueSchedules(ctx context.Context, horizon time.Time) ([]DueSchedule, error)
+	// RepeatingAfter lists the idle, enabled, repeating schedules with runs left whose next run is after now or missing.
+	RepeatingAfter(ctx context.Context, now time.Time) ([]Schedule, error)
+	// RescheduleRun moves the next run of an idle schedule from one time, nil for a missing one, to another and clears the warning marker.
+	RescheduleRun(ctx context.Context, id int64, from *time.Time, to time.Time) (bool, error)
+	// RestoreMissedOnce switches on again the one-time schedules that a clock ahead of now recorded as missed and nobody saved since.
+	RestoreMissedOnce(ctx context.Context, now time.Time) error
 	// ScheduleToRun is GetSchedule with what decides whether a manual run may start.
 	ScheduleToRun(ctx context.Context, server string, id int64) (*DueSchedule, error)
-	// OtherRunWorking reports a run of another schedule of server that is past waiting for its turn or a delay.
-	OtherRunWorking(ctx context.Context, server string, id int64) (bool, error)
+	// OtherRunsWorking lists the other schedules of server whose run is past waiting for its turn or a delay.
+	OtherRunsWorking(ctx context.Context, server string, id int64) ([]Schedule, error)
+	// DownForBackup lists the servers that a run stops, or found stopped, for a backup it has not started yet.
+	DownForBackup(ctx context.Context) ([]string, error)
 	// ClaimScheduleRun advances next only for a due run, never past a one-time or MaxRuns limit; nil due starts a manual run.
 	ClaimScheduleRun(ctx context.Context, id int64, due, next *time.Time, now time.Time) (bool, error)
 	// AdvanceScheduleRun requires the run to be at from and records resume and any nonempty result and detail.
 	AdvanceScheduleRun(ctx context.Context, id int64, from, to RunPos, resume bool, result, detail string, now time.Time) (bool, error)
 	// FinishScheduleRun applies only at from; it disables a used-up schedule and moves a passed next run to next.
 	FinishScheduleRun(ctx context.Context, id int64, from RunPos, result, detail string, next *time.Time, now time.Time) (bool, error)
-	// CallOffRestarts ends the runs that took server down and would start it again, as skipped unless they recorded a result.
+	// CallOffRestarts ends the runs that took server down or would still start it, as skipped unless they recorded a result.
 	CallOffRestarts(ctx context.Context, server, detail string) error
 	// MissScheduleRun records the expected due run and advances to next, disabling the schedule when next is nil.
 	MissScheduleRun(ctx context.Context, id int64, due time.Time, next *time.Time, detail string) (bool, error)
@@ -338,8 +346,8 @@ func (s *Schedule) nextRun(after time.Time) time.Time {
 		loc = time.UTC // fall back to UTC if a saved zone disappears
 	}
 	y, m, d := after.In(loc).Date()
-	// Search eight days to include next week's run when today's time has passed.
-	for day := d; day <= d+7; day++ {
+	// Where a clock change skips midnight, tomorrow's run moves to today and may have passed, which leaves the one eight days on.
+	for day := d; day <= d+8; day++ {
 		if s.Weekdays&(1<<time.Date(y, m, day, 12, 0, 0, 0, loc).Weekday()) == 0 {
 			continue
 		}
@@ -351,13 +359,32 @@ func (s *Schedule) nextRun(after time.Time) time.Time {
 		} else {
 			minutes = []int{s.MinuteOfDay}
 		}
+		var next time.Time
 		for _, at := range minutes {
-			if t := wallTime(time.Date(y, m, day, at/60, at%60, 0, 0, time.UTC), loc); t.After(after) {
-				return t
+			t := wallTime(time.Date(y, m, day, at/60, at%60, 0, 0, time.UTC), loc)
+			if !t.After(after) && s.EveryMinutes > 0 && s.EveryMinutes <= 60 {
+				t = secondOccurrence(t, loc)
 			}
+			if t.After(after) && (next.IsZero() || t.Before(next)) {
+				next = t
+			}
+		}
+		if !next.IsZero() {
+			return next
 		}
 	}
 	return time.Time{}
+}
+
+// secondOccurrence is the next time the clock shows what it shows at t, when a clock change repeats it, and otherwise t.
+func secondOccurrence(t time.Time, loc *time.Location) time.Time {
+	_, now := t.In(loc).Zone()
+	_, later := t.Add(3 * time.Hour).In(loc).Zone()
+	second := t.Add(time.Duration(now-later) * time.Second)
+	if now > later && second.In(loc).Format(time.TimeOnly) == t.In(loc).Format(time.TimeOnly) {
+		return second
+	}
+	return t
 }
 
 // wallTime reads the clock time of clock in loc: before the gap when a clock change skips it, at its first occurrence when it repeats.

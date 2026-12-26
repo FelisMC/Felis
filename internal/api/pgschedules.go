@@ -19,6 +19,9 @@ const scheduleColumns = `s.id, s.server_name, COALESCE(s.owner_id, ''), s.label,
 // scheduleFinal is true once a run claimed or finished the schedule's last allowed run.
 const scheduleFinal = `(run_once_at IS NOT NULL OR (max_runs > 0 AND run_count >= max_runs))`
 
+// scheduleWaiting is true while a run waits and nothing it began is unfinished.
+const scheduleWaiting = `run_state IN ('queued', 'delaying', 'restart_notice')`
+
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanSchedule(row rowScanner, extra ...any) (*Schedule, error) {
@@ -151,12 +154,18 @@ func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 		   every_minutes = $6, minute_of_day = $7, weekdays = $8, timezone = $9, run_once_at = $10,
 		   max_runs = $11, warn_minutes = $12, enabled = $13, next_run_at = $14, warned_for = NULL,
 		   run_count = CASE WHEN $13 AND NOT enabled THEN 0 ELSE run_count END,
-		   author_id = NULLIF($15, ''), updated_at = now()
-		 WHERE id = $1 AND server_name = $2 AND run_state = '' AND updated_at = $16
-		 RETURNING updated_at`,
+		   author_id = NULLIF($15, ''), updated_at = now(),
+		   run_state = CASE WHEN run_resume THEN 'returning' ELSE '' END, run_step = 0,
+		   run_step_at = CASE WHEN run_resume THEN now() END,
+		   last_result = CASE WHEN run_state = '' THEN last_result ELSE 'skipped' END,
+		   last_detail = CASE WHEN run_state = '' THEN last_detail ELSE $17::text END
+		 WHERE id = $1 AND server_name = $2 AND updated_at = $16
+		   AND (run_state = '' OR (enabled AND NOT $13 AND `+scheduleWaiting+`))
+		 RETURNING updated_at, run_state, run_step, run_resume, last_result, last_detail`,
 		s.ID, s.Server, s.OwnerID, s.Label, steps,
 		s.EveryMinutes, s.MinuteOfDay, s.Weekdays, s.Timezone, s.RunOnceAt,
-		s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.AuthorID, s.UpdatedAt).Scan(&s.UpdatedAt)
+		s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.AuthorID, s.UpdatedAt, switchedOffDetail,
+	).Scan(&s.UpdatedAt, &s.RunState, &s.RunStep, &s.RunResume, &s.LastResult, &s.LastDetail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p.scheduleMissing(ctx, s.Server, s.ID)
 	}
@@ -166,7 +175,7 @@ func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 func (p *PGRepo) DeleteSchedule(ctx context.Context, server string, id int64) error {
 	res, err := p.db.ExecContext(ctx,
 		`DELETE FROM server_schedules WHERE id = $1 AND server_name = $2
-		   AND (run_state = '' OR (run_state = 'queued' AND NOT run_resume))`, id, server)
+		   AND (run_state = '' OR (`+scheduleWaiting+` AND NOT run_resume))`, id, server)
 	if err != nil {
 		return err
 	}
@@ -183,6 +192,28 @@ func (p *PGRepo) DueSchedules(ctx context.Context, horizon time.Time) ([]DueSche
 	return schedulesWithAccess(ctx, p.db, `s.run_state <> '' OR (s.enabled AND s.next_run_at <= $1)`, horizon)
 }
 
+func (p *PGRepo) RepeatingAfter(ctx context.Context, now time.Time) ([]Schedule, error) {
+	return querySchedules(ctx, p.db,
+		`s.run_state = '' AND s.enabled AND s.run_once_at IS NULL
+		 AND (s.next_run_at > $1 OR (s.next_run_at IS NULL AND NOT `+scheduleFinal+`)) ORDER BY s.id`, now)
+}
+
+func (p *PGRepo) RescheduleRun(ctx context.Context, id int64, from *time.Time, to time.Time) (bool, error) {
+	return p.execApplied(ctx,
+		`UPDATE server_schedules SET next_run_at = $3, warned_for = NULL
+		 WHERE id = $1 AND run_state = '' AND enabled AND next_run_at IS NOT DISTINCT FROM $2::timestamptz`, id, from, to)
+}
+
+// RestoreMissedOnce takes an updated_at after a time still to come as the mark of the wrong clock.
+func (p *PGRepo) RestoreMissedOnce(ctx context.Context, now time.Time) error {
+	_, err := p.db.ExecContext(ctx,
+		`UPDATE server_schedules SET enabled = true, next_run_at = run_once_at, warned_for = NULL,
+		   last_run_at = NULL, last_result = '', last_detail = '', updated_at = now()
+		 WHERE run_state = '' AND NOT enabled AND last_result = 'missed'
+		   AND run_once_at > $1 AND updated_at > run_once_at`, now)
+	return err
+}
+
 func (p *PGRepo) ScheduleToRun(ctx context.Context, server string, id int64) (*DueSchedule, error) {
 	found, err := schedulesWithAccess(ctx, p.db, `s.server_name = $1 AND s.id = $2`, server, id)
 	if err != nil {
@@ -194,12 +225,24 @@ func (p *PGRepo) ScheduleToRun(ctx context.Context, server string, id int64) (*D
 	return &found[0], nil
 }
 
-func (p *PGRepo) OtherRunWorking(ctx context.Context, server string, id int64) (bool, error) {
-	var working bool
-	err := p.db.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM server_schedules
-		 WHERE server_name = $1 AND id <> $2 AND run_state NOT IN ('', 'queued', 'delaying'))`, server, id).Scan(&working)
-	return working, err
+func (p *PGRepo) OtherRunsWorking(ctx context.Context, server string, id int64) ([]Schedule, error) {
+	return querySchedules(ctx, p.db,
+		`s.server_name = $1 AND s.id <> $2 AND s.run_state NOT IN ('', 'queued', 'delaying')`, server, id)
+}
+
+func (p *PGRepo) DownForBackup(ctx context.Context) ([]string, error) {
+	runs, err := querySchedules(ctx, p.db,
+		`s.run_state IN ('taking_down', 'stopping', 'backup_stopping', 'backup_waiting') ORDER BY s.id`)
+	if err != nil {
+		return nil, err
+	}
+	var servers []string
+	for i := range runs {
+		if s := &runs[i]; backsUpWhileDown(s) {
+			servers = append(servers, s.Server)
+		}
+	}
+	return servers, nil
 }
 
 type querier interface {
@@ -276,6 +319,7 @@ func (p *PGRepo) AdvanceScheduleRun(ctx context.Context, id int64, from, to RunP
 
 const finishScheduleRun = `UPDATE server_schedules SET run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
 	   last_result = $4, last_detail = $5,
+	   updated_at = CASE WHEN enabled AND ` + scheduleFinal + ` THEN now() ELSE updated_at END,
 	   enabled = enabled AND NOT ` + scheduleFinal + `,
 	   next_run_at = CASE WHEN ` + scheduleFinal + ` THEN NULL
 	     WHEN enabled AND next_run_at < $7 THEN $6::timestamptz ELSE next_run_at END
@@ -291,16 +335,19 @@ func (p *PGRepo) CallOffRestarts(ctx context.Context, server, detail string) err
 		return err
 	}
 	defer tx.Rollback()
-	runs, err := querySchedules(ctx, tx, `s.server_name = $1 AND s.run_resume ORDER BY s.id FOR UPDATE`, server)
+	runs, err := querySchedules(ctx, tx, `s.server_name = $1 AND s.run_state <> '' ORDER BY s.id FOR UPDATE`, server)
 	if err != nil {
 		return err
 	}
 	now := time.Now()
 	for i := range runs {
 		s := &runs[i]
+		if !s.RunResume && !startsAgain(s) {
+			continue
+		}
 		result, why := ScheduleSkipped, detail
 		if s.LastResult != "" {
-			result, why = s.LastResult, truncateUTF8(s.LastDetail+stayedStoppedDetail+detail, maxScheduleDetail)
+			result, why = s.LastResult, joinDetail(s.LastDetail, stayedStoppedDetail+detail)
 		}
 		if _, err := tx.ExecContext(ctx, finishScheduleRun, s.ID, s.RunStep, s.RunState, result, why, s.upcoming(now), now); err != nil {
 			return err
@@ -312,7 +359,8 @@ func (p *PGRepo) CallOffRestarts(ctx context.Context, server, detail string) err
 func (p *PGRepo) MissScheduleRun(ctx context.Context, id int64, due time.Time, next *time.Time, detail string) (bool, error) {
 	return p.execApplied(ctx,
 		`UPDATE server_schedules SET next_run_at = $3, enabled = $3::timestamptz IS NOT NULL, warned_for = NULL,
-		   last_run_at = $2, last_result = 'missed', last_detail = $4
+		   last_run_at = $2, last_result = 'missed', last_detail = $4,
+		   updated_at = CASE WHEN $3::timestamptz IS NULL THEN now() ELSE updated_at END
 		 WHERE id = $1 AND run_state = '' AND enabled AND next_run_at = $2`, id, due, next, detail)
 }
 
