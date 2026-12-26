@@ -7,6 +7,10 @@ x-felis-common-responses:
   - status: 500
     when: any
     response: { $ref: '#/components/responses/InternalError' }
+  - status: 503
+    when: any
+    code: platform_unavailable
+    response: { $ref: '#/components/responses/PlatformUnavailable' }
   - status: 403
     when: internal
     code: wrong_caller
@@ -125,10 +129,14 @@ components:
       description: >-
         Static per-caller token (internal face). Each machine holds its own —
         velocity (felis-service-token), limbo (felis-limbo-token), build
-        (felis-build-token), ops (felis-ops-token) — and each operation lists the
+        (felis-build-token), ops (felis-ops-token), mod (felis-mod-token, for the
+        link mod of a server outside the cluster) — and each operation lists the
         callers it serves in x-felis-callers. A genuine token for a caller the
-        operation does not list is refused with 403 wrong_caller. The platform
-        task `rotate-token` replaces one.
+        operation does not list is refused with 403 wrong_caller. The mod token can
+        mint a link code for any Minecraft UUID; such a code links or creates an
+        account but never signs in to an existing one. The internal face answers
+        only the host that runs felis-api and permitted pods. The platform task
+        `rotate-token` replaces a token.
     sessionCookie:
       type: apiKey
       in: cookie
@@ -164,6 +172,18 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    PlatformUnavailable:
+      description: >-
+        The Kubernetes API or the database did not answer, usually because it is restarting
+        (platform_unavailable). Retry-After gives the seconds after which a retry makes sense.
+        A change may have been made before the connection was lost, so check it before
+        sending it again; the cause is in the server log under the request id.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     WrongCaller:
       description: A genuine service token for a caller this operation does not serve (wrong_caller).
       content:
@@ -190,7 +210,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     InsufficientStorage:
-      description: The store this writes to is full — the backup archive (backup_store_full), the world volume (volume_full) or the upload area (uploads_full).
+      description: The store this writes to is full — the backup archive (backup_store_full), the server owner's share of it (backup_share_full), the world volume (volume_full) or the upload area (uploads_full).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -243,8 +263,15 @@ components:
         The file editor is not configured (files_unavailable); the server's node has no
         memory or CPU left to run the file Job now (files_no_room), in which case the
         operation did not run and can be retried once a backup or another file operation
-        has finished; or the file Job ended without a result (files_interrupted), in which
-        case the folder shows whether the operation took effect.
+        has finished; the disk of the server's node is full or was until about five minutes
+        ago (node_disk_full, with Retry-After), so the node starts no file Job; the execution
+        node that holds the server is offline, was removed or is not approved
+        (node_unavailable), in which case the operation did not run; or the file
+        Job ended without a result (files_interrupted), in which case the folder shows
+        whether the operation took effect.
+      headers:
+        Retry-After:
+          schema: { type: integer }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -481,6 +508,11 @@ components:
         requireAccountLink: { type: boolean }
         customImages: { type: boolean }
         allowSubmissions: { type: boolean }
+        buildToolsDelayed:
+          type: boolean
+          description: >-
+            Present and true only in the answer to a save that enabled custom images while
+            the copy of the build tools did not start; the nightly copy brings them.
         revision: { type: string }
 
     SetPlatformFeaturesRequest:
@@ -492,7 +524,11 @@ components:
         acceptLobbyEula: { type: boolean }
         customImages: { type: boolean }
         allowSubmissions: { type: boolean }
-        syncRequireAccountLink: { type: boolean }
+        syncRequireAccountLink:
+          type: boolean
+          description: >-
+            true turns mandatory account linking on in community mode and off in team
+            mode; false or absent leaves it as it is.
         revision: { type: string }
 
     WakePolicySettings:
@@ -540,8 +576,8 @@ components:
         name: { type: string, description: "Panel name; Felis when none is set." }
         notice: { type: string }
         show_powered_by: { type: boolean }
-        logo: { type: string, nullable: true, description: "URL of the logo; null when none is set." }
-        background: { type: string, nullable: true, description: "URL of the sign-in background image; null when none is set." }
+        logo: { type: [string, 'null'], description: "URL of the logo; null when none is set." }
+        background: { type: [string, 'null'], description: "URL of the sign-in background image; null when none is set." }
 
     ArchivePolicySettings:
       type: object
@@ -594,20 +630,20 @@ components:
 
     AuditEntryView:
       type: object
-      description: One audit log row. Columns without a value are null.
+      description: One audit log row. Columns without a value are null. created_at is the time of the action; a row held back by a database outage is written afterwards and so has a higher id than its time suggests.
       required: [id, created_at, actor, actor_user_id, source, action, server_name, request_id, client_ip, user_agent, payload]
       properties:
         id: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         actor: { type: string, description: Display name of the actor. }
-        actor_user_id: { type: string, nullable: true, description: The account the action is attributed to. }
+        actor_user_id: { type: [string, 'null'], description: The account the action is attributed to. }
         source: { type: string, description: "external, or internal:<component> for platform components." }
         action: { type: string, description: "Dotted action name such as server.patch." }
-        server_name: { type: string, nullable: true, description: The server concerned; other objects store their identifier here. }
-        request_id: { type: string, nullable: true }
-        client_ip: { type: string, nullable: true }
-        user_agent: { type: string, nullable: true }
-        payload: { type: object, nullable: true, additionalProperties: true, description: The detail stored with the action. }
+        server_name: { type: [string, 'null'], description: The server concerned; other objects store their identifier here. }
+        request_id: { type: [string, 'null'] }
+        client_ip: { type: [string, 'null'] }
+        user_agent: { type: [string, 'null'] }
+        payload: { type: [object, 'null'], additionalProperties: true, description: The detail stored with the action. }
 
     AuditPage:
       type: object
@@ -629,7 +665,7 @@ components:
         username: { type: string }
         password_set: { type: boolean }
         require_tls: { type: boolean }
-        max_per_hour: { type: integer, description: "Install-wide hourly mail cap; 0 is the default." }
+        max_per_hour: { type: integer, description: "Install-wide hourly cap for all mail (codes, account notices and server notices); 0 is the default." }
         revision: { type: string, description: "Changes when any setting other than the password changes; empty while the panel has no relay." }
     MailSettingsRequest:
       type: object
@@ -699,15 +735,31 @@ components:
       required: [start, end]
       properties:
         start:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: Window start (RFC3339, inclusive), or null when unset.
         end:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: Window end (RFC3339, exclusive), or null when unset.
+        revision:
+          type: string
+          description: >-
+            Opaque revision, always present in an answer. A write that carries an
+            outdated one returns 409; without it the write replaces any window.
+
+    SignedIn:
+      type: object
+      required: [user_id, role]
+      properties:
+        user_id: { type: string }
+        role: { type: string, enum: [user, admin, owner] }
+
+    FactorState:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean, description: Whether this sign-in method is set up now. }
 
     DBBackupStatus:
       type: object
@@ -717,8 +769,7 @@ components:
       required: [last, stale, max_age_seconds]
       properties:
         last:
-          type: object
-          nullable: true
+          type: [object, 'null']
           description: Null until the first backup has been recorded.
           required: [at, name, label, size_bytes, dir]
           properties:
@@ -732,7 +783,7 @@ components:
             label:
               type: string
               enum: [daily, pre-migrate, pre-restore, offsite, manual]
-              description: offsite is the bundle `felis offsite sync` takes after copying world archives; a restore records the newest bundle on disk, which may be one.
+              description: offsite is the bundle with the server definitions that `felis offsite sync` takes for the bucket; the record names the newest bundle on disk, which may be one.
             size_bytes:
               type: integer
               format: int64
@@ -777,8 +828,7 @@ components:
       required: [report, stale, max_age_seconds]
       properties:
         report:
-          type: object
-          nullable: true
+          type: [object, 'null']
           description: >
             Null until the first check has been recorded.
           required: [checked_at, felis, components]
@@ -826,7 +876,7 @@ components:
         usable:
           type: boolean
           description: Whether the passkey was registered under the panel's current passkey domain. One registered under another domain cannot sign in.
-        aaguid: { type: string, description: Authenticator model id, present only when known. }
+        aaguid: { type: string, description: "Authenticator model id, present only when known." }
         created_at: { type: string, format: date-time }
         last_used_at:
           type: string
@@ -849,7 +899,7 @@ components:
         addresses: { type: array, items: { type: string } }
         architecture: { type: string }
         k3sVersion: { type: string, description: "The node's k3s version." }
-        felisVersion: { type: string, description: "The felis build the node last installed; absent for a node enrolled before it was recorded." }
+        felisVersion: { type: string, deprecated: true, description: "No longer reported." }
         fenced: { type: boolean, description: "A lost worker taken out of service for a failover: cordoned, no longer approved, tainted out of service." }
         lostSince: { type: string, format: date-time, description: "When an offline node stopped reporting ready." }
         removed: { type: boolean, description: "The node was deleted from the cluster while servers are still placed on it; fail them over to another node." }
@@ -872,6 +922,7 @@ components:
             ref: { type: string }
             size: { type: integer, format: int64 }
             sha256: { type: string }
+            skippedEntries: { type: integer, description: "Links, devices and sockets of the world that the archive does not contain; omitted when there are none." }
         started: { type: string, format: date-time }
         updated: { type: string, format: date-time }
         switched: { type: boolean }
@@ -894,14 +945,14 @@ components:
             is params.commit; params.now "true" applies it outside a set maintenance window. An action this installation
             does not run is refused with host_action_unsupported.
         name: { type: string, description: Stable node name; required for every action except enable and enable-ha. }
-        sshTarget: { type: string, description: Verified root SSH alias or user@host; required for join, approve, upgrade and join-controller. }
-        externalIP: { type: string, description: Fixed node IP; required for enable, join and join-controller. }
+        sshTarget: { type: string, description: "Verified root SSH alias or user@host; required for join, approve, upgrade and join-controller." }
+        externalIP: { type: string, description: "Fixed node IP; required for enable, join and join-controller." }
         peers:
           type: array
           maxItems: 100
           items: { type: string }
           description: Additional exact /32 or /128 peer addresses.
-        confirmMaintenance: { type: boolean, description: Required true for every node lifecycle action and for host tasks that disconnect players, restart the panel or replace data. }
+        confirmMaintenance: { type: boolean, description: "Required true for every node lifecycle action and for host tasks that disconnect players, restart the panel or replace data." }
         params:
           type: object
           additionalProperties: { type: string }
@@ -910,13 +961,14 @@ components:
           type: object
           writeOnly: true
           additionalProperties: { type: string }
-          description: Credentials the action needs (bucket keys, an API token). They reach the host only and are never stored with the task or returned, so a retry asks for them again.
+          description: Credentials the action needs (bucket keys, an API token). They reach the host only and are never stored with the task or returned, so a task that had any cannot be retried.
     NodeControlTask:
       type: object
       required: [id, request, actor, state, stage, startedAt]
       properties:
         id: { type: string }
         request: { $ref: '#/components/schemas/NodeControlRequest' }
+        secretNames: { type: array, items: { type: string }, description: 'Names of the credentials the task was started with; absent without any.' }
         actor: { type: string }
         state: { type: string, enum: [running, succeeded, failed] }
         stage: { type: string }
@@ -924,7 +976,7 @@ components:
         finishedAt: { type: string, format: date-time }
         error: { type: string }
         log: { type: string, description: 'Output of the finished task; absent while it runs and in task lists. After a restart of the API, only the last 16 KiB of the 20 newest tasks remain.' }
-        result: { type: object, additionalProperties: true, description: What the action reports as data, such as the findings of a health check. }
+        result: { type: object, additionalProperties: true, description: "What the action reports as data, such as the findings of a health check." }
         artifact: { type: string, description: A file the action produced; download it from the task's artifact route. }
 
     HostOverview:
@@ -953,6 +1005,7 @@ components:
           properties:
             total: { type: integer, format: int64 }
             available: { type: integer, format: int64 }
+        measuredAt: { type: string, format: date-time, description: When the watchdog measured the disks and the memory; absent without figures. }
         units:
           type: array
           description: The platform's scheduled tasks.
@@ -983,6 +1036,7 @@ components:
               summary: { type: string }
               summary_en: { type: string }
               hint: { type: string }
+              hint_zh: { type: string, description: The hint in Chinese. Absent when the hint holds only commands. }
               firstSeen: { type: string, format: date-time }
               notified: { type: string, format: date-time }
               ignored: { type: boolean, description: The Owner ignores this check; it is not mailed. }
@@ -1031,6 +1085,7 @@ components:
             mode: { type: string, enum: [local, reverse-proxy, cloudflare] }
             panelHost: { type: string }
             adminHost: { type: string }
+            passkeyDomain: { type: string, description: The domain existing passkeys belong to; absent while no hostname is set. }
             accessAud: { type: string, description: "The Cloudflare Access application audience tag the admin console verifies; empty when verification is off." }
             accessTeamDomain: { type: string, description: "The Cloudflare Access team domain that signs those tokens." }
             trustedProxies:
@@ -1058,26 +1113,25 @@ components:
         reason: { type: string, description: Why the backup was taken; the same values as in BackupView. }
     FailoverServer:
       type: object
-      required: [name, desiredState, backup, operation]
+      required: [name, desiredState, backup, onlyOlder, operation]
       properties:
         name: { type: string }
         desiredState: { type: string }
         backup:
-          allOf: [{ $ref: '#/components/schemas/FailoverBackup' }]
-          nullable: true
+          anyOf: [{ $ref: '#/components/schemas/FailoverBackup' }, { type: 'null' }]
           description: The newest intact copy of the world as it is now, which a failover would restore; null when there is none. After a restore, this is the restored backup until a newer copy exists.
+        onlyOlder: { type: boolean, description: True when backup is null because only backups older than the last restore are left. }
         operation:
-          allOf: [{ $ref: '#/components/schemas/WorldMigration' }]
-          nullable: true
+          anyOf: [{ $ref: '#/components/schemas/WorldMigration' }, { type: 'null' }]
           description: The migration or failover the server has underway; null when none.
     FailoverPlan:
       type: object
       required: [node, lost, fenced, lostSince, servers, targets]
       properties:
         node: { type: string }
-        lost: { type: boolean, description: An offline worker (or, with controller high availability, controller), which may be failed over. }
+        lost: { type: boolean, description: "An offline worker (or, with controller high availability, controller), which may be failed over." }
         fenced: { type: boolean }
-        lostSince: { type: string, format: date-time, nullable: true }
+        lostSince: { type: [string, 'null'], format: date-time }
         servers: { type: array, items: { $ref: '#/components/schemas/FailoverServer' } }
         targets: { type: array, items: { type: string }, description: Online nodes that can take the worlds. }
     FailoverSkip:
@@ -1085,7 +1139,7 @@ components:
       required: [name, reason]
       properties:
         name: { type: string }
-        reason: { type: string, enum: [no_backup, unknown_server, failed] }
+        reason: { type: string, enum: [no_backup, only_older_backups, unknown_server, failed] }
         error: { type: string }
     FailoverResult:
       type: object
@@ -1210,7 +1264,7 @@ components:
         protocol: { type: string, enum: [TCP, UDP] }
         port: { type: integer, format: int32, minimum: 1, maximum: 65535 }
         nodePort: { type: integer, format: int32, description: Allocated external port; absent until the configuration is confirmed. }
-        address: { type: string, description: Direct node IP and external port, with IPv6 brackets when needed; absent when unavailable. }
+        address: { type: string, description: "Direct node IP and external port, with IPv6 brackets when needed; absent when unavailable." }
 
     ServerDiskUsage:
       type: object
@@ -1410,7 +1464,9 @@ components:
         at: { type: string, format: date-time }
         reason:
           type: string
-          description: The container termination reason, such as OOMKilled or Error, or Unresponsive for a server that stopped responding.
+          description: >-
+            The container termination reason, such as OOMKilled or Error, Unresponsive for a server that stopped responding,
+            or ScratchFull for a server whose files outside its root folder exceeded their limit.
         exitCode: { type: integer, format: int32 }
         message:
           type: string
@@ -1471,7 +1527,7 @@ components:
           description: Growing waits for the node to give the server its memory back; Thawing reads the memory back from swap.
         since: { type: string, format: date-time }
         swappedBytes: { type: integer, format: int64, description: Memory moved to swap by the freeze. }
-        message: { type: string, description: Why a wake is waiting, such as too little free memory on the node. }
+        message: { type: string, description: "Why a wake is waiting, such as too little free memory on the node." }
     FleetServer:
       description: One row of the fleet-wide admin read.
       allOf:
@@ -1482,9 +1538,10 @@ components:
             owner:
               type: string
               description: >-
-                The owner's display identity (email, or username when the address is
-                absent). Absent for an unclaimed server or when the best-effort owner
-                lookup failed.
+                The owner's display identity: the email for the platform Owner, or the
+                username when the account has no address; always the username for other
+                administrators. Absent for an unclaimed server or when the best-effort
+                owner lookup failed.
             owned:
               type: boolean
               description: >-
@@ -1647,8 +1704,8 @@ components:
         diskFull: { type: boolean, description: 'Startup is blocked by the disk quota. A successful fresh sample below the quota releases the block; after three failed scans in a row, a last known usage below 90% of the quota also releases it.' }
         cpu: { type: string, description: CPU limit; only on rows the caller owns or collaborates on. }
         memory: { type: string, description: Memory limit; only on rows the caller owns or collaborates on. }
-        cpuMilli: { type: integer, format: int64, description: Current CPU usage in millicores; only on rows the caller owns or collaborates on, omitted when unavailable. }
-        memoryBytes: { type: integer, format: int64, description: Current memory working set in bytes; only on rows the caller owns or collaborates on, omitted when unavailable. }
+        cpuMilli: { type: integer, format: int64, description: "Current CPU usage in millicores; only on rows the caller owns or collaborates on, omitted when unavailable." }
+        memoryBytes: { type: integer, format: int64, description: "Current memory working set in bytes; only on rows the caller owns or collaborates on, omitted when unavailable." }
         name: { type: string }
         subdomain: { type: string }
         owned: { type: boolean }
@@ -1683,7 +1740,7 @@ components:
           description: Only on rows the caller owns or collaborates on, from live CRD status.
         playerCountUnknown:
           type: boolean
-          description: Only on rows the caller owns or collaborates on. Present and true while the operator cannot read the player count, so a stop may disconnect players.
+          description: Present and true while the operator cannot read the player count, so playersOnline may be outdated.
         stopsInSeconds:
           type: integer
           description: Only on rows the caller owns or collaborates on. Seconds until an announced stop begins, during which it can be cancelled.
@@ -1754,8 +1811,9 @@ components:
             command sends a console command, delay waits, start, stop, restart and kill
             change the power state, and backup backs the world up. A running server is
             backed up live when that is possible, and otherwise stopped for the backup
-            and started again afterwards; a stopped server stays stopped. A command step
-            that consists only of restart is stored as a restart step.
+            and started again afterwards; a stopped server stays stopped. A restart keeps
+            the desired state Running; players online are told 30 seconds before it. A
+            command step that consists only of restart is stored as a restart step.
         command: { type: string, maxLength: 1024, description: Only on a command step. One line of at most 1024 bytes; a leading slash is dropped. }
         seconds: { type: integer, minimum: 1, maximum: 3600, description: Only on a delay step. }
 
@@ -1781,15 +1839,17 @@ components:
             rest; a server the run had stopped is started again. After a start or restart
             with steps behind it the run waits up to 15 minutes for the server to be
             ready, and after a stop or kill for it to be fully stopped. A command whose
-            outcome is unknown is not sent again.
+            outcome is unknown is not sent again. A stop or kill by a person during the
+            run ends a run that would still start the server, and the server stays
+            stopped.
         every_minutes:
           type: integer
           enum: [0, 1, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720]
           description: 0 runs once a day at minute_of_day, and for a one-time task. A task with a start, stop, restart, kill or backup step repeats at most every 60 minutes.
         minute_of_day: { type: integer, minimum: 0, maximum: 1439, description: Minutes after local midnight; 0 when every_minutes or run_once_at is set. }
         weekdays: { type: integer, minimum: 1, maximum: 127, description: 'Bitmask of the days it runs on: bit 0 Sunday to bit 6 Saturday. 127 for a one-time task.' }
-        timezone: { type: string, description: IANA zone the times are in, e.g. Asia/Shanghai. }
-        run_once_at: { type: string, format: date-time, nullable: true, description: The moment a one-time task runs; null for a repeating task. A one-time task disables itself after its run. }
+        timezone: { type: string, description: "IANA zone the times are in, e.g. Asia/Shanghai." }
+        run_once_at: { type: [string, 'null'], format: date-time, description: The moment a one-time task runs; null for a repeating task. A one-time task disables itself after its run. }
         max_runs: { type: integer, minimum: 0, maximum: 10000, description: The number of runs after which the task disables itself; 0 for no limit. }
         run_count: { type: integer, minimum: 0, description: 'Runs started since the task was created or last enabled; a run by hand counts and a missed run does not.' }
         warn_minutes:
@@ -1797,16 +1857,19 @@ components:
           enum: [0, 1, 5, 10, 15, 30]
           description: How long before a run that stops, restarts, kills or backs up the server the players on it are told (say); 0 for none, and always 0 for a task without such a step. The wording follows the first such step.
         enabled: { type: boolean }
-        next_run_at: { type: string, format: date-time, nullable: true, description: Null while disabled. }
+        next_run_at: { type: [string, 'null'], format: date-time, description: Null while disabled. }
         run_state:
           type: string
-          enum: ['', claimed, queued, delaying, stopping, backup_stopping, backup_waiting, backing_up, backup_restart, starting, settling, returning]
+          enum: ['', claimed, queued, delaying, taking_down, restart_notice, restarting, stopping, backup_stopping, backup_waiting, backing_up, backup_restart, starting, settling, returning]
           description: >-
             What the run in progress is doing at step run_step; empty when none is.
             claimed is carrying the step out, queued waiting for up to 2 hours for
-            another task or operation on the server or until a live backup can start,
-            delaying waiting out a delay, stopping
-            waiting for the server to stop, backup_stopping stopping it for a backup,
+            another task or operation on the server or until a live backup can start, or
+            without a limit for its turn among the backups of the server and its node,
+            delaying waiting out a delay, taking_down about to stop the server,
+            restart_notice waiting out the 30 seconds after the players were told of a
+            restart, restarting waiting for the old process to end, stopping waiting for
+            the server to stop, backup_stopping stopping it for a backup,
             backup_waiting waiting for the world to be free for the backup, backing_up
             backing it up, backup_restart backing it up before the server is started
             again, starting starting the server, settling waiting for it to be ready
@@ -1814,19 +1877,20 @@ components:
             down before it failed or was called off.
         run_step: { type: integer, minimum: 0, description: 'Index, from 0, of the step in progress; meaningful while run_state is not empty.' }
         run_resume: { type: boolean, description: 'Whether the run in progress stopped the server and still has to start it again. Such a task cannot be deleted, even while run_state is queued.' }
-        last_run_at: { type: string, format: date-time, nullable: true }
+        last_run_at: { type: [string, 'null'], format: date-time }
         last_result:
           type: string
           enum: ['', ok, skipped, failed, missed]
           description: >-
             How the last run ended; empty before the first and during a run. missed is a
-            run felis-api was down for, dropped once it was 10 minutes late. skipped is a
-            command on a server that was not running, or a task of one step whose goal
-            already held.
+            run that could not start within 10 minutes of its time, for example because
+            felis-api was down, and was dropped. skipped is a command on a server that
+            was not running, a task of one step whose goal already held, or a run ended
+            because somebody started or stopped the server or switched the task off.
         last_detail: { type: string, description: 'What happened, in English: a command''s reply, that the server was stopped for a backup, or why the run was skipped or failed.' }
-        created_by: { type: string }
+        created_by: { type: string, description: Username of the author; a masked mail address on some older tasks. }
         created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time, description: Changes on every save and when Felis disables the task; send it back with an update to refuse that update if the task changed meanwhile. }
+        updated_at: { type: string, format: date-time, description: Changes on every save and when Felis disables the task (also after its last run); send it back with an update to refuse that update if the task changed meanwhile. }
 
     ScheduleInput:
       type: object
@@ -1844,7 +1908,7 @@ components:
         minute_of_day: { type: integer, minimum: 0, maximum: 1439, description: Ignored with run_once_at; 0 when every_minutes is set. }
         weekdays: { type: integer, minimum: 1, maximum: 127, description: Ignored with run_once_at. }
         timezone: { type: string }
-        run_once_at: { type: string, format: date-time, nullable: true, description: Makes a one-time task. Must lie in the future while the task is enabled; every_minutes and max_runs must be 0. }
+        run_once_at: { type: [string, 'null'], format: date-time, description: Makes a one-time task. Must lie in the future while the task is enabled; every_minutes and max_runs must be 0. }
         max_runs: { type: integer, minimum: 0, maximum: 10000, description: 'Default 0 for no limit. Above run_count while the task is enabled.' }
         warn_minutes: { type: integer, enum: [0, 1, 5, 10, 15, 30], description: 'Above 0 only with a stop, restart, kill or backup step.' }
         enabled: { type: boolean, description: Default true. }
@@ -1906,7 +1970,7 @@ components:
       required: [id, path, size, received, part_max_bytes, parts]
       properties:
         id: { type: string, description: 32 hex characters. }
-        path: { type: string, description: Where the file lands, relative to the world root. }
+        path: { type: string, description: "Where the file lands, relative to the world root." }
         size: { type: integer, format: int64, description: The file's length. }
         received: { type: integer, format: int64, description: Bytes here so far; the next part starts here. }
         part_max_bytes: { type: integer, format: int64, description: The most one part may carry. }
@@ -1937,7 +2001,11 @@ components:
           minItems: 1
           maxItems: 500
           items: { type: string, minLength: 1, maxLength: 4096 }
-          description: Files or folders relative to the world root; the root itself is refused. Selected paths may total at most 64 KiB of UTF-8 bytes.
+          description: >-
+            Files or folders relative to the world root; the root itself is
+            refused. Selected paths may total at most 64 KiB of UTF-8 bytes.
+            Their last elements must be distinct, and a folder cannot be
+            selected together with an entry inside it.
 
     TransferFiles:
       type: object
@@ -1949,6 +2017,7 @@ components:
           minItems: 1
           maxItems: 500
           items: { type: string, minLength: 1, maxLength: 4096 }
+          description: The same rules as FileSelection.paths.
         to: { type: string, maxLength: 4096, description: Existing destination directory; empty selects the world root. }
         overwrite: { type: boolean, description: Replace conflicting files after reviewing the conflict list. }
 
@@ -1961,6 +2030,7 @@ components:
           minItems: 1
           maxItems: 500
           items: { type: string, minLength: 1, maxLength: 4096 }
+          description: The same rules as FileSelection.paths.
         to: { type: string, minLength: 1, maxLength: 4096, description: Destination .zip file relative to the world root. }
         overwrite: { type: boolean, description: Replace an existing archive after reviewing the conflict. }
 
@@ -2138,8 +2208,8 @@ components:
       required: [id, op, path, state, started_at, done, total]
       properties:
         id: { type: string }
-        op: { type: string, enum: [upload, unzip, copy, move, zip] }
-        path: { type: string, description: The source archive or destination path. }
+        op: { type: string, enum: [upload, unzip, copy, move, zip, delete], description: 'delete is a deletion that outlasts its request; done and total stay 0.' }
+        path: { type: string, description: 'The source archive, the destination path or what is deleted.' }
         state: { type: string, enum: [running, succeeded, failed] }
         receiving: { type: boolean, description: 'True while a download from a URL is received or waits to be written; it blocks no other file operation during that time. Omitted otherwise.' }
         started_at: { type: string, format: date-time }
@@ -2148,6 +2218,8 @@ components:
         total: { type: integer, format: int64, description: Bytes in all; 0 before the first report or when the source of a download names no length. }
         files: { type: integer, description: Files processed. Omitted when zero. }
         bytes: { type: integer, format: int64, description: Bytes written. Omitted when zero. }
+        skipped: { type: integer, description: 'Entries a finished zip left out because it cannot hold them (symbolic links, devices, sockets) or because they disappeared meanwhile. Omitted when zero.' }
+        withheld: { type: integer, description: Protected files a finished zip left out. Omitted when zero. }
         error: { $ref: '#/components/schemas/FileOpError' }
 
     FileOpError:
@@ -2156,21 +2228,29 @@ components:
         Why an op failed. code is what the synchronous file routes answer for
         the same refusal (file_exists, volume_full, file_changed, not_found,
         bad_path, path_protected), an extraction's own (archive_invalid,
-        archive_encrypted, archive_unsafe, archive_symlink, type_conflict),
+        archive_encrypted, archive_unsupported for a compression method that is not
+        supported, archive_unsafe, archive_symlink, type_conflict),
+        source_changed when a file changed or disappeared while it was read,
         rollback_incomplete when retained files
-        need review, or job_failed for a Job that ended without saying why. A
+        need review, files_no_room for a Job that found no room on the server's
+        node, node_disk_full for one the node refused because its disk is full,
+        file_op_cancelled for one cancelled before it started, or
+        job_failed for a Job that ended without saying why. A
         download from a URL that ended before its landing Job carries the code its
         request would have answered: download_failed, upload_too_large,
         upload_staging_full or upload_quota_exceeded, download_cancelled after
         DELETE …/files/ops/{id}, an access refusal
         (unauthorized, forbidden, login_owner_only, team_mode_staff_only), or the
-        reason landing stayed blocked (maintenance_in_progress, not_stopped,
-        too_many_file_ops, auth_unavailable).
+        reason landing stayed blocked for 10 minutes (maintenance_in_progress,
+        not_stopped, too_many_file_ops, auth_unavailable, files_timeout,
+        platform_unavailable while the cluster or the database did not answer,
+        node_unavailable while the server's node was offline or not approved, or
+        internal).
       required: [code, message]
       properties:
         code: { type: string }
         message: { type: string }
-        entry: { type: string, description: The archive entry refused, or the path it collides with. }
+        entry: { type: string, description: "The archive entry refused, or the path it collides with." }
         recovery_paths:
           type: array
           items: { type: string }
@@ -2180,8 +2260,8 @@ components:
           items: { type: string }
           description: On file_exists from an extraction, the first 200 files it would replace, sorted.
         conflict_count: { type: integer, description: How many files it would replace in all. }
-        need: { type: integer, format: int64, description: On volume_full, the bytes needed. }
-        avail: { type: integer, format: int64, description: On volume_full, the bytes free; left out when none are. }
+        need: { type: integer, format: int64, description: "On volume_full, the bytes needed." }
+        avail: { type: integer, format: int64, description: "On volume_full, the bytes free; left out when none are." }
 
     ExportStatus:
       type: object
@@ -2326,7 +2406,7 @@ components:
 
     ContextUploadProgress:
       type: object
-      required: [received, part_max_bytes, max_context_bytes]
+      required: [received, part_max_bytes, max_context_bytes, stored]
       properties:
         received:
           type: integer
@@ -2340,6 +2420,11 @@ components:
           type: integer
           format: int64
           description: The most the whole context may reach ([registry] context_max_bytes).
+        stored:
+          type: boolean
+          description: >-
+            Whether the submission has a stored context. With received 0 and stored false,
+            the staged bytes are gone and the upload has to start over.
     Submission:
       type: object
       description: >-
@@ -2382,7 +2467,7 @@ components:
           description: Platform-derived push target, set at approval.
         build_id:
           type: string
-          description: image_builds.id, set only after the build hand-off succeeds. The list routes name the newest build of this submission.
+          description: image_builds.id, set only after the build hand-off succeeds. The list routes name the newest build of this submission, also one started from the image build dialog.
         build_status:
           type: string
           enum: [pending, building, succeeded, failed, cancelled]
@@ -2396,7 +2481,7 @@ components:
           description: >-
             The build's recorded failure text (e.g. a CRITICAL CVE scan
             failure), attached alongside build_status.
-        reviewed_by: { type: string }
+        reviewed_by: { type: string, description: The reviewer's username. }
         reject_reason: { type: string }
         created_at: { type: string, format: date-time }
         reviewed_at:
@@ -2466,10 +2551,10 @@ components:
         revision:
           type: string
           description: Identifies the caps as read; send it back with PUT /users/{id}/quotas.
-        max_servers: { type: integer, nullable: true }
-        max_cpu_milli: { type: integer, nullable: true }
-        max_memory_mb: { type: integer, nullable: true }
-        max_storage_gb: { type: integer, nullable: true }
+        max_servers: { type: [integer, 'null'] }
+        max_cpu_milli: { type: [integer, 'null'] }
+        max_memory_mb: { type: [integer, 'null'] }
+        max_storage_gb: { type: [integer, 'null'] }
 
     QuotaLimits:
       type: object
@@ -2491,8 +2576,7 @@ components:
       properties:
         source: { type: string, enum: ['', user, default] }
         limits:
-          allOf: [{ $ref: '#/components/schemas/QuotaLimits' }]
-          nullable: true
+          anyOf: [{ $ref: '#/components/schemas/QuotaLimits' }, { type: 'null' }]
         usage:
           type: object
           required: [servers, cpu_milli, memory_mb, storage_mb]
@@ -2517,10 +2601,10 @@ components:
       required: [enabled, max_servers, max_cpu_milli, max_memory_mb, max_storage_gb, revision]
       properties:
         enabled: { type: boolean }
-        max_servers: { type: integer, nullable: true, minimum: 0 }
-        max_cpu_milli: { type: integer, nullable: true, minimum: 0 }
-        max_memory_mb: { type: integer, nullable: true, minimum: 0 }
-        max_storage_gb: { type: integer, nullable: true, minimum: 0 }
+        max_servers: { type: [integer, 'null'], minimum: 0 }
+        max_cpu_milli: { type: [integer, 'null'], minimum: 0 }
+        max_memory_mb: { type: [integer, 'null'], minimum: 0 }
+        max_storage_gb: { type: [integer, 'null'], minimum: 0 }
         revision: { type: string }
 
     ServerSoftware:
@@ -2535,7 +2619,7 @@ components:
         minecraftVersion: { type: string }
         build: { type: string, description: The Paper/Purpur build or the loader version. }
         java: { type: integer, enum: [8, 17, 21, 25] }
-        jar: { type: string, description: A custom server's jar, relative to the server directory. }
+        jar: { type: string, description: "A custom server's jar, relative to the server directory." }
         forwarding: { type: string, enum: [velocity, none] }
 
     SoftwareRequest:
@@ -2559,7 +2643,7 @@ components:
       required: [id, stable]
       properties:
         id: { type: string }
-        stable: { type: boolean, description: False for pre-releases, release candidates and snapshots. }
+        stable: { type: boolean, description: "False for pre-releases, release candidates and snapshots." }
 
     SoftwareBuild:
       type: object
@@ -2611,6 +2695,11 @@ components:
         resource: { type: string, enum: [servers, cpu_milli, memory_mb, storage_mb] }
         limit: { type: integer, description: The cap in force. }
         after: { type: integer, description: The new owner's total including this server. }
+        unlimited:
+          type: boolean
+          description: >-
+            Present and true on cpu_milli when the server has no CPU limit while the
+            quota caps the CPU; after then counts only the new owner's other servers.
 
     ServerAssignment:
       type: object
@@ -2689,14 +2778,12 @@ components:
           description: Whether the key carries the owner's staff rights on the operator console.
         created_at: { type: string, format: date-time }
         expires_at:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: When the key stops working, or null for a key without an expiry. An admin key always expires.
         last_used_at:
-          type: string
+          type: [string, 'null']
           format: date-time
-          nullable: true
           description: When the key last authenticated a request, recorded at most once a minute.
 
     APITokenSettings:
@@ -3009,7 +3096,7 @@ paths:
                 type: object
                 required: [id, name]
                 properties:
-                  id: { type: string, description: Canonical UUID, undashed 32-hex. }
+                  id: { type: string, description: "Canonical UUID, undashed 32-hex." }
                   name:
                     type: string
                     description: >-
@@ -3078,7 +3165,9 @@ paths:
         moves the server; 400 image_not_in_registry when the registry lacks the tag,
         503 registry_unavailable when it cannot be asked. An image from another registry
         is pinned the same way when that registry answers; otherwise it is stored with its
-        tag alone. Server software needs
+        tag alone. A reference that already carries a digest is accepted when it is a
+        whitelist entry itself or when its tag resolves to that digest now (400
+        image_not_whitelisted otherwise). Server software needs
         acceptEula (400 eula_required); 502 software_metadata_unavailable when its
         download site cannot be reached, 503 runtime_unavailable while its Java
         runtime is not yet in the platform registry. On a single-node install whose
@@ -3093,7 +3182,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name, subdomain]
+              required: [name, subdomain, memory, storage]
               properties:
                 nodeName: { type: string, description: Required approved worker in distributed mode; administrator only. }
                 name: { type: string }
@@ -3108,8 +3197,8 @@ paths:
                   type: boolean
                   description: Accepts the Minecraft EULA, which server software runs under; required with software.
                 memory: { type: string, description: "The memory limit, a Kubernetes quantity of at least 768Mi (400 bad_request otherwise)." }
-                storage: { type: string }
-                autostartPolicy: { type: string }
+                storage: { type: string, description: "The world's storage quota, a Kubernetes quantity of at least 1Gi such as 20Gi (400 bad_request otherwise)." }
+                autostartPolicy: { type: string, enum: [ownerOnly, public, allowlist] }
                 resources:
                   type: object
                   properties:
@@ -3198,7 +3287,7 @@ paths:
               required: [targetNode, confirm]
               properties:
                 targetNode: { type: string }
-                confirm: { type: string, description: The node's name, typed by the Owner. }
+                confirm: { type: string, description: "The node's name, typed by the Owner." }
       responses:
         '202':
           description: The failovers started, and what was left.
@@ -3333,7 +3422,8 @@ paths:
         world and a four-minute session; idle workers exit after 45 seconds.
         The first request sends an empty object. Later requests return the
         previous command's id and result or error. This endpoint dispatches
-        only reads already authorized by the external file API.
+        only reads already authorized by the external file API. 404 means an
+        unknown session or a wrong token, and 409 a result nobody waits for.
       x-felis-face: [internal]
       x-felis-tier: public
       security: []
@@ -3360,8 +3450,10 @@ paths:
                 required: [id, op, path]
                 properties:
                   id: { type: string }
-                  op: { type: string, enum: [list, read] }
+                  op: { type: string, enum: [list, read, search, extensions, paper-global-read, log-tail] }
                   path: { type: string }
+                  query: { type: string, description: The text to find; only for search. }
+                  cursor: { type: string, description: Where the previous page ended; left out for the first one. }
         '204':
           $ref: '#/components/responses/NoContent'
         '400':
@@ -3370,8 +3462,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+        '410':
+          description: The session has ended; the worker exits.
 
   /api/v1/internal/exports/{id}:
     put:
@@ -3423,11 +3515,6 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          description: The backup did not match the sha256 recorded when it was written, and the download was aborted (backup_corrupt).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
         '410':
           description: Nobody opened the download within 90 seconds or the browser left before the archive ended (export_abandoned), which the Job takes as a clean end; or what arrived did not number or hash as the Job declared, so the download was cut off (export_expired).
           content:
@@ -3509,7 +3596,13 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            forbidden: the server's autostartPolicy does not let this player start
+            it. link_unconfirmed: the same refusal for a player whose link to an
+            administrator or Owner account no in-game /link code has confirmed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3530,12 +3623,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '429':
-          description: Wake cooldown is still active for this server, or an announced stop is counting down. Ask again later.
+          description: >-
+            cooldown: the wake cooldown is still active for this server. stopping: an
+            announced stop is counting down. Ask again later.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          description: The node is at its running-server cap (at_capacity), or the execution node that holds the server is offline (node_unavailable).
+          description: The node is at its running-server cap (at_capacity), or the execution node that holds the server is offline, not approved or taken out of service (node_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -3601,7 +3696,16 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: >-
+            quota_exceeded: the server does not fit in the account's quota of
+            servers, CPU, memory or storage.
+            claim_cpu_limit_required: the quota caps the CPU and the server has no
+            CPU limit. feature_disabled: the platform is in team mode.
+            link_unconfirmed: no in-game /link code has confirmed the UUID's link
+            to an administrator or Owner account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3613,7 +3717,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '412':
-          description: The UUID is not linked to any account, or its link to an administrator or Owner account is not confirmed with an in-game /link code (not_linked).
+          description: The UUID is not linked to any account (not_linked).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -3659,10 +3763,12 @@ paths:
         per-server projection (…/menu). A server that is up is open to every
         linked player, so the lobby shows Join there whatever the verdict. The
         verdicts follow the internal wake's gates without the transient ones
-        (cooldown, running-server cap): `retiring` (given up or being deleted),
+        (cooldown, running-server cap): `retiring` (given up, being deleted, or its world is being removed),
         `start_failed` (automatic restarts spent, or stopped after crashing), `owner` (the player's own),
-        `wake` (the autostart policy admits the player), `owner_only`, and
-        `allowlist` (the player is not on the list).
+        `wake` (the autostart policy admits the player), `link_unconfirmed` (the
+        policy does not admit the player, whose link to an administrator or Owner
+        account no in-game code has confirmed), `owner_only`, and `allowlist` (the
+        player is not on the list).
       x-felis-face: [internal]
       x-felis-tier: service
       x-felis-callers: [velocity]
@@ -3682,7 +3788,7 @@ paths:
                     type: object
                     additionalProperties:
                       type: string
-                      enum: [retiring, start_failed, owner, wake, owner_only, allowlist]
+                      enum: [retiring, start_failed, owner, wake, link_unconfirmed, owner_only, allowlist]
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3693,10 +3799,13 @@ paths:
       tags: [account-internal]
       operationId: createLinkCode
       summary: Mint a one-time account-link code for a verified online-mode UUID.
-      description: Internal-only — the code is born from a UUID the web never holds.
+      description: >-
+        Internal-only — the code is born from a UUID the web never holds. A code
+        minted by the mod caller links or creates an account; signing in to an
+        existing account with it is refused (code_cannot_sign_in).
       x-felis-face: [internal]
       x-felis-tier: service
-      x-felis-callers: [velocity, limbo]
+      x-felis-callers: [velocity, limbo, mod]
       security: [{ serviceToken: [] }]
       requestBody:
         required: true
@@ -3754,7 +3863,9 @@ paths:
         and the web verify writes the durable account_links row, velocity polls this
         for the UUID it minted against and admits the player on linked:true. Keyed by
         the verified UUID (not the scanned code), so it consumes nothing and is safe
-        to poll repeatedly; an unlinked or never-seen UUID returns linked:false. The
+        to poll repeatedly; an unlinked or never-seen UUID returns linked:false, as
+        does a link to an administrator or Owner account that no in-game code has
+        confirmed. The
         response is deliberately just the boolean — the plugin keys everything on the
         UUID it already holds, so no identity detail crosses back.
       x-felis-face: [internal]
@@ -3896,7 +4007,7 @@ paths:
                       properties:
                         request_id: { type: string }
                         username: { type: string }
-                        email: { type: string }
+                        email: { type: string, description: Always masked. }
                         client_ip:
                           type: string
                           description: Where start was called from; empty on requests from before this was recorded.
@@ -3916,7 +4027,8 @@ paths:
         it shows (see approve). The approver's online-mode UUID gets the same check as
         approve (a linked admin or owner, else 403 not_admin), since the command runs
         for any player and a staff address must not be readable by one. A request that
-        is unknown, expired, approved or consumed is 404.
+        is unknown, expired or consumed is 404; one that is approved and still waiting
+        to be finished is 409 op_login_already_approved.
       x-felis-face: [internal]
       x-felis-tier: service
       x-felis-callers: [velocity]
@@ -3935,7 +4047,7 @@ paths:
                 properties:
                   request_id: { type: string }
                   username: { type: string }
-                  email: { type: string }
+                  email: { type: string, description: Masked unless the approver is the platform Owner or signs in themselves. }
                   client_ip:
                     type: string
                     description: Where start was called from; empty on requests from before this was recorded.
@@ -3961,6 +4073,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: The request is already approved and can be finished (op_login_already_approved).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/internal/op-login/{id}/approve:
     post:
@@ -3974,8 +4091,9 @@ paths:
         /api/v1/internal/op-login/{id}). The API resolves the UUID to a linked admin
         or owner account (else 403 not_admin), requires the typed name to match the
         request's account ignoring case (else 409 op_login_mismatch, audited, request
-        left pending) and flips the request approved. A missing or no-longer-pending
-        request is 404. Self-approval is allowed — an online staff member vouching as
+        left pending) and flips the request approved. A missing, expired or consumed
+        request is 404; one that is already approved is 409 op_login_already_approved.
+        Self-approval is allowed — an online staff member vouching as
         their own admin identity is a genuine second factor distinct from the mailbox.
       x-felis-face: [internal]
       x-felis-tier: service
@@ -4006,7 +4124,7 @@ paths:
                 properties:
                   approved: { type: boolean, const: true }
                   username: { type: string }
-                  email: { type: string }
+                  email: { type: string, description: Masked unless the approver is the platform Owner or signs in themselves. }
         '400':
           description: approver_uuid and username are required (bad_request).
           content:
@@ -4025,7 +4143,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: The typed name is not the request's account (op_login_mismatch).
+          description: The typed name is not the request's account (op_login_mismatch), or the request is already approved and can be finished (op_login_already_approved).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4100,7 +4218,8 @@ paths:
         felis restore-host POSTs here for each server it brings back from the
         off-site copy. It restores the newest intact backup without a safety
         snapshot, creating the world volume first when the server has never started
-        on this host, and is audited to "restore-host".
+        on this host, and is audited to "restore-host". A world that was restored
+        since the rebuild replaced the database stays as it is, and its server may run.
       x-felis-face: [internal]
       x-felis-tier: service
       x-felis-callers: [ops]
@@ -4108,6 +4227,16 @@ paths:
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
+        '200':
+          description: The world was already restored from backup_id since the rebuild; nothing was started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, backup_id]
+                properties:
+                  name: { type: string }
+                  backup_id: { type: string }
         '202':
           description: Restore started.
           content:
@@ -4131,7 +4260,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: The server is not stopped (not_stopped), a restore or another operation holds its world (restore_in_progress, maintenance_in_progress), or platform maintenance other than a rebuild is running (node_operation_busy).
+          description: The server is not stopped (not_stopped), a restore or another operation holds its world (restore_in_progress, maintenance_in_progress), only backups older than the last restore are left (only_older_backups), or platform maintenance other than a rebuild is running (node_operation_busy).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4230,7 +4359,8 @@ paths:
           description: >-
             Nothing was started. maintenance_in_progress: a restore, backup or file
             write holds the server's world volume. server_retiring: the server is
-            given up or being deleted (ServerInfo.retiring). start_failed: the server
+            given up or being deleted (ServerInfo.retiring), or its world is being
+            removed after a long idle time. start_failed: the server
             stopped after crashing (ServerInfo.crashStopped) and only its owner or an
             admin may start it. stop_underway: an announced stop is counting down,
             and only a caller who may operate the server can call it off.
@@ -4246,7 +4376,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          description: The node is at its running-server cap (at_capacity), or the execution node that holds the server is offline (node_unavailable).
+          description: The node is at its running-server cap (at_capacity), or the execution node that holds the server is offline, not approved or taken out of service (node_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4310,7 +4440,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The shutdown has begun (stop_underway), the server is being given up or deleted (server_retiring), or its disk quota is used up (disk_full).
+          description: The shutdown has begun (stop_underway), the server is being given up or deleted or its world is being removed after a long idle time (server_retiring), or its disk quota is used up (disk_full).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4437,12 +4567,12 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Server is not running, is retiring, maintenance is in progress, a force stop is pending, or the disk quota blocks startup (disk_full).
+          description: Server is not running, is being given up or deleted or has its world removed after a long idle time (server_retiring), maintenance is in progress, a force stop is pending, or the disk quota blocks startup (disk_full).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          description: The execution node that holds the server is offline (node_unavailable).
+          description: The execution node that holds the server is offline, not approved or taken out of service (node_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4473,7 +4603,10 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Quota exceeded.
+          description: >-
+            quota_exceeded: the server does not fit in the account's quota.
+            claim_cpu_limit_required: the quota caps the CPU and the server has no
+            CPU limit; an administrator has to set one first.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4566,7 +4699,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: already_owner, server_retiring, quota_exceeded without allow_over_quota, conflict when expected_owner_id no longer owns the server, or maintenance_in_progress while a restore waits for its safety snapshot.
+          description: already_owner, server_retiring, quota_exceeded without allow_over_quota, conflict when expected_owner_id no longer owns the server, or maintenance_in_progress while a restore or backup of the server is pending or running or another operation holds its stopped world.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4637,6 +4770,10 @@ paths:
       tags: [admin-servers]
       operationId: setServerCollaborator
       summary: Add or update a server collaborator role.
+      description: >-
+        The account must be active. The platform Owner and the server's own owner
+        are refused with 400 because they already have full access. A server whose
+        owner changes during the request answers 409 `conflict`.
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }]
@@ -4662,6 +4799,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
     delete:
       tags: [admin-servers]
       operationId: removeServerCollaborator
@@ -4700,7 +4838,14 @@ paths:
         RCON passwords are never accepted or returned. A line that names op,
         deop or a permission plugin's command needs manage access, unless its
         command, or the one execute or return runs, only takes the word as text
-        or as a player's name (say, whitelist, tp and similar); an operator
+        or as a player's name (say, whitelist, tp and similar). Clickable text
+        with run_command and item or block data count as commands, and in the
+        form of execute from before Minecraft 1.13 every word counts. Commands
+        that can hide a permission command need manage access as well: data
+        modify and data merge on a block or on storage, data modify on an entity
+        with from or string, a backslash or $( in item, block, entity or
+        clickable text data, and character codes (\u, \x, \N) in any text
+        component. data get stays open. An operator
         collaborator gets 403 permission_command_needs_manager. A bare stop or
         restart command (also /stop or minecraft:stop) is not sent to the game;
         it performs the same action as POST /servers/{name}/stop or
@@ -4911,7 +5056,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
     post:
       tags: [access]
       operationId: accessWhitelist
@@ -4949,7 +5094,9 @@ paths:
         '404':
           $ref: '#/components/responses/AccessPlayerNotFound'
         '409':
-          description: The server is hibernated, starting, stopping, or busy with another world operation.
+          description: >-
+            The server is hibernated, starting, stopping, or busy with another world operation,
+            or every in-game name the player could be given belongs to another player (in_game_name_taken).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4961,7 +5108,7 @@ paths:
         '502':
           $ref: '#/components/responses/AccessSourceUnavailable'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
 
   /api/v1/servers/{name}/access/sources:
     get:
@@ -5085,7 +5232,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
     post:
       tags: [access]
       operationId: accessBan
@@ -5096,7 +5243,9 @@ paths:
         banned-players.json. A running server keeps its ban list in memory, so the change
         goes through the game's own ban or pardon command, and only for a player whose name
         the game's usercache.json maps to exactly that UUID; otherwise the request fails with
-        ban_needs_stop and the change has to be made while the server is stopped.
+        ban_needs_stop and the change has to be made while the server is stopped. A ban has
+        no end and replaces a ban of the same player that has one; a running game is told to
+        pardon the player first, and ban_needs_stop is returned when it keeps the old ban.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -5126,7 +5275,9 @@ paths:
         '409':
           description: >-
             The server is hibernated, starting, stopping, or busy with another world operation,
-            or it is running and has no unambiguous record of the player (ban_needs_stop).
+            or it is running and has no unambiguous record of the player or keeps a ban with an
+            end (ban_needs_stop), or
+            every in-game name the player could be given belongs to another player (in_game_name_taken).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5136,9 +5287,14 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '502':
-          $ref: '#/components/responses/AccessSourceUnavailable'
+          description: >-
+            The authentication source did not answer the lookup, or the running server did not
+            answer the command, which may have run (command_outcome_unknown).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
 
   /api/v1/servers/{name}/access/kick:
     post:
@@ -5166,15 +5322,18 @@ paths:
                 player: { type: string }
       responses:
         '200':
-          description: The player was kicked; the raw RCON reply is in output.
+          description: The command ran; the raw RCON reply is in output.
           content:
             application/json:
               schema:
                 type: object
-                required: [name, player, output]
+                required: [name, player, changed, output]
                 properties:
                   name: { type: string }
                   player: { type: string }
+                  changed:
+                    type: boolean
+                    description: False when no such player was online.
                   output: { type: string }
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -5186,6 +5345,11 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: The server is not running (not_running), or it is the login space (login_space_unsupported).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The server did not answer the command, which may have run (command_outcome_unknown).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5453,7 +5617,9 @@ paths:
         subdomain. Until then the server cannot be woken or claimed and still counts
         against the owner's quota, and the request can be cancelled. Repeating it
         keeps the first request time, and a deletion stays a deletion. confirm must
-        repeat the server's ID (its name field). A world whose node is lost cannot be
+        repeat the server's ID (its name field). For a server whose creation was cut
+        short and which has no world volume, either request removes its entry and
+        frees its name. A world whose node is lost cannot be
         archived and is kept until the node returns or the platform Owner sends
         world_lost with the deletion; this removes the server's pods left on the lost
         node, and the reaper then deletes the world without an archive.
@@ -5472,7 +5638,7 @@ paths:
               type: object
               required: [confirm]
               properties:
-                confirm: { type: string, description: The server's ID, typed back. }
+                confirm: { type: string, description: "The server's ID, typed back." }
                 delete: { type: boolean, description: Delete the server (admin only). Default false gives it up. }
                 world_lost:
                   type: boolean
@@ -5514,7 +5680,9 @@ paths:
             system_server: a system server is never given up or deleted.
             server_protected: a protected server is not given up, and only the
             platform Owner deletes it. Only its owner and admins get this answer.
-            conflict: its protection changed during the request.
+            conflict: its protection or owner changed during the request.
+            entry_target: the player entry policy sends players to the server, which
+            only refuses a deletion.
             world_volume_orphaned: the server is gone from the cluster but its world
             volume remains, which an operator archives and removes by hand.
             node_not_lost: world_lost was sent but the node holding the world is online.
@@ -5766,9 +5934,9 @@ paths:
         matching challenge is stashed server-side and redeemed by finish. Mounted
         Public (no prior principal) and gated on local_auth_enabled. An unknown
         address and an account with no enrolled passkey receive options of the same
-        shape with a stand-in credential, so the answer never tells which addresses
-        have a passkey. Each begin stashes a ceremony of its own beside the
-        account's other live ones, so a begin by anyone who knows the address never
+        shape with one stand-in credential, like an account with one passkey. An account
+        with several passkeys receives all of them, which shows that it exists.
+        Each begin stashes a ceremony of its own beside the account's other live ones, so a begin by anyone who knows the address never
         cancels its owner's. One network (an IPv4 address or IPv6 /48) holds at most 32
         live login challenges (429 too_many_challenges past that).
       x-felis-face: [external]
@@ -5817,7 +5985,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          description: No passkey verifier is wired on this deployment (passkey_unavailable).
+          description: No passkey verifier is wired on this deployment (passkey_unavailable), or the sign-in settings could not be read (auth_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5873,8 +6041,8 @@ paths:
           description: >-
             Invalid email or missing assertion (bad_request); or the login could not be
             completed — unknown address, no live or expired challenge, a failed
-            assertion, no user verification, or a cloned authenticator, all uniform
-            (passkey_login_invalid).
+            assertion, no user verification, a cloned authenticator, or a passkey or
+            account removed meanwhile, all uniform (passkey_login_invalid).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5891,7 +6059,7 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
-          description: No passkey verifier is wired on this deployment (passkey_unavailable).
+          description: No passkey verifier is wired on this deployment (passkey_unavailable), or the sign-in settings could not be read (auth_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5966,7 +6134,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          description: No passkey verifier is wired on this deployment (passkey_unavailable).
+          description: No passkey verifier is wired on this deployment (passkey_unavailable), or the sign-in settings could not be read (auth_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6044,7 +6212,7 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
-          description: No passkey verifier is wired on this deployment (passkey_unavailable).
+          description: No passkey verifier is wired on this deployment (passkey_unavailable), or the sign-in settings could not be read (auth_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6118,7 +6286,12 @@ paths:
         '502':
           $ref: '#/components/responses/MailUndeliverable'
         '503':
-          $ref: '#/components/responses/MailUnavailable'
+          description: >-
+            This install has no [smtp] relay (mail_unavailable, the same for every address),
+            or the sign-in settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/auth/email/verify:
     post:
@@ -6166,6 +6339,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: The account was disabled or deleted, or its address changed, during this sign-in (invalid_credentials).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '403':
           description: >-
             Local session login is disabled (local_auth_disabled), or the account is
@@ -6180,6 +6358,11 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '429':
           $ref: '#/components/responses/RateLimited'
+        '503':
+          description: The sign-in settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/auth/op-login/start:
     post:
@@ -6250,7 +6433,12 @@ paths:
         '502':
           $ref: '#/components/responses/MailUndeliverable'
         '503':
-          $ref: '#/components/responses/MailUnavailable'
+          description: >-
+            This install has no [smtp] relay (mail_unavailable, the same for every address),
+            or the sign-in settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/auth/op-login/status/{id}:
     get:
@@ -6283,6 +6471,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: The sign-in settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/auth/op-login/finish:
     post:
@@ -6292,10 +6485,11 @@ paths:
       description: >-
         Public, pre-session final leg: mints a host-only staff session only when BOTH
         factors have landed — the request is approved-and-live AND the mailed code
-        verifies. Every failure (unknown handle, not-yet-approved, wrong or locked code,
-        an account past its daily wrong-code budget, an account disabled or deleted since
-        the start, lost race) collapses into one uniform 400 op_login_invalid, so a
-        code-less caller learns nothing. Admin is re-asserted before the session is issued.
+        verifies. A wrong or expired code on an approved request is 400
+        op_login_code_invalid and leaves the request usable. Every other failure (unknown
+        handle, not-yet-approved, locked code, an account past its daily wrong-code budget,
+        an account disabled or deleted since the start, lost race) collapses into one
+        uniform 400 op_login_invalid. Admin is re-asserted before the session is issued.
       x-felis-face: [external]
       x-felis-tier: public
       security: []
@@ -6322,17 +6516,22 @@ paths:
                   role: { type: string, enum: [owner, admin, user] }
         '400':
           description: >-
-            request_id and code are required (bad_request); or the login could not be
-            completed — unknown handle, not approved, wrong or locked code, an account
-            disabled or deleted since the start, or lost race, all uniform
-            (op_login_invalid).
+            request_id and code are required (bad_request); or the request is approved and
+            the code is wrong or expired (op_login_code_invalid); or the login could not be
+            completed — unknown handle, not approved, locked code, an account disabled or
+            deleted since the start, or lost race, all uniform (op_login_invalid).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: The account was disabled or deleted, or its address changed, while the session was being created (invalid_credentials).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403':
           description: >-
             Local session login is disabled (local_auth_disabled), or the resolved
-            account is not an operator (staff_account).
+            account is not an operator (not_operator).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6343,6 +6542,11 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '429':
           $ref: '#/components/responses/RateLimited'
+        '503':
+          description: The sign-in settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/auth/setup/redeem:
     post:
@@ -6355,8 +6559,10 @@ paths:
         mints a host-only __Host-felis_session, and returns the remaining setup steps so the
         SPA can drive the wizard. An unknown, consumed, or expired token returns a
         uniform 400 setup_token_invalid. Gated on local_auth_enabled. The token is
-        spent in the same transaction that stores the session, so a redemption that
-        fails with 500 leaves the link working for another try.
+        spent in the same transaction that stores the session, and nothing after it can
+        refuse, so a redemption answered with an error leaves the link working for
+        another try. An answer lost on the way still spends the link. Redeeming also lifts
+        the pause that wrong codes and passwords put on the account's sign-in methods.
       x-felis-face: [external]
       x-felis-tier: public
       security: []
@@ -6399,9 +6605,12 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '403':
           description: >-
-            Local session login is disabled on this deployment (local_auth_disabled), or
-            in team mode the account is neither an admin nor a server collaborator
-            (team_mode_staff_only); the link is spent and no session is issued.
+            Local session login is disabled on this deployment (local_auth_disabled); in
+            team mode the account is neither an admin nor a server collaborator
+            (team_mode_staff_only); or an Owner opened the link by host name on a
+            deployment without a domain, whose administration pages open only by IP
+            address (setup_needs_ip_address). No session is issued and the link stays
+            unused.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6414,6 +6623,11 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          description: The sign-in settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/auth/setup/status:
     get:
@@ -6610,7 +6824,9 @@ paths:
       description: >-
         Revokes the presented session and clears the cookie. Mounted Public and
         idempotent: it reads the cookie directly, so it works even when the
-        session has already expired and never errors on a missing one.
+        session has already expired and never errors on a missing one. When the
+        session could not be ended, the cookie stays so that signing out can be
+        tried again.
       x-felis-face: [external]
       x-felis-tier: public
       security: []
@@ -6624,6 +6840,11 @@ paths:
                 required: [ok]
                 properties:
                   ok: { type: boolean, const: true }
+        '503':
+          description: The session could not be ended (auth_unavailable); it is still signed in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/auth/bind:
     post:
@@ -6644,7 +6865,9 @@ paths:
         mode an account without access to any server gets no session (signed_in is
         false): it is linked when the entry policy requires account linking, and refused
         with team_mode_staff_only otherwise. Requires local sessions to be enabled (same
-        toggle as login).
+        toggle as login). When a staff account linked the UUID without an in-game code,
+        the answer is 409 staff_link_unconfirmed and the code stays valid; a repeat with
+        not_staff true removes that link and creates the player account.
       x-felis-face: [external]
       x-felis-tier: public
       security: []
@@ -6657,6 +6880,7 @@ paths:
               required: [code]
               properties:
                 code: { type: string }
+                not_staff: { type: boolean, default: false, description: The player gives up the unconfirmed link of a staff account to this UUID. }
       responses:
         '200':
           description: Player account linked; the session cookie is set on the response when signed_in is true.
@@ -6679,13 +6903,28 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: The account was disabled or deleted during this sign-in (invalid_credentials).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '403':
-          description: Local sessions are disabled, the code's UUID belongs to a staff account, or team mode does not admit the player (team_mode_staff_only).
+          description: Local sessions are disabled, the code's UUID belongs to a staff account (staff_account) or to a disabled, deleted or migrated one (account_retired), the code comes from the link mod of a server outside the cluster and the UUID already has an account (code_cannot_sign_in), or team mode does not admit the player (team_mode_staff_only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: A staff account linked the code's UUID without an in-game code (staff_link_unconfirmed); the code stays valid.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '429':
           $ref: '#/components/responses/RateLimited'
+        '503':
+          description: The sign-in settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/me:
     get:
@@ -6801,7 +7040,7 @@ paths:
                 software: { $ref: '#/components/schemas/SoftwareRequest' }
                 memory: { type: string, description: "The memory limit, a Kubernetes quantity of at least 768Mi such as 4Gi (400 bad_request otherwise)." }
                 cpu: { type: string, description: "The CPU limit, a Kubernetes quantity such as 2 or 500m. Required when the quota in force has max_cpu_milli (400 cpu_limit_required otherwise)." }
-                storage: { type: string }
+                storage: { type: string, description: "The world's storage quota, a Kubernetes quantity of at least 1Gi such as 20Gi (400 bad_request otherwise)." }
                 autostartPolicy: { type: string, enum: [ownerOnly, public, allowlist] }
                 acceptEula: { type: boolean }
       responses:
@@ -6846,7 +7085,10 @@ paths:
           application/json:
             schema:
               type: object
-              description: Only the supplied fields are patched; an empty patch is rejected.
+              description: >-
+                Only the supplied fields are patched; an empty patch is rejected.
+                java_flags, args, env and stop_commands together hold at most
+                64 KiB of UTF-8 text (400 bad_startup_settings otherwise).
               properties:
                 <<: *StartupSettingsPatchProperties
                 base: { $ref: '#/components/schemas/ServerSettingsBase' }
@@ -6870,7 +7112,8 @@ paths:
                   description: >-
                     The world's storage quota. Growth counts against the caller's storage
                     quota; a size at or below the last measured use is refused with 409
-                    storage_below_usage.
+                    storage_below_usage. A changed quota must be at least 1Gi (400
+                    bad_request otherwise).
                 cpu:
                   type: string
                   description: >-
@@ -7100,6 +7343,7 @@ paths:
       x-felis-setup-allowed: true
       operationId: retryNodeTask
       summary: Create a new attempt from a failed task (Owner).
+      description: A task that was started with credentials is refused with 400 bad_request, since they are not kept; start a new task with them.
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
@@ -7202,7 +7446,7 @@ paths:
               additionalProperties: false
               required: [key, ignored]
               properties:
-                key: { type: string, minLength: 1, maxLength: 200, description: The alert key, as listed in the host overview. }
+                key: { type: string, minLength: 1, maxLength: 200, description: "The alert key, as listed in the host overview." }
                 ignored: { type: boolean }
       responses:
         '204': { description: The check is ignored or restored. }
@@ -7268,8 +7512,8 @@ paths:
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
       parameters:
-        - { name: since, in: query, required: false, schema: { type: string, format: date }, description: First day, inclusive. }
-        - { name: until, in: query, required: false, schema: { type: string, format: date }, description: Day to stop before, exclusive. }
+        - { name: since, in: query, required: false, schema: { type: string, format: date }, description: "First day, inclusive." }
+        - { name: until, in: query, required: false, schema: { type: string, format: date }, description: "Day to stop before, exclusive." }
       responses:
         '200':
           description: One audit row per line.
@@ -7384,7 +7628,7 @@ paths:
       tags: [account]
       operationId: setEntryPolicy
       summary: Save player entry policy (Owner).
-      description: Applies to new connections within the proxy's 15-second refresh interval and starts or stops the formal lobby server to match useLobby. Does not change online-mode, autostart authorization or existing players.
+      description: Applies to new connections within the proxy's 15-second refresh interval. A changed useLobby also starts or stops the formal lobby server; an unchanged one leaves that server alone. Does not change online-mode, autostart authorization or existing players.
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7403,7 +7647,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Selected server does not exist. }
-        '409': { description: Policy changed or host cannot start the lobby server. }
+        '409': { description: 'Policy changed, a target server is being deleted, or the host cannot start the lobby server.' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /api/v1/settings/wake-policy:
@@ -7730,6 +7974,13 @@ paths:
               schema: { $ref: '#/components/schemas/ArchivePolicySettings' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: >-
+            archive_policy_unreadable: the stored retention cannot be read, and no backup
+            is removed until it is cleared with DELETE.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
     put:
       tags: [account]
@@ -7757,8 +8008,8 @@ paths:
                 scheduledKeep: { type: integer, minimum: 1, maximum: 100 }
                 scheduledRetentionDays: { type: integer, minimum: 1, maximum: 3650 }
                 releasedRetentionDays: { type: integer, minimum: 1, maximum: 3650 }
-                maxStoreGiB: { type: integer, minimum: 0 }
-                auditRetentionDays: { type: integer, minimum: 0, maximum: 3650 }
+                maxStoreGiB: { type: integer, minimum: 0, maximum: 1048576 }
+                auditRetentionDays: { type: integer, minimum: 0, maximum: 3650, description: "0 keeps every audit row; otherwise at least 30." }
                 revision: { type: string }
       responses:
         '200':
@@ -7774,11 +8025,18 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: >-
+            archive_policy_unreadable: the stored retention cannot be read; clear it with
+            DELETE before saving a new one.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
       tags: [account]
       operationId: clearArchivePolicy
-      summary: Hand the retention back to felis.toml (Owner).
+      summary: Hand the retention back to felis.toml (Owner), also when the stored one is unreadable.
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7948,10 +8206,10 @@ paths:
               required: [enabled, revision]
               properties:
                 enabled: { type: boolean }
-                max_servers: { type: integer, nullable: true, minimum: 0 }
-                max_cpu_milli: { type: integer, nullable: true, minimum: 0 }
-                max_memory_mb: { type: integer, nullable: true, minimum: 0 }
-                max_storage_gb: { type: integer, nullable: true, minimum: 0 }
+                max_servers: { type: [integer, 'null'], minimum: 0 }
+                max_cpu_milli: { type: [integer, 'null'], minimum: 0 }
+                max_memory_mb: { type: [integer, 'null'], minimum: 0 }
+                max_storage_gb: { type: [integer, 'null'], minimum: 0 }
                 revision: { type: string }
       responses:
         '200':
@@ -8220,13 +8478,28 @@ paths:
                 player: { type: string, description: Role name or role UUID in that source. }
                 reason: { type: string, minLength: 1, maxLength: 200 }
       responses:
-        '204': { description: The identity is on the blacklist. }
+        '200':
+          description: The identity is on the blacklist.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added]
+                properties:
+                  added:
+                    type: boolean
+                    description: False when it was already listed; the stored entry is unchanged.
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: protected_admin (the identity is linked to an admin or Owner account).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The source answered with an invalid or a different role (auth_source_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -8282,8 +8555,9 @@ paths:
       description: >-
         Persist the maintenance window as an absolute [start,end) interval. Both
         ends must be set with end strictly after start, or both null to clear the
-        window to unset. A half-set (exactly one end) or inverted/empty (end not
-        after start) body is rejected 400. Storing a window starts no update.
+        window to unset. A body that lacks an end, sets exactly one, or is
+        inverted/empty (end not after start) is rejected 400. Storing a window
+        starts no update.
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -8295,7 +8569,7 @@ paths:
               $ref: '#/components/schemas/UpdateWindow'
       responses:
         '200':
-          description: The stored maintenance window (echoed back).
+          description: The stored maintenance window and its new revision.
           content:
             application/json:
               schema:
@@ -8306,6 +8580,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /api/v1/platform/db-backup:
     get:
@@ -8484,6 +8760,8 @@ paths:
                   status: { type: string, const: expired }
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           description: No present backup with this id in the caller's scope (no_backup).
           content:
@@ -8526,7 +8804,8 @@ paths:
                   description: >-
                     Which backup to restore; defaults to the newest copy of the world as
                     it is now, which after a restore is the restored backup until a newer
-                    one exists. A detached archive (see GET /backups?detached=true) may be restored
+                    one exists, and after a change of owner the last backup made before
+                    it, which only administrators may restore. A detached archive (see GET /backups?detached=true) may be restored
                     into another server its former owner holds; an administrator may
                     restore it into any server.
                 safety_snapshot:
@@ -8563,7 +8842,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: Server is not stopped (not_stopped), a restore, backup or file write already holds its world volume (maintenance_in_progress), a restore of another backup is still running (restore_in_progress), or the chosen backup failed a read-back (backup_corrupt).
+          description: Server is not stopped (not_stopped), a restore, backup or file write already holds its world volume (maintenance_in_progress), a restore of another backup is still running (restore_in_progress), the chosen backup failed a read-back (backup_corrupt), or, without backup_id, only backups older than the last restore are left (only_older_backups).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -8642,11 +8921,15 @@ paths:
         then open its download). The Job checks the archive against the sha256
         recorded when it was written as it streams; a mismatch cuts the
         download off short of its end. On the way out config/paper-global.yml
-        (the cluster's forwarding secret) is left out and server.properties has
-        its rcon.password and forwarding-secrets redacted, so the download carries no Content-Length.
+        (the cluster's forwarding secret) is left out, server.properties has
+        its rcon.password and forwarding-secrets redacted, and paper.yml,
+        config/legacy-backup/paper.yml.old and config/proxy-compatible-forge.toml
+        their forwarding secret, so the download carries no Content-Length.
         A user gets 404 for a backup outside their scope, as their list never
         shows it. One export per user at a time, 4 across the install, 12 per
-        user per hour.
+        user per hour. The time allowed grows with the archive: a browser that
+        takes at least 64 KiB per second on average, without a pause of
+        2 minutes, receives all of it.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -8901,7 +9184,7 @@ paths:
                         message: { type: string }
                         dropped:
                           type: string
-                          enum: [server_stopped, copy_timeout]
+                          enum: [server_stopped, copy_timeout, saving_resumed]
                           description: >-
                             Why the unfinished copy of a running server was given
                             up; state is failed and message holds the English
@@ -8919,7 +9202,7 @@ paths:
                             English wording is in message).
                         then_restore_reason:
                           type: string
-                          enum: [snapshot_failed, not_configured, server_gone, server_started, restore_busy, backup_corrupt]
+                          enum: [snapshot_failed, not_configured, server_gone, server_started, restore_busy, backup_corrupt, restore_not_started]
                           description: Why an abandoned chain was given up.
                         restore_backup_id:
                           type: string
@@ -8993,6 +9276,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          $ref: '#/components/responses/TooManyFileOps'
         '502':
           description: The file task returned damaged content.
           content:
@@ -9057,6 +9342,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          $ref: '#/components/responses/TooManyFileOps'
         '502':
           description: The file task returned damaged content (read_damaged).
           content:
@@ -9130,6 +9417,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          $ref: '#/components/responses/TooManyFileOps'
         '502':
           description: The file task returned damaged content (read_damaged).
           content:
@@ -9190,7 +9479,7 @@ paths:
                 properties:
                   path: { type: string }
                   truncated: { type: boolean, description: The listing hit the entry cap and is incomplete. }
-                  free_bytes: { type: integer, format: int64, nullable: true, description: Bytes free on the world volume, for a client to check an upload fits before sending it; 0 is a full volume, and null a volume whose free space the Job could not read. }
+                  free_bytes: { type: [integer, 'null'], format: int64, description: "Bytes free on the world volume, for a client to check an upload fits before sending it; 0 is a full volume, and null a volume whose free space the Job could not read." }
                   entries:
                     type: array
                     items:
@@ -9241,7 +9530,10 @@ paths:
         staff may also read login/lobby's felis-experience.json during startup.
         Reads are capped at 5 MiB; a larger file is 413 rather than a truncated read,
         because a config editor that silently returned half a file would let a
-        subsequent save destroy the other half.
+        subsequent save destroy the other half. rcon.password and forwarding-secrets
+        in server.properties, and the forwarding secret in paper.yml,
+        config/legacy-backup/paper.yml.old and config/proxy-compatible-forge.toml,
+        come back as a redaction placeholder.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -9267,8 +9559,8 @@ paths:
                     type: string
                     pattern: '^[0-9a-f]{64}$'
                     description: >-
-                      SHA-256 of the file as stored (before secret redaction in
-                      server.properties). Send it back as expect_sha256 on the next write.
+                      SHA-256 of the file as stored (before any redaction). Send it
+                      back as expect_sha256 on the next write.
                   content_sha256:
                     type: string
                     pattern: '^[0-9a-f]{64}$'
@@ -9337,15 +9629,17 @@ paths:
         digest_mismatch) before a Job starts, and the Job checks the bytes it received
         the same way before writing. Staff may save login/lobby's startup-only
         felis-experience.json while running; restart to apply. That config cannot
-        be a symlink. In server.properties, unchanged redaction placeholders for
-        rcon.password and forwarding-secrets retain the current on-disk values.
+        be a symlink. Redaction placeholders that a read returned and the write
+        leaves unchanged retain the current on-disk values.
         Content digests cover the submitted bytes; the returned sha256 covers the
         resulting file. Placeholder restoration refuses files with hard links to
         avoid leaving credential copies outside the protected file identity.
         Stopped writes hold a maintenance lock against startup;
         running writes take no admission lock and do not prevent shutdown.
         The panel requires an additional checkbox before modifying world directories
-        while running. Audited as file.write.
+        while running. Audited as file.write. This and every other route that
+        changes files is also audited, with state unknown, when its outcome is
+        unknown, for example because the caller disconnected while the Job ran.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -9448,7 +9742,10 @@ paths:
       summary: Delete a file or folder in a running or stopped server's world volume (owner-or-admin).
       description: >-
         Deletes a file, a symlink (never what it points at) or a folder with
-        everything in it. The world root itself is refused (400 bad_path). Same
+        everything in it. A folder disappears first; when removing its contents
+        outlasts the request, the answer is 200 and files/ops lists the rest as a
+        delete op, which holds a stopped server until it ends. The world root
+        itself is refused (400 bad_path). Same
         lifecycle gates, stopped-write lock and os.Root containment as a write. The panel
         confirms first; this route does not. Audited as file.delete.
       x-felis-face: [external]
@@ -9568,7 +9865,9 @@ paths:
       description: >-
         Moves the file or folder at path to to. It never replaces: an existing
         destination is 409 file_exists, and a missing destination folder is 404.
-        server.properties, config/paper-global.yml and config/ cannot be moved under
+        server.properties, paper.yml, config/, config/paper-global.yml,
+        config/proxy-compatible-forge.toml, config/legacy-backup and the paper.yml.old
+        in it cannot be moved under
         any name they are reached by (400 path_protected), because elsewhere the read path
         would no longer withhold their secrets. Same lifecycle gates, stopped-write lock and
         os.Root containment as a write. Audited as file.rename.
@@ -9590,7 +9889,7 @@ paths:
               type: object
               required: [to]
               properties:
-                to: { type: string, minLength: 1, description: The new path, relative to the world root. }
+                to: { type: string, minLength: 1, description: "The new path, relative to the world root." }
       responses:
         '200':
           description: Moved.
@@ -9645,11 +9944,13 @@ paths:
         selection as a zip, streamed
         without one, with symbolic links, devices and sockets left out.
         config/paper-global.yml, the cluster's forwarding secret, is refused as
-        a file and left out of a folder, and server.properties goes out with
-        its rcon.password and forwarding-secrets redacted; both are matched by the file itself, so a
-        link to either under another name is guarded too. The server cannot
-        start while a stopped-server download holds the maintenance lock.
-        Four file downloads per user at a
+        a file and left out of a folder. server.properties goes out with
+        its rcon.password and forwarding-secrets redacted, and paper.yml,
+        config/legacy-backup/paper.yml.old and config/proxy-compatible-forge.toml with
+        their forwarding secret redacted. All are matched by the file itself, so a
+        link to one under another name is guarded too. The server cannot
+        start while a stopped-server download holds the maintenance lock,
+        2 hours at the most. Four file downloads per user at a
         time, 8 across the install, 120 per user per hour, counted apart from
         world and backup exports. The panel previews images through
         GET /servers/{name}/file, so previews never count here. Audited as file.download.
@@ -10073,7 +10374,9 @@ paths:
         is at the path and overwrite is not true). The Job holds the world volume
         while it runs, so the server cannot start meanwhile. A Job that fails
         before it has every byte leaves the session to commit again; once the
-        bytes have gone to the Job the session is gone. Audited as file.upload.
+        bytes have gone to the Job the session is gone. Repeating the request,
+        for example after a lost answer, returns the op the first one started
+        unless that op failed. Audited as file.upload with state started.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10105,7 +10408,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: Unknown server, or no such session for this account on this server (upload_not_found).
+          description: Unknown server, or no such session for this account on this server and no op that it started (upload_not_found).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10136,14 +10439,15 @@ paths:
         safe: an entry leaving the folder, an absolute path, or a link ends
         archive_unsafe or archive_symlink; an entry whose size differs from what
         the archive declares ends archive_invalid; a password-protected zip ends
-        archive_encrypted; a file where the archive has
+        archive_encrypted, and one packed with a method other than Store or
+        Deflate archive_unsupported; a file where the archive has
         a folder, or the reverse, ends type_conflict. Without overwrite an
         archive that would replace any file ends file_exists with the files it
         would replace, for the caller to confirm and run again with overwrite.
         Supported formats are .zip, .tar, .tar.gz and .tgz. Names stored in GBK
         in zip archives are read as such. Tar symbolic and hard links are refused.
         Stopped-server operations hold a maintenance lock; live operations share
-        the game volume on its node. Audited as file.unzip.
+        the game volume on its node. Audited as file.unzip with state started.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10200,10 +10504,11 @@ paths:
       summary: Search file names below a server directory (owner-or-admin).
       description: >-
         Matches a case-insensitive file-name substring recursively, at most 16
-        directory levels below path. Skips region, entities and poi chunk-data
-        directories and does not follow symbolic links. Results contain paths
-        relative to the search directory. At most 500 entries are returned;
-        truncated means further matches were omitted. Uses the same ownership,
+        directory levels below path. Skips the content of region, entities and
+        poi folders that hold chunk files (.mca, .mcr) and does not follow
+        symbolic links. Results contain paths relative to the search directory.
+        At most 500 entries are returned; truncated means that a limit ended the
+        search or left out deeper folders. Uses the same ownership,
         lifecycle and containment checks as a directory listing.
       x-felis-face: [external]
       x-felis-tier: app
@@ -10223,7 +10528,7 @@ paths:
                 properties:
                   path: { type: string }
                   truncated: { type: boolean }
-                  free_bytes: { type: integer, format: int64, nullable: true }
+                  free_bytes: { type: [integer, 'null'], format: int64 }
                   entries:
                     type: array
                     items:
@@ -10273,11 +10578,12 @@ paths:
         retain their base names. Root, overlapping source selections and a
         destination inside a source directory are refused. Moving protected managed
         configuration ends path_protected. Copying withheld files is refused;
-        server.properties copies redact credentials.
+        copies of server.properties and of the other files that hold the
+        forwarding secret have it redacted.
         Without overwrite, conflicting files are returned as file_exists with
         a conflict list; retry with overwrite after confirmation. Type conflicts
         and symbolic links are refused. Stopped-server operations hold a
-        maintenance lock. Audited as file.copy or file.move.
+        maintenance lock. Audited as file.copy or file.move with state started.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10328,9 +10634,10 @@ paths:
         Entries keep their base names. The destination cannot be inside a
         selected directory or replace a selected source. Existing targets
         require overwrite after conflict confirmation. Uses the same guarded
-        archive stream as downloads: withheld files are excluded, properties
-        credentials are redacted, and links and special files are skipped.
-        Audited as file.zip.
+        archive stream as downloads: withheld files are excluded, credentials
+        in managed configuration are redacted, and links and special files are
+        skipped; the finished operation counts both in withheld and skipped.
+        Audited as file.zip with state started.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10386,12 +10693,15 @@ paths:
         reservations; the upload filesystem keeps its minimum free-space margin.
         The request answers with a background upload op once the source has
         responded and staging room is reserved. The transfer continues in the
-        background for up to 30 minutes. Before landing, the caller's access is
-        checked again; while another operation holds the world or that check is
+        background for up to 30 minutes. The bytes are stored as the source sends
+        them, without undoing a Content-Encoding. Before landing, the caller's
+        access is checked again; while another operation holds the world, too many
+        file operations are running, or the cluster or the database is
         unavailable, landing is retried for up to 10 minutes. DELETE
         …/files/ops/{id} cancels a download before landing, and a restart of
-        felis-api ends a running download. Audited as file.from_url with the
-        source URL and destination path once landing starts.
+        felis-api ends a running download. Audited as file.from_url with state
+        started, the source URL without its query and fragment, and the
+        destination path once landing starts.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10450,7 +10760,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '507':
-          description: Downloading would exhaust the staging-space budget (upload_staging_full).
+          description: Downloading would exhaust the staging-space budget (upload_staging_full), or the length the source names exceeds the free space of the world volume or the server's storage quota (volume_full).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10461,8 +10771,11 @@ paths:
       operationId: listServerFileOps
       summary: A server's background file operations (owner-or-admin).
       description: >-
-        Newest first: those running, including downloads from a URL, and those
-        that ended within the last 30 minutes. Needs no stopped server.
+        Newest first: those running, including downloads from a URL and deletions
+        that outlasted their request, and those
+        that ended within the last 30 minutes. An op whose Job finds no room on
+        the server's node is ended as failed with files_no_room. Needs no stopped
+        server.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10501,12 +10814,13 @@ paths:
     delete:
       tags: [files]
       operationId: cancelServerFileDownload
-      summary: Cancel a running download from a URL (owner-or-admin).
+      summary: Cancel a download from a URL or a file operation that has not started (owner-or-admin).
       description: >-
-        Applies to an op with receiving set. The op ends as failed with
-        download_cancelled, its staged bytes are dropped and no file is written.
-        A download whose landing is already starting completes instead. Needs no
-        stopped server.
+        An op with receiving set ends as failed with download_cancelled, its
+        staged bytes are dropped and no file is written; a download whose landing
+        is already starting completes instead. Any other op whose Job has not
+        started ends as failed with file_op_cancelled, changes nothing and frees
+        the world. Needs no stopped server.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10526,7 +10840,12 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: Unknown server, or no download with this id that still waits for its landing Job (upload_not_found).
+          description: Unknown server, or no unfinished op with this id (upload_not_found).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: The op's Job has started, or a node took it on less than a minute ago, so it can no longer be cancelled (file_op_started).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10576,7 +10895,9 @@ paths:
         The task belongs to the server's current owner: once the server has another
         owner felis-api disables it instead of running it, until somebody saves it
         again. felis-api checks the tasks every 15 seconds; a run it was down for is
-        started late, up to 10 minutes, and dropped as missed after that. The steps
+        started late, up to 10 minutes, and dropped as missed after that. While the
+        node's clock is not synchronized it drops no run for up to 15 minutes, and a
+        one-time task that a wrong clock dropped before its time is enabled again. The steps
         run in order. A command step runs only on a running server, otherwise the run
         is skipped; a start, stop, restart or kill whose goal already holds is
         skipped when it is the only step and passed over in a longer task. A start
@@ -10627,7 +10948,10 @@ paths:
         Replaces the task's settings and recomputes its next run. The task passes to
         the server's current owner. Enabling a disabled task sets its run_count back
         to 0. Refused while a run is in progress, and when updated_at is sent but the
-        task has been saved or disabled since. Audited as schedule.update.
+        task has been saved or disabled since. A request that disables an enabled task is
+        also accepted while the run is queued, delaying or in restart_notice: it ends the
+        run as skipped, and a server that the run had stopped is started again.
+        Audited as schedule.update.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10668,9 +10992,9 @@ paths:
       operationId: deleteServerSchedule
       summary: Remove a scheduled task (owner-or-admin).
       description: >-
-        Refused while a run is in progress. A run in the state queued that has
-        not stopped the server is called off with the task. Audited as
-        schedule.delete.
+        Refused while a run is in progress. A run in the state queued, delaying or
+        restart_notice that has not stopped the server is called off with the task.
+        Audited as schedule.delete.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -10703,8 +11027,10 @@ paths:
       description: >-
         Starts a run at once, without the players' warning, whether the task is
         enabled or not; its next scheduled run stays where it was. The run counts
-        toward max_runs. The answer is the task after the run's first step has begun,
-        or after 20 seconds: a step that waits (a delay, a stop, a restart, a backup)
+        toward max_runs. A one-time task, or a task that reaches max_runs, turns off
+        after this run and has no next run. The answer is the task after the run's
+        first step has begun, or after 20 seconds: a step that waits (a delay, a stop,
+        a restart, a backup)
         goes on in the background (run_state, run_step). Audited as schedule.run_now, and the run
         itself as schedule.run.
       x-felis-face: [external]
@@ -10757,7 +11083,7 @@ paths:
         - { name: offset, in: query, required: false, schema: { type: integer, default: 0 } }
       responses:
         '200':
-          description: A page of users plus the total unfiltered count.
+          description: A page of users plus the number of users that match the filters.
           content:
             application/json:
               schema:
@@ -10790,7 +11116,7 @@ paths:
                 Passwordless: the new account signs in via the session doors
                 (email-OTP / passkey / bind code); no credential is set here.
               properties:
-                username: { type: string }
+                username: { type: string, minLength: 1, maxLength: 32, pattern: '^[a-zA-Z0-9._-]+$' }
                 email: { type: string, format: email }
                 role: { type: string, enum: [admin, user] }
       responses:
@@ -10800,7 +11126,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/UserView' }
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: The username breaks its rule (bad_username), the email is not valid (bad_email), or the request is invalid (bad_request).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -10849,7 +11178,7 @@ paths:
             schema:
               type: object
               properties:
-                username: { type: string }
+                username: { type: string, minLength: 1, maxLength: 32, pattern: '^[a-zA-Z0-9._-]+$' }
                 email: { type: string, format: email }
                 role: { type: string, enum: [admin, user] }
       responses:
@@ -10859,7 +11188,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/UserView' }
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: The username breaks its rule (bad_username), the email is not valid (bad_email), or the request is invalid (bad_request).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -10879,6 +11211,10 @@ paths:
       tags: [users]
       operationId: deleteUser
       summary: Soft-delete a user — archives and releases servers, revokes sessions (admin only, cannot delete self).
+      description: >-
+        The account is deleted first. Its servers are then stopped and their
+        additional ports and startup settings are cleared; the cleanup job repeats a
+        step that fails, archives each world and releases the server.
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -10905,9 +11241,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: >-
-            The account owns protected servers (owns_protected_servers); additional-port cleanup is
-            pending; or the inspected server identity changed. Ownership is retained.
+          description: The account owns protected servers (owns_protected_servers); nothing is changed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11005,10 +11339,10 @@ paths:
             schema:
               type: object
               properties:
-                max_servers: { type: integer, nullable: true, minimum: 0, maximum: 2147483647 }
-                max_cpu_milli: { type: integer, nullable: true, minimum: 0, maximum: 2147483647 }
-                max_memory_mb: { type: integer, nullable: true, minimum: 0, maximum: 2147483647 }
-                max_storage_gb: { type: integer, nullable: true, minimum: 0, maximum: 2147483647 }
+                max_servers: { type: [integer, 'null'], minimum: 0, maximum: 2147483647 }
+                max_cpu_milli: { type: [integer, 'null'], minimum: 0, maximum: 2147483647 }
+                max_memory_mb: { type: [integer, 'null'], minimum: 0, maximum: 2147483647 }
+                max_storage_gb: { type: [integer, 'null'], minimum: 0, maximum: 2147483647 }
                 revision:
                   type: string
                   description: >-
@@ -11054,6 +11388,13 @@ paths:
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - name: revision
+          in: query
+          required: false
+          schema: { type: string }
+          description: >-
+            The revision of the quotas read before the change. The removal is refused
+            when they have changed since; empty or absent makes it unconditional.
       responses:
         '200':
           description: The user's quotas, now without a row of their own.
@@ -11066,6 +11407,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Unknown user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: conflict, the quotas changed after the given revision; nothing is removed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11285,10 +11631,11 @@ paths:
       operationId: linkAccount
       summary: Force-link a Minecraft UUID to a user, bypassing the code-verification flow (admin only).
       description: >-
-        The UUID must not already be bound to a different user (409). Same (user, uuid)
-        pair is idempotent (200). When auth_source is omitted it is derived from the
-        UUID's version nibble exactly as on the mint path (v3 → thirdparty, else
-        mojang).
+        Name the player either with source and player (the profile name or UUID in a configured authentication source;
+        the server derives the UUID the player has in game) or with mc_uuid, which must be that in-game UUID. The UUID
+        must not already be bound to a different user (409). Repeating the same (user, uuid) pair answers 200 and
+        updates its auth_source. When auth_source is omitted it is derived from the UUID's version nibble exactly as on
+        the mint path (v3 → thirdparty, else mojang).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -11300,10 +11647,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [mc_uuid]
               properties:
-                mc_uuid: { type: string, format: uuid }
-                auth_source: { type: string, enum: [mojang, thirdparty], default: mojang }
+                mc_uuid: { type: string, format: uuid, description: The UUID the player has in game; required without source. }
+                auth_source: { type: string, enum: [mojang, thirdparty], description: Used with mc_uuid only. }
+                source: { type: string, description: Tag of a configured authentication source. }
+                player: { type: string, description: Profile name or UUID in source; required with source. }
       responses:
         '200':
           description: UUID linked (or was already linked to this user).
@@ -11317,13 +11665,16 @@ paths:
                   mc_uuid: { type: string, format: uuid }
                   auth_source: { type: string }
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: The request is invalid (bad_request), or mc_uuid is not the UUID a third-party player has in game (not_in_game_uuid); send source and player instead.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: Unknown user.
+          description: Unknown user, or no such player at the source (minecraft_profile_not_found).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11332,6 +11683,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /api/v1/users/{id}/links/{mc_uuid}:
     delete:
@@ -11426,7 +11778,7 @@ paths:
       tags: [account]
       operationId: linkProfile
       summary: Designate a role as the authenticated staff account's game identity.
-      description: Requires a fresh login factor. Re-queries the native UUID, maps it on the server, and binds only to the caller. Other users' bindings cannot be overwritten. Panel initialization does not require this operation.
+      description: Re-queries the native UUID, maps it on the server, and binds only to the caller. Other users' bindings cannot be overwritten. Panel initialization does not require this operation.
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }]
@@ -11529,7 +11881,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: Account already linked.
+          description: >-
+            Another account holds the UUID (already_linked). The code replaces the
+            link of a deleted account and a staff link that no in-game code has
+            confirmed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11838,7 +12193,7 @@ paths:
               type: object
               required: [attestation]
               properties:
-                name: { type: string, description: Human nickname for the passkey (e.g. "My phone"). }
+                name: { type: string, maxLength: 100, description: Human nickname for the passkey (e.g. "My phone"). }
                 attestation:
                   type: object
                   description: The raw navigator.credentials.create() result the browser posts back.
@@ -12297,7 +12652,9 @@ paths:
       summary: Begin a fresh passkey assertion to confirm control of the migrating source account.
       description: >
         Returns WebAuthn assertion request options for the caller's own enrolled
-        passkeys, bound to a fresh migrate-purpose challenge. This is the forced factor
+        passkeys, bound to a fresh migrate-purpose challenge. Unlike the sign-in
+        and enrolment operations, the answer holds them under publicKey, so it is
+        itself the argument of navigator.credentials.get. This is the forced factor
         whenever a passkey exists. The finish call proves the assertion and, exactly as
         the login door does, runs the clone-signal (sign-count) check before confirming.
       x-felis-face: [external]
@@ -12305,10 +12662,14 @@ paths:
       security: [{ sessionCookie: [] }]
       responses:
         '200':
-          description: WebAuthn assertion request options (PublicKeyCredentialRequestOptions) for navigator.credentials.get.
+          description: WebAuthn assertion request options for navigator.credentials.get.
           content:
             application/json:
-              schema: { type: object, description: Opaque WebAuthn PublicKeyCredentialRequestOptions. }
+              schema:
+                type: object
+                required: [publicKey]
+                properties:
+                  publicKey: { type: object, description: Opaque WebAuthn PublicKeyCredentialRequestOptions. }
         '400':
           description: The caller has no enrolled passkey (no_passkey).
           content:
@@ -12546,8 +12907,9 @@ paths:
         '403':
           description: >
             The source's servers would push the caller over a quota cap
-            (migrate_quota_exceeded). Nothing moved and the code is unspent; it redeems once
-            the quota fits, until it expires.
+            (migrate_quota_exceeded), or the caller has a total CPU quota and one of the
+            servers has no CPU limit (migrate_cpu_limit_required). Nothing moved and the
+            code is unspent; it redeems once the cause is removed, until it expires.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -12572,7 +12934,10 @@ paths:
                 principal and the build inputs are platform-derived. Unknown
                 fields (e.g. submitted_by, context_ref) are rejected with 400.
               properties:
-                display_name: { type: string }
+                display_name:
+                  type: string
+                  maxLength: 200
+                  description: Trimmed. At most 200 characters, all visible ones or spaces (400 bad_request otherwise).
       responses:
         '201':
           description: Submission recorded, pending review.
@@ -12755,6 +13120,8 @@ paths:
             (submission_cooldown).
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '507':
+          $ref: '#/components/responses/InsufficientStorage'
 
   /api/v1/me/submissions/{id}/context/upload:
     get:
@@ -12907,6 +13274,8 @@ paths:
             (submission_cooldown).
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '507':
+          $ref: '#/components/responses/InsufficientStorage'
 
   /api/v1/me/submissions/{id}:
     delete:
@@ -12916,7 +13285,8 @@ paths:
       description: >-
         Retracts the caller's own submission while it is still pending review:
         the row and its uploaded build context are deleted, freeing the pending
-        slot and the per-user storage budget for a fresh submission. A reviewed
+        slot and the per-user storage budget for a fresh submission. A context the
+        uploads store did not delete is removed by an hourly cleanup. A reviewed
         submission is frozen (409 — its build may already be consuming the
         context), and a submission the caller does not own reads back as 404, so
         this endpoint cannot probe or clear another user's uploads.
@@ -12948,7 +13318,7 @@ paths:
     patch:
       tags: [admin-servers]
       operationId: patchServer
-      summary: Mutate a server spec (admin). Storage is immutable.
+      summary: Mutate a server spec (admin).
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -12960,7 +13330,10 @@ paths:
           application/json:
             schema:
               type: object
-              description: Only the supplied fields are patched; an empty patch is rejected.
+              description: >-
+                Only the supplied fields are patched; an empty patch is rejected.
+                java_flags, args, env and stop_commands together hold at most
+                64 KiB of UTF-8 text (400 bad_startup_settings otherwise).
               properties:
                 <<: *StartupSettingsPatchProperties
                 base: { $ref: '#/components/schemas/ServerSettingsBase' }
@@ -12980,12 +13353,13 @@ paths:
                   description: >-
                     Trimmed. An empty name clears it, and the server goes by its name again. At
                     most 64 characters, all visible ones or spaces (400 bad_display_name otherwise).
-                autostartPolicy: { type: string }
+                autostartPolicy: { type: string, enum: [ownerOnly, public, allowlist] }
                 image:
                   type: string
                   description: >-
-                    Re-admitted against the whitelist (a pinned name:tag@sha256:… ref is
-                    admitted by its name:tag) and pinned like create does. A pin equal to
+                    Re-admitted against the whitelist (a pinned name:tag@sha256:… ref only when
+                    it is an entry itself or name:tag resolves to that digest now, otherwise
+                    400 image_not_whitelisted) and pinned like create does. A pin equal to
                     the current image is no change; any other needs confirmImageChange.
                 confirmImageChange:
                   type: boolean
@@ -13006,7 +13380,8 @@ paths:
                     Sets the world's storage quota, which the disk scans enforce. Growth
                     counts against the owner's storage quota (403 quota_exceeded); a size
                     at or below the last measured use is refused with 409
-                    storage_below_usage. The world volume keeps the size it was created
+                    storage_below_usage. A changed quota must be at least 1Gi (400
+                    bad_request otherwise). The world volume keeps the size it was created
                     with.
                 resources:
                   type: object
@@ -13035,7 +13410,8 @@ paths:
                     the runtime image of its Java. Not together with image. Another type or
                     Minecraft version, or leaving a server image, needs
                     confirmSoftwareChange (409 software_change_unconfirmed otherwise);
-                    leaving a server image also needs acceptEula.
+                    leaving a server image also needs acceptEula. System servers
+                    reject it (400).
                 confirmSoftwareChange: { type: boolean }
                 acceptEula: { type: boolean }
                 resumeAfterHostRestart:
@@ -13234,6 +13610,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          description: The caller already has the allowed number of log streams open (too_many_streams).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -13291,7 +13672,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: No scan for this build (scan_not_found) — it has not reached the scan step, or it ran before builds kept their scans.
+          description: No scan for this build (scan_not_found) — it has not reached the scan step, its report could not be read back, or it ran before builds kept their scans.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -13527,6 +13908,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: >-
+            The submission is approved, but its build could not be started (build_not_started);
+            POST /api/v1/images/build starts it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -13615,7 +14003,8 @@ paths:
       description: >-
         Removes the submission and its uploaded build context, any status — the
         lane's only lifecycle valve, and the path that reclaims a rejected or
-        consumed upload from the uploads PVC. The reviewer identity is recorded
+        consumed upload from the uploads PVC. A context the uploads store did not
+        delete is removed by an hourly cleanup. The reviewer identity is recorded
         in the audit event, not on the (now deleted) row. Deleting an approved
         submission whose build is still running fails that build's context
         fetch; the admin has explicitly chosen to retire the artifact.
@@ -13659,13 +14048,16 @@ paths:
       responses:
         "200":
           description: Authenticated session created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignedIn' }
         "400":
           description: The account or the code is missing (bad_request).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         "401":
-          description: Unknown account, no authenticator, or a wrong or already used code, all uniform (invalid_credentials).
+          description: Unknown account, no authenticator, a wrong or already used code, or an authenticator replaced during this sign-in, all uniform (invalid_credentials).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -13701,13 +14093,16 @@ paths:
       responses:
         "200":
           description: Authenticated Owner session created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignedIn' }
         "400":
           description: The account or the password is missing (bad_request).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         "401":
-          description: Unknown account, an account other than the Owner, or a wrong password, all uniform (invalid_credentials).
+          description: Unknown account, an account other than the Owner, a wrong password, or a password changed during this sign-in, all uniform (invalid_credentials).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -13734,6 +14129,14 @@ paths:
       responses:
         "200":
           description: TOTP enrollment status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, confirmed_at]
+                properties:
+                  enabled: { type: boolean }
+                  confirmed_at: { type: [string, 'null'], format: date-time, description: When the authenticator was confirmed; null when there is none. }
         "401": { $ref: '#/components/responses/Unauthorized' }
     delete:
       operationId: deleteAccountTOTP
@@ -13746,6 +14149,9 @@ paths:
       responses:
         "200":
           description: TOTP removed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FactorState' }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/SessionRequired' }
         "409":
@@ -13766,6 +14172,16 @@ paths:
       responses:
         "200":
           description: Pending TOTP secret and URI
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_uri, issuer, account]
+                properties:
+                  secret: { type: string, description: The Base32 secret to type into the authenticator app. }
+                  otpauth_uri: { type: string, description: The same secret as an otpauth URI for a QR code. }
+                  issuer: { type: string }
+                  account: { type: string }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/SessionRequired' }
         "503":
@@ -13795,6 +14211,9 @@ paths:
       responses:
         "200":
           description: TOTP enabled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FactorState' }
         "400":
           description: Wrong code (invalid_totp_code), no pending enrollment (totp_not_pending) or an expired one (totp_enroll_expired).
           content:
@@ -13824,6 +14243,9 @@ paths:
       responses:
         "200":
           description: Owner password status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FactorState' }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/Forbidden' }
     post:
@@ -13848,6 +14270,9 @@ paths:
       responses:
         "200":
           description: Owner password set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FactorState' }
         "400":
           description: The password is shorter than 12 characters or longer than 128 bytes (weak_password).
           content:
@@ -13871,6 +14296,9 @@ paths:
       responses:
         "200":
           description: Owner password removed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FactorState' }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/Forbidden' }
         "409":
