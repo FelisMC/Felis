@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { serverNow } from "@/lib/clock";
 import type { Build, BuildStatus, Identity } from "@/lib/types";
 
 export const PAGE_SIZE = 10;
@@ -10,10 +11,10 @@ export const BUILD_ROW_GRID = "md:grid md:grid-cols-[minmax(0,1fr)_6rem_minmax(0
 
 export const isActive = (b: Build): boolean => b.status === "pending" || b.status === "building";
 
-/** requestedBy reports whether a build was started by this account; the server records its email, username or ID. */
+/** requestedBy reports whether a build was started by this account; the server records its username or ID. */
 export function requestedBy(build: Build, identity: Identity | null): boolean {
   if (!identity || !build.requested_by) return false;
-  return [identity.email, identity.username, identity.user_id].includes(build.requested_by);
+  return [identity.username, identity.user_id].includes(build.requested_by);
 }
 
 export const BUILD_STATUSES: BuildStatus[] = ["pending", "building", "succeeded", "failed", "cancelled"];
@@ -32,7 +33,7 @@ export function formatDuration(
 ): string {
   const start = new Date(createdAt).getTime();
   if (!Number.isFinite(start)) return "";
-  const end = finishedAt ? new Date(finishedAt).getTime() : Date.now();
+  const end = finishedAt ? new Date(finishedAt).getTime() : serverNow();
   if (!Number.isFinite(end) || end < start) return "";
   const diffSec = Math.round((end - start) / 1000);
   if (diffSec < 60) {

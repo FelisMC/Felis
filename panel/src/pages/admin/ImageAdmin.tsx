@@ -36,8 +36,11 @@ export function ImageAdmin({ actionsHost }: { actionsHost: HTMLElement | null })
 
   async function remove() {
     if (!removeRef) return;
-    await api.removeImage(removeRef);
-    reload();
+    try {
+      await api.removeImage(removeRef);
+    } finally {
+      reload();
+    }
   }
 
   function renderList() {

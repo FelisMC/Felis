@@ -10,12 +10,13 @@ import { api, errorCode, humanizeError } from "@/lib/api";
 import { DEFAULT_REGISTRY } from "@/lib/config";
 import { uploadContext } from "@/lib/contextUpload";
 import { formatBytes } from "@/lib/format";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DEFAULT_CONTEXT_LIMIT } from "./mySubmissions.utils";
 
 type SubmitStep = "create" | "upload";
+
+const MAX_NAME_LENGTH = 200;
 
 function submitLabelKey(step: SubmitStep | null, resuming: boolean) {
   if (step === "create") return "submitting_create";
@@ -49,9 +50,13 @@ export function SubmitModpackDialog({
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevOpen = useRef(false);
-  const maxContextBytes = limitsQ.data?.max_context_bytes ?? DEFAULT_CONTEXT_LIMIT;
+  const maxContextBytes = limitsQ.data?.max_context_bytes;
   const submitName = pending ? pending.name : displayName.trim();
   const resuming = pending !== null && file !== null && file === pending.file;
+  useUnsavedGuard(isSubmitting, "upload");
+
+  // Leaving the page stops the upload.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     const opening = open && !prevOpen.current;
@@ -63,18 +68,14 @@ export function SubmitModpackDialog({
     setPending(unfinished && { id: unfinished.id, name: unfinished.display_name, file: null, sent: 0 });
   }, [open, pending, unfinished]);
 
-  function validateAndSetFile(selectedFile: File | null) {
+  function validateAndSetFile(selectedFile: File) {
     setError(null);
-    if (!selectedFile) {
-      setFile(null);
-      return;
-    }
     if (!selectedFile.name.endsWith(".tar.gz")) {
       setError(t("error_file_type"));
       setFile(null);
       return;
     }
-    if (selectedFile.size > maxContextBytes) {
+    if (maxContextBytes !== undefined && selectedFile.size > maxContextBytes) {
       setError(t("error_file_size", { size: formatBytes(selectedFile.size), limit: formatBytes(maxContextBytes) }));
       setFile(null);
       return;
@@ -85,11 +86,14 @@ export function SubmitModpackDialog({
   function handleDrag(e: React.DragEvent) {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
-      setDragActive(true);
-    } else if (e.type === "dragleave") {
-      setDragActive(false);
-    }
+    setDragActive(!isSubmitting && e.type !== "dragleave");
+  }
+
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = e.target.files?.[0];
+    // An empty input reports the next choice even when it is the same file.
+    e.target.value = "";
+    if (picked) validateAndSetFile(picked);
   }
 
   function handleDrop(e: React.DragEvent) {
@@ -97,7 +101,7 @@ export function SubmitModpackDialog({
     e.stopPropagation();
     setDragActive(false);
     const dropped = e.dataTransfer.files[0];
-    if (dropped) validateAndSetFile(dropped);
+    if (dropped && !isSubmitting) validateAndSetFile(dropped);
   }
 
   async function handleFormSubmit(e: React.SubmitEvent) {
@@ -112,6 +116,8 @@ export function SubmitModpackDialog({
       return;
     }
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsSubmitting(true);
     let target = pending;
     try {
@@ -124,8 +130,6 @@ export function SubmitModpackDialog({
       setSubmitStep("upload");
       sentRef.current = 0;
       setProgress({ sent: 0, total: file.size });
-      const controller = new AbortController();
-      abortRef.current = controller;
       await uploadContext(target.id, file, {
         resume: resuming,
         signal: controller.signal,
@@ -138,7 +142,6 @@ export function SubmitModpackDialog({
       setPending(null);
       setDisplayName("");
       setFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
       onOpenChange(false);
       onSubmitted();
     } catch (err) {
@@ -187,6 +190,7 @@ export function SubmitModpackDialog({
             <Input
               id="displayName"
               placeholder={t("display_name_placeholder")}
+              maxLength={MAX_NAME_LENGTH}
               value={pending ? pending.name : displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               disabled={isSubmitting || !!pending}
@@ -202,7 +206,7 @@ export function SubmitModpackDialog({
               id="submission-file"
               type="file"
               ref={fileInputRef}
-              onChange={(e) => validateAndSetFile(e.target.files?.[0] || null)}
+              onChange={handleFileChange}
               accept=".tar.gz"
               className="peer sr-only"
               disabled={isSubmitting}
@@ -236,7 +240,6 @@ export function SubmitModpackDialog({
                       onClick={(e) => {
                         e.stopPropagation();
                         setFile(null);
-                        if (fileInputRef.current) fileInputRef.current.value = "";
                       }}
                     >
                       <X />
@@ -248,9 +251,11 @@ export function SubmitModpackDialog({
                 <>
                   <Upload className="h-8 w-8 text-muted-foreground/80 mb-2" />
                   <p className="text-xs font-medium text-foreground">{t("file_drag_hint")}</p>
-                  <p className="text-[10px] text-muted-foreground/70 mt-1">
-                    {t("file_hint", { limit: formatBytes(maxContextBytes) })}
-                  </p>
+                  {maxContextBytes !== undefined && (
+                    <p className="text-[10px] text-muted-foreground/70 mt-1">
+                      {t("file_hint", { limit: formatBytes(maxContextBytes) })}
+                    </p>
+                  )}
                 </>
               )}
             </div>

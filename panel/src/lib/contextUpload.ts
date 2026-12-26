@@ -13,12 +13,12 @@ export interface UploadContextOptions {
   resume?: boolean;
 }
 
-/** Consecutive failed attempts a part may take before the upload gives up. */
+/** Consecutive failed attempts before an upload gives up; their pauses add up to at least a minute, enough for a restart of k3s. */
 export const MAX_ATTEMPTS = 8;
-/** Checks while the server finishes storing a large context (about 10 minutes). */
-const MAX_COMPLETE_WAITS = 40;
+/** Checks while the server finishes storing a large context (about an hour). */
+const MAX_COMPLETE_WAITS = 240;
 
-// Retry transport, upstream, storage, digest, and recoverable upload-state errors.
+// Retry transport, upstream, platform, storage, digest, and recoverable upload-state errors.
 export function isTransient(e: unknown): boolean {
   const err = e as Partial<ApiError> | null;
   if (!err || typeof err.code !== "string") return false;
@@ -27,6 +27,8 @@ export function isTransient(e: unknown): boolean {
     err.code === "request_timeout" ||
     err.code === "request_outcome_unknown" ||
     err.code === "upstream_unavailable" ||
+    err.code === "platform_unavailable" ||
+    err.code === "auth_unavailable" ||
     err.code === "uploads_store_unavailable" ||
     err.code === "upload_busy" ||
     err.code === "digest_mismatch" ||
@@ -34,9 +36,10 @@ export function isTransient(e: unknown): boolean {
   );
 }
 
-/** retryDelay is the pause before attempt n+1: 1s, 2s, 4s, 8s, then 15s. */
-export function retryDelay(n: number): number {
-  return Math.min(1000 * 2 ** (n - 1), 15000);
+/** retryDelay is the pause before attempt n+1: 1s, 2s, 4s, 8s, then 15s; a longer Retry-After of e counts up to 15s. */
+export function retryDelay(n: number, e?: unknown): number {
+  const asked = (e as Partial<ApiError> | null | undefined)?.retry_after ?? 0;
+  return Math.min(1000 * Math.max(2 ** (n - 1), asked), 15000);
 }
 
 export async function uploadContext(id: string, file: Blob, opts: UploadContextOptions = {}): Promise<void> {
@@ -73,23 +76,23 @@ export async function uploadContext(id: string, file: Blob, opts: UploadContextO
     } catch (e) {
       // A pause (AbortError) is not transient, so it ends the upload here.
       if (!isTransient(e) || ++failures >= MAX_ATTEMPTS) throw e;
-      await wait(retryDelay(failures), signal);
+      await wait(retryDelay(failures, e), signal);
       offset = null;
     }
   }
   await complete(id, total, signal);
 }
 
-// Completion may outlive the edge timeout; recheck staging, where absence means the context was stored.
+// Completion may outlive the edge timeout, so ask what the server holds before trying again.
 async function complete(id: string, total: number, signal?: AbortSignal): Promise<void> {
   let lastErr: unknown;
   for (let waits = 0; waits <= MAX_COMPLETE_WAITS; waits++) {
     if (waits > 0) {
-      await wait(retryDelay(waits), signal);
+      await wait(retryDelay(waits, lastErr), signal);
       try {
         const at = await api.getContextUpload(id);
         if (at.received < total) {
-          if (at.received === 0) return;
+          if (at.received === 0 && at.stored) return;
           throw lastErr;
         }
       } catch (e) {
@@ -101,7 +104,8 @@ async function complete(id: string, total: number, signal?: AbortSignal): Promis
       await api.completeContextUpload(id);
       return;
     } catch (e) {
-      if (!isTransient(e)) throw e;
+      // An attempt that lost its answer still holds the cooldown.
+      if (!isTransient(e) && (e as Partial<ApiError>).code !== "submission_cooldown") throw e;
       lastErr = e;
     }
   }

@@ -87,23 +87,26 @@ export function SubmissionsPage() {
     try {
       await api.approveSubmission(id, expectedDigest);
       setSelected(null);
-      reload();
     } catch (err) {
       setActionError(humanizeError(err));
       // Discard stale local download digest when a newer upload replaced the context.
       if (errorCode(err) === "context_changed") {
         setReviewedDigests(({ [id]: _stale, ...rest }) => rest);
-        reload();
       }
+      if (errorCode(err) === "build_not_started") setSelected(null);
     } finally {
       setBusy(null);
+      reload();
     }
   }
 
   async function reject(reason: string) {
     if (!rejectingId) return;
-    await api.rejectSubmission(rejectingId, reason);
-    reload();
+    try {
+      await api.rejectSubmission(rejectingId, reason);
+    } finally {
+      reload();
+    }
   }
 
   async function remove(id: string) {
@@ -112,11 +115,11 @@ export function SubmissionsPage() {
     try {
       await api.deleteSubmission(id);
       setConfirmingDelete(null);
-      reload();
     } catch (err) {
       setActionError(humanizeError(err));
     } finally {
       setBusy(null);
+      reload();
     }
   }
 

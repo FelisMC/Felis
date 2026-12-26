@@ -172,6 +172,7 @@ export function TriggerBuildDialog({
             <SearchInput
               value={subSearch}
               onChange={setSubSearch}
+              onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
               placeholder={t("build_import_search_placeholder")}
               disabled={triggering}
               className="min-w-0"
