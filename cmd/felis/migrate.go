@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -45,7 +46,9 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	drv, err := openDatabaseWithWait(ctx, cfg.Database.URL, *waitTimeout, stderr)
+	drv, err := openThroughRotation(cfg, *cfgPath, func(url string) (*store.PostgresDriver, error) {
+		return openDatabaseWithWait(ctx, url, *waitTimeout, stderr)
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "felis migrate: open database: %v\n", err)
 		return 1
@@ -76,6 +79,24 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "felis migrate: role %s holds only the privileges the backup and reaper Jobs use\n", *jobsRole)
 	}
 	return 0
+}
+
+// openThroughRotation opens the database with felis.toml's URL, or with the one a cut password rotation left beside it when PostgreSQL refuses the first.
+func openThroughRotation(cfg *config.Config, cfgPath string, open func(url string) (*store.PostgresDriver, error)) (*store.PostgresDriver, error) {
+	drv, err := open(cfg.Database.URL)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "28P01" { // invalid_password
+		return drv, err
+	}
+	next, readErr := os.ReadFile(filepath.Join(filepath.Dir(cfgPath), pendingDBURLKey))
+	if readErr != nil {
+		return nil, err
+	}
+	drv, nextErr := open(string(next))
+	if nextErr != nil {
+		return nil, errors.Join(err, nextErr)
+	}
+	cfg.Database.URL = string(next)
+	return drv, nil
 }
 
 // openStore refuses a schema with unknown or pending migrations.

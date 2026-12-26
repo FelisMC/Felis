@@ -36,6 +36,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -50,6 +51,7 @@ const (
 	keptTaskLogLimit          = 16 << 10
 	keptTasksConfigMap        = "felis-node-tasks"
 	keptTasksKey              = "tasks.json"
+	taskProgressInterval      = 3 * time.Second
 
 	helmManagedByLabel             = "app.kubernetes.io/managed-by"
 	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
@@ -63,6 +65,7 @@ type inClusterNodeControl struct {
 	cfg        *config.Config
 	lookupHost func(ctx context.Context, host string) ([]string, error)
 	checkS3    func(ctx context.Context, cfg submit.S3StoreConfig) error
+	loginDB    func(ctx context.Context, url string) error
 
 	db *sql.DB
 	// dbCronJob names the CronJob whose pod the database tasks run in; empty leaves them out.
@@ -77,11 +80,17 @@ type inClusterNodeControl struct {
 	worldBackup *worldBackupRoute
 	artifactDir string
 	podLogs     func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error)
+	// auditRestored writes the audit entry of a finished restore or rebuild unless the restored database has it.
+	auditRestored func(ctx context.Context, t nodecontrol.Task) error
 
-	mu         sync.Mutex
-	running    bool
+	mu      sync.Mutex
+	running bool
+	// fencing is the place of a fence, which can run beside a long task such as a backup of every world.
+	fencing    bool
 	keptLoaded bool
-	tasks      map[string]nodecontrol.Task
+	// restartOwed is set while felis-api still runs on settings from before a saved change.
+	restartOwed bool
+	tasks       map[string]nodecontrol.Task
 	// keepMu orders writes of the kept-task ConfigMap.
 	keepMu sync.Mutex
 }
@@ -96,6 +105,7 @@ func newInClusterNodeControl(cl client.Client, controlNS string, cfg *config.Con
 		cfg:        cfg,
 		lookupHost: net.DefaultResolver.LookupHost,
 		checkS3:    submit.CheckS3Access,
+		loginDB:    connectDB,
 		tasks:      make(map[string]nodecontrol.Task),
 	}
 }
@@ -106,7 +116,7 @@ func (c *inClusterNodeControl) List(ctx context.Context) ([]nodecontrol.Task, er
 	c.loadKeptTasksLocked(ctx)
 	out := make([]nodecontrol.Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
-		out = append(out, t)
+		out = append(out, withoutLostArtifact(t))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
 	return out, nil
@@ -120,7 +130,18 @@ func (c *inClusterNodeControl) Get(ctx context.Context, id string) (nodecontrol.
 	if !ok {
 		return nodecontrol.Task{}, nodecontrol.ErrNotFound
 	}
-	return t, nil
+	return withoutLostArtifact(t), nil
+}
+
+// withoutLostArtifact drops a download whose file was removed or went with the pod that wrote it.
+func withoutLostArtifact(t nodecontrol.Task) nodecontrol.Task {
+	if t.Artifact == "" {
+		return t
+	}
+	if _, err := os.Lstat(t.Artifact); err != nil {
+		t.Artifact = ""
+	}
+	return t
 }
 
 func pruneCompletedTasks(tasks map[string]nodecontrol.Task, limit int) {
@@ -159,20 +180,20 @@ func pruneCompletedTasks(tasks map[string]nodecontrol.Task, limit int) {
 func (c *inClusterNodeControl) Start(ctx context.Context, req nodecontrol.Request, actor string) (nodecontrol.Task, error) {
 	c.mu.Lock()
 	c.loadKeptTasksLocked(ctx)
-	if c.running {
+	if !c.takePlaceLocked(req.Action) {
 		c.mu.Unlock()
 		return nodecontrol.Task{}, nodecontrol.ErrBusy
 	}
-	c.running = true
 	sanitized := req
 	sanitized.Secrets = nil
 	task := nodecontrol.Task{
-		ID:        "k8s-" + randid.Hex(8),
-		Request:   sanitized,
-		Actor:     actor,
-		State:     nodecontrol.TaskStateRunning,
-		Stage:     "starting",
-		StartedAt: time.Now().UTC(),
+		ID:          "k8s-" + randid.Hex(8),
+		Request:     sanitized,
+		SecretNames: suppliedSecrets(req.Secrets),
+		Actor:       actor,
+		State:       nodecontrol.TaskStateRunning,
+		Stage:       "starting",
+		StartedAt:   time.Now().UTC(),
 	}
 	c.tasks[task.ID] = task
 	pruneCompletedTasks(c.tasks, maxRetainedInClusterTasks)
@@ -182,11 +203,50 @@ func (c *inClusterNodeControl) Start(ctx context.Context, req nodecontrol.Reques
 	return task, nil
 }
 
+func suppliedSecrets(secrets map[string]string) []string {
+	var names []string
+	for name, value := range secrets {
+		if value != "" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func (c *inClusterNodeControl) takePlaceLocked(action nodecontrol.Action) bool {
+	fence := action == nodecontrol.ActionFence
+	if c.fencing || (c.running && (!fence || !c.fenceFitsLocked())) {
+		return false
+	}
+	if fence {
+		c.fencing = true
+	} else {
+		c.running = true
+	}
+	return true
+}
+
+// fenceFitsLocked reports whether the task in progress neither holds server starts nor ends by replacing this pod.
+func (c *inClusterNodeControl) fenceFitsLocked() bool {
+	fits := false
+	for _, t := range c.tasks {
+		if t.State != nodecontrol.TaskStateRunning {
+			continue
+		}
+		if nodecontrol.Blocking(t.Request.Action) || restartsAPI(t.Request) {
+			return false
+		}
+		fits = true
+	}
+	return fits
+}
+
 func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout(req.Action))
 	defer cancel()
 	ctx, outcome := nodecontrol.WithOutcome(nodecontrol.WithTask(ctx, nodecontrol.TaskInfo{ID: id}))
-	var logBuf bytes.Buffer
+	log := &taskLog{}
 	stage := func(s string) {
 		c.mu.Lock()
 		if t, ok := c.tasks[id]; ok {
@@ -196,34 +256,160 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 		c.mu.Unlock()
 	}
 
-	err := c.execute(ctx, req, stage, &logBuf)
+	if err := c.keepNow(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "felis api: keep node task %s across restarts: %v\n", id, err)
+	}
+	stopProgress := c.followProgress(ctx, id, req.Action, log)
+	err := c.execute(ctx, req, stage, log)
+	stopProgress()
 	c.mu.Lock()
 	if t, ok := c.tasks[id]; ok {
 		t.Result, t.Artifact = outcome()
 		c.tasks[id] = t
 	}
 	c.mu.Unlock()
-	c.finish(ctx, id, err, logBuf.String())
-	if err != nil || !restartsAPI(req) {
-		c.release()
+	c.finish(ctx, id, err, log.String())
+	if !restartsAPI(req) || (err != nil && !configSaved(err)) {
+		c.release(req.Action)
 		return
 	}
 	// The restart replaces this pod, so the result is kept before it.
-	if err := c.restartWorkload(ctx, platform.SAAPI); err != nil {
-		c.finish(ctx, id, fmt.Errorf("restart felis-api: %w", err), logBuf.String())
-		c.release()
-		return
+	if restartErr := c.restartAPI(ctx, req.Action); restartErr != nil {
+		c.finish(ctx, id, errors.Join(err, restartErr), log.String())
 	}
-	time.AfterFunc(apiRestartWindow, c.release)
+}
+
+// taskLog is a log that can be read while the task writes it.
+type taskLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *taskLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *taskLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// followProgress stores the stage and the log of a running task until stop is called, so that both outlive this pod.
+func (c *inClusterNodeControl) followProgress(ctx context.Context, id string, action nodecontrol.Action, log *taskLog) (stop func()) {
+	_, recordedByJob := keptJobs[action]
+	done := make(chan struct{})
+	var follower sync.WaitGroup
+	follower.Go(func() {
+		tick := time.NewTicker(taskProgressInterval)
+		defer tick.Stop()
+		stored := ""
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+			progress := c.showProgress(id, log.String())
+			// A write from here could replace the outcome the Job has recorded.
+			if recordedByJob || progress == stored {
+				continue
+			}
+			if err := c.keepNow(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "felis api: keep the progress of node task %s: %v\n", id, err)
+				continue
+			}
+			stored = progress
+		}
+	})
+	return func() {
+		close(done)
+		follower.Wait()
+	}
+}
+
+// showProgress puts the log so far into the running task and returns it with the stage.
+func (c *inClusterNodeControl) showProgress(id, log string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return ""
+	}
+	t.Log = tail(log, keptTaskLogLimit)
+	c.tasks[id] = t
+	return t.Stage + "\n" + t.Log
 }
 
 // apiRestartWindow is how long a pod that is being replaced takes no further task.
 const apiRestartWindow = 2 * time.Minute
 
-func (c *inClusterNodeControl) release() {
+// restartAPI replaces this pod and keeps the task's place taken meanwhile; a restart that fails is tried again by settleChanges.
+func (c *inClusterNodeControl) restartAPI(ctx context.Context, action nodecontrol.Action) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	err := c.restartWorkload(ctx, platform.SAAPI)
 	c.mu.Lock()
-	c.running = false
+	c.restartOwed = err != nil
 	c.mu.Unlock()
+	if err != nil {
+		c.release(action)
+		return fmt.Errorf("restart felis-api, which runs on the previous settings until then: %w", err)
+	}
+	time.AfterFunc(apiRestartWindow, func() { c.release(action) })
+	return nil
+}
+
+// unsettledKeys are the keys of Secret felis-config that exist only while a settings change is under way.
+var unsettledKeys = []string{
+	previousTunnelTokenKey, formerAccessKey, pendingDBURLKey,
+	platform.UploadsS3SecretName + previousKeysSuffix, offsiteSecret + previousKeysSuffix,
+}
+
+// settleChanges completes or undoes a settings change that was cut, and restarts felis-api when a saved change still waits for that.
+func (c *inClusterNodeControl) settleChanges(ctx context.Context) error {
+	_, sec, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return err
+	}
+	cut := slices.ContainsFunc(unsettledKeys, func(key string) bool {
+		_, kept := sec.Data[key]
+		return kept
+	})
+	c.mu.Lock()
+	idle := !c.running && !c.fencing
+	owed := c.restartOwed
+	if !idle || (!cut && !owed) {
+		c.mu.Unlock()
+		return nil
+	}
+	c.running = true
+	c.mu.Unlock()
+
+	const place = nodecontrol.ActionConnectionConfigure
+	accessErr := c.restoreConnection(ctx)
+	accessMoved, finishErr := c.finishConnection(ctx, os.Stderr)
+	uploadsMoved, uploadsErr := c.restoreKeys(ctx, platform.UploadsS3SecretName)
+	_, offsiteErr := c.restoreKeys(ctx, offsiteSecret)
+	passwordMoved, dbErr := c.settleDBPassword(ctx, os.Stderr)
+	err = errors.Join(accessErr, finishErr, uploadsErr, offsiteErr, dbErr)
+	if owed || accessMoved || uploadsMoved || passwordMoved {
+		return errors.Join(err, c.restartAPI(ctx, place))
+	}
+	c.release(place)
+	return err
+}
+
+func (c *inClusterNodeControl) release(action nodecontrol.Action) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if action == nodecontrol.ActionFence {
+		c.fencing = false
+		return
+	}
+	c.running = false
 }
 
 // restartsAPI reports whether felis-api restarts after the task to read what it changed.
@@ -253,38 +439,64 @@ func (c *inClusterNodeControl) finish(ctx context.Context, id string, err error,
 	c.tasks[id] = t
 	c.loadKeptTasksLocked(ctx)
 	pruneCompletedTasks(c.tasks, maxRetainedInClusterTasks)
-	kept := c.keptTasksLocked(maxKeptInClusterTasks)
 	c.mu.Unlock()
-	if err := c.keepTasks(ctx, kept); err != nil {
-		fmt.Fprintf(os.Stderr, "felis api: keep node task %s across restarts: %v\n", id, err)
+	keepErr := c.keepLoaded(ctx)
+	for keepErr != nil && waitCtx(ctx, time.Second) == nil {
+		keepErr = c.keepLoaded(ctx)
+	}
+	if keepErr != nil {
+		fmt.Fprintf(os.Stderr, "felis api: keep node task %s across restarts: %v\n", id, keepErr)
+	}
+	c.auditAgain(t)
+}
+
+// auditAgain records a restore or rebuild that has just ended, since it replaced the audit log with the one it restored.
+func (c *inClusterNodeControl) auditAgain(t nodecontrol.Task) {
+	_, replacedDB := keptJobs[t.Request.Action]
+	if !replacedDB || c.auditRestored == nil || t.FinishedAt == nil || time.Since(*t.FinishedAt) > 24*time.Hour {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.auditRestored(ctx, t); err != nil {
+		fmt.Fprintf(os.Stderr, "felis api: record task %s in the restored audit log: %v\n", t.ID, err)
 	}
 }
 
-// keptTasksLocked are the newest finished tasks and a running restore or rebuild, whose Job records its outcome.
+// keptTasksLocked are the newest tasks with the end of their logs.
 func (c *inClusterNodeControl) keptTasksLocked(limit int) []nodecontrol.Task {
-	var out []nodecontrol.Task
-	for _, t := range c.tasks {
-		if _, isKept := keptJobs[t.Request.Action]; t.State != nodecontrol.TaskStateRunning || isKept {
-			t.Log = tail(t.Log, keptTaskLogLimit)
-			out = append(out, t)
-		}
-	}
+	out := slices.Collect(maps.Values(c.tasks))
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
-	return out[:min(len(out), limit)]
+	out = out[:min(len(out), limit)]
+	for i := range out {
+		out[i].Log = tail(out[i].Log, keptTaskLogLimit)
+	}
+	return out
 }
 
-// keepNow stores the kept tasks at once, for a task whose outcome is recorded outside this pod.
+// keepNow stores the tasks at once, so that a running one outlives this pod.
 func (c *inClusterNodeControl) keepNow(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	c.keepMu.Lock()
 	defer c.keepMu.Unlock()
+	return c.keepLoaded(ctx)
+}
+
+// keepLoaded stores the tasks once the stored ones are read; the caller holds keepMu.
+func (c *inClusterNodeControl) keepLoaded(ctx context.Context) error {
 	c.mu.Lock()
 	c.loadKeptTasksLocked(ctx)
+	if !c.keptLoaded {
+		c.mu.Unlock()
+		return errors.New("the stored tasks could not be read")
+	}
 	kept := c.keptTasksLocked(maxKeptInClusterTasks)
 	c.mu.Unlock()
 	return c.keepTasks(ctx, kept)
 }
 
-// keepTasks stores finished tasks in a ConfigMap so they outlive the API restart that some tasks end with.
+// keepTasks stores tasks in a ConfigMap so they outlive the API restart that some tasks end with.
 func (c *inClusterNodeControl) keepTasks(ctx context.Context, tasks []nodecontrol.Task) error {
 	raw, err := json.Marshal(tasks)
 	if err != nil {
@@ -331,13 +543,21 @@ func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
 		if _, ok := c.tasks[t.ID]; ok {
 			continue
 		}
-		c.tasks[t.ID] = t
-		if _, isKept := keptJobs[t.Request.Action]; t.State == nodecontrol.TaskStateRunning && isKept {
+		_, recordedByJob := keptJobs[t.Request.Action]
+		switch {
+		case t.State != nodecontrol.TaskStateRunning:
+			go c.auditAgain(t)
+		case recordedByJob:
 			c.running = true
 			go c.resumeKept(t)
+		default:
+			finishTask(&t, errTaskCut, t.Log, time.Now().UTC())
 		}
+		c.tasks[t.ID] = t
 	}
 }
+
+var errTaskCut = errors.New("felis-api restarted during this task, so its result is unknown; the log shows how far it had come")
 
 // Actions lists every action execute runs; the API refuses the rest before a task starts.
 func (c *inClusterNodeControl) Actions() []nodecontrol.Action {
@@ -415,16 +635,34 @@ func (c *inClusterNodeControl) loadClusterConfig(ctx context.Context) (*config.C
 	return &cfg, &sec, nil
 }
 
+// savedError is a failure after felis.toml was saved, so felis-api restarts all the same.
+type savedError struct{ error }
+
+func (e savedError) Unwrap() error { return e.error }
+
+func configSaved(err error) bool {
+	_, saved := errors.AsType[savedError](err)
+	return saved
+}
+
+// errConfigUnknown marks a write of Secret felis-config that may or may not have been stored.
+var errConfigUnknown = errors.New("it could not be read whether the new configuration was saved")
+
 func (c *inClusterNodeControl) saveClusterConfig(ctx context.Context, sec *corev1.Secret, cfg *config.Config) error {
 	raw, err := c.writeConfigSecret(ctx, sec, cfg)
+	if errors.Is(err, errConfigUnknown) {
+		return savedError{err}
+	}
 	if err != nil {
 		return err
 	}
-	return c.copyConfigSecret(ctx, cfg, raw)
+	if err := c.copyConfigSecret(ctx, cfg, raw); err != nil {
+		return savedError{fmt.Errorf("the change is saved, and the backup jobs still run on the previous settings; apply it again: %w", err)}
+	}
+	return nil
 }
 
-// writeConfigSecret stores cfg in the control namespace and returns the felis.toml it wrote.
-func (c *inClusterNodeControl) writeConfigSecret(ctx context.Context, sec *corev1.Secret, cfg *config.Config) ([]byte, error) {
+func encodeConfig(cfg *config.Config) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
 		return nil, fmt.Errorf("encode felis.toml: %w", err)
@@ -432,14 +670,46 @@ func (c *inClusterNodeControl) writeConfigSecret(ctx context.Context, sec *corev
 	if err := config.CheckTOML(buf.Bytes()); err != nil {
 		return nil, fmt.Errorf("the change is refused, since no Felis process could read the resulting configuration: %w", err)
 	}
+	return buf.Bytes(), nil
+}
+
+// writeConfigSecret stores cfg in the control namespace and returns the felis.toml it wrote.
+func (c *inClusterNodeControl) writeConfigSecret(ctx context.Context, sec *corev1.Secret, cfg *config.Config) ([]byte, error) {
+	raw, err := encodeConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if sec.Data == nil {
 		sec.Data = make(map[string][]byte)
 	}
-	sec.Data["felis.toml"] = buf.Bytes()
-	if err := c.cl.Update(ctx, sec); err != nil {
-		return nil, fmt.Errorf("update Secret %s/%s: %w", c.controlNS, platform.ConfigSecretName, err)
+	sec.Data[platform.ConfigSecretKey] = raw
+	if err := c.updateConfigSecret(ctx, sec); err != nil {
+		return nil, err
 	}
-	return buf.Bytes(), nil
+	return raw, nil
+}
+
+// updateConfigSecret stores sec; after an error it reads the Secret back, since the write may have been stored although its answer was lost.
+func (c *inClusterNodeControl) updateConfigSecret(ctx context.Context, sec *corev1.Secret) error {
+	want := maps.Clone(sec.Data)
+	err := c.cl.Update(ctx, sec)
+	if err == nil {
+		return nil
+	}
+	err = fmt.Errorf("update Secret %s/%s: %w", c.controlNS, platform.ConfigSecretName, err)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var stored corev1.Secret
+	for c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.ConfigSecretName}, &stored) != nil {
+		if waitCtx(ctx, 2*time.Second) != nil {
+			return errors.Join(errConfigUnknown, err)
+		}
+	}
+	if !maps.EqualFunc(stored.Data, want, bytes.Equal) {
+		return err
+	}
+	stored.DeepCopyInto(sec)
+	return nil
 }
 
 func (c *inClusterNodeControl) copyConfigSecret(ctx context.Context, cfg *config.Config, raw []byte) error {
@@ -521,7 +791,9 @@ func (c *inClusterNodeControl) upsertObject(ctx context.Context, obj client.Obje
 	existing := obj.DeepCopyObject().(client.Object)
 	err := c.cl.Get(ctx, client.ObjectKeyFromObject(obj), existing)
 	if apierrors.IsNotFound(err) {
-		c.markHelmOwned(ctx, obj)
+		if err := c.markHelmOwned(ctx, obj); err != nil {
+			return err
+		}
 		return c.cl.Create(ctx, obj)
 	}
 	if err != nil {
@@ -534,23 +806,24 @@ func (c *inClusterNodeControl) upsertObject(ctx context.Context, obj client.Obje
 }
 
 // markHelmOwned stamps the felis-api Service's Helm release on an object the panel recreates, so a later upgrade adopts it.
-func (c *inClusterNodeControl) markHelmOwned(ctx context.Context, obj client.Object) {
+func (c *inClusterNodeControl) markHelmOwned(ctx context.Context, obj client.Object) error {
 	if obj.GetNamespace() != c.controlNS {
-		return
+		return nil
 	}
 	var svc corev1.Service
-	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.SAAPI}, &svc); err != nil {
-		return
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.SAAPI}, &svc); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("read which Helm release owns Service %s: %w", platform.SAAPI, err)
 	}
 	release := svc.Annotations[helmReleaseNameAnnotation]
 	if release == "" {
-		return
+		return nil
 	}
 	obj.SetLabels(mergedStrings(obj.GetLabels(), map[string]string{helmManagedByLabel: "Helm"}))
 	obj.SetAnnotations(mergedStrings(obj.GetAnnotations(), map[string]string{
 		helmReleaseNameAnnotation:      release,
 		helmReleaseNamespaceAnnotation: svc.Annotations[helmReleaseNamespaceAnnotation],
 	}))
+	return nil
 }
 
 func mergedStrings(base, over map[string]string) map[string]string {
@@ -576,36 +849,244 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 	if err := movePasskeyDomain(cfg, before); err != nil {
 		return err
 	}
-	params := platform.Params{
+	mode := req.Params["mode"]
+	open := c.openDirect
+	switch mode {
+	case "cloudflare":
+		open = c.openTunnel
+	case "reverse-proxy", "local":
+	default:
+		return fmt.Errorf("unknown connection mode %q", mode)
+	}
+	if err := c.keepWayBack(ctx, sec, cfg); err != nil {
+		return err
+	}
+	// The new way in opens before the configuration is saved, and the old one closes after it, so one of the two always works.
+	if err = open(ctx, cfg, req, stage, out); err == nil {
+		delete(sec.Data, previousTunnelTokenKey)
+		sec.Data[formerAccessKey] = []byte{}
+		_, err = c.writeConfigSecret(ctx, sec, cfg)
+	}
+	if errors.Is(err, errConfigUnknown) {
+		return savedError{err}
+	}
+	if err != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		return errors.Join(err, c.restoreConnection(ctx))
+	}
+	if _, err := c.finishConnection(ctx, out); err != nil {
+		return savedError{fmt.Errorf("the access method is saved, and felis-api repeats the steps after that every minute until they succeed: %w", err)}
+	}
+	fmt.Fprintln(out, connectedLine[mode])
+	return nil
+}
+
+var connectedLine = map[string]string{
+	"cloudflare":    "Cloudflare Tunnel deployed in cluster; felis-api switched to ClusterIP",
+	"reverse-proxy": "Reverse-proxy mode applied in cluster",
+	"local":         "Local NodePort mode applied in cluster",
+}
+
+// previousTunnelTokenKey holds the token of the tunnel that serves the panel, empty without one, until a new access method is saved.
+const previousTunnelTokenKey = "tunnel-token.previous"
+
+// keepWayBack records in Secret felis-config how the panel is reached now; restoreConnection reads it.
+func (c *inClusterNodeControl) keepWayBack(ctx context.Context, sec *corev1.Secret, cfg *config.Config) error {
+	if _, kept := sec.Data[previousTunnelTokenKey]; kept {
+		return nil
+	}
+	tok, err := c.servingTunnelToken(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	sec.Data[previousTunnelTokenKey] = tok
+	return c.updateConfigSecret(ctx, sec)
+}
+
+func (c *inClusterNodeControl) servingTunnelToken(ctx context.Context, cfg *config.Config) ([]byte, error) {
+	if cfg.Auth.AccessJWTAud == "" {
+		return []byte{}, nil
+	}
+	var connector appsv1.Deployment
+	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.CloudflaredName}, &connector)
+	if apierrors.IsNotFound(err) {
+		return []byte{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the tunnel connector: %w", err)
+	}
+	_, tok, err := c.tunnelSecret(ctx, &connector)
+	return tok, err
+}
+
+// formerTunnelTokenKey is the key of the tunnel token in installations of v0.1.0.
+const formerTunnelTokenKey = "token"
+
+// tunnelSecret returns the tunnel's Secret and its token, read first under the key that the connector names.
+func (c *inClusterNodeControl) tunnelSecret(ctx context.Context, connector *appsv1.Deployment) (*corev1.Secret, []byte, error) {
+	var sec corev1.Secret
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.CloudflaredSecretName}, &sec); client.IgnoreNotFound(err) != nil {
+		return nil, nil, fmt.Errorf("read Secret %s: %w", platform.CloudflaredSecretName, err)
+	}
+	for _, key := range []string{connectorTokenKey(connector), platform.CloudflaredTokenKey, formerTunnelTokenKey} {
+		if tok := sec.Data[key]; len(tok) > 0 {
+			return &sec, tok, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("no tunnel token in Secret %s/%s, so nothing was changed; store the token of the present tunnel there under %q first",
+		c.controlNS, platform.CloudflaredSecretName, platform.CloudflaredTokenKey)
+}
+
+func connectorTokenKey(connector *appsv1.Deployment) string {
+	for _, container := range connector.Spec.Template.Spec.Containers {
+		for _, env := range container.Env {
+			if env.Name == "TUNNEL_TOKEN" && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil {
+				return env.ValueFrom.SecretKeyRef.Key
+			}
+		}
+	}
+	return ""
+}
+
+// restoreConnection puts the access method that felis.toml names back after a change that was not saved.
+func (c *inClusterNodeControl) restoreConnection(ctx context.Context) error {
+	cfg, sec, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return err
+	}
+	tok, changed := sec.Data[previousTunnelTokenKey]
+	if !changed {
+		return nil
+	}
+	switch {
+	case len(tok) > 0:
+		err = errors.Join(c.deployTunnel(ctx, cfg, string(tok)), c.closeDirect(ctx))
+	case cfg.Auth.AccessJWTAud == "":
+		err = c.removeCloudflared(ctx)
+	default:
+		// The connector stays, because its former pod may still serve the panel.
+	}
+	if err != nil {
+		return fmt.Errorf("put the previous access method back: %w", err)
+	}
+	delete(sec.Data, previousTunnelTokenKey)
+	return c.updateConfigSecret(ctx, sec)
+}
+
+// formerAccessKey marks in Secret felis-config that a new access method is saved while the former one may still be open.
+const formerAccessKey = "former-access.open"
+
+// finishConnection closes the former access method once felis.toml names the new one; moved reports that felis-api still runs on the former one.
+func (c *inClusterNodeControl) finishConnection(ctx context.Context, out io.Writer) (moved bool, err error) {
+	cfg, sec, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, open := sec.Data[formerAccessKey]; !open {
+		return false, nil
+	}
+	closeFormer := c.removeCloudflared
+	if cfg.Auth.AccessJWTAud != "" {
+		closeFormer = c.closeDirect
+	}
+	err = errors.Join(closeFormer(ctx), c.copyConfigSecret(ctx, cfg, sec.Data[platform.ConfigSecretKey]), c.refreshAPICert(ctx, cfg, out))
+	if err != nil {
+		return false, err
+	}
+	delete(sec.Data, formerAccessKey)
+	if err := c.updateConfigSecret(ctx, sec); err != nil {
+		return false, err
+	}
+	return c.cfg != nil && !sameAccess(c.cfg, cfg), nil
+}
+
+func sameAccess(a, b *config.Config) bool {
+	return a.Auth.AccessJWTAud == b.Auth.AccessJWTAud && a.Auth.ClientIPHeader == b.Auth.ClientIPHeader &&
+		slices.Equal(a.Auth.TrustedProxies, b.Auth.TrustedProxies) && configuredNames(a) == configuredNames(b)
+}
+
+func (c *inClusterNodeControl) accessParams(cfg *config.Config) platform.Params {
+	return platform.Params{
 		ControlNamespace:   c.controlNS,
 		MinecraftNamespace: cfg.K8s.Namespace,
 		BuildNamespace:     cfg.Registry.BuildNamespace,
 		ControllerHA:       os.Getenv("FELIS_CONTROLLER_HA") == "true",
 	}
-	switch mode := req.Params["mode"]; mode {
-	case "cloudflare":
-		err = c.connectTunnel(ctx, params, req, &cfg.Auth, stage, out)
-	case "reverse-proxy", "local":
-		err = c.connectDirect(ctx, params, req.Params, &cfg.Auth, stage, out)
-	default:
-		err = fmt.Errorf("unknown connection mode %q", mode)
+}
+
+// refreshTunnel brings what the panel deployed for a connected tunnel to the running release.
+func (c *inClusterNodeControl) refreshTunnel(ctx context.Context) error {
+	return errors.Join(c.refreshTunnelPolicy(ctx), c.refreshConnector(ctx))
+}
+
+// refreshTunnelPolicy brings the ingress policy of a connected tunnel up to date after an upgrade.
+func (c *inClusterNodeControl) refreshTunnelPolicy(ctx context.Context) error {
+	var stored networkingv1.NetworkPolicy
+	key := client.ObjectKey{Namespace: c.controlNS, Name: platform.APICloudflaredIngressPolicyName}
+	if err := c.cl.Get(ctx, key, &stored); err != nil {
+		return client.IgnoreNotFound(err)
 	}
+	want := platform.APICloudflaredIngressPolicy(c.accessParams(c.cfg)).Spec
+	if equality.Semantic.DeepEqual(stored.Spec, want) {
+		return nil
+	}
+	stored.Spec = want
+	return client.IgnoreNotFound(c.cl.Update(ctx, &stored))
+}
+
+func (c *inClusterNodeControl) refreshConnector(ctx context.Context) error {
+	var stored appsv1.Deployment
+	key := client.ObjectKey{Namespace: c.controlNS, Name: platform.CloudflaredName}
+	if err := c.cl.Get(ctx, key, &stored); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !outdatedConnector(&stored) {
+		return nil
+	}
+	sec, tok, err := c.tunnelSecret(ctx, &stored)
 	if err != nil {
 		return err
 	}
-	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
+	// The new connector reads this key, so the token is stored first; the former key stays for a rollback.
+	if !bytes.Equal(sec.Data[platform.CloudflaredTokenKey], tok) {
+		sec.Data[platform.CloudflaredTokenKey] = tok
+		if err := c.cl.Update(ctx, sec); err != nil {
+			return fmt.Errorf("store the tunnel token: %w", err)
+		}
+	}
+	want := platform.CloudflaredDeployment(c.accessParams(c.cfg)).Spec
+	want.Template.Annotations = stored.Spec.Template.Annotations
+	stored.Spec = want
+	return client.IgnoreNotFound(c.cl.Update(ctx, &stored))
+}
+
+// outdatedConnector passes over a connector from the chart, which has no readiness probe, and an image from another registry.
+func outdatedConnector(d *appsv1.Deployment) bool {
+	current := d.Spec.Template.Spec.Containers[0]
+	repository, _, _ := strings.Cut(platform.DefaultCloudflaredImage, ":")
+	return current.ReadinessProbe != nil && current.Image != platform.DefaultCloudflaredImage &&
+		strings.HasPrefix(current.Image, repository+":")
+}
+
+// openTunnel connects cloudflared and sets the configuration that goes with it.
+func (c *inClusterNodeControl) openTunnel(ctx context.Context, cfg *config.Config, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	stage("deploy_tunnel")
+	if err := c.deployTunnel(ctx, cfg, strings.TrimSpace(req.Secrets["tunnelToken"])); err != nil {
 		return err
 	}
-	if err := c.refreshAPICert(ctx, cfg, out); err != nil {
-		return fmt.Errorf("the access method is saved, and the felis-api certificate still needs the new names (apply it again): %w", err)
+	stage("await_tunnel")
+	if err := c.awaitTunnel(ctx, out); err != nil {
+		return err
 	}
+	setAccessApp(&cfg.Auth, req.Params)
+	cfg.Auth.ClientIPHeader = "CF-Connecting-IP"
+	// Tunnel mode trusts only loopback as a proxy.
+	cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
 	return nil
 }
 
-// connectTunnel deploys cloudflared and makes it felis-api's only way in.
-func (c *inClusterNodeControl) connectTunnel(ctx context.Context, params platform.Params, req nodecontrol.Request, auth *config.AuthConfig, stage func(string), out io.Writer) error {
-	tok := strings.TrimSpace(req.Secrets["tunnelToken"])
-	stage("deploy_tunnel")
+func (c *inClusterNodeControl) deployTunnel(ctx context.Context, cfg *config.Config, tok string) error {
 	cfSec := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredSecretName, Namespace: c.controlNS},
 		Type:       corev1.SecretTypeOpaque,
@@ -614,42 +1095,33 @@ func (c *inClusterNodeControl) connectTunnel(ctx context.Context, params platfor
 	if err := c.upsertObject(ctx, cfSec); err != nil {
 		return fmt.Errorf("apply cloudflared secret: %w", err)
 	}
-	objs := platform.CloudflaredObjects(params)
+	objs := platform.CloudflaredObjects(c.accessParams(cfg))
 	stampTunnelToken(objs, tok)
 	for _, obj := range objs {
 		if err := c.applyObject(ctx, obj); err != nil {
 			return fmt.Errorf("apply cloudflared workload: %w", err)
 		}
 	}
-	stage("await_tunnel")
-	if err := c.awaitTunnel(ctx, out); err != nil {
-		return err
-	}
+	return nil
+}
+
+// closeDirect leaves the tunnel as the only way to felis-api.
+func (c *inClusterNodeControl) closeDirect(ctx context.Context) error {
 	if err := c.deleteIfExists(ctx, &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.APIInternalIngressPolicyName, Namespace: c.controlNS},
 	}); err != nil {
 		return fmt.Errorf("remove internal API ingress policy: %w", err)
 	}
-	setAccessApp(auth, req.Params)
-	auth.ClientIPHeader = "CF-Connecting-IP"
-	// Tunnel mode trusts only loopback as a proxy.
-	auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
-	if err := c.setAPIServiceType(ctx, corev1.ServiceTypeClusterIP); err != nil {
-		return err
-	}
-	fmt.Fprintln(out, "Cloudflare Tunnel deployed in cluster; felis-api switched to ClusterIP")
-	return nil
+	return c.setAPIServiceType(ctx, corev1.ServiceTypeClusterIP)
 }
 
-var directModeLabel = map[string]string{"reverse-proxy": "Reverse-proxy", "local": "Local NodePort"}
-
-// connectDirect serves felis-api on its NodePort and then removes the tunnel, which keeps working when the port is refused.
-func (c *inClusterNodeControl) connectDirect(ctx context.Context, params platform.Params, reqParams map[string]string, auth *config.AuthConfig, stage func(string), out io.Writer) error {
+// openDirect serves felis-api on its NodePort and sets the configuration that goes with it.
+func (c *inClusterNodeControl) openDirect(ctx context.Context, cfg *config.Config, req nodecontrol.Request, stage func(string), _ io.Writer) error {
 	stage("update_config")
+	auth := &cfg.Auth
 	auth.AccessJWTAud, auth.AccessTeamDomain = "", ""
-	mode := reqParams["mode"]
-	if mode == "reverse-proxy" {
-		if err := c.trustReverseProxy(ctx, auth, reqParams); err != nil {
+	if req.Params["mode"] == "reverse-proxy" {
+		if err := c.trustReverseProxy(ctx, auth, req.Params); err != nil {
 			return err
 		}
 	} else {
@@ -661,13 +1133,9 @@ func (c *inClusterNodeControl) connectDirect(ctx context.Context, params platfor
 	if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
 		return err
 	}
-	if err := c.applyObject(ctx, platform.APIInternalIngressPolicy(params)); err != nil {
+	if err := c.applyObject(ctx, platform.APIInternalIngressPolicy(c.accessParams(cfg))); err != nil {
 		return fmt.Errorf("apply API ingress policy: %w", err)
 	}
-	if err := c.removeCloudflared(ctx); err != nil {
-		return fmt.Errorf("remove cloudflared deployment: %w", err)
-	}
-	fmt.Fprintf(out, "%s mode applied in cluster\n", directModeLabel[mode])
 	return nil
 }
 
@@ -715,7 +1183,7 @@ func (c *inClusterNodeControl) removeCloudflared(ctx context.Context) error {
 	}
 	for _, obj := range targets {
 		if err := c.deleteIfExists(ctx, obj); err != nil {
-			return err
+			return fmt.Errorf("remove the tunnel connector: %w", err)
 		}
 	}
 	return nil
@@ -725,6 +1193,12 @@ func defaultReverseProxyCIDRs(nodes []corev1.Node, hostIP string) []string {
 	seen := map[string]struct{}{
 		"127.0.0.1/32": {},
 		"::1/128":      {},
+	}
+	// A node reaches a pod of its own from the first address of its pod range, and a pod elsewhere from the range's network address.
+	trustNode := func(podRange netip.Prefix) {
+		flannel := podRange.Masked().Addr()
+		seen[flannel.String()+"/32"] = struct{}{}
+		seen[flannel.Next().String()+"/32"] = struct{}{}
 	}
 	hasPodCIDR := false
 	for _, n := range nodes {
@@ -737,13 +1211,12 @@ func defaultReverseProxyCIDRs(nodes []corev1.Node, hostIP string) []string {
 			if err != nil || !pfx.Addr().Is4() || pfx.Bits() > 30 {
 				continue
 			}
-			gw := pfx.Masked().Addr().Next()
-			seen[gw.String()+"/32"] = struct{}{}
+			trustNode(pfx)
 			hasPodCIDR = true
 		}
 	}
 	if !hasPodCIDR {
-		seen["10.42.0.1/32"] = struct{}{}
+		trustNode(netip.MustParsePrefix("10.42.0.0/24"))
 	}
 	if p, ok := hostPrefix(hostIP); ok {
 		seen[p] = struct{}{}
@@ -820,7 +1293,7 @@ func isManagedDefaultTrustedProxies(list []string) bool {
 	}
 	for _, raw := range list {
 		switch strings.TrimSpace(raw) {
-		case "127.0.0.1/32", "127.0.0.1", "::1/128", "::1", "10.42.0.0/16", "10.42.0.1/32":
+		case "127.0.0.1/32", "127.0.0.1", "::1/128", "::1", "10.42.0.0/16", "10.42.0.0/32", "10.42.0.1/32":
 		default:
 			return false
 		}
@@ -879,43 +1352,152 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 	if err != nil {
 		return err
 	}
+	base, s3 := platform.UploadsLocalPath, config.RegistryS3Config{}
 	switch mode := req.Params["mode"]; mode {
 	case "s3":
-		base := "s3://" + req.Params["bucket"]
-		ak, sk := req.Secrets["accessKey"], req.Secrets["secretKey"]
-		s3 := config.RegistryS3Config{
+		base = "s3://" + req.Params["bucket"]
+		s3 = config.RegistryS3Config{
 			Endpoint:     req.Params["endpoint"],
 			Region:       req.Params["region"],
 			AccessKeyRef: platform.UploadsS3AccessKeyEnv,
 			SecretKeyRef: platform.UploadsS3SecretKeyEnv,
 		}
+	case "local":
+	default:
+		return fmt.Errorf("unknown storage mode %q", mode)
+	}
+	if base != cfg.Registry.UserUploadsContext || s3.Endpoint != cfg.Registry.S3.Endpoint {
+		if err := c.noWaitingUploads(ctx); err != nil {
+			return err
+		}
+	}
+	var keys map[string][]byte
+	if req.Params["mode"] == "s3" {
+		ak, sk := req.Secrets["accessKey"], req.Secrets["secretKey"]
 		fmt.Fprintf(out, "Checking %s at %s\n", base, s3.Endpoint)
 		if err := c.checkS3(ctx, submit.S3StoreConfig{Base: base, Endpoint: s3.Endpoint, Region: s3.Region, AccessKey: ak, SecretKey: sk}); err != nil {
 			return err
 		}
-		stage("update_storage")
-		if err := c.upsertObject(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: platform.UploadsS3SecretName, Namespace: c.controlNS},
-			Type:       corev1.SecretTypeOpaque,
-			Data: map[string][]byte{
-				platform.UploadsS3SecretAccessKey: []byte(ak),
-				platform.UploadsS3SecretSecretKey: []byte(sk),
-			},
-		}); err != nil {
-			return fmt.Errorf("apply uploads S3 secret: %w", err)
+		keys = map[string][]byte{
+			platform.UploadsS3SecretAccessKey: []byte(ak),
+			platform.UploadsS3SecretSecretKey: []byte(sk),
 		}
-		cfg.Registry.UserUploadsContext = base
-		cfg.Registry.S3 = s3
-		fmt.Fprintf(out, "Uploads storage switched to %s\n", base)
-	case "local":
-		stage("update_storage")
-		cfg.Registry.UserUploadsContext = platform.UploadsLocalPath
-		cfg.Registry.S3 = config.RegistryS3Config{}
-		fmt.Fprintln(out, "Uploads storage switched to local volume")
-	default:
-		return fmt.Errorf("unknown storage mode %q", mode)
 	}
-	return c.saveClusterConfig(ctx, sec, cfg)
+	stage("update_storage")
+	cfg.Registry.UserUploadsContext, cfg.Registry.S3 = base, s3
+	if err := c.saveTarget(ctx, sec, cfg, platform.UploadsS3SecretName, keys); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Uploads storage switched to %s\n", base)
+	return nil
+}
+
+// noWaitingUploads refuses while a review or a build still needs an upload, since uploads stay in the storage they were sent to.
+func (c *inClusterNodeControl) noWaitingUploads(ctx context.Context) error {
+	if c.db == nil {
+		return nil
+	}
+	var reviews, builds int
+	const q = `SELECT (SELECT count(*) FROM image_submissions WHERE status = 'pending_review'),
+		(SELECT count(*) FROM image_builds b JOIN image_submissions s ON s.context_ref = b.context_ref WHERE b.status IN ('pending', 'building'))`
+	if err := c.db.QueryRowContext(ctx, q).Scan(&reviews, &builds); err != nil {
+		return fmt.Errorf("count the uploads that are still needed: %w", err)
+	}
+	if reviews > 0 {
+		return fmt.Errorf("%d uploads still wait for review and would stay in the current storage; decide on them first, then change the storage", reviews)
+	}
+	if builds > 0 {
+		return fmt.Errorf("%d builds still use uploads in the current storage; wait for them to end or cancel them, then change the storage", builds)
+	}
+	return nil
+}
+
+// previousKeysSuffix completes the key of Secret felis-config that holds the credentials of a storage target until felis.toml names the next one.
+const previousKeysSuffix = ".previous"
+
+// saveTarget stores the credentials in Secret name and the felis.toml that uses them, or takes both back; nil keys leave the Secret alone.
+func (c *inClusterNodeControl) saveTarget(ctx context.Context, sec *corev1.Secret, cfg *config.Config, name string, keys map[string][]byte) error {
+	var err error
+	if keys != nil {
+		err = c.replaceKeys(ctx, sec, name, keys)
+	}
+	if err == nil {
+		delete(sec.Data, name+previousKeysSuffix)
+		err = c.saveClusterConfig(ctx, sec, cfg)
+	}
+	if err == nil || configSaved(err) {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_, undoErr := c.restoreKeys(ctx, name)
+	return errors.Join(err, undoErr)
+}
+
+// replaceKeys records the credentials in Secret name in felis-config before it stores the new ones.
+func (c *inClusterNodeControl) replaceKeys(ctx context.Context, sec *corev1.Secret, name string, keys map[string][]byte) error {
+	if _, kept := sec.Data[name+previousKeysSuffix]; !kept {
+		previous, err := c.secretData(ctx, name)
+		if err != nil {
+			return err
+		}
+		if sec.Data[name+previousKeysSuffix], err = json.Marshal(previous); err != nil {
+			return err
+		}
+		if err := c.updateConfigSecret(ctx, sec); err != nil {
+			return err
+		}
+	}
+	return c.storeKeys(ctx, name, keys)
+}
+
+// restoreKeys puts the credentials back that a change replaced without saving its felis.toml.
+func (c *inClusterNodeControl) restoreKeys(ctx context.Context, name string) (restored bool, err error) {
+	_, sec, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return false, err
+	}
+	raw, kept := sec.Data[name+previousKeysSuffix]
+	if !kept {
+		return false, nil
+	}
+	previous := map[string][]byte{}
+	if err := json.Unmarshal(raw, &previous); err != nil {
+		return false, fmt.Errorf("read the previous credentials of Secret %s: %w", name, err)
+	}
+	if err := c.storeKeys(ctx, name, previous); err != nil {
+		return false, fmt.Errorf("put the previous credentials back: %w", err)
+	}
+	delete(sec.Data, name+previousKeysSuffix)
+	if err := c.updateConfigSecret(ctx, sec); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// secretData returns the data of a Secret in the control namespace, empty without that Secret.
+func (c *inClusterNodeControl) secretData(ctx context.Context, name string) (map[string][]byte, error) {
+	var sec corev1.Secret
+	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: name}, &sec)
+	if client.IgnoreNotFound(err) != nil {
+		return nil, fmt.Errorf("read Secret %s: %w", name, err)
+	}
+	if sec.Data == nil {
+		return map[string][]byte{}, nil
+	}
+	return sec.Data, nil
+}
+
+func (c *inClusterNodeControl) storeKeys(ctx context.Context, name string, keys map[string][]byte) error {
+	err := c.upsertObject(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: c.controlNS},
+		Type:       corev1.SecretTypeOpaque,
+		Data:       keys,
+	})
+	if err != nil {
+		return fmt.Errorf("store the credentials in Secret %s: %w", name, err)
+	}
+	return nil
 }
 
 func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
@@ -940,7 +1522,7 @@ func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Re
 	}
 	fmt.Fprintf(out, "Root domain updated to %s in felis-config\n", domain)
 	if err := c.refreshAPICert(ctx, cfg, out); err != nil {
-		return fmt.Errorf("the domain is saved, and the felis-api certificate still needs the new names (run the change again): %w", err)
+		return savedError{fmt.Errorf("the domain is saved, and the felis-api certificate still needs the new names (run the change again): %w", err)}
 	}
 	return nil
 }
@@ -1042,10 +1624,13 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 	node.Spec.Taints = slices.DeleteFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == unapprovedNodeTaintKey })
 	if distributed.Fenced(before) {
 		distributed.LiftFence(&node)
-		node.Spec.Unschedulable = false
 	}
+	node.Spec.Unschedulable = false
 	if err := c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("approve node %q: %w", nodeName, err)
+	}
+	if before.Spec.Unschedulable {
+		fmt.Fprintf(out, "Worker node %s was cordoned; the approval lifted that\n", nodeName)
 	}
 	fmt.Fprintf(out, "Worker node %s approved for scheduling\n", nodeName)
 	return nil
@@ -1212,7 +1797,9 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 			}
 		}
 	}
-	if w, err := c.watchdog(); err == nil {
+	if w, err := c.watchdog(); err != nil {
+		ov.AlertsError = err.Error()
+	} else {
 		w.describe(ctx, &ov)
 	}
 	if c.offsiteCronJob != "" {
@@ -1255,9 +1842,12 @@ func cronJobUnit(cj *batchv1.CronJob) hostUnit {
 	if scheduled != nil {
 		u.Last = &scheduled.Time
 	}
+	_, ahead := watchdog.CronJobDatedAhead(cj, time.Now())
 	switch {
 	case cj.Spec.Suspend != nil && *cj.Spec.Suspend:
 		u.Active = "inactive"
+	case ahead:
+		u.Active = "failed"
 	case len(cj.Status.Active) > 0:
 		u.Active = "activating"
 	case scheduled != nil && (succeeded == nil || succeeded.Before(scheduled)):

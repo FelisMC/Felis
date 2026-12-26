@@ -49,6 +49,7 @@ const (
 	LimboTokenSecretName = "felis-limbo-token"
 	BuildTokenSecretName = "felis-build-token"
 	OpsTokenSecretName   = "felis-ops-token"
+	ModTokenSecretName   = "felis-mod-token"
 	// Env var carrying the internal API base URL into pods; both sides must name the same address.
 	EnvAPIBaseURL = "FELIS_API_BASE_URL"
 )
@@ -110,11 +111,14 @@ const zeroWidthJoiner = 0x200D
 
 const MaxDisplayName = 64
 
-// CleanDisplayName trims a display name and rejects control, line-break and invisible format characters; zero-width joiners stay for emoji.
-func CleanDisplayName(s string) (string, error) {
+// CleanDisplayName applies CleanLabel with the limit of a server's display name.
+func CleanDisplayName(s string) (string, error) { return CleanLabel(s, MaxDisplayName) }
+
+// CleanLabel trims a display name and rejects control, line-break and invisible format characters; zero-width joiners stay for emoji.
+func CleanLabel(s string, limit int) (string, error) {
 	s = strings.TrimSpace(s)
-	if n := utf8.RuneCountInString(s); n > MaxDisplayName {
-		return "", fmt.Errorf("naming: display name has %d characters, at most %d are allowed", n, MaxDisplayName)
+	if n := utf8.RuneCountInString(s); n > limit {
+		return "", fmt.Errorf("naming: display name has %d characters, at most %d are allowed", n, limit)
 	}
 	for _, r := range s {
 		if r == utf8.RuneError || !unicode.IsGraphic(r) && r != zeroWidthJoiner {
@@ -222,4 +226,5 @@ var CallerTokens = []CallerToken{
 	{Caller: "limbo", Secret: LimboTokenSecretName, APIEnv: "FELIS_LIMBO_TOKEN", Replica: "minecraft"},
 	{Caller: "build", Secret: BuildTokenSecretName, APIEnv: "FELIS_BUILD_TOKEN", Replica: "build"},
 	{Caller: "ops", Secret: OpsTokenSecretName, APIEnv: "FELIS_OPS_TOKEN"},
+	{Caller: "mod", Secret: ModTokenSecretName, APIEnv: "FELIS_MOD_TOKEN"},
 }

@@ -98,6 +98,8 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, version, panel.Topology{Nano: true})))
 	fmt.Fprintf(stderr, "felis nano: hasJoined and the proxy plugin on %s; panel on port %d, operators sign in at %s\n",
 		*listen, *panelPort, httpsOrigin(defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname), *publicPort))
+	go every(ctx, auditFlushInterval, a.FlushAudit)
+	defer a.CloseAudit()
 	defer a.WaitAsyncMail()
 	return serveNano(ctx, stderr,
 		nanoListener{newAPIServer("", a.InternalHandler()), ln, nil},
@@ -178,7 +180,7 @@ type nanoListener struct {
 	tls *tlsFiles
 }
 
-// nanoDrainTimeout outlasts a scan of any realistic source list and stays inside systemd's 90-second stop timeout.
+// nanoDrainTimeout outlasts a scan of any realistic source list and stays below stop_grace_period in deploy/nano/docker-compose.yml.
 const nanoDrainTimeout = 30 * time.Second
 
 // serveNano drains in-flight logins on SIGTERM so a restart does not cut an upstream authentication call short.

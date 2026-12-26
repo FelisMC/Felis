@@ -15,6 +15,15 @@ func consoleAddress() string {
 	return cmp.Or(strings.TrimSpace(os.Getenv("FELIS_PUBLIC_ADDRESS")), strings.TrimSpace(os.Getenv("FELIS_HOST_IP")))
 }
 
+// thisNode is the node this command's Pod runs on, or the host's own name outside a cluster.
+func thisNode() string {
+	if node := os.Getenv("FELIS_NODE_NAME"); node != "" {
+		return node
+	}
+	host, _ := os.Hostname()
+	return host
+}
+
 func setupPanelNodePort() int {
 	raw := strings.TrimSpace(os.Getenv("FELIS_PANEL_NODEPORT"))
 	if raw == "" {

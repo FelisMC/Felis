@@ -37,6 +37,7 @@ import (
 	"felis.lolicon.best/internal/metrics"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/netguard"
+	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/panel"
 	"felis.lolicon.best/internal/passkey"
 	"felis.lolicon.best/internal/placement"
@@ -46,6 +47,7 @@ import (
 	"felis.lolicon.best/internal/restore"
 	"felis.lolicon.best/internal/retention"
 	"felis.lolicon.best/internal/software"
+	"felis.lolicon.best/internal/store"
 	"felis.lolicon.best/internal/submit"
 	"felis.lolicon.best/internal/watchdog"
 	"felis.lolicon.best/internal/worldexport"
@@ -124,7 +126,9 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	auditRetention := logAuditRetention(cfg, stdout)
 	ctx := ctrl.SetupSignalHandler()
 
-	drv, err := openPodStore(ctx, cfg.Database.URL, "api", stderr)
+	drv, err := openThroughRotation(cfg, *cfgPath, func(url string) (*store.PostgresDriver, error) {
+		return openPodStore(ctx, url, "api", stderr)
+	})
 	if err != nil {
 		fmt.Fprintf(stderr, "felis api: open database: %v\n", err)
 		return 1
@@ -170,8 +174,8 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	if distribution != nil {
 		worldResolver = distribution.Resolve
 	}
-	restorer, backuper, exporter := newAPIWorldServices(cl, clientset, cfg, felisImage, backupPVC, worldResolver, distribution, stderr)
-	files, diskFiles, fileStage, fileBrowser := newAPIFileEditor(clientset, cfg, felisImage, worldResolver, storageLeft(cl, cfg.K8s.Namespace), stderr)
+	restorer, backuper, exporter := newAPIWorldServices(cl, clientset, drv.DB(), cfg, felisImage, backupPVC, worldResolver, distribution, stderr)
+	files, diskFiles, fileStage, fileBrowser := newAPIFileEditor(cl, clientset, cfg, felisImage, worldResolver, storageLeft(cl, cfg.K8s.Namespace), stderr)
 
 	repo := api.NewPGRepo(drv.DB())
 	if err := api.RegisterStorePool(drv.DB()); err != nil {
@@ -182,12 +186,13 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// A malformed [archive] key keeps the defaults here; the reaper Job fails on it and names it.
-	rcfg, err := reaperConfig(cfg)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis api: %v; using the default backup limits\n", err)
+	rcfg, limitsErr := reaperConfig(cfg)
+	if limitsErr != nil {
+		fmt.Fprintf(stderr, "felis api: %v; using the default backup limits\n", limitsErr)
 		rcfg = reaper.DefaultConfig()
 	}
-	archive := &api.ArchivePolicy{Repo: repo, Host: rcfg, HostAudit: auditRetention}
+	rcfg.WarnBefore = usableWarnings(rcfg, stderr)
+	archive := &api.ArchivePolicy{Repo: repo, Host: rcfg, HostErr: limitsErr, HostAudit: auditRetention}
 
 	serverCache, serversSynced, err := startServerCache(ctx, restCfg, scheme, cfg.K8s.Namespace, stderr)
 	if err != nil {
@@ -196,6 +201,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	}
 	cluster := api.NewK8sCluster(cl, cfg.K8s.Namespace).WithServerCache(serverCache, serversSynced).WithDistributed(distribution != nil, os.Getenv("FELIS_CONTROLLER_NODE"))
 	cluster.DiskWorldResolver = worldResolver
+	cluster.ControllerHA = os.Getenv("FELIS_CONTROLLER_HA") == "true"
 	cluster.ExtraPortsPublicIP = cmp.Or(cfg.Velocity.PublicIP, os.Getenv("FELIS_PUBLIC_ADDRESS"))
 	wireDistributionBackupRecorder(distribution, archive, drv.DB(), stdout, stderr)
 
@@ -234,6 +240,8 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		// A stalled export Job blocks its server's start until the Job's deadline.
 		go every(ctx, time.Minute, a.ExpireExports)
 	}
+	go every(ctx, auditFlushInterval, a.FlushAudit)
+	defer a.CloseAudit()
 	loops := newAPILeaderLoops(a, cfg, drv.DB(), cl, cluster, builder, submissions, archive, repo, jobStatus, rcfg, diskFiles, backuper, distribution, stderr)
 	go leadLoops(ctx, clientset, platform.ControlNamespace(), loops, stderr)
 
@@ -338,7 +346,7 @@ func newAPISubmissions(db *sql.DB, builder *build.Builder, cfg *config.Config, s
 	return submissions
 }
 
-func newAPIWorldServices(cl client.Client, clientset *kubernetes.Clientset, cfg *config.Config, felisImage, backupPVC string, worldResolver func(context.Context, string) (placement.World, error), distribution *distributed.Manager, stderr io.Writer) (api.Restorer, api.Backuper, api.Exporter) {
+func newAPIWorldServices(cl client.Client, clientset *kubernetes.Clientset, db *sql.DB, cfg *config.Config, felisImage, backupPVC string, worldResolver func(context.Context, string) (placement.World, error), distribution *distributed.Manager, stderr io.Writer) (api.Restorer, api.Backuper, api.Exporter) {
 	// The restore and backup executors need FELIS_IMAGE and FELIS_BACKUP_PVC; without them the endpoints return 503.
 	if felisImage == "" || backupPVC == "" {
 		fmt.Fprintln(stderr, "felis api: restore executor disabled (needs FELIS_IMAGE and FELIS_BACKUP_PVC) — restore endpoint returns 503")
@@ -347,7 +355,7 @@ func newAPIWorldServices(cl client.Client, clientset *kubernetes.Clientset, cfg 
 		return nil, nil, nil
 	}
 	rcfg := restoreConfig(cfg, felisImage, backupPVC)
-	rcfg.ResolveWorld = worldResolver
+	rcfg.ResolveWorld, rcfg.ArchiveBytes = worldResolver, archiveBytes(db)
 	var rjobs restore.Jobs = restore.NewK8sJobs(cl)
 	if distribution != nil {
 		rjobs = distribution
@@ -355,7 +363,7 @@ func newAPIWorldServices(cl client.Client, clientset *kubernetes.Clientset, cfg 
 	restorer := &restore.Restorer{Jobs: rjobs, Config: rcfg}
 
 	bcfg := backupConfig(cfg, felisImage, backupPVC)
-	bcfg.ResolveWorld = worldResolver
+	bcfg.ResolveWorld, bcfg.WorldBytes = worldResolver, worldBytes(cl, cfg.K8s.Namespace)
 	var bjobs backupjob.Jobs = backupjob.NewK8sJobs(cl)
 	if distribution != nil {
 		bjobs = distribution
@@ -364,31 +372,58 @@ func newAPIWorldServices(cl client.Client, clientset *kubernetes.Clientset, cfg 
 
 	ecfg := exportConfig(cfg, felisImage, backupPVC)
 	ecfg.ResolveWorld = worldResolver
+	ecfg.BesideArchive = distribution != nil && distribution.HA
 	exporter := worldexport.New(clientset, ecfg)
 	return restorer, backuper, exporter
 }
 
-// storageLeft is a server's storage allotment minus its last disk scan and the time of that scan, nil before the first successful scan.
-func storageLeft(cl client.Client, namespace string) func(context.Context, string) (*int64, time.Time) {
-	return func(ctx context.Context, name string) (*int64, time.Time) {
+// archiveBytes is the recorded size of an archive, zero when none can be read.
+func archiveBytes(db *sql.DB) func(context.Context, string) int64 {
+	return func(ctx context.Context, ref string) int64 {
+		var size int64
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(max(size_bytes), 0) FROM world_backups WHERE backup_ref = $1`, ref).Scan(&size); err != nil {
+			return 0
+		}
+		return size
+	}
+}
+
+// worldBytes is the size of a world in its last complete disk scan, zero when it has none.
+func worldBytes(cl client.Client, namespace string) func(context.Context, string) int64 {
+	return func(ctx context.Context, name string) int64 {
 		var ms v1alpha1.MinecraftServer
 		if cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &ms) != nil {
-			return nil, time.Time{}
+			return 0
+		}
+		sample, ok := v1alpha1.ServerDiskSample(&ms)
+		if !ok || sample.Coverage != v1alpha1.DiskCoverageComplete {
+			return 0
+		}
+		return sample.UsedBytes
+	}
+}
+
+// storageLeft is a server's storage allotment minus its last disk scan, unknown before the first successful scan.
+func storageLeft(cl client.Client, namespace string) func(context.Context, string) fileedit.StorageSample {
+	return func(ctx context.Context, name string) fileedit.StorageSample {
+		var ms v1alpha1.MinecraftServer
+		if cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &ms) != nil {
+			return fileedit.StorageSample{}
 		}
 		sample, ok := v1alpha1.ServerDiskSample(&ms)
 		limit := v1alpha1.DiskQuotaBytes(&ms)
 		if !ok || limit <= 0 || sample.Coverage == v1alpha1.DiskCoverageNone {
-			return nil, time.Time{}
+			return fileedit.StorageSample{}
 		}
 		left := limit - sample.UsedBytes
-		return &left, sample.SampledAt
+		return fileedit.StorageSample{Left: &left, At: sample.SampledAt, Staged: sample.Staged}
 	}
 }
 
 func newAPIFileEditor(
-	clientset *kubernetes.Clientset, cfg *config.Config, felisImage string,
+	cl client.Client, clientset *kubernetes.Clientset, cfg *config.Config, felisImage string,
 	worldResolver func(context.Context, string) (placement.World, error),
-	storageLeft func(context.Context, string) (*int64, time.Time),
+	storageLeft func(context.Context, string) fileedit.StorageSample,
 	stderr io.Writer,
 ) (api.FileEditor, *fileedit.Editor, *fileedit.Stage, *fileedit.Browser) {
 	// The file editor needs only FELIS_IMAGE; the upload stage starts empty because a previous process's staged files are orphaned.
@@ -420,7 +455,10 @@ func newAPIFileEditor(
 			}, drop, nil
 		}
 	}
-	diskFiles := &fileedit.Editor{Runner: runner, Config: fcfg}
+	diskFiles := &fileedit.Editor{
+		Runner: diskAwareRunner{Runner: runner, nodes: cl, resolve: worldResolver},
+		Config: fcfg,
+	}
 	return diskFiles, diskFiles, fileStage, fileBrowser
 }
 
@@ -429,21 +467,35 @@ func wireDistributionBackupRecorder(distribution *distributed.Manager, archive *
 		return
 	}
 	distribution.Record = func(ctx context.Context, b distributed.Backup) error {
-		keep, ret, ok := backupPolicy(b.Reason, archive.Reaper(ctx))
+		limits, err := archive.Limits(ctx)
+		if err != nil {
+			return fmt.Errorf("the panel's backup limits are unreadable: %w", err)
+		}
+		keep, ret, ok := backupPolicy(b.Reason, limits)
 		if !ok {
 			return fmt.Errorf("unknown backup reason %s", b.Reason)
 		}
-		var ms v1alpha1.MinecraftServer
-		if err := distribution.Client.Get(ctx, client.ObjectKey{Namespace: distribution.Namespace, Name: b.Server}, &ms); err != nil {
-			fmt.Fprintf(stderr, "felis api: backup %s of %s names no software: %v\n", b.ID, b.Server, err)
+		// The settings may name software that the archived world has not run with yet.
+		installed := (*reaper.Software)(b.Receipt.Software)
+		if installed == nil {
+			var ms v1alpha1.MinecraftServer
+			if err := distribution.Client.Get(ctx, client.ObjectKey{Namespace: distribution.Namespace, Name: b.Server}, &ms); err != nil {
+				fmt.Fprintf(stderr, "felis api: backup %s of %s names no software: %v\n", b.ID, b.Server, err)
+			}
+			installed = reaper.SoftwareOf(ms.Spec.Software)
 		}
 		st := reaper.NewPGStore(db)
 		rec := reaper.BackupRecord{
 			ID: "bk-" + b.ID, ServerName: b.Server, FormerOwner: b.Owner, BackupRef: b.Receipt.Ref, SizeBytes: b.Receipt.Size, SHA256: b.Receipt.SHA256,
-			Reason: b.Reason, TakenAt: b.TakenAt, ExpiresAt: time.Now().Add(ret), Software: reaper.SoftwareOf(ms.Spec.Software),
+			SkippedEntries: b.Receipt.SkippedEntries,
+			Reason:         b.Reason, TakenAt: b.TakenAt, ExpiresAt: time.Now().Add(ret), Software: installed,
 		}
 		if err := st.InsertBackup(ctx, rec); err != nil {
 			return err
+		}
+		if archive.HostErr != nil {
+			fmt.Fprintf(stderr, "felis api: older backups of %s are kept until felis.toml is corrected: %v\n", b.Server, archive.HostErr)
+			return nil
 		}
 		pruneBackups(ctx, st, distribution.Archive, b.Server, b.Owner, b.Reason, keep, b.Protect, stdout, stderr)
 		return nil
@@ -510,6 +562,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		JobStatus:               d.jobStatus,
 		RestoreChains:           d.jobStatus,
 		Files:                   d.files,
+		FileOpJobs:              d.cluster,
 		FileStage:               d.fileStage,
 		FileBrowser:             d.fileBrowser,
 		InternalBaseURL:         internalAPIBaseURL(),
@@ -517,6 +570,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		Submissions:             d.submissions,
 		Mailer:                  d.mailer,
 		Schedules:               d.repo,
+		ClockUnsynced:           watchdog.ClockUnsynced,
 		RootDomain:              cfg.Server.RootDomain,
 		AdminHostname:           cfg.Auth.AdminHostname,
 		PanelHostname:           cfg.Auth.PanelHostname,
@@ -549,6 +603,9 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 			return nil, err
 		}
 		fmt.Fprintln(stderr, "WARNING:", err)
+	}
+	if d.cl != nil && cfg.Auth.AccessJWTAud == "" && !cfg.Auth.DirectAccess() {
+		a.TrustedPeerCheck = (&nodeProxies{cl: d.cl}).Contains
 	}
 	if a.ClientIPHeader != "" {
 		fmt.Fprintf(stderr, "felis api: sign-in rate limit keys on the %s header\n", a.ClientIPHeader)
@@ -583,6 +640,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		nc.noNetworkPolicies = os.Getenv("FELIS_NETWORK_POLICIES") == "false"
 		nc.artifactDir = "/tmp/felis-support"
 		nc.podLogs = podLogReader(d.clientset, 2000, 2<<20)
+		nc.auditRestored = func(ctx context.Context, t nodecontrol.Task) error { return api.AuditRestoredTask(ctx, d.repo, t) }
 		if token := os.Getenv("FELIS_OPS_TOKEN"); d.backuper != nil && token != "" {
 			baseURL, err := loopbackURL(d.internalAddr)
 			if err != nil {
@@ -660,16 +718,33 @@ func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Cli
 				}
 			})
 		}
+		if nc, ok := a.NodeControl.(*inClusterNodeControl); ok {
+			// The proxy hands players the panel port, so that port is put back before keepPlayerEntry reads it.
+			if err := nc.keepPanelSettings(ctx); err != nil {
+				fmt.Fprintf(stderr, "felis api: panel settings: %v\n", err)
+			}
+			loop(time.Minute, "panel settings", nc.keepPanelSettings)
+			loop(time.Minute, "tunnel after an upgrade", nc.refreshTunnel)
+			loop(time.Minute, "unfinished settings change", nc.settleChanges)
+		}
 		go keepPlayerEntry(ctx, cl, cfg, stderr)
+		go keepServersRecorded(ctx, cl, db, cfg.K8s.Namespace, stderr)
 		go sampleUsage(ctx, a, stderr)
 		loop(time.Minute, "player activity", func(ctx context.Context) error { return recordPlayed(ctx, cluster, repo) })
+		loop(time.Minute, "server sizes", (&api.SizeSweep{Cluster: cluster, Repo: repo}).Run)
+		loop(time.Minute, "lobby switch", a.SettleLobbySwitch)
+		loop(time.Minute, "CronJob dates", func(ctx context.Context) error {
+			return releaseCronJobs(ctx, cl, []string{platform.ControlNamespace(), cmp.Or(cfg.K8s.Namespace, platform.DefaultMinecraftNamespace)}, stderr)
+		})
 		if diskFiles != nil {
 			go newDiskSampler(cluster, diskFiles, a, stderr).run(ctx)
+			loop(15*time.Second, "background file operations", a.SettleFileOps)
 		}
 		loop(15*time.Second, "build reconcile", func(ctx context.Context) error {
 			_, err := builder.SyncAll(ctx)
 			return err
 		})
+		loop(time.Minute, "approved submissions", submissions.StartApproved)
 		loop(5*time.Second, "restore chains", a.SettleRestoreChains)
 		loop(5*time.Second, "finished restores", a.RecordRestores)
 		loop(5*time.Second, "damaged backups", func(ctx context.Context) error {
@@ -680,6 +755,7 @@ func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Cli
 			return repo.MarkBackupsCorrupt(ctx, refs)
 		})
 		loop(2*time.Second, "live backups", a.SettleLiveBackups)
+		loop(time.Minute, "jobs that never started", func(ctx context.Context) error { return jobStatus.EndUnstartedJobs(ctx, time.Now()) })
 		loop(15*time.Second, "scheduled tasks", a.RunSchedules)
 		loop(15*time.Second, "lifecycle mail", a.NotifyServerEvents)
 		if backuper != nil {
@@ -706,6 +782,7 @@ const (
 	apiReadHeaderTimeout = 10 * time.Second // header phase only, so SSE streams are unaffected (Slowloris guard)
 	apiIdleTimeout       = 120 * time.Second
 	apiShutdownGrace     = 20 * time.Second // listener drain after SIGTERM; the pod gets 30s before SIGKILL
+	auditFlushInterval   = 10 * time.Second
 )
 
 func shutdownServers(servers []*http.Server, grace time.Duration, stderr io.Writer) {
@@ -773,16 +850,42 @@ func probeBuildUserNamespaces(ctx context.Context, jobs *build.K8sJobs, cfg buil
 		fmt.Fprintln(stderr, "felis api: FELIS_IMAGE unset — builds use rootless BuildKit")
 		return
 	}
-	ok, err := jobs.ProbeUserNamespaces(ctx, cfg.FelisImage)
-	cfg.UserNamespacesProbe.Store(&ok)
-	switch {
-	case ok:
-		fmt.Fprintln(stderr, "felis api: build pods run in a user namespace (hostUsers: false)")
-	case err != nil:
-		fmt.Fprintf(stderr, "felis api: builds use rootless BuildKit: the user namespace probe failed: %v\n", err)
-	default:
-		fmt.Fprintln(stderr, "felis api: builds use rootless BuildKit: this node cannot start a pod with hostUsers: false")
+	for withoutPod := 0; ; {
+		ok, err := jobs.ProbeUserNamespaces(ctx, cfg.FelisImage)
+		if errors.Is(err, build.ErrProbeWithoutPod) {
+			withoutPod++
+		} else {
+			withoutPod = 0
+		}
+		if err == nil || withoutPod == usernsProbesWithoutPod {
+			cfg.UserNamespacesProbe.Store(&ok)
+			reportUserNamespaces(ok, stderr)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		fmt.Fprintf(stderr, "felis api: builds stay queued, the user namespace probe runs again in %s: %v\n", usernsProbeRetry, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(usernsProbeRetry):
+		}
 	}
+}
+
+const (
+	usernsProbeRetry = time.Minute
+	// usernsProbesWithoutPod consecutive probes whose Job makes no pod count as a refusal by the cluster.
+	usernsProbesWithoutPod = 3
+)
+
+func reportUserNamespaces(supported bool, stderr io.Writer) {
+	if supported {
+		fmt.Fprintln(stderr, "felis api: build pods run in a user namespace (hostUsers: false)")
+		return
+	}
+	fmt.Fprintln(stderr, "felis api: builds use rootless BuildKit: this node cannot start a pod with hostUsers: false")
 }
 
 // deriveFactorSecretKey loads only the dedicated factor key, never a rotatable service token; without it TOTP enrollment is refused.
@@ -950,6 +1053,16 @@ func reapRejectedContexts(ctx context.Context, m *submit.Manager, stderr io.Writ
 		}
 		if n > 0 {
 			fmt.Fprintf(stderr, "felis api: deleted %d abandoned chunked upload(s)\n", n)
+		}
+		n, err = m.ReapStaleCopies(submit.StalePartRetention)
+		if err != nil {
+			fmt.Fprintf(stderr, "felis api: reap interrupted uploads: %v\n", err)
+		}
+		if n > 0 {
+			fmt.Fprintf(stderr, "felis api: deleted %d interrupted upload(s)\n", n)
+		}
+		if err := m.ReapRemoved(ctx); err != nil {
+			fmt.Fprintf(stderr, "felis api: reap the uploads of removed submissions: %v\n", err)
 		}
 		select {
 		case <-ctx.Done():

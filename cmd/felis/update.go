@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -91,9 +92,9 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 	for _, t := range updateTargets {
 		flags[t.selector] = fs.Bool(t.selector, false, t.help)
 	}
-	all := fs.Bool("all", false, "include the release-pinned k3s and cloudflared updates")
+	all := fs.Bool("all", false, "select every component")
 	apply := fs.Bool("apply", false, "refused: the install command upgrades a cluster installation")
-	velocityJar := fs.String("velocity-jar", updater.DefaultVelocityJarPath, "path to the installed Velocity jar")
+	velocityJar := fs.String("velocity-jar", updater.DefaultVelocityJarPath, "no effect: Velocity is upgraded with Felis and not checked here")
 	cfgPath := fs.String("config", defaultSetupConfigPath, "config holding the database the check is recorded in")
 	record := fs.Bool("record", false, "store this read-only check for the panel (used by the daily CronJob)")
 	windowCheck := fs.Bool("window-check", false, "only check the maintenance window: exit 1 when one is set and has not opened yet")
@@ -228,6 +229,7 @@ func checkUpdates(ctx context.Context, cfgPath string, selected map[string]bool,
 		fmt.Fprint(stdout, renderUpdateReport(res, selected))
 	}
 	fmt.Fprint(stdout, renderNotes(src.Notes(), selected))
+	fmt.Fprint(stdout, renderUnchecked(selected))
 	if record {
 		rep := buildStatusReport(res, src.Notes(), stamp, now)
 		if dev {
@@ -359,6 +361,18 @@ func renderNotes(notes map[string]string, selected map[string]bool) string {
 	var b strings.Builder
 	for _, name := range names {
 		fmt.Fprintf(&b, "%-13s note: %s\n", name, notes[name])
+	}
+	return b.String()
+}
+
+// renderUnchecked names the chosen components without a version check of their own.
+func renderUnchecked(selected map[string]bool) string {
+	var b strings.Builder
+	for _, t := range updateTargets {
+		if !selected[t.selector] || t.component == "felis-api" {
+			continue
+		}
+		fmt.Fprintf(&b, "%-13s %s\n", t.selector, cmp.Or(t.note, "not checked here: the install command upgrades it together with Felis"))
 	}
 	return b.String()
 }

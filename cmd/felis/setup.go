@@ -30,7 +30,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
 	newLink := fs.Bool("new-link", false, "mint a fresh one-time Web setup URL even if an Owner already exists")
-	publicHost := fs.String("public-host", "", "fallback IP or hostname for the printed setup link when root_domain is unset")
+	publicHost := fs.String("public-host", "", "IP address for the printed setup link when no domain is set")
 	osUser := fs.String("os-user", accountableOSUser(), "host account the audit log names; the felis command on the host passes the account that ran sudo")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -47,6 +47,11 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	defer setup.drv.Close()
 
+	if !administersPanel(setup.cfg, *publicHost) {
+		fmt.Fprintf(stderr, "felis setup: -public-host takes an IP address, and %q is a name. Without a domain the panel can be administered only when it is opened by IP address. To open it by name, run: sudo felis domain set <root domain>\n", *publicHost)
+		return 2
+	}
+
 	provisionSystemServers(ctx, setup.cfg, stdout)
 	panelURL := setupPanelURL(setup.cfg, *publicHost)
 	if err := runHeadlessSetup(ctx, setup.repo, panelURL, *osUser, setup.adminExists, *newLink, stdout); err != nil {
@@ -54,6 +59,18 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// administersPanel reports whether a link to publicHost opens the administration; a configured domain takes the place of publicHost.
+func administersPanel(cfg *config.Config, publicHost string) bool {
+	host := strings.TrimSpace(publicHost)
+	return host == "" || isIPOrLocalhost(host) ||
+		defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname) != ""
+}
+
+func isIPOrLocalhost(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil || strings.EqualFold(host, "localhost")
 }
 
 func setupPanelURL(cfg *config.Config, fallbackHost string) string {
@@ -104,9 +121,7 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 	}
 	fmt.Fprintf(stdout, "\nfelis setup: Owner account %q ready for Web onboarding.\n", out.ownerUsername)
 	fmt.Fprintf(stdout, "Open this one-time URL within %s to configure Felis and set up Owner sign-in on the Web:\n\n    %s\n\n", setupTokenTTL, out.setupTokenURL)
-	if ipURL := directIPSetupURL(out.setupTokenURL); ipURL != "" {
-		fmt.Fprintf(stdout, "If DNS for that hostname is unavailable, open by IP directly:\n\n    %s\n\n", ipURL)
-	}
+	printHostsEntry(out.setupTokenURL, stdout)
 	if host := privateHost(out.setupTokenURL); host != "" {
 		fmt.Fprintf(stdout, "The address %s is private. From outside this network, open the link with this host's public IP address instead, or run: sudo felis setup-link -new-link -public-host <public IP>\n", host)
 		fmt.Fprintln(stdout, "To use that address in every link, rerun the installer with --public-ip <public IP>.")
@@ -118,23 +133,26 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 	return nil
 }
 
-// directIPSetupURL builds an IP-based setup URL when the link uses a non-IP hostname on direct NodePort access.
-func directIPSetupURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
+// printHostsEntry says how to open a link whose name DNS does not answer, since the administration refuses the bare IP address.
+func printHostsEntry(link string, stdout io.Writer) {
+	entry := hostsEntry(link)
+	if entry == "" {
+		return
+	}
+	fmt.Fprintf(stdout, "If DNS for that hostname is unavailable, add this line to the hosts file of the computer you browse from, then open the link above:\n\n    %s\n\n", entry)
+}
+
+// hostsEntry is empty for a link by address and for one that goes through a reverse proxy or tunnel.
+func hostsEntry(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Port() == "" || u.Hostname() == "" || isIPOrLocalhost(u.Hostname()) {
 		return ""
 	}
-	host := u.Hostname()
-	port := u.Port()
-	if port == "" || net.ParseIP(host) != nil {
+	address, err := netip.ParseAddr(consoleAddress())
+	if err != nil {
 		return ""
 	}
-	ip := consoleAddress()
-	if ip == "" {
-		return ""
-	}
-	u.Host = net.JoinHostPort(ip, port)
-	return u.String()
+	return address.String() + " " + u.Hostname()
 }
 
 // provisionSystemServers prints its failures, so setup still reaches the panel link.
@@ -198,9 +216,12 @@ func printVelocityWiringGuidance(out io.Writer, rootDomain string, noLobby, lobb
 	if noLobby || lobbyDisabled {
 		waits = "login"
 	}
-	if rootDomain != "" {
-		fmt.Fprintf(out, "  (login is the front door for %s; linked players wait in %s while a target wakes.)\n", rootDomain, waits)
+	if rootDomain == "" {
+		fmt.Fprintln(out, "  This install has no domain: set FELIS_PROXY_MODE=routing (or mode=routing) on that proxy,")
+		fmt.Fprintln(out, "  or it leaves joins alone.")
+		return
 	}
+	fmt.Fprintf(out, "  (login is the front door for %s; linked players wait in %s while a target wakes.)\n", rootDomain, waits)
 }
 
 type configuredSetup struct {

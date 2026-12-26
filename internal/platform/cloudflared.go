@@ -30,7 +30,7 @@ const (
 func CloudflaredObjects(p Params) []Object {
 	p = p.withDefaults()
 	return []Object{
-		cloudflaredDeployment(p),
+		CloudflaredDeployment(p),
 		CloudflaredNetworkPolicy(p),
 		APICloudflaredIngressPolicy(p),
 	}
@@ -44,7 +44,9 @@ func cloudflaredLabels() map[string]string {
 	}
 }
 
-func cloudflaredDeployment(p Params) *appsv1.Deployment {
+// CloudflaredDeployment renders the connector, whose pods are Ready only while they are connected to Cloudflare.
+func CloudflaredDeployment(p Params) *appsv1.Deployment {
+	p = p.withDefaults()
 	labels := cloudflaredLabels()
 	replicas := int32(1)
 	if p.ControllerHA {
@@ -120,7 +122,7 @@ func cloudflaredDeployment(p Params) *appsv1.Deployment {
 			{Name: tmpVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		},
 	}
-	haPlacement(p, &podSpec)
+	controlPlanePlacement(p, &podSpec)
 	if len(podSpec.NodeSelector) == 0 {
 		if podSpec.Affinity == nil {
 			podSpec.Affinity = &corev1.Affinity{}

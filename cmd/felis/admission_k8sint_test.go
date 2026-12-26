@@ -10,14 +10,19 @@ import (
 	"testing"
 
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/k8sint"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -35,6 +40,130 @@ func TestAdmissionKubeletRegistersANodeOnlyWithTheApprovalTaint(t *testing.T) {
 	unapproved := corev1.Taint{Key: unapprovedNodeTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule}
 	if err := kubelet.Create(ctx, node(unapproved)); err != nil {
 		t.Errorf("node with the taint: %v", err)
+	}
+}
+
+func TestAdmissionRefusesStaticPodsInTheFelisNamespaces(t *testing.T) {
+	ctx := context.Background()
+	var nodes corev1.NodeList
+	if err := k8sint.As(t, "").List(ctx, &nodes); err != nil || len(nodes.Items) == 0 {
+		t.Fatalf("list nodes: %d, %v", len(nodes.Items), err)
+	}
+	node := nodes.Items[0]
+	kubelet := k8sint.As(t, "system:node:"+node.Name, "system:nodes")
+	// The Pod satisfies the build namespace's own policy, so only the node Pods policy can refuse it.
+	mirror := func(ns string) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "admission-probe-" + node.Name, Namespace: ns,
+				Labels:          map[string]string{platform.LabelName: "felis", platform.LabelComponent: "postgres", maintenance.LabelManagedBy: "felis-build"},
+				Annotations:     map[string]string{corev1.MirrorPodAnnotationKey: "probe"},
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Node", Name: node.Name, UID: node.UID, Controller: new(true)}},
+			},
+			Spec: corev1.PodSpec{
+				NodeName:                     node.Name,
+				AutomountServiceAccountToken: new(false),
+				SecurityContext:              &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
+				Containers: []corev1.Container{{
+					Name: "probe", Image: "docker.io/library/busybox:1.37",
+					SecurityContext: &corev1.SecurityContext{
+						AllowPrivilegeEscalation: new(false),
+						Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+					},
+				}},
+			},
+		}
+	}
+
+	for _, ns := range []string{k8sint.Namespace(), platform.DefaultMinecraftNamespace, platform.DefaultBuildNamespace} {
+		if err := kubelet.Create(ctx, mirror(ns)); !k8sint.DeniedBy(err, "felis-node-pods") {
+			t.Errorf("static Pod in %s: %v, want the node Pods policy to refuse it", ns, err)
+		}
+	}
+	if err := kubelet.Create(ctx, mirror(metav1.NamespaceSystem)); err != nil {
+		t.Errorf("static Pod outside the Felis namespaces: %v", err)
+	}
+}
+
+func TestAdmissionLetsTheAPIDeleteOnlyMigrationVolumes(t *testing.T) {
+	ctx := context.Background()
+	admin, _ := k8sint.Scratch(t)
+	api := k8sint.AsServiceAccount(t, platform.SAAPI)
+	claim := func(name string, labels map[string]string) *corev1.PersistentVolumeClaim {
+		t.Helper()
+		pvc := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: platform.DefaultMinecraftNamespace, Labels: labels},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Mi")}},
+			},
+		}
+		if err := admin.Create(ctx, pvc); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := admin.Delete(ctx, pvc); err != nil {
+				t.Errorf("delete claim %s: %v", name, err)
+			}
+		})
+		return pvc
+	}
+
+	if err := api.Delete(ctx, claim("world-admission-target", map[string]string{distributed.MigrationAnnotation: "admission"})); err != nil {
+		t.Errorf("the target volume of a migration: %v", err)
+	}
+	if err := api.Delete(ctx, claim("world-admission", nil)); !k8sint.DeniedBy(err, "felis-api-volumes") {
+		t.Errorf("a world no migration made: %v, want the volumes policy to refuse it", err)
+	}
+}
+
+// admitsPod reports whether spec names pods with these labels as a source of traffic.
+func admitsPod(spec networkingv1.NetworkPolicySpec, pod labels.Set) bool {
+	for _, rule := range spec.Ingress {
+		for _, peer := range rule.From {
+			if sel, err := metav1.LabelSelectorAsSelector(peer.PodSelector); err == nil && sel.Matches(pod) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestAdmissionTunnelPolicyOfAnEarlierReleaseAdmitsTheBackupJobsAfterTheUpgrade(t *testing.T) {
+	ctx := context.Background()
+	cl, ns := k8sint.Scratch(t)
+	c := newInClusterNodeControl(cl, ns, &config.Config{})
+	backup := labels.Set{"app.kubernetes.io/managed-by": "felis-backup"}
+	policy := platform.APICloudflaredIngressPolicy(c.accessParams(c.cfg))
+	internal := policy.Spec.Ingress[len(policy.Spec.Ingress)-1].From
+	// v0.1.0 selected the maintenance Jobs by a label they do not carry.
+	internal[len(internal)-1].PodSelector.MatchExpressions[0].Key = "felis.lolicon.best/managed-by"
+	if admitsPod(policy.Spec, backup) {
+		t.Fatal("the policy of the earlier release admits the backup Jobs already")
+	}
+	if err := cl.Create(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.refreshTunnelPolicy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var refreshed, unchanged networkingv1.NetworkPolicy
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(policy), &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	if !admitsPod(refreshed.Spec, backup) {
+		t.Error("the backup Jobs cannot reach felis-api after the upgrade")
+	}
+
+	if err := c.refreshTunnelPolicy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(policy), &unchanged); err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.ResourceVersion != refreshed.ResourceVersion {
+		t.Error("a policy that is up to date was written again")
 	}
 }
 

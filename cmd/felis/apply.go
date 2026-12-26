@@ -22,8 +22,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Direct CR creation does not seed database rows; claiming requires those rows separately.
-
 type applyRequest struct {
 	Name            string           `json:"name"`
 	Subdomain       string           `json:"subdomain"`
@@ -115,7 +113,7 @@ func cmdApply(args []string, stdout, stderr io.Writer) int {
 
 	fmt.Fprintf(stdout, "created MinecraftServer %s/%s (subdomain=%s, image=%s, memory=%s, storage=%s, policy=%s)\n",
 		*namespace, req.Name, req.Subdomain, req.Image, resourcesMemoryString(ms.Spec.Resources), ms.Spec.Storage.Size, ms.Spec.AutostartPolicy)
-	fmt.Fprintln(stderr, "note: Postgres business rows (ownership / alias / whitelist / audit) were NOT seeded — prefer Web/API for normal provisioning")
+	fmt.Fprintln(stderr, "note: the panel can manage this server once felis-api has restarted, which records it as protected and without an owner; create servers in the panel to avoid this step")
 	return 0
 }
 

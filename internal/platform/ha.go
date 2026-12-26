@@ -33,7 +33,9 @@ func withPostgres(p Params) *corev1.Affinity {
 	}}
 }
 
-func haPlacement(p Params, spec *corev1.PodSpec) {
+// controlPlanePlacement matches the chart's felis.placement, which also starts pods on a full disk.
+func controlPlanePlacement(p Params, spec *corev1.PodSpec) {
+	spec.Tolerations = append(spec.Tolerations, corev1.Toleration{Key: corev1.TaintNodeDiskPressure, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule})
 	spec.Tolerations = append(spec.Tolerations, haTolerations(p)...)
 	if a := withPostgres(p); a != nil {
 		spec.Affinity = a

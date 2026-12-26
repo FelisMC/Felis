@@ -3,7 +3,9 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -350,25 +352,34 @@ func (a AuditConfig) RetentionPeriod() (time.Duration, error) {
 	}
 }
 
-// ParseSpan parses retention spans: "3mo" (30-day months), "15d", or any time.ParseDuration unit.
+// ParseSpan parses spans of zero or more: "3mo" (30-day months), "15d", or any time.ParseDuration unit.
 func ParseSpan(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
-	switch {
-	case strings.HasSuffix(s, "mo"):
-		n, err := strconv.Atoi(strings.TrimSuffix(s, "mo"))
-		if err != nil {
-			return 0, err
-		}
-		return time.Duration(n) * 30 * 24 * time.Hour, nil
-	case strings.HasSuffix(s, "d"):
-		n, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
-		if err != nil {
-			return 0, err
-		}
-		return time.Duration(n) * 24 * time.Hour, nil
-	default:
-		return time.ParseDuration(s)
+	if months, ok := strings.CutSuffix(s, "mo"); ok {
+		return spanOf(months, 30*24*time.Hour)
 	}
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		return spanOf(days, 24*time.Hour)
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("span %q is negative", s)
+	}
+	return d, nil
+}
+
+func spanOf(count string, unit time.Duration) (time.Duration, error) {
+	n, err := strconv.ParseInt(count, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if longest := int64(math.MaxInt64 / unit); n < 0 || n > longest {
+		return 0, fmt.Errorf("want 0 to %d of this unit, got %d", longest, n)
+	}
+	return time.Duration(n) * unit, nil
 }
 
 // OffsiteConfig enables encrypted copies; the reaper then requires an offsite archive before deleting a world.
@@ -573,6 +584,10 @@ func (c *Config) Validate() error {
 	if c.SMTP.Host != "" {
 		if !strings.Contains(c.SMTP.From, "@") {
 			return fmt.Errorf("config: [smtp] from %q must be the sender email address codes are mailed as", c.SMTP.From)
+		}
+		// A relay refuses a sender with a display name, such as "Felis <noreply@example.com>".
+		if addr, err := mail.ParseAddress(c.SMTP.From); err == nil {
+			c.SMTP.From = addr.Address
 		}
 		if c.SMTP.Port < 1 || c.SMTP.Port > 65535 {
 			return fmt.Errorf("config: [smtp] port %d must be 1-65535 (587 STARTTLS, 465 implicit TLS)", c.SMTP.Port)
