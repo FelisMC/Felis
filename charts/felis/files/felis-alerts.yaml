@@ -54,24 +54,25 @@ groups:
             healthy, the felis-api-metrics Service is not being scraped
             (https://docs.felismc.com/en/operations/troubleshooting#services-down).
       - alert: FelisLoginGateDown
-        expr: felis_server_phase{role="login",desired="Running",phase!="Running"} == 1
+        # Without the phase label, a change from Starting to Failed does not restart the wait.
+        expr: max by (server, role) (felis_server_phase{role="login",desired="Running",phase!="Running"}) == 1
         for: 10m
         labels:
           severity: critical
         annotations:
-          summary: "the login gate {{ $labels.server }} is {{ $labels.phase }}"
+          summary: "the login gate {{ $labels.server }} is not running"
           description: >-
             Every player connection passes through the login server first, so no one
             can join. The MinecraftServer's conditions carry the reason:
             `kubectl -n minecraft describe minecraftserver {{ $labels.server }}`
             (https://docs.felismc.com/en/operations/troubleshooting#server-problems).
       - alert: FelisSystemServerDown
-        expr: felis_server_phase{role!="",role!="login",desired="Running",phase!="Running"} == 1
+        expr: max by (server, role) (felis_server_phase{role!="",role!="login",desired="Running",phase!="Running"}) == 1
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "system server {{ $labels.server }} ({{ $labels.role }}) is {{ $labels.phase }}"
+          summary: "system server {{ $labels.server }} ({{ $labels.role }}) is not running"
           description: >-
             Players who sign in are sent to the lobby; while it is down they stay at
             the gate. `kubectl -n minecraft describe minecraftserver {{ $labels.server }}`
@@ -144,6 +145,21 @@ groups:
             reclaimed while it fails. `kubectl -n minecraft get jobs --sort-by=.metadata.creationTimestamp`
             lists its runs, and the newest one's log shows why
             (https://docs.felismc.com/en/operations/troubleshooting#world-cleanup-failed).
+      - alert: FelisCronJobDatedAhead
+        expr: >-
+          kube_cronjob_status_last_schedule_time{namespace="felis",cronjob=~"felis-.+"} - time() > 300
+          or
+          kube_cronjob_status_last_schedule_time{namespace="minecraft",cronjob=~"felis-.+"} - time() > 300
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the last run of CronJob {{ $labels.cronjob }} is dated ahead of the clock"
+          description: >-
+            Kubernetes starts no further run of {{ $labels.cronjob }} before that date.
+            felis-api corrects the date within 5 minutes; its log has the error if it
+            cannot. Check the clock of every controller with timedatectl
+            (https://docs.felismc.com/en/operations/troubleshooting#clock).
   - name: felis.node.rules
     rules:
       - alert: FelisNodeDiskSpaceLow
@@ -222,20 +238,21 @@ groups:
         annotations:
           summary: "the install-wide mail budget refused mail"
           description: >-
-            felis_mail_total{result="throttled"} increased: [smtp] max_per_hour is
-            spent, and every sign-in code is refused with 429 mail_rate_limited until
-            it refills. Check felis_rate_limited_total for a flood before raising the
-            budget (https://docs.felismc.com/en/operations/troubleshooting#mail-problems).
+            felis_mail_total{result="throttled"} increased: the hourly mail cap, or the
+            part of it open to this kind of mail, is spent. Server notices are dropped
+            first; sign-in codes are then refused with 429 mail_rate_limited until the
+            budget refills. Check felis_rate_limited_total for a flood before raising
+            the cap (https://docs.felismc.com/en/operations/troubleshooting#mail-problems).
       - alert: FelisMailDeliveryFailing
         expr: sum(increase(felis_mail_total{result="failed"}[15m])) > 0
         labels:
           severity: warning
         annotations:
-          summary: "the SMTP relay refused mail in the last 15m"
+          summary: "mail could not be delivered in the last 15m"
           description: >-
-            felis_mail_total{result="failed"} increased: sign-in codes are not being
-            delivered (502 mail_undeliverable). The relay's reason is in the
-            felis-api log (https://docs.felismc.com/en/operations/troubleshooting#mail-problems).
+            felis_mail_total{result="failed"} increased: mail (codes or notices) could
+            not be handed to the SMTP relay. The reason is in the felis-api log
+            (https://docs.felismc.com/en/operations/troubleshooting#mail-problems).
       - alert: FelisSignInFlood
         expr: sum(rate(felis_rate_limited_total{scope="auth_door"}[5m])) * 60 > 10
         for: 10m
@@ -253,11 +270,12 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "an account's email-code sign-in locked after 10 wrong codes"
+          summary: "an account's email codes ({{ $labels.purpose }}) are locked after 10 wrong codes"
           description: >-
             Someone entered 10 wrong codes for one account within 24h ({{ $labels.purpose }}).
-            The audit log names the account (action auth.otp.locked); the owner was
-            mailed. Unless they fumbled codes, someone is guessing at it
+            The audit log names the account (action auth.otp.locked); its owner is
+            mailed only for login_email and op_login. Unless they fumbled codes,
+            someone is guessing at it
             (https://docs.felismc.com/en/operations/troubleshooting#email-code-locked).
       - alert: FelisSignInFailures
         expr: sum(increase(felis_auth_failures_total[15m])) > 30
@@ -280,5 +298,6 @@ groups:
           summary: "felis-api failed to write audit rows"
           description: >-
             The actions went through but their audit rows were lost. The felis-api log
-            names each lost row (`audit: lost ...`); the usual cause is PostgreSQL
-            being unreachable or out of disk.
+            names each lost row (`audit: lost ...`). Rows are kept in memory while
+            PostgreSQL is unreachable, so the usual cause is an outage during which
+            felis-api stopped or more than 5000 rows gathered.

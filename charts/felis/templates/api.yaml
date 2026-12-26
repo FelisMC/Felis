@@ -31,7 +31,7 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: {{ if .Values.uploads.enabled }}Recreate{{ else }}RollingUpdate{{ end }}
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: felis
@@ -111,6 +111,10 @@ spec:
             {{- if .Values.velocity.enabled }}
             - name: FELIS_LOGIN_IMAGE
               value: {{ include "felis.gameImage" (list . "login" .Values.velocity.loginImage) | quote }}
+            {{- if include "felis.customLoginImage" . }}
+            - name: FELIS_CUSTOM_LOGIN_IMAGE
+              value: "true"
+            {{- end }}
             - name: FELIS_LOBBY_IMAGE
               value: {{ include "felis.gameImage" (list . "lobby" .Values.velocity.lobbyImage) | quote }}
             - name: FELIS_GAME_PORT
@@ -168,6 +172,11 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: felis-ops-token
+                  key: token
+            - name: FELIS_MOD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: felis-mod-token
                   key: token
             - name: FELIS_FACTOR_KEY
               valueFrom:

@@ -41,7 +41,10 @@ collect() {
 while :; do
   last=$(cat "$stamp" 2>/dev/null)
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
-  if [ $(($(date +%s) - last)) -lt "$FELIS_GC_INTERVAL_SECONDS" ]; then
+  now=$(date +%s)
+  # A stamp later than now comes from a clock that has since been set back.
+  [ "$last" -le "$now" ] || last=0
+  if [ $((now - last)) -lt "$FELIS_GC_INTERVAL_SECONDS" ]; then
     nap 600
     continue
   fi

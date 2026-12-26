@@ -116,6 +116,10 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["felis-offsite-status"]
     verbs: ["get", "update"]
+  # A scheduled pass leaves the bucket to a sync that is still running.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -257,7 +261,7 @@ automountServiceAccountToken: false
 {{- end }}
 {{- if include "felis.reaperArchives" . }}
 ---
-# Only the reaper deletes world volumes and servers, after archiving them; it picks them from the database.
+# Only the reaper deletes servers and their worlds, after archiving them; it picks them from the database.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -327,6 +331,35 @@ subjects:
   - kind: ServiceAccount
     name: felis-reaper
     namespace: {{ .Values.namespaces.minecraft }}
+---
+# The reaper pauses while a rebuild from the off-site copy still fetches archives.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-reaper-rebuilds
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-reaper-rebuilds
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-reaper-rebuilds
+subjects:
+  - kind: ServiceAccount
+    name: felis-reaper
+    namespace: {{ .Values.namespaces.minecraft }}
 {{- end }}
 ---
 apiVersion: v1
@@ -361,9 +394,10 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "patch", "delete"]
+  # The felis-api-volumes policy limits the deletion to the target volumes of migrations.
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
-    verbs: ["get", "list", "create"]
+    verbs: ["get", "list", "create", "delete"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["create", "get", "delete", "list", "patch"]
@@ -390,13 +424,18 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-reaper"]
     verbs: ["get"]
+  # felis-api clears run dates ahead of the clock, before which Kubernetes would start no further run.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs/status"]
+    resourceNames: ["felis-reaper"]
+    verbs: ["patch"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     resourceNames: ["felis-server-egress"]
     verbs: ["get"]
   # The panel's support bundle lists the workloads here.
   - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["list"]
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
@@ -465,6 +504,9 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]
@@ -504,6 +546,9 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-reaper"]
     verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["list"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     resourceNames: ["felis-server-egress"]
@@ -548,7 +593,7 @@ rules:
     verbs: ["get"]
   # The panel's support bundle lists the workloads here.
   - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["list"]
   - apiGroups: ["batch"]
     resources: ["jobs", "cronjobs"]
@@ -638,7 +683,7 @@ rules:
     verbs: ["get"]
   # The panel's support bundle lists the workloads here.
   - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["list"]
   - apiGroups: ["batch"]
     resources: ["jobs", "cronjobs"]
@@ -684,6 +729,14 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-db-backup"]
     verbs: ["update"]
+  # felis-api clears run dates ahead of the clock and deletes the finished runs that carry them; the felis-api-job-deletes policy keeps every other Job.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs/status"]
+    resourceNames: ["felis-watchdog", "felis-build-tools", "felis-db-backup", "felis-offsite", "felis-update-check"]
+    verbs: ["patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["delete"]
   - apiGroups: [""]
     resources: ["services"]
     resourceNames: ["felis-api"]
@@ -813,6 +866,9 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-build-tools"]
     verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["list"]
   # Each run leaves its open alerts in felis-watchdog for the panel.
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -859,6 +915,10 @@ rules:
   # Each node's free memory is its allocatable memory less what the pods on it request.
   - apiGroups: [""]
     resources: ["pods"]
+    verbs: ["list"]
+  # Each node's lease in kube-node-lease shows its clock.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -916,6 +976,10 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["nodes"]
+    verbs: ["list"]
+  # Each node's lease in kube-node-lease shows its clock.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

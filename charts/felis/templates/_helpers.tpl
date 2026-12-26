@@ -20,6 +20,16 @@
 {{- end -}}
 {{- end -}}
 
+{{/* felis.customLoginImage is "true" unless the login image is the one built with this chart: the default, its digest in any registry, or a felis-login image on the Felis image's tag. */}}
+{{- define "felis.customLoginImage" -}}
+{{- $image := .Values.velocity.loginImage -}}
+{{- $digest := .Files.Get "files/login-image-digest" | trim -}}
+{{- $tag := .Values.image.tag | default .Chart.AppVersion -}}
+{{- if not (or (not $image) (and $digest (hasSuffix $digest $image)) (hasSuffix (printf "felis-login:%s" $tag) $image)) -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{/* felis.pgMajor is the PostgreSQL major version an image tag names, or "" when the tag names none. */}}
 {{- define "felis.pgMajor" -}}
 {{- trimPrefix "postgres:" (regexFind "postgres:[0-9]+" .) -}}
@@ -158,7 +168,7 @@ true
 
 {{/* "true" when the archive service runs. */}}
 {{- define "felis.archiveService" -}}
-{{- if or (include "felis.reaperArchives" .) (include "felis.distributed" .) -}}
+{{- if or (include "felis.reaperArchives" .) (include "felis.distributed" .) (and .Values.cronjobs.offsite.enabled .Values.backups.enabled) -}}
 true
 {{- end -}}
 {{- end -}}
@@ -198,7 +208,7 @@ true
 {{/* felis.offsiteSyncArgs are the felis-offsite CronJob's arguments as a JSON list, which the felis-api-jobs policy admits verbatim. */}}
 {{- define "felis.offsiteSyncArgs" -}}
 {{- $args := list "offsite" "sync" "-if-configured" "-config" "/etc/felis/felis.toml" "-env-file" "" "-db-dir" "/var/backups/felis" "-state-dir" "" "-status-configmap" "felis-offsite-status" -}}
-{{- if include "felis.reaperArchives" . -}}
+{{- if include "felis.archiveService" . -}}
 {{- $args = concat $args (list "-archive-url" (include "felis.archiveURL" .)) -}}
 {{- else -}}
 {{- $args = concat $args (list "-backup-pvc" "") -}}
@@ -231,7 +241,7 @@ true
 {{- include "felis.placement" (dict "root" . "withDatabase" false "nearDatabase" true "failover" true) -}}
 {{- end -}}
 
-{{/* With failover under controller high availability, pods leave an unreachable controller after 30 seconds. */}}
+{{/* felis.placement lets every platform pod start on a full disk, since those pods free the space; with failover under controller high availability, pods leave an unreachable controller after 30 seconds. */}}
 {{- define "felis.placement" -}}
 {{- $root := .root -}}
 {{- $ha := include "felis.controllerHA" $root -}}
@@ -254,13 +264,13 @@ true
 {{- with $affinity -}}
 {{- $parts = append $parts (printf "affinity:%s" (toYaml . | nindent 2)) -}}
 {{- end -}}
+{{- $tolerations := list (dict "key" "node.kubernetes.io/disk-pressure" "operator" "Exists" "effect" "NoSchedule") -}}
 {{- if and $ha .failover -}}
-{{- $tolerations := list -}}
 {{- range list "node.kubernetes.io/unreachable" "node.kubernetes.io/not-ready" -}}
 {{- $tolerations = append $tolerations (dict "key" . "operator" "Exists" "effect" "NoExecute" "tolerationSeconds" 30) -}}
 {{- end -}}
-{{- $parts = append $parts (printf "tolerations:%s" (toYaml $tolerations | nindent 2)) -}}
 {{- end -}}
+{{- $parts = append $parts (printf "tolerations:%s" (toYaml $tolerations | nindent 2)) -}}
 {{- join "\n" $parts -}}
 {{- end -}}
 
@@ -271,7 +281,7 @@ true
 
 {{/* felis.apiRotatedSecrets are the generated credentials whose values felis-api rotates. */}}
 {{- define "felis.apiRotatedSecrets" -}}
-["felis-ops-token", "felis-service-token", "felis-limbo-token", "felis-build-token", "felis-forwarding-secret", "felis-registry-auth", "felis-db-password"]
+["felis-ops-token", "felis-service-token", "felis-limbo-token", "felis-build-token", "felis-mod-token", "felis-forwarding-secret", "felis-registry-auth", "felis-db-password"]
 {{- end -}}
 
 {{/* felis.metricsPorts maps each component that serves metrics to its port. */}}
@@ -338,6 +348,37 @@ capabilities:
   drop: ["ALL"]
 {{- end -}}
 
+{{/* felis.schemaGap is non-empty when the second schema lacks a key of the first, at any depth. */}}
+{{- define "felis.schemaGap" -}}
+{{- $live := index . 1 -}}
+{{- range $key, $shipped := index . 0 -}}
+{{- if not (hasKey $live $key) -}}
+true
+{{- else if and (kindIs "map" $shipped) (kindIs "map" (get $live $key)) -}}
+{{- include "felis.schemaGap" (list $shipped (get $live $key)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* felis.requireCurrentCRD stops an upgrade over an older CRD, from which the API server would drop every new field. */}}
+{{- define "felis.requireCurrentCRD" -}}
+{{- $shipped := .Files.Get "crds/felis.lolicon.best_minecraftservers.yaml" | fromYaml -}}
+{{- with lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "minecraftservers.felis.lolicon.best" -}}
+{{- if include "felis.schemaGap" (list (index $shipped.spec.versions 0).schema (index .spec.versions 0).schema) -}}
+{{- fail (printf "the MinecraftServer CRD in this cluster is older than chart %s, and Helm does not update it. Nothing was changed. Run this, then repeat the upgrade: helm show crds oci://ghcr.io/felismc/charts/felis --version %s | kubectl apply --server-side --force-conflicts -f -" $.Chart.Version $.Chart.Version) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* "true" when the live PostgreSQL should run and has no ready replica, which this upgrade may be about to repair; `felis db recover` scales it to 0. */}}
+{{- define "felis.databaseDown" -}}
+{{- with lookup "apps/v1" "Deployment" .Release.Namespace "felis-postgres" -}}
+{{- if and (ge (int (dig "spec" "replicas" 1 .)) 1) (lt (int (dig "status" "readyReplicas" 0 .)) 1) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "felis.dbBackupPod" -}}
 {{- $root := .root -}}
 metadata:
@@ -375,7 +416,7 @@ spec:
     - name: db-backup
       image: {{ $root.Values.postgres.image }}
       command: ["/felis/bin/felis"]
-      args: ["db", "backup", "-config", "/etc/felis/felis.toml", "-label", {{ .label | quote }}, "-state-dir", "", "-no-servers", "-dir", "/var/backups/felis"]
+      args: ["db", "backup", "-config", "/etc/felis/felis.toml", "-label", {{ .label | quote }}, "-state-dir", "", "-no-servers", "-dir", "/var/backups/felis"{{ if .skipUnreachable }}, "-skip-unreachable"{{ end }}]
       env:
         - name: HOME
           value: /tmp

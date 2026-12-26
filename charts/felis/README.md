@@ -43,6 +43,15 @@ helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
   --version '>=0.0.0-main.0 <0.0.0-n' --namespace felis --create-namespace
 ```
 
+With Helm 4, add `--server-side=false` to each `helm upgrade`, as the installer does: a server-side apply fails on every chart field the panel has changed. Helm 3 has no such flag.
+
+Helm installs the `MinecraftServer` CRD with the first release and never updates it. Before each upgrade, apply the CRD of the version you upgrade to; an upgrade over an older CRD stops with this command and changes nothing:
+
+```bash
+helm show crds oci://ghcr.io/felismc/charts/felis --version <version> \
+  | kubectl apply --server-side --force-conflicts -f -
+```
+
 Without the host `felis` wrapper:
 
 ```bash

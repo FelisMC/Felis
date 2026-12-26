@@ -11,8 +11,7 @@ metadata:
   annotations:
     "helm.sh/resource-policy": keep
 type: Opaque
-stringData:
-  tunnel-token: {{ .Values.access.cloudflareTunnelToken | quote }}
+{{- include "felis.missingStringData" (list .Release.Namespace "felis-cloudflared" (dict "tunnel-token" .Values.access.cloudflareTunnelToken)) }}
 ---
 {{- end }}
 apiVersion: apps/v1

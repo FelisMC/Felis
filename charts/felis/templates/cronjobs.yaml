@@ -80,9 +80,9 @@ spec:
       template:
         {{- include "felis.dbBackupPod" (dict "root" . "label" "daily") | nindent 8 }}
 ---
-{{- /* The upgrade that first turns on backups has no account or volume for the snapshot yet. */}}
-{{- if and (lookup "v1" "ServiceAccount" .Release.Namespace "felis-db-backup") (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "felis-backups") }}
-# A failed snapshot fails the upgrade before the new release migrates the database.
+{{- /* The upgrade that first turns on backups has no account or volume for the snapshot yet, and without a database Deployment there is nothing to dump. */}}
+{{- if and (lookup "v1" "ServiceAccount" .Release.Namespace "felis-db-backup") (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "felis-backups") (lookup "apps/v1" "Deployment" .Release.Namespace "felis-postgres") }}
+# A failed snapshot fails the upgrade before the new release migrates the database; only a database that was already down and stays unreachable is left out.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -97,7 +97,7 @@ metadata:
 spec:
   backoffLimit: 1
   template:
-    {{- include "felis.dbBackupPod" (dict "root" . "label" "pre-migrate") | nindent 4 }}
+    {{- include "felis.dbBackupPod" (dict "root" . "label" "pre-migrate" "skipUnreachable" (include "felis.databaseDown" .)) | nindent 4 }}
 ---
 {{- end }}
 {{- end }}
@@ -364,7 +364,6 @@ spec:
               emptyDir: {}
 ---
 {{- end }}
-{{- $archives := include "felis.reaperArchives" . }}
 {{- if .Values.cronjobs.offsite.enabled }}
 # The panel's off-site tasks and its rebuild run as Jobs of this pod with other arguments.
 apiVersion: batch/v1
@@ -448,7 +447,7 @@ spec:
                     secretKeyRef:
                       name: felis-factor-key
                       key: key
-                {{- if $archives }}
+                {{- if include "felis.archiveService" . }}
                 {{- include "felis.archiveEnv" . | nindent 16 }}
                 {{- end }}
                 # The rebuild pushes the copied user images and has the API restore each world.
@@ -503,6 +502,7 @@ spec:
 ---
 {{- end }}
 {{- if .Values.cronjobs.reaper.enabled }}
+{{- $archives := include "felis.reaperArchives" . }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -552,6 +552,14 @@ spec:
               env:
                 - name: FELIS_IMAGE
                   value: {{ include "felis.image" . | quote }}
+                - name: FELIS_NAMESPACE
+                  value: {{ .Release.Namespace }}
+                - name: FELIS_SMTP_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-smtp
+                      key: password
+                      optional: true
                 {{- include "felis.archiveEnv" . | nindent 16 }}
                 {{- if include "felis.distributed" . }}
                 {{- include "felis.distributedEnv" . | nindent 16 }}

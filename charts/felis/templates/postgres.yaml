@@ -43,8 +43,9 @@ data:
   01-felis-role.sh: |
     #!/bin/sh
     set -eu
-    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
-      -v felis_pass="$FELIS_DB_PASSWORD" -v jobs_pass="$FELIS_JOBS_DB_PASSWORD" <<'EOSQL'
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'EOSQL'
+    \getenv felis_pass FELIS_DB_PASSWORD
+    \getenv jobs_pass FELIS_JOBS_DB_PASSWORD
     SELECT format('CREATE ROLE felis LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD %L', :'felis_pass')
     WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'felis')
     \gexec
@@ -83,7 +84,10 @@ data:
     COMMIT;
     EOSQL
     fi
-    run -U postgres -d postgres -v jobs_pass="$FELIS_JOBS_DB_PASSWORD" <<'EOSQL'
+    # Completes a first start that was cut before the role script had finished.
+    sh /docker-entrypoint-initdb.d/01-felis-role.sh
+    run -U postgres -d postgres <<'EOSQL'
+    \getenv jobs_pass FELIS_JOBS_DB_PASSWORD
     DROP ROLE IF EXISTS felis_converge;
     ALTER ROLE felis NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
     SELECT 'CREATE ROLE felis_jobs'
@@ -129,7 +133,7 @@ data:
     kept="$root/pgdata-$have-$(date -u +%Y%m%dT%H%M%SZ)"
     mv "$PGDATA" "$kept"
     echo "felis: dumped the PostgreSQL $have database; its data directory is kept at $kept"
-  # Runs on the current image: restores that dump into a new data directory, which replaces the old one only once it is whole.
+  # Runs on the current image: a volume without a database gets one, restored from that dump if there is one, which takes its final name only once it is whole.
   upgrade-restore.sh: |
     #!/bin/sh
     set -eu
@@ -146,7 +150,10 @@ data:
       echo "felis: record its version and rerun the install command: sudo k3s kubectl -n {{ .Release.Namespace }} annotate pvc felis-postgres-data felis.lolicon.best/postgres-major=$have --overwrite" >&2
       exit 1
     fi
-    [ -s "$dump" ] || exit 0
+    if [ -n "$(find "$PGDATA" -type f -size +0 2>/dev/null | head -n 1)" ]; then
+      echo "felis: $PGDATA holds files and no PG_VERSION, so it is neither a complete database nor an empty directory; nothing was changed." >&2
+      exit 1
+    fi
     staged="$root/pgdata.restore"
     rm -rf "$staged"
     umask 077
@@ -156,16 +163,18 @@ data:
     pg_ctl -D "$staged" -w -t 300 -o "-c listen_addresses='' -c hba_file=/etc/felis-postgres/pg_hba.conf" start
     trap 'pg_ctl -D "$staged" -m fast -w -t 50 stop' EXIT
     sh /docker-entrypoint-initdb.d/01-felis-role.sh
-    psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE felis'
-    pg_restore -U postgres --create --exit-on-error -d postgres "$dump"
+    outcome="created the database in"
+    if [ -s "$dump" ]; then
+      psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE felis'
+      pg_restore -U postgres --create --exit-on-error -d postgres "$dump"
+      outcome="restored the database into"
+    fi
     pg_ctl -D "$staged" -m fast -w -t 50 stop
     trap - EXIT
-    if [ -e "$PGDATA" ]; then
-      rmdir "$PGDATA"
-    fi
+    rm -rf "$PGDATA"
     mv "$staged" "$PGDATA"
     rm -f "$dump"
-    echo "felis: restored the database into PostgreSQL $mine"
+    echo "felis: $outcome PostgreSQL $mine"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -305,6 +314,13 @@ spec:
           env:
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_USER
+              value: postgres
+            - name: FELIS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: felis-db-password
+                  key: password
             - name: FELIS_JOBS_DB_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -323,6 +339,9 @@ spec:
               mountPath: /dev/shm
             - name: hba
               mountPath: /etc/felis-postgres
+              readOnly: true
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
               readOnly: true
           resources:
             requests:

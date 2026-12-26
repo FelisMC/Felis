@@ -1,4 +1,8 @@
 Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
+{{- if include "felis.databaseDown" . }}
+
+WARNING: PostgreSQL was down when this upgrade began. Unless it answered within three minutes, the upgrade took no database snapshot.
+{{- end }}
 
 1. Generate your one-time Web /setup link (after pods are Ready):
    sudo felis setup-link
@@ -10,19 +14,23 @@ Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
 {{- if include "felis.tunnelMode" . }}
 
 3. Cloudflare Tunnel mode is active (origin NodePort is closed).
-   Open 25565/tcp (game) in the firewall and the cloud provider's security group.
+   Open {{ .Values.velocity.gamePort }}/tcp (game) in the firewall and the cloud provider's security group.
    Recommended: add a Cloudflare Zero Trust Access policy in front of your admin hostname.
 {{- else }}
 
 3. Panel HTTPS NodePort: {{ .Values.access.panelNodePort }} (ExternalTrafficPolicy: Local)
-   Open 25565/tcp (game) and {{ .Values.access.panelNodePort }}/tcp (panel) in the firewall and the cloud provider's security group.
+   Open {{ .Values.velocity.gamePort }}/tcp (game) and {{ .Values.access.panelNodePort }}/tcp (panel) in the firewall and the cloud provider's security group.
+{{- if include "felis.controllerHA" . }}
+   Only the controller that runs felis-api answers on {{ .Values.access.panelNodePort }}. After a failover that is another one, so put a load balancer
+   with a health check on that port in front of all controllers, or use Cloudflare Tunnel.
+{{- end }}
 {{- end }}
 
 4. To add a worker node:
    On the controller, generate a join token:
      sudo felis node token
    On the worker host, install worker software and bind to this controller:
-     curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
+     curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker{{ if hasPrefix "0.0.0-main." .Chart.Version }} --dev{{ end }}
      sudo felis node join
    Then approve the node in the Felis Web panel (Nodes -> Approve).
    Rerunning the worker install command on a joined worker updates its k3s; the node stays joined.

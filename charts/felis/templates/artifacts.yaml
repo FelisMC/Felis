@@ -62,7 +62,11 @@ spec:
             - "--dir"
             - "/cache"
             - "--max-bytes"
-            - {{ div (mul (.Values.artifacts.cacheGi | default .Values.artifacts.storageGi) 1073741824 9) 10 | quote }}
+            {{- $limit := div (mul (.Values.artifacts.cacheGi | default .Values.artifacts.storageGi) 1073741824 9) 10 }}
+            {{- if lt $limit 1 }}
+            {{- fail "artifacts.cacheGi and artifacts.storageGi must each be a whole number of GiB without a unit, such as 20" }}
+            {{- end }}
+            - {{ $limit | quote }}
           ports:
             - name: http
               containerPort: 8090
