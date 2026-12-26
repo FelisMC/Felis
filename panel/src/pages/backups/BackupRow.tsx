@@ -345,7 +345,7 @@ export function ChainNote({ job }: { job: ServerJob }) {
     return <span className="text-xs text-muted-foreground">{t("chain_started")}</span>;
   }
   if (job.then_restore === "abandoned") {
-    const known = ["snapshot_failed", "not_configured", "server_gone", "server_started", "restore_busy", "backup_corrupt"];
+    const known = ["snapshot_failed", "not_configured", "server_gone", "server_started", "restore_busy", "backup_corrupt", "restore_not_started"];
     const reason = job.then_restore_reason;
     let text = t("chain_abandoned");
     if (reason && known.includes(reason)) {
@@ -355,7 +355,7 @@ export function ChainNote({ job }: { job: ServerJob }) {
     }
     return (
       <span
-        className="max-w-88 truncate text-xs text-amber-600 dark:text-amber-500"
+        className="max-w-88 wrap-break-word text-xs text-amber-600 dark:text-amber-500"
         title={text}
       >
         {text}

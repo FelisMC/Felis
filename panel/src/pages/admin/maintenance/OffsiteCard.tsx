@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CloudUpload, Eye, KeyRound, ListTree, Loader2, Play, Power, Save, ShieldCheck, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -12,9 +12,12 @@ import { CopyField } from "@/components/CopyButton";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
+import { isJobSucceeded } from "@/lib/domain";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
-import { usePolling, useUnsavedGuard } from "@/lib/hooks";
+import { useAsyncAction, usePolling, useUnsavedGuard } from "@/lib/hooks";
+import { offsiteBadge } from "@/lib/offsite";
+import { rebase, sameValue } from "@/lib/rebase";
 import type { HostOverview, OffsiteStatus } from "@/lib/types";
 import { BUCKET_RE, S3_ENDPOINT_RE } from "@/pages/admin/platform/hostConfig.utils";
 
@@ -22,15 +25,15 @@ const SYNC_POLL_MS = 10_000;
 
 const blank = { endpoint: "", bucket: "", region: "", prefix: "", dbKeep: "", accessKey: "", secretKey: "", key: "" };
 
-function offsiteBadge(offsite: HostOverview["offsite"], status: OffsiteStatus | undefined) {
-  if (!offsite.configured) return { variant: "muted", key: "offsite_state_off" } as const;
-  if (offsite.syncing) return { variant: "default", key: "offsite_state_syncing" } as const;
-  if (!status && !offsite.error) return { variant: "muted", key: "offsite_state_first" } as const;
-  const stopped = status?.key_mismatch || status?.standby || status?.displaced;
-  if (status?.last_success && !stopped && (!status.last_attempt || status.last_attempt <= status.last_success)) {
-    return { variant: "default", key: "offsite_state_ok" } as const;
-  }
-  return { variant: "destructive", key: "offsite_state_attention" } as const;
+function storedForm(offsite: HostOverview["offsite"]): typeof blank {
+  return {
+    ...blank,
+    endpoint: offsite.endpoint ?? "",
+    bucket: offsite.bucket ?? "",
+    region: offsite.region ?? "",
+    prefix: offsite.prefix ?? "",
+    dbKeep: offsite.dbKeep ? String(offsite.dbKeep) : "",
+  };
 }
 
 function writerNoticeKey(displaced: boolean, writerKnown: boolean) {
@@ -41,40 +44,63 @@ function writerNoticeKey(displaced: boolean, writerKnown: boolean) {
 export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
-  const host = useHostTask(
+  const task = useHostTask(
     ["offsite-sync", "offsite-list", "offsite-check-key", "offsite-take-over", "offsite-configure", "offsite-disable"],
     overview.reload,
   );
+  const reread = useAsyncAction();
+  const host = {
+    ...task,
+    starting: task.starting || reread.busy,
+    busy: task.busy || reread.busy,
+    error: reread.message?.text ?? task.error,
+  };
   const offsite = overview.data?.offsite;
   const status = offsite?.status as OffsiteStatus | undefined;
   usePolling(overview.reload, offsite?.syncing ? SYNC_POLL_MS : null);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(blank);
+  const [opened, setOpened] = useState(blank);
   const [key, setKey] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"take-over" | "disable" | null>(null);
-  useUnsavedGuard(editing && (form.accessKey !== "" || form.secretKey !== "" || form.key !== ""));
+  useUnsavedGuard(editing && !task.running && (form.accessKey !== "" || form.secretKey !== "" || form.key !== ""));
+
+  const finished = task.started && isJobSucceeded(task.started.state) ? task.started.request.action : null;
+  useEffect(() => {
+    if (finished !== "offsite-configure" && finished !== "offsite-disable") return;
+    setEditing(false);
+    setForm(blank);
+    setKey(null);
+  }, [finished]);
+
   const needsKeys = !offsite?.configured;
   const endpointValid = S3_ENDPOINT_RE.test(form.endpoint);
   const valid = endpointValid && BUCKET_RE.test(form.bucket)
     && (!form.dbKeep || (/^\d+$/.test(form.dbKeep) && Number(form.dbKeep) >= 1 && Number(form.dbKeep) <= 1000))
     && (needsKeys ? !!form.accessKey && !!form.secretKey : (!form.accessKey) === (!form.secretKey));
-  function edit() {
-    setForm({
-      ...blank,
-      endpoint: offsite?.endpoint ?? "",
-      bucket: offsite?.bucket ?? "",
-      region: offsite?.region ?? "",
-      prefix: offsite?.prefix ?? "",
-      dbKeep: offsite?.dbKeep ? String(offsite.dbKeep) : "",
-    });
+  function edit(current: HostOverview["offsite"]) {
+    const stored = storedForm(current);
+    setForm(stored);
+    setOpened(stored);
     setEditing(true);
   }
   function stopEditing() {
     setEditing(false);
     setForm(blank);
+    reread.clear();
   }
   async function save() {
+    const latest = await reread.run(api.hostOverview);
+    if (!latest) return;
+    const stored = storedForm(latest.offsite);
+    if (!sameValue(stored, opened)) {
+      setForm(rebase(form, opened, stored));
+      setOpened(stored);
+      overview.reload();
+      reread.setMessage({ kind: "error", text: t("host_settings_changed") });
+      return;
+    }
     const params: Record<string, string> = { endpoint: form.endpoint.trim(), bucket: form.bucket.trim() };
     if (form.region.trim()) params.region = form.region.trim();
     if (form.prefix.trim()) params.prefix = form.prefix.trim();
@@ -83,7 +109,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
     if (form.accessKey) secrets.accessKey = form.accessKey.trim();
     if (form.secretKey) secrets.secretKey = form.secretKey.trim();
     if (form.key) secrets.key = form.key.trim();
-    if (await host.start({ action: "offsite-configure", params, secrets, confirmMaintenance: false })) stopEditing();
+    await host.start({ action: "offsite-configure", params, secrets, confirmMaintenance: false });
   }
   async function reveal() {
     setKeyError(null);
@@ -108,7 +134,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
       />
     </FormField>
   );
-  const badge = offsite && offsiteBadge(offsite, status);
+  const badge = offsite && offsiteBadge(offsite);
   return (
     <>
       <HostTaskCard
@@ -220,10 +246,12 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
                 {t("offsite_list")}
               </Button>
             </>}
-            <Button size="sm" variant="outline" disabled={!host.available || host.busy} onClick={edit}>
-              <CloudUpload />
-              {t(offsite?.configured ? "offsite_change" : "offsite_configure")}
-            </Button>
+            {offsite && (
+              <Button size="sm" variant="outline" disabled={!host.available || host.busy} onClick={() => edit(offsite)}>
+                <CloudUpload />
+                {t(offsite.configured ? "offsite_change" : "offsite_configure")}
+              </Button>
+            )}
             {offsite?.configured && <Button size="sm" variant="outline" disabled={host.busy} onClick={() => setConfirm("disable")}><Power />{t("offsite_disable")}</Button>}
           </div>
         )}

@@ -25,7 +25,7 @@ const BUNDLE_PAGE_SIZE = 10;
 export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<HostOverview>; db: HostTask }) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
-  const schedule = useHostTask(["host-settings"], overview.reload);
+  const schedule = useHostTask(["host-settings"], overview.reload, (r) => !!(r.params?.dbBackupTime || r.params?.dbBackupKeep));
   const bundles = overview.data?.databaseBackups ?? [];
   const settings = overview.data?.settings;
   const [restore, setRestore] = useState<string | null>(null);
@@ -47,9 +47,9 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
   useEffect(discard, [discard]);
   const dirty = time !== savedTime || keep !== savedKeep;
   useUnsavedGuard(dirty);
-  const validTime = /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time);
+  const validTime = time === savedTime || /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time);
   const keepNumber = Number(keep);
-  const validKeep = /^\d+$/.test(keep) && keepNumber >= 1 && keepNumber <= 365;
+  const validKeep = keep === savedKeep || (/^\d+$/.test(keep) && keepNumber >= 1 && keepNumber <= 365);
   async function saveSchedule() {
     const params: Record<string, string> = {};
     if (time !== savedTime) params.dbBackupTime = time;
@@ -63,7 +63,7 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("db_bundles_description")}</p>
-        <HostTaskNotice otherRunning={db.otherRunning} available={db.available} loading={db.loading} />
+        <HostTaskNotice otherRunning={db.otherRunning} available={db.available} loading={db.loading} listError={db.listError} />
         {overview.data?.databaseBackupsError && <MessageLine kind="error" message={overview.data.databaseBackupsError} />}
         {overview.data && bundles.length === 0 && <p className="text-sm text-muted-foreground">{t("db_bundles_none")}</p>}
         {bundles.length > 0 && (

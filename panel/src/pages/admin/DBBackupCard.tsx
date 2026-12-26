@@ -7,7 +7,6 @@ import { CopyField } from "@/components/CopyButton";
 import { useHostSupport } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
-import { DEFAULT_NAMESPACE } from "@/lib/config";
 import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -37,10 +36,11 @@ interface Props {
   offsite?: boolean;
   /** cluster marks an in-cluster install, which backs up through a CronJob in namespace. */
   cluster?: boolean;
+  /** namespace is unset until the host overview has been read; the cluster commands wait for it. */
   namespace?: string;
 }
 
-export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = false, namespace = DEFAULT_NAMESPACE }: Props) {
+export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = false, namespace }: Props) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const { data, error, reload } = useAsync(() => api.getDBBackup(), []);
@@ -75,8 +75,8 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
   const staleTitle = resolveStaleTitle();
   let fixHintKey = dailyAlarm ? "dbbackup_daily_fix_hint" : "dbbackup_fix_hint";
   const dailyOff = cluster && !supports("db-backup");
-  const clusterCommands = cluster && !onBackup && !dailyOff;
-  if (clusterCommands) fixHintKey = "dbbackup_fix_hint_cluster";
+  const clusterCommands = cluster && namespace && !onBackup && !dailyOff ? clusterFixCommands(namespace) : [];
+  if (clusterCommands.length > 0) fixHintKey = "dbbackup_fix_hint_cluster";
   if (dailyOff) fixHintKey = "dbbackup_fix_hint_off";
   const firstPending = state === "never" && !data?.stale && !dailyOff;
   const overdue = state === "stale" || (state === "never" && !firstPending);
@@ -183,9 +183,9 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
                 </p>
               </div>
             </div>
-            {clusterCommands && (
+            {clusterCommands.length > 0 && (
               <div className="space-y-2">
-                {clusterFixCommands(namespace).map((cmd) => <CopyField key={cmd} text={cmd} label={t("dbbackup_copy")} />)}
+                {clusterCommands.map((cmd) => <CopyField key={cmd} text={cmd} label={t("dbbackup_copy")} />)}
               </div>
             )}
           </div>

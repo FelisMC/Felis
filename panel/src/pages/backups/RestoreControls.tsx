@@ -1,24 +1,26 @@
 import { Checkbox } from "@/components/ui/checkbox";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, CheckCircle2, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { InlineError } from "@/components/MessageLine";
+import { RetryNote } from "@/components/RetryNote";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { softwareSummary } from "@/components/server-config/config.utils";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { wait } from "@/lib/clock";
+import { retryTransient } from "@/lib/download";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { BackupView } from "@/lib/types";
 
 const POLL_MS = 2500;
-const MAX_POLLS = 48; // ~2 min: the operator holds a stop 30 s with players online, then saves twice
+const MAX_POLLS = 360; // 15 min: a stop may wait for a notice, a live backup, the save and a grace period of 5 min
 
 export interface RestoreTarget {
   name: string;
@@ -34,6 +36,8 @@ export function RestoreControls({
   onReloadStatus,
   buttonVariant = "destructive",
   targets,
+  targetsError,
+  onRetryTargets,
   restoring = true,
 }: {
   serverName?: string;
@@ -43,6 +47,8 @@ export function RestoreControls({
   onReloadStatus?: () => void;
   buttonVariant?: "destructive" | "outline";
   targets?: RestoreTarget[];
+  targetsError?: unknown;
+  onRetryTargets?: () => void;
   /** Whether the accepted restore is still underway; callers that cannot tell leave it out. */
   restoring?: boolean;
 }) {
@@ -52,7 +58,9 @@ export function RestoreControls({
   const [open, setOpen] = useState(false);
   // submitting is set before the first await so a double-click cannot launch two restore chains
   const [submitting, setSubmitting] = useState(false);
+  useUnsavedGuard(submitting, "restore");
   const [step, setStep] = useState<"stopping" | "restoring" | null>(null);
+  const waitEnded = useRef(false);
   // set once the restore is enqueued; "snapshot" when a safety snapshot runs first
   const [done, setDone] = useState<"snapshot" | "direct" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,20 +95,27 @@ export function RestoreControls({
     );
   }
 
-  async function waitForStopped(): Promise<"stopped" | "stop_canceled" | "stop_timeout"> {
+  async function waitForStopped(): Promise<"stopped" | "stop_canceled" | "stop_timeout" | "wait_ended"> {
     for (let i = 0; i < MAX_POLLS; i++) {
       await wait(POLL_MS);
-      const s = await api.status(target);
+      const s = await retryTransient(async () => (waitEnded.current ? null : await api.status(target)));
+      if (s === null || waitEnded.current) return "wait_ended";
       if (s.phase === "Stopped") return "stopped";
       if (s.desiredState === "Running") return "stop_canceled";
     }
     return "stop_timeout";
   }
 
+  function endWait() {
+    waitEnded.current = true;
+    setStep(null);
+  }
+
   // The first attempt doubles as the check: the API answers not_stopped only when nothing else blocks the restore.
   async function confirmRestore() {
     setSubmitting(true);
     setError(null);
+    waitEnded.current = false;
     try {
       setStep("restoring");
       let res = await api.restoreBackup(target, backup.id, safety).catch((e: unknown) => {
@@ -153,6 +168,9 @@ export function RestoreControls({
         </DialogDescription>
       </DialogHeader>
 
+      {!!targetsError && onRetryTargets && (
+        <RetryNote message={t("restore_targets_failed", { reason: humanizeError(targetsError) })} onRetry={onRetryTargets} />
+      )}
       {targets && (
         <div className="space-y-1.5">
           <Label htmlFor={`restore-target-${backup.id}`}>{t("restore_target_label")}</Label>
@@ -198,6 +216,9 @@ export function RestoreControls({
           <span>{t("restore_exceeds_quota", { size: formatBytes(backup.size_bytes), limit: formatBytes(diskLimit) })}</span>
         </div>
       )}
+      {!!targetQ.error && (
+        <RetryNote message={t("restore_compare_failed", { reason: humanizeError(targetQ.error) })} onRetry={targetQ.reload} />
+      )}
 
       <label
         className={cn(
@@ -226,8 +247,13 @@ export function RestoreControls({
 
       {step && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          {step === "stopping" ? t("stopping") : t("restoring")}
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+          <span className="min-w-0 flex-1">{step === "stopping" ? t("stopping") : t("restoring")}</span>
+          {step === "stopping" && (
+            <Button variant="outline" size="sm" onClick={endWait}>
+              {t("stop_waiting")}
+            </Button>
+          )}
         </div>
       )}
       <InlineError message={error} />

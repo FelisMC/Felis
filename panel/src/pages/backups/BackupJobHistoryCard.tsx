@@ -92,7 +92,7 @@ export function BackupJobHistoryCard({
                       </Button>
                     )}
                     {j.state === "failed" && reason && (
-                      <span className="max-w-88 truncate text-xs text-destructive" title={reason}>
+                      <span className="max-w-88 wrap-break-word text-xs text-destructive" title={reason}>
                         {reason}
                       </span>
                     )}

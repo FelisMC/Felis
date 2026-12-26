@@ -44,12 +44,13 @@ export function WorldBackupCard() {
   const shown = servers.filter((s) => (!tag || (s.tags ?? []).includes(tag)) && (!query.trim() || matches(s, query.trim())));
   const [stop, setStop] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const ready = all || chosen.length > 0;
+  const picked = chosen.filter((name) => servers.some((s) => s.name === name));
+  const ready = all || picked.length > 0;
   function request() {
     const params: Record<string, string> = {};
     if (stop) params.stop = "true";
     if (all) params.all = "true";
-    else params.servers = chosen.join(",");
+    else params.servers = picked.join(",");
     return host.start({ action: "backup-now", params, confirmMaintenance: stop });
   }
   return (
@@ -59,7 +60,7 @@ export function WorldBackupCard() {
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("world_backup_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("world_backup_scope")}>
           {[true, false].map((value) => (
             <Button key={String(value)} type="button" role="radio" aria-checked={all === value} variant="outline" size="sm" disabled={host.busy}
@@ -72,7 +73,7 @@ export function WorldBackupCard() {
           <fieldset className="space-y-2">
             <legend className="sr-only">{t("world_backup_some")}</legend>
             {fleet.error != null && <MessageLine kind="error" message={humanizeError(fleet.error)} />}
-            {servers.length === 0 && !fleet.loading && <p className="text-sm text-muted-foreground">{t("world_backup_no_servers")}</p>}
+            {fleet.data && servers.length === 0 && <p className="text-sm text-muted-foreground">{t("world_backup_no_servers")}</p>}
             {servers.length > 0 && <>
               <div className="flex flex-wrap items-center gap-2">
                 <SearchInput value={query} onChange={setQuery} placeholder={t("world_backup_search")} className="max-w-sm" />
@@ -80,10 +81,10 @@ export function WorldBackupCard() {
                   onClick={() => setChosen((list) => [...new Set([...list, ...shown.map((s) => s.name)])])}>
                   {t("world_backup_select_shown")}
                 </Button>
-                <Button type="button" variant="outline" size="sm" disabled={host.busy || chosen.length === 0} onClick={() => setChosen([])}>
+                <Button type="button" variant="outline" size="sm" disabled={host.busy || picked.length === 0} onClick={() => setChosen([])}>
                   {t("world_backup_clear")}
                 </Button>
-                <span role="status" className="ml-auto text-xs text-muted-foreground">{t("world_backup_selected", { count: chosen.length, total: servers.length })}</span>
+                <span role="status" className="ml-auto text-xs text-muted-foreground">{t("world_backup_selected", { count: picked.length, total: servers.length })}</span>
               </div>
               {tags.length > 0 && (
                 <div role="group" aria-label={t("world_backup_tags")} className="flex flex-wrap items-center gap-1.5">
@@ -125,7 +126,7 @@ export function WorldBackupCard() {
         </div>
         <Button disabled={!host.available || host.busy || !ready} onClick={() => (stop || all ? setConfirming(true) : void request())}>
           {host.starting ? <Loader2 className="animate-spin" /> : <Play />}
-          {all || chosen.length === 0 ? t("world_backup_start") : t("world_backup_start_some", { count: chosen.length })}
+          {all || picked.length === 0 ? t("world_backup_start") : t("world_backup_start_some", { count: picked.length })}
         </Button>
         {host.error && <MessageLine kind="error" message={host.error} />}
         {host.task && <HostTaskStatus task={host.task} />}

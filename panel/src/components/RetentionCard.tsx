@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SettingsCard } from "@/components/SettingsCard";
-import { api } from "@/lib/api";
+import { api, errorCode } from "@/lib/api";
 import { useSettingsDraft } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import {
@@ -31,6 +31,12 @@ export function RetentionCard() {
   const { saved, draft, disabled, dirty } = form;
   const [confirmClear, setConfirmClear] = useState(false);
   const invalid = draft ? invalidRetentionKeys(draft) : [];
+  const unreadable = errorCode(form.query.error) === "archive_policy_unreadable";
+
+  async function clear() {
+    form.replace(await api.clearArchivePolicy(), t("retention_cleared"));
+    if (unreadable) form.query.reload();
+  }
 
   function save() {
     return form.save((d, { revision }) => api.setArchivePolicy({ ...retentionPolicy(d), revision }), t("retention_saved"));
@@ -50,8 +56,8 @@ export function RetentionCard() {
         saveLabel={t("retention_save")}
         onSave={() => void save()}
         action={
-          saved?.source === "panel" && !dirty && (
-            <Button variant="outline" disabled={disabled} onClick={() => setConfirmClear(true)}>
+          (unreadable || (saved?.source === "panel" && !dirty)) && (
+            <Button variant="outline" disabled={unreadable ? form.busy : disabled} onClick={() => setConfirmClear(true)}>
               <RotateCcw />
               {t("retention_clear")}
             </Button>
@@ -96,7 +102,7 @@ export function RetentionCard() {
         title={t("retention_clear")}
         description={t("retention_clear_confirm")}
         confirmLabel={t("retention_clear")}
-        onConfirm={async () => form.replace(await api.clearArchivePolicy(), t("retention_cleared"))}
+        onConfirm={clear}
       />
     </>
   );

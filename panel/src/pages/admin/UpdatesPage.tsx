@@ -2,6 +2,7 @@ import { Activity, Archive, CloudUpload, PackageCheck, RefreshCw, Stethoscope } 
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 import { useHostTask } from "@/components/HostTask";
+import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
 import { PageTabs } from "@/components/PageTabs";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { HostStatusCard } from "./maintenance/HostStatusCard";
 import { OffsiteCard, RestoreHostCard } from "./maintenance/OffsiteCard";
 import { UpdateWindowSection } from "./maintenance/UpdateWindowSection";
 import { WorldBackupCard } from "./maintenance/WorldBackupCard";
+import { overviewErrorText } from "./platform/hostConfig.utils";
 
 const tabs = [
   { key: "status", icon: Activity },
@@ -32,9 +34,14 @@ export function UpdatesPage() {
   const requested = params.get("tab");
   const cards = usePageRefresh();
   const overview = useAsync(api.hostOverview, [], { coalesce: true });
-  const db = useHostTask(["db-backup", "db-verify", "db-delete", "db-restore"], overview.reload);
+  const overviewError = overviewErrorText(overview);
+  function reloadAll() {
+    overview.reload();
+    cards.refresh();
+  }
+  const db = useHostTask(["db-backup", "db-verify", "db-delete", "db-restore"], reloadAll);
   const { supports } = db;
-  const cluster = overview.data?.host === "kubernetes";
+  const cluster = !overview.data || overview.data.host === "kubernetes";
   const shown = tabs.filter(
     ({ key }) => (key !== "offsite" || supports("offsite-sync")) && (key !== "diagnostics" || supports("doctor")),
   );
@@ -49,11 +56,9 @@ export function UpdatesPage() {
             <Button
               variant="outline"
               size="sm"
-              disabled={cards.dirty || (overview.loading && !overview.data)}
-              onClick={() => {
-                overview.reload();
-                cards.refresh();
-              }}
+              disabled={overview.loading && !overview.data}
+              title={cards.dirty ? t("platform_reload_unsaved") : undefined}
+              onClick={reloadAll}
             >
               <RefreshCw />
               {t("platform_reload")}
@@ -69,6 +74,7 @@ export function UpdatesPage() {
             />
           }
         />
+        {overviewError && tab !== "status" && <MessageLine kind="error" message={overviewError} />}
         <div role="tabpanel" id="maintenance-panel-status" aria-labelledby="maintenance-tab-status" hidden={tab !== "status"} className="space-y-6">
           <HostStatusCard overview={overview} />
         </div>

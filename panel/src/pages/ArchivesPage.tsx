@@ -5,11 +5,15 @@ import { Card } from "@/components/ui/card";
 import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
 import { Pagination } from "@/components/Pagination";
+import { RetryNote } from "@/components/RetryNote";
 import { EmptyState, ErrorState, Loading, RefreshError } from "@/components/States";
-import { api } from "@/lib/api";
+import { api, humanizeError } from "@/lib/api";
 import { backupReasonLabel } from "@/lib/backupReason";
+import { serverNow } from "@/lib/clock";
+import { AccessRoles } from "@/lib/domain";
 import { formatAbsolute, formatBytes, formatRelative, isExpired } from "@/lib/format";
 import { useAsync, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
+import { canManageRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -23,10 +27,10 @@ function serverLabel(s: { name: string; displayName?: string }): string {
   return s.displayName && s.displayName !== s.name ? `${s.displayName} (${s.name})` : s.name;
 }
 
-/** Administrators may restore into any server; everyone else only into servers they own. */
+/** Administrators may restore into any server they manage, which leaves out protected ones; everyone else only into servers they own. */
 async function restoreTargets(isAdmin: boolean): Promise<RestoreTarget[]> {
   const servers = isAdmin
-    ? (await api.fleet()).filter((s) => !s.system)
+    ? (await api.fleet()).filter((s) => !s.system && canManageRole(s.accessRole ?? AccessRoles.None))
     : (await api.myServers()).filter((s) => s.owned);
   return servers.map((s) => ({ name: s.name, label: serverLabel(s) }));
 }
@@ -52,7 +56,7 @@ export function ArchivesPage() {
     listQ.reload();
   }
 
-  const now = Date.now();
+  const now = serverNow();
   const locale = i18n.language;
   const archives = listQ.data?.backups ?? [];
   const total = listQ.data?.total ?? 0;
@@ -84,7 +88,9 @@ export function ArchivesPage() {
                     now={now}
                     locale={locale}
                     showOwner={isAdmin}
-                    targets={targetsQ.data ?? []}
+                    targets={targetsQ.data ?? undefined}
+                    targetsError={targetsQ.error}
+                    onRetryTargets={targetsQ.reload}
                     onDeleted={handleDeleted}
                   />
                 ))}
@@ -103,7 +109,9 @@ export function ArchivesPage() {
     <div className="space-y-4">
       <PageHeader title={t("archives_title")} subtitle={t("archives_subtitle")} />
       {!!listQ.error && !!listQ.data && <RefreshError error={listQ.error} />}
-      {!!targetsQ.error && <RefreshError error={targetsQ.error} />}
+      {!!targetsQ.error && (
+        <RetryNote message={t("restore_targets_failed", { reason: humanizeError(targetsQ.error) })} onRetry={targetsQ.reload} />
+      )}
       {msg && <MessageLine kind={msg.kind} message={msg.text} />}
       {renderContent()}
     </div>
@@ -116,13 +124,17 @@ function ArchiveRow({
   locale,
   showOwner,
   targets,
+  targetsError,
+  onRetryTargets,
   onDeleted,
 }: {
   b: BackupView;
   now: number;
   locale: string;
   showOwner: boolean;
-  targets: RestoreTarget[];
+  targets: RestoreTarget[] | undefined;
+  targetsError: unknown;
+  onRetryTargets: () => void;
   onDeleted: (gone: boolean) => void;
 }) {
   const { t } = useTranslation("backups");
@@ -137,7 +149,17 @@ function ArchiveRow({
       );
     }
     if (expired) return null;
-    return <RestoreControls backup={b} now={now} locale={locale} buttonVariant="outline" targets={targets} />;
+    return (
+      <RestoreControls
+        backup={b}
+        now={now}
+        locale={locale}
+        buttonVariant="outline"
+        targets={targets}
+        targetsError={targetsError}
+        onRetryTargets={onRetryTargets}
+      />
+    );
   }
 
   return (

@@ -9,19 +9,21 @@ import { shownPhase } from "@/components/phase.utils";
 import { NotYours } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
-import { wait } from "@/lib/clock";
+import { serverNow, wait } from "@/lib/clock";
 import { awaitExport, retryTransient, saveDownload } from "@/lib/download";
 import { useAsync, usePolling, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
 import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
-import type { BackupView } from "@/lib/types";
+import type { BackupView, ServerJob } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
 import { BackupJobHistoryCard } from "./backups/BackupJobHistoryCard";
 import type { ExportTarget } from "./backups/BackupRow";
 import { BackupsTableCard } from "./backups/BackupsTableCard";
-import { BACKUP_PAGE_SIZE, jobReason, liveBackupTitle, worldExportTitle } from "./backups/backups.utils";
+import { BACKUP_PAGE_SIZE, backupEnded, jobReason, liveBackupTitle, worldExportTitle } from "./backups/backups.utils";
 
 const JOBS_POLL_MS = 5000;
+/** Finds backups that a schedule or another person starts while the page is open. */
+const IDLE_JOBS_POLL_MS = 30_000;
 const PACK_POLL_MS = 3000;
 const PACK_UNSEEN_LIMIT = 10;
 
@@ -61,16 +63,15 @@ export function ServerBackups() {
     coalesce: true,
   });
   const jobActive = (jobsQ.data ?? []).some((j) => j.state === "running" || j.then_restore === "pending");
-  usePolling(jobsQ.reload, jobActive ? JOBS_POLL_MS : null);
-  const runningBackups = useRef<Set<string>>(new Set());
+  const idlePoll = canOperate ? IDLE_JOBS_POLL_MS : null;
+  usePolling(jobsQ.reload, jobActive ? JOBS_POLL_MS : idlePoll);
+  const seenJobs = useRef<ServerJob[] | null>(null);
   const reloadBackups = backupsQ.reload;
   useEffect(() => {
-    const now = new Set(
-      (jobsQ.data ?? []).filter((j) => j.kind === "backup" && j.state === "running").map((j) => j.name),
-    );
-    const finished = [...runningBackups.current].some((n) => !now.has(n));
-    runningBackups.current = now;
-    if (finished) reloadBackups();
+    if (!jobsQ.data) return;
+    const before = seenJobs.current;
+    seenJobs.current = jobsQ.data;
+    if (before && backupEnded(before, jobsQ.data)) reloadBackups();
   }, [jobsQ.data, reloadBackups]);
 
   const [backingUp, setBackingUp] = useState(false);
@@ -188,7 +189,7 @@ export function ServerBackups() {
     }
   }
 
-  const now = Date.now();
+  const now = serverNow();
   const locale = i18n.language;
   const all = [...(backupsQ.data?.backups ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const total = backupsQ.data?.total ?? 0;

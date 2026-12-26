@@ -8,9 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
 import { formatAbsolute } from "@/lib/format";
-import { useAsync, useAsyncAction, useRefreshSignal } from "@/lib/hooks";
+import { useAsync, useRefreshSignal, useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
 import type { UpdateWindow } from "@/lib/types";
 import { browserZone, localInput } from "@/pages/schedules/schedule.utils";
 import { PanelUpdateCard } from "../PanelUpdateCard";
@@ -29,11 +30,13 @@ const inputOf = (instant: string | null) => (instant ? localInput(instant, brows
 export function UpdateWindowSection({ cluster }: { cluster: boolean }) {
   const { t, i18n } = useTranslation("admin");
   const { data, error, loading, reload } = useAsync(api.getUpdateWindow, []);
-  const { run, message, setMessage } = useAsyncAction();
+  const [message, setMessage] = useState<ActionMessage | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [pending, setPending] = useState<"save" | "clear" | null>(null);
+  const busy = pending !== null || loading;
   const dirty = data !== null && (start !== inputOf(data.start) || end !== inputOf(data.end));
+  useUnsavedGuard(dirty);
   useRefreshSignal(reload, dirty);
 
   useEffect(() => {
@@ -45,13 +48,22 @@ export function UpdateWindowSection({ cluster }: { cluster: boolean }) {
   if (loading && !data) return <Loading />;
   if (error) return <ErrorState error={error} onRetry={reload} />;
 
-  const status = windowStatus(data, Date.now());
+  const status = windowStatus(data, serverNow());
 
   async function store(action: "save" | "clear", window: UpdateWindow) {
     setPending(action);
-    const stored = await run(() => api.setUpdateWindow(window), t(`updates_${action}_success`));
-    setPending(null);
-    if (stored) reload();
+    setMessage(null);
+    try {
+      await api.setUpdateWindow({ ...window, revision: data?.revision });
+      setMessage({ kind: "success", text: t(`updates_${action}_success`) });
+      reload();
+    } catch (err) {
+      const conflict = errorCode(err) === "conflict";
+      setMessage({ kind: "error", text: conflict ? t("host_settings_changed") : humanizeError(err) });
+      if (conflict) reload();
+    } finally {
+      setPending(null);
+    }
   }
 
   function submit(e: SubmitEvent) {
@@ -111,7 +123,7 @@ export function UpdateWindowSection({ cluster }: { cluster: boolean }) {
                   type="datetime-local"
                   value={start}
                   onChange={(e) => setStart(e.target.value)}
-                  disabled={pending !== null}
+                  disabled={busy}
                   required
                 />
               </FormField>
@@ -121,7 +133,7 @@ export function UpdateWindowSection({ cluster }: { cluster: boolean }) {
                   type="datetime-local"
                   value={end}
                   onChange={(e) => setEnd(e.target.value)}
-                  disabled={pending !== null}
+                  disabled={busy}
                   required
                 />
               </FormField>
@@ -134,7 +146,7 @@ export function UpdateWindowSection({ cluster }: { cluster: boolean }) {
             {message && <MessageLine kind={message.kind} message={message.text} />}
 
             <div className="flex flex-wrap gap-3 pt-2">
-              <Button type="submit" loading={pending === "save"} disabled={pending !== null}>
+              <Button type="submit" loading={pending === "save"} disabled={busy}>
                 {t("updates_submit_btn")}
               </Button>
               {status !== "unset" && (
@@ -142,7 +154,7 @@ export function UpdateWindowSection({ cluster }: { cluster: boolean }) {
                   variant="outline"
                   className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/20"
                   loading={pending === "clear"}
-                  disabled={pending !== null}
+                  disabled={busy}
                   onClick={() => void store("clear", { start: null, end: null })}
                 >
                   {t("updates_clear_btn")}

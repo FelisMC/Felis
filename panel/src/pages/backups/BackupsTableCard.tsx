@@ -1,7 +1,9 @@
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Pagination } from "@/components/Pagination";
-import { EmptyState, ErrorState, Loading } from "@/components/States";
+import { EmptyState, ErrorState, Loading, RefreshError } from "@/components/States";
+import { isExpired } from "@/lib/format";
 import type { BackupView, ServerJob } from "@/lib/types";
 import { BackupRow, type ExportTarget } from "./BackupRow";
 import { BACKUP_PAGE_SIZE } from "./backups.utils";
@@ -54,11 +56,29 @@ export function BackupsTableCard({
   const { t } = useTranslation("backups");
 
   if (loading && !hasData) return <Loading />;
-  if (error) return <ErrorState error={error} onRetry={onRetry} />;
-  if (backups.length === 0) return <EmptyState title={t("empty_title")} hint={t("empty_hint")} />;
+  if (error && !hasData) return <ErrorState error={error} onRetry={onRetry} />;
+
+  const refreshFailed = error ? (
+    <div className="flex items-center gap-2">
+      <RefreshError error={error} className="flex-1" />
+      <Button size="sm" variant="outline" onClick={onRetry}>{t("common:try_again")}</Button>
+    </div>
+  ) : null;
+  if (backups.length === 0) {
+    return (
+      <>
+        {refreshFailed}
+        <EmptyState title={t("empty_title")} hint={t("empty_hint")} />
+      </>
+    );
+  }
+
+  // The restorable backups, known only while every backup is on this page.
+  const usable = total <= backups.length ? backups.filter((b) => !b.corrupt && !isExpired(b.expires_at, now)) : [];
 
   return (
     <>
+      {refreshFailed}
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="block w-full border-collapse text-xs md:table">
@@ -84,7 +104,7 @@ export function BackupsTableCard({
                   canRestore={canRestore}
                   serverName={serverName}
                   jobs={jobs}
-                  only={total === 1}
+                  only={usable.length === 1 && usable[0].id === b.id}
                   exporting={exporting}
                   onReloadStatus={onReloadStatus}
                   onDeleted={onDeleted}

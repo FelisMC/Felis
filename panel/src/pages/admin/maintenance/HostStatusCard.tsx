@@ -7,18 +7,30 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
 import type { HostAlert, HostOverview } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { findingHint } from "./findingHint";
 
-/** Usage bars turn amber at 80 % and red at 90 %, the watchdog's own disk thresholds. */
-function UsageBar({ used, total, label, icon: Icon, mono = false }: { used: number; total: number; label: string; icon: typeof HardDrive; mono?: boolean }) {
+interface UsageBarProps {
+  used: number;
+  total: number;
+  label: string;
+  icon: typeof HardDrive;
+  warnAbove: number;
+  criticalAbove?: number;
+  mono?: boolean;
+}
+
+/** Usage bars change colour at the shares the watchdog warns at and calls critical; memory has a warning only. */
+function UsageBar({ used, total, label, icon: Icon, warnAbove, criticalAbove, mono = false }: UsageBarProps) {
   const { t } = useTranslation("admin");
   const share = total > 0 ? Math.min(1, used / total) : 0;
   let tone = "bg-primary";
-  if (share >= 0.9) tone = "bg-destructive";
-  else if (share >= 0.8) tone = "bg-amber-500";
+  if (criticalAbove !== undefined && share > criticalAbove) tone = "bg-destructive";
+  else if (share > warnAbove) tone = "bg-amber-500";
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3 text-sm">
@@ -53,13 +65,13 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
   const [ignoring, setIgnoring] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const data = overview.data;
-  const now = Date.now();
+  const now = serverNow();
   const locale = i18n.language;
   async function setQuiet(hours: number | null) {
     setHolding(true);
     setError(null);
     try {
-      await api.holdAlerts(hours === null ? null : new Date(Date.now() + hours * 3600_000).toISOString());
+      await api.holdAlerts(hours === null ? null : new Date(serverNow() + hours * 3600_000).toISOString());
       overview.reload();
     } catch (e) {
       setError(humanizeError(e));
@@ -82,6 +94,9 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
   const summary = (a: HostAlert) => (locale.startsWith("zh") ? a.summary : a.summary_en) || a.summary_en || a.summary;
   const open = data?.alerts.filter((a) => !a.ignored) ?? [];
   const ignored = data?.ignored ?? [];
+  const watched = data?.units.some((u) => u.name === "felis-watchdog") ?? false;
+  const calm = open.length === 0 && watched && !data?.alertsError;
+  const alertsHeading = calm ? t("host_alerts_none") : t("host_alerts_title");
   const failedUnits = data?.units.filter((u) => u.active === "failed" || u.active === "inactive") ?? [];
   function unitLastRun(last: string | undefined, idle: boolean) {
     if (idle) return t("host_unit_offsite_idle");
@@ -104,19 +119,33 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
         {overview.error != null && <MessageLine kind="error" message={humanizeError(overview.error)} />}
         {data && <>
           {(data.disks.length > 0 || data.memory) && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {data.disks.map((d) => <UsageBar key={d.path} icon={HardDrive} mono label={d.path} used={d.total - d.available} total={d.total} />)}
-              {data.memory && <UsageBar icon={MemoryStick} label={t("host_memory")} used={data.memory.total - data.memory.available} total={data.memory.total} />}
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {data.disks.map((d) => (
+                  <UsageBar key={d.path} icon={HardDrive} mono label={d.path} used={d.total - d.available} total={d.total} warnAbove={0.85} criticalAbove={0.9} />
+                ))}
+                {data.memory && (
+                  <UsageBar
+                    icon={MemoryStick}
+                    label={t("host_memory")}
+                    used={data.memory.total - data.memory.available}
+                    total={data.memory.total}
+                    warnAbove={0.9}
+                  />
+                )}
+              </div>
+              {data.measuredAt && <p className="text-xs text-muted-foreground">{t("host_measured_at", { time: formatRelative(data.measuredAt, now, locale) })}</p>}
             </div>
           )}
 
           <section aria-label={t("host_alerts_title")} className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="flex items-center gap-2 text-sm font-semibold">
-                {open.length ? <AlertTriangle className="h-4 w-4 text-destructive" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 text-primary" aria-hidden="true" />}
-                {open.length ? t("host_alerts_open", { count: open.length }) : t("host_alerts_none")}
+                {open.length > 0 && <AlertTriangle className="h-4 w-4 text-destructive" aria-hidden="true" />}
+                {calm && <CheckCircle2 className="h-4 w-4 text-primary" aria-hidden="true" />}
+                {open.length ? t("host_alerts_open", { count: open.length }) : alertsHeading}
               </h3>
-              <div className="flex flex-wrap items-center gap-2">
+              {watched && <div className="flex flex-wrap items-center gap-2">
                 {data.quietUntil ? <>
                   <Badge variant="muted" className="gap-1"><BellOff className="h-3 w-3" />{t("host_quiet_until", { time: formatAbsolute(data.quietUntil, locale) })}</Badge>
                   <Button variant="outline" size="sm" disabled={holding} onClick={() => void setQuiet(null)}>{t("host_quiet_lift")}</Button>
@@ -130,9 +159,9 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                     {t("host_quiet_hold")}
                   </Button>
                 </>}
-              </div>
+              </div>}
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("host_quiet_hint")}</p>
+            {watched && <p className="text-xs leading-relaxed text-muted-foreground">{t("host_quiet_hint")}</p>}
             {data.alertsError && <MessageLine kind="error" message={t("host_alerts_unreadable", { error: data.alertsError })} />}
             {open.length > 0 && <ul className="divide-y divide-border rounded-lg border border-border">
               {open.map((a) => (
@@ -146,7 +175,7 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                       <code>{a.key}</code> · {t("host_alert_since", { time: formatRelative(a.firstSeen, now, locale) })}
                       {a.notified ? ` · ${t("host_alert_mailed", { time: formatRelative(a.notified, now, locale) })}` : ` · ${t("host_alert_pending")}`}
                     </p>
-                    {a.hint && <p className="text-xs leading-relaxed text-muted-foreground">{a.hint}</p>}
+                    {a.hint && <p className="text-xs leading-relaxed text-muted-foreground">{findingHint(a, locale.startsWith("zh"))}</p>}
                   </div>
                   {data.ignored && (
                     <Button

@@ -12,8 +12,12 @@ import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
 import type { HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
 import { cloudflareLogin, hostTaskLabels, supportsFrom, taskBadgeVariant } from "@/components/hostTask.utils";
 
-/** useHostTask starts and follows the host task of one card; onSucceeded runs once when a followed task succeeds. */
-export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void) {
+/** useHostTask starts and follows the host task of one card; onSucceeded runs once when a followed task succeeds, and matches leaves out tasks of other cards. */
+export function useHostTask(
+  actions: HostTaskAction[],
+  onSucceeded?: () => void,
+  matches: (request: NodeControlRequest) => boolean = () => true,
+) {
   const list = useAsync(api.nodeTasks, [], { coalesce: true });
   const [chosen, setChosen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -21,15 +25,18 @@ export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void)
   const awaited = useRef<string | null>(null);
   const supports = supportsFrom(list.data?.actions);
   const unsupported = actions.some((a) => !supports(a));
-  const latest = list.data?.tasks.find((t) => (actions as string[]).includes(t.request.action));
-  const id = chosen ?? latest?.id ?? null;
+  const latest = list.data?.tasks.find((t) => (actions as string[]).includes(t.request.action) && matches(t.request));
+  const own = list.data?.tasks.find((t) => t.id === chosen);
+  const superseded = !!latest && !!own && Date.parse(latest.startedAt) > Date.parse(own.startedAt);
+  const id = superseded ? latest.id : (chosen ?? latest?.id ?? null);
   const detail = useAsync(() => (id ? api.nodeTask(id) : Promise.resolve(null)), [id], { coalesce: true });
   const gone = isNotFound(detail.error);
   const task = gone ? null : detail.data;
   const running = task?.state === JobStatus.Running;
+  const pending = !!chosen && !task && !gone;
   const otherRunning = !!list.data?.tasks.some((t) => t.state === JobStatus.Running && t.id !== id);
   let pollIntervalMs = 30000;
-  if (running) {
+  if (running || pending) {
     pollIntervalMs = 2000;
   } else if (otherRunning) {
     pollIntervalMs = 5000;
@@ -40,6 +47,15 @@ export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void)
   }, pollIntervalMs);
   useRefreshSignal(list.reload);
   useRefreshSignal(detail.reload);
+  // A task started elsewhere may have ended before it is first listed here.
+  const listed = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!list.data) return;
+    const before = listed.current;
+    listed.current = latest?.id ?? null;
+    if (before === undefined || !latest || latest.id === before || latest.id === chosen) return;
+    awaited.current = latest.id;
+  }, [list.data, latest, chosen]);
   useEffect(() => {
     if (!task) return;
     if (task.state === JobStatus.Running) awaited.current = task.id;
@@ -66,7 +82,8 @@ export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void)
   return {
     available: list.data?.available === true && !unsupported,
     unsupported,
-    loading: list.loading && !list.data,
+    /** No list has been read yet; a failed read is repeated. */
+    loading: !list.data,
     listError: list.error,
     detailError: detail.error,
     task,
@@ -74,7 +91,7 @@ export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void)
     started: task?.id === chosen ? task : null,
     running,
     otherRunning,
-    busy: starting || running || otherRunning,
+    busy: starting || pending || running || otherRunning,
     starting,
     error,
     start,
@@ -153,8 +170,15 @@ export function useHostSupport() {
 }
 
 /** HostTaskNotice is the line a card shows while the host runs another task. */
-export function HostTaskNotice({ otherRunning, available, loading }: { otherRunning: boolean; available: boolean; loading: boolean }) {
+export function HostTaskNotice({ otherRunning, available, loading, listError }: {
+  otherRunning: boolean;
+  available: boolean;
+  loading: boolean;
+  /** Why the task list could not be read. */
+  listError?: unknown;
+}) {
   const { t } = useTranslation("admin");
+  if (loading && listError) return <MessageLine kind="error" message={humanizeError(listError)} />;
   if (loading) {
     return (
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -168,7 +192,7 @@ export function HostTaskNotice({ otherRunning, available, loading }: { otherRunn
   return null;
 }
 
-type HostTaskState = Pick<ReturnType<typeof useHostTask>, "otherRunning" | "available" | "loading" | "error" | "task">;
+type HostTaskState = Pick<ReturnType<typeof useHostTask>, "otherRunning" | "available" | "loading" | "listError" | "error" | "task">;
 
 /** HostTaskCard is the shell of a card that runs a host task. */
 export function HostTaskCard({ icon: Icon, title, badge, description, host, children }: {
@@ -190,7 +214,7 @@ export function HostTaskCard({ icon: Icon, title, badge, description, host, chil
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
         {children}
         {host.error && <MessageLine kind="error" message={host.error} />}
         {host.task && <HostTaskStatus task={host.task} />}

@@ -34,6 +34,17 @@ export function jobReason(t: (key: string) => string, job: ServerJob): string | 
   return job.dropped ? t(`job_dropped_${job.dropped}`) : job.message;
 }
 
+/** backupEnded reports whether a backup Job ended between two reads of the job list, including one that also began between them. */
+export function backupEnded(before: readonly ServerJob[], now: readonly ServerJob[]): boolean {
+  const isBackup = (j: ServerJob) => j.kind === "backup";
+  const alreadyEnded = new Set(before.filter((j) => isBackup(j) && j.state !== "running").map((j) => j.name));
+  const listed = new Set(now.map((j) => j.name));
+  return (
+    now.some((j) => isBackup(j) && j.state !== "running" && !alreadyEnded.has(j.name)) ||
+    before.some((j) => isBackup(j) && j.state === "running" && !listed.has(j.name))
+  );
+}
+
 /** Mirrors the backend delete gate: a running restore Job, or a safety snapshot whose restore has not started, may be reading the archive. */
 export function restoreMayRead(jobs: ServerJob[], id: string): boolean {
   return jobs.some(
