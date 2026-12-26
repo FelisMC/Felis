@@ -3,8 +3,11 @@ package offsite
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +125,71 @@ func TestSyncUploadsEmptyVolumeKeepsCopies(t *testing.T) {
 	if res.UploadObjectsPruned != 3 {
 		t.Fatalf("pruned %d, want the old version and its 2 contexts", res.UploadObjectsPruned)
 	}
+}
+
+func TestSyncUploadsReplacesTheOnlyIndexOnceDamaged(t *testing.T) {
+	for _, filled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("filled=%v", filled), func(t *testing.T) {
+			s, b, clock, dir := newUploadsSyncer(t)
+			if filled {
+				putContext(t, dir, "sub-aaa", []byte("pack a"), now.Add(-time.Hour))
+			}
+			raw := b.objs[UploadIndexes.key(runSync(t, s).UploadIndex)]
+			raw[len(raw)-1] ^= 1
+			listed := keysUnder(b, uploadBlobsDir)
+
+			if err := os.RemoveAll(filepath.Join(dir, "sub-aaa")); err != nil {
+				t.Fatal(err)
+			}
+			putContext(t, dir, "sub-bbb", []byte("pack b"), now)
+			*clock = clock.Add(time.Hour)
+			if _, err := s.Run(context.Background()); err == nil {
+				t.Fatal("Run did not report the damaged index")
+			}
+			*clock = clock.Add(time.Hour)
+			res := runSync(t, s)
+			x, err := UploadIndexes.Load(context.Background(), b, s.Key, res.UploadIndex)
+			if err != nil || !slices.Equal(slices.Collect(maps.Keys(x.Contexts)), []string{"sub-bbb"}) {
+				t.Fatalf("newest index = %+v, %v; want sub-bbb", x, err)
+			}
+			for _, key := range listed {
+				if _, ok := b.objs[key]; !ok {
+					t.Errorf("%s, which the damaged version lists, was pruned", key)
+				}
+			}
+		})
+	}
+}
+
+func TestForBundleHoldsWhatItsDatabaseLists(t *testing.T) {
+	ctx := context.Background()
+	s, b, clock, dir := newUploadsSyncer(t)
+	putContext(t, dir, "sub-aaa", []byte("pack a"), now.Add(-time.Hour))
+	first := runSync(t, s).UploadIndex
+	if err := os.RemoveAll(filepath.Join(dir, "sub-aaa")); err != nil {
+		t.Fatal(err)
+	}
+	*clock = now.Add(time.Hour)
+	runSync(t, s)
+	putContext(t, dir, "sub-ccc", []byte("pack c"), now)
+	*clock = now.Add(2 * time.Hour)
+	runSync(t, s)
+
+	check := func(name string, taken time.Time, unread int, want ...string) {
+		t.Helper()
+		x, lost, err := UploadIndexes.ForBundle(ctx, b, s.Key, taken)
+		if err != nil || len(lost) != unread {
+			t.Fatalf("%s: unread versions %v, %v; want %d", name, lost, err, unread)
+		}
+		if got := slices.Sorted(maps.Keys(x.Contexts)); !slices.Equal(got, want) {
+			t.Errorf("%s: uploads = %v, want %v", name, got, want)
+		}
+	}
+	check("bundle from before the volume was emptied", now.Add(30*time.Minute), 0, "sub-aaa", "sub-ccc")
+	check("bundle of the emptied volume", now.Add(90*time.Minute), 0, "sub-ccc")
+	check("bundle older than every version", now.Add(-time.Hour), 0, "sub-aaa", "sub-ccc")
+	b.objs[UploadIndexes.key(first)] = []byte("damaged")
+	check("damaged version", now.Add(30*time.Minute), 1, "sub-ccc")
 }
 
 func TestFetchUploadsRestores(t *testing.T) {

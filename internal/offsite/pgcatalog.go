@@ -9,13 +9,31 @@ import (
 type PGCatalog struct{ DB *sql.DB }
 
 func (c PGCatalog) PendingWorlds(ctx context.Context) ([]WorldBackup, error) {
-	return c.query(ctx, `SELECT id, server_name, backup_ref, COALESCE(sha256, ''), created_at FROM world_backups
+	return c.query(ctx, `SELECT id, server_name, backup_ref, COALESCE(sha256, ''), created_at, corrupt_at IS NOT NULL FROM world_backups
 		WHERE status = 'present' AND offsite_at IS NULL AND corrupt_at IS NULL ORDER BY created_at`)
 }
 
 func (c PGCatalog) PresentWorlds(ctx context.Context) ([]WorldBackup, error) {
-	return c.query(ctx, `SELECT id, server_name, backup_ref, COALESCE(sha256, ''), created_at FROM world_backups
+	return c.query(ctx, `SELECT id, server_name, backup_ref, COALESCE(sha256, ''), created_at, corrupt_at IS NOT NULL FROM world_backups
 		WHERE status = 'present' ORDER BY created_at`)
+}
+
+func (c PGCatalog) HasServers(ctx context.Context) (bool, error) {
+	var found bool
+	err := c.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM servers WHERE deleted_at IS NULL)`).Scan(&found)
+	return found, err
+}
+
+func (c PGCatalog) MarkCorrupt(ctx context.Context, id string, at time.Time) error {
+	_, err := c.DB.ExecContext(ctx,
+		`UPDATE world_backups SET corrupt_at = $2 WHERE id = $1 AND status = 'present' AND corrupt_at IS NULL`, id, at)
+	return err
+}
+
+func (c PGCatalog) MarkVerified(ctx context.Context, id string, at time.Time) error {
+	_, err := c.DB.ExecContext(ctx,
+		`UPDATE world_backups SET corrupt_at = NULL, verified_at = $2 WHERE id = $1 AND status = 'present'`, id, at)
+	return err
 }
 
 func (c PGCatalog) query(ctx context.Context, q string, args ...any) ([]WorldBackup, error) {
@@ -27,7 +45,7 @@ func (c PGCatalog) query(ctx context.Context, q string, args ...any) ([]WorldBac
 	var out []WorldBackup
 	for rows.Next() {
 		var w WorldBackup
-		if err := rows.Scan(&w.ID, &w.Server, &w.Ref, &w.SHA256, &w.Created); err != nil {
+		if err := rows.Scan(&w.ID, &w.Server, &w.Ref, &w.SHA256, &w.Created, &w.Corrupt); err != nil {
 			return nil, err
 		}
 		out = append(out, w)

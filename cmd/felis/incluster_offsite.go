@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -17,9 +16,6 @@ import (
 	"felis.lolicon.best/internal/platform"
 
 	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -149,15 +145,17 @@ func (c *inClusterNodeControl) configureOffsite(ctx context.Context, req nodecon
 		}
 		keep = n
 	}
+	if _, err := c.restoreKeys(ctx, offsiteSecret); err != nil {
+		return err
+	}
 	cfg, sec, err := c.loadClusterConfig(ctx)
 	if err != nil {
 		return err
 	}
-	kept, err := c.offsiteSecretData(ctx)
+	data, err := c.secretData(ctx, offsiteSecret)
 	if err != nil {
 		return err
 	}
-	data := maps.Clone(kept)
 	if s["accessKey"] != "" && s["secretKey"] != "" {
 		data[offsiteAccessKeyKey], data[offsiteSecretKeyKey] = []byte(s["accessKey"]), []byte(s["secretKey"])
 	}
@@ -198,12 +196,9 @@ func (c *inClusterNodeControl) configureOffsite(ctx context.Context, req nodecon
 		}
 		fmt.Fprintf(out, "%d world archives wait for a copy to this bucket\n", n)
 	}
-	if err := c.keepOffsiteSecret(ctx, data); err != nil {
-		return fmt.Errorf("keep the off-site credentials in Secret %s: %w", offsiteSecret, err)
-	}
 	cfg.Offsite = target
-	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
-		return errors.Join(err, c.keepOffsiteSecret(ctx, kept))
+	if err := c.saveTarget(ctx, sec, cfg, offsiteSecret, data); err != nil {
+		return err
 	}
 	fmt.Fprintln(out, "[offsite] written to the install's configuration")
 	if generated {
@@ -229,38 +224,6 @@ func checkOffsiteTarget(ctx context.Context, target config.OffsiteConfig, data m
 	return verdict, offsite.ProbeWrite(ctx, env.bucket)
 }
 
-func (c *inClusterNodeControl) offsiteSecretData(ctx context.Context) (map[string][]byte, error) {
-	var sec corev1.Secret
-	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: offsiteSecret}, &sec)
-	if apierrors.IsNotFound(err) {
-		return map[string][]byte{}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read Secret %s: %w", offsiteSecret, err)
-	}
-	if sec.Data == nil {
-		return map[string][]byte{}, nil
-	}
-	return sec.Data, nil
-}
-
-func (c *inClusterNodeControl) keepOffsiteSecret(ctx context.Context, data map[string][]byte) error {
-	var sec corev1.Secret
-	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: offsiteSecret}, &sec)
-	if apierrors.IsNotFound(err) {
-		return c.cl.Create(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: c.controlNS, Name: offsiteSecret},
-			Type:       corev1.SecretTypeOpaque,
-			Data:       data,
-		})
-	}
-	if err != nil {
-		return err
-	}
-	sec.Data = data
-	return c.cl.Update(ctx, &sec)
-}
-
 // disableOffsite drops [offsite]; Secret felis-offsite stays, since it holds the key the copies already in the bucket are sealed with.
 func (c *inClusterNodeControl) disableOffsite(ctx context.Context, stage func(string), out io.Writer) error {
 	stage("configure")
@@ -280,6 +243,14 @@ func (c *inClusterNodeControl) disableOffsite(ctx context.Context, stage func(st
 func (c *inClusterNodeControl) rebuild(ctx context.Context, taskID string, p map[string]string, stage func(string), out io.Writer) error {
 	if err := c.requireOffsite(ctx); err != nil {
 		return err
+	}
+	running, err := c.runningOffsiteSync(ctx)
+	if err != nil {
+		return err
+	}
+	if running != "" {
+		return fmt.Errorf("nothing was rebuilt: off-site copy Job %s is still running and uses the database; "+
+			"start the rebuild again once it has ended, or end it on the host with: sudo k3s kubectl -n %s delete job %s", running, c.controlNS, running)
 	}
 	job, err := c.rebuildJob(ctx, taskID, p)
 	if err != nil {
@@ -312,6 +283,9 @@ func (c *inClusterNodeControl) mirrorRebuiltTools(ctx context.Context, out io.Wr
 	fmt.Fprintln(out, "custom images: a Job is copying the build tools into the registry")
 }
 
+// longestRebuild ends a rebuild Job whose pod never starts; each of its three pods stops by itself after 12 hours.
+const longestRebuild = 48 * time.Hour
+
 // rebuildJob runs restore-host as felis-offsite-restore; the felis-api-jobs policy admits its flags only in this order.
 func (c *inClusterNodeControl) rebuildJob(ctx context.Context, taskID string, p map[string]string) (*batchv1.Job, error) {
 	args := []string{"restore-host", "-cluster", "-config", dbJobConfig, "-yes", "-task", taskID}
@@ -324,23 +298,28 @@ func (c *inClusterNodeControl) rebuildJob(ctx context.Context, taskID string, p 
 	if p["force"] == "true" {
 		args = append(args, "-force")
 	}
-	return c.cronJobRun(ctx, c.offsiteCronJob, rebuildJobName(taskID), args, rebuildAccount, 0)
+	job, err := c.cronJobRun(ctx, c.offsiteCronJob, rebuildJobName(taskID), args, rebuildAccount, 2)
+	if err != nil {
+		return nil, err
+	}
+	job.Spec.ActiveDeadlineSeconds = new(int64(longestRebuild / time.Second))
+	return job, nil
 }
 
 func (c *inClusterNodeControl) OffsiteKey(ctx context.Context) (string, error) {
-	data, err := c.offsiteSecretData(ctx)
+	data, err := c.secretData(ctx, offsiteSecret)
 	if err != nil {
 		return "", err
 	}
 	if len(data[offsiteKeyKey]) == 0 {
-		return "", nodecontrol.ErrNotFound
+		return "", nodecontrol.ErrNoOffsiteKey
 	}
 	return string(data[offsiteKeyKey]), nil
 }
 
 func (c *inClusterNodeControl) offsiteOverview(ctx context.Context, o config.OffsiteConfig) hostOffsite {
 	out := hostOffsite{Configured: o.Enabled(), Endpoint: o.Endpoint, Bucket: o.Bucket, Region: o.Region, Prefix: o.Prefix, DBKeep: o.DBKeep}
-	data, err := c.offsiteSecretData(ctx)
+	data, err := c.secretData(ctx, offsiteSecret)
 	if err != nil {
 		out.Error = err.Error()
 		return out

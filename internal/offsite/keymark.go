@@ -62,6 +62,22 @@ type firstSegment struct{}
 
 func (firstSegment) Write([]byte) (int, error) { return 0, errOpened }
 
+// opensAny reports whether the key decrypts the start of one of the first keyTries objects.
+func opensAny(ctx context.Context, b Bucket, key []byte, objs []string) bool {
+	for _, o := range objs[:min(len(objs), keyTries)] {
+		rc, err := b.Get(ctx, o)
+		if err != nil {
+			continue
+		}
+		err = DecryptObject(firstSegment{}, rc, key, o)
+		rc.Close()
+		if errors.Is(err, errOpened) {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckKey performs no writes and returns ErrKeyMismatch for a different encryption key.
 func CheckKey(ctx context.Context, b Bucket, key []byte) (KeyFit, error) {
 	mine := KeyID(key)

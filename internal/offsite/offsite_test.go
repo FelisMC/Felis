@@ -199,12 +199,35 @@ type row struct {
 	offsite time.Time
 }
 
-type fakeCatalog struct{ rows []*row }
+type fakeCatalog struct {
+	rows    []*row
+	servers bool
+}
+
+func (c *fakeCatalog) HasServers(context.Context) (bool, error) { return c.servers, nil }
+
+func (c *fakeCatalog) MarkCorrupt(_ context.Context, id string, _ time.Time) error {
+	c.setCorrupt(id, true)
+	return nil
+}
+
+func (c *fakeCatalog) MarkVerified(_ context.Context, id string, _ time.Time) error {
+	c.setCorrupt(id, false)
+	return nil
+}
+
+func (c *fakeCatalog) setCorrupt(id string, corrupt bool) {
+	for _, r := range c.rows {
+		if r.ID == id {
+			r.Corrupt = corrupt
+		}
+	}
+}
 
 func (c *fakeCatalog) PendingWorlds(context.Context) ([]WorldBackup, error) {
 	var out []WorldBackup
 	for _, r := range c.rows {
-		if r.status == "present" && r.offsite.IsZero() {
+		if r.status == "present" && r.offsite.IsZero() && !r.Corrupt {
 			out = append(out, r.WorldBackup)
 		}
 	}
@@ -523,11 +546,98 @@ func TestEncryptObjectBindsObjectKey(t *testing.T) {
 	}
 }
 
-func TestFetchWorldsRejectsSwappedOrTamperedDigest(t *testing.T) {
-	sumHex := func(b []byte) string {
-		s := sha256.Sum256(b)
-		return hex.EncodeToString(s[:])
+func sumHex(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+func TestSyncDBKeepsOldBundlesUntilNewOnesAreCopied(t *testing.T) {
+	s, b := newSyncer(t, &fakeCatalog{})
+	copied := []string{"felis-db-20260922T030000Z-daily.tar", "felis-db-20260923T030000Z-daily.tar"}
+	for _, name := range copied {
+		b.objs[DBKey(name)] = []byte("copied")
 	}
+	fresh := "felis-db-20260924T030000Z-daily.tar"
+	writeFile(t, s.DBDir, fresh, 50)
+	b.putErr[DBKey(fresh)] = errors.New("quota exceeded")
+
+	res, err := s.Run(context.Background())
+	if err == nil {
+		t.Fatal("run reported success despite a failed upload")
+	}
+	if got := dbKeys(b); !slices.Equal(got, copied) {
+		t.Fatalf("bucket bundles = %v, want %v kept", got, copied)
+	}
+	if res.RemoteDB != 2 || res.NewestDB != copied[1] {
+		t.Fatalf("result = %+v, want 2 bundles held, %s newest", res, copied[1])
+	}
+}
+
+func TestSyncKeepsTheGoodCopyOfADamagedArchive(t *testing.T) {
+	whole := make([]byte, segmentSize+100)
+	rand.Read(whole)
+	flipped := bytes.Clone(whole)
+	flipped[10] ^= 1
+	for name, damaged := range map[string][]byte{"cut short": whole[:segmentSize], "changed": append(flipped, 'x')} {
+		t.Run(name, func(t *testing.T) {
+			cat := &fakeCatalog{rows: []*row{
+				{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz", SHA256: sumHex(whole)}, status: "present"},
+			}}
+			s, b := newSyncer(t, cat)
+			const key = "worlds/alpha-1.tar.gz.fenc"
+			b.objs[key] = seal(t, whole, s.Key, key)
+			if err := os.WriteFile(filepath.Join(s.ArchiveDir, "alpha-1.tar.gz"), damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := s.Run(context.Background()); err == nil {
+				t.Error("run reported success despite a damaged archive")
+			}
+			var out bytes.Buffer
+			if err := DecryptObject(&out, bytes.NewReader(b.objs[key]), s.Key, key); err != nil || !bytes.Equal(out.Bytes(), whole) {
+				t.Fatalf("the good copy was replaced (err %v)", err)
+			}
+			if !cat.rows[0].offsite.IsZero() {
+				t.Error("the damaged archive was recorded as copied")
+			}
+			if !cat.rows[0].Corrupt {
+				t.Error("the damaged archive is not marked as damaged")
+			}
+
+			sent := len(b.started)
+			if _, err := s.Run(context.Background()); err != nil || len(b.started) != sent {
+				t.Errorf("second run = %v, uploads %v; want the damaged archive left out", err, b.started[sent:])
+			}
+		})
+	}
+}
+
+func TestFetchWorldsClearsTheDamageMarkOfIntactArchives(t *testing.T) {
+	world := func(id string, data []byte) *row {
+		return &row{WorldBackup: WorldBackup{ID: id, Server: id, Ref: "/a/" + id + ".tar.gz", SHA256: sumHex(data), Corrupt: true}, status: "present"}
+	}
+	data := []byte("a world")
+	cat := &fakeCatalog{rows: []*row{world("restored", data), world("intact", data), world("broken", data)}}
+	s, b := newSyncer(t, cat)
+	const key = "worlds/restored.tar.gz.fenc"
+	b.objs[key] = seal(t, data, s.Key, key)
+	for name, content := range map[string][]byte{"intact.tar.gz": data, "broken.tar.gz": []byte("a w0rld")} {
+		if err := os.WriteFile(filepath.Join(s.ArchiveDir, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := FetchWorlds(context.Background(), b, cat, s.Key, DirArchives(s.ArchiveDir), nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{false, false, true} {
+		if r := cat.rows[i]; r.Corrupt != want {
+			t.Errorf("archive %s marked as damaged = %v, want %v", r.ID, r.Corrupt, want)
+		}
+	}
+}
+
+func TestFetchWorldsRejectsSwappedOrTamperedDigest(t *testing.T) {
 	alpha := []byte("alpha-world-bytes")
 	beta := []byte("beta-world-bytes")
 	cat := &fakeCatalog{rows: []*row{
@@ -544,8 +654,8 @@ func TestFetchWorldsRejectsSwappedOrTamperedDigest(t *testing.T) {
 	b.objs["worlds/beta-2.tar.gz.fenc"] = b.objs["worlds/alpha-1.tar.gz.fenc"]
 	fresh := t.TempDir()
 	res, err := FetchWorlds(context.Background(), b, cat, s.Key, DirArchives(fresh), nil)
-	if err == nil || len(res.Failures) != 1 || !strings.Contains(res.Failures[0], "beta-2.tar.gz") {
-		t.Fatalf("swapped v2 fetch = %+v, %v; want failure on beta", res, err)
+	if !errors.Is(err, ErrIncomplete) || len(res.Unreadable) != 1 || !strings.Contains(res.Unreadable[0], "beta-2.tar.gz") {
+		t.Fatalf("swapped v2 fetch = %+v, %v; want beta reported as damaged", res, err)
 	}
 	if _, err := os.Stat(filepath.Join(fresh, "beta-2.tar.gz")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("swapped v2 world written to disk: %v", err)
@@ -556,8 +666,8 @@ func TestFetchWorldsRejectsSwappedOrTamperedDigest(t *testing.T) {
 	legacyBucket.objs["worlds/beta-2.tar.gz.fenc"] = sealFirstFormat(t, alpha, s.Key)
 	legacyDir := t.TempDir()
 	res, err = FetchWorlds(context.Background(), legacyBucket, cat, s.Key, DirArchives(legacyDir), nil)
-	if err == nil || len(res.Failures) != 1 || !strings.Contains(res.Failures[0], "catalog records") {
-		t.Fatalf("swapped v1 fetch = %+v, %v; want digest mismatch failure", res, err)
+	if !errors.Is(err, ErrIncomplete) || len(res.Unreadable) != 1 || !strings.Contains(res.Unreadable[0], "catalog records") {
+		t.Fatalf("swapped v1 fetch = %+v, %v; want a digest mismatch reported as damage", res, err)
 	}
 	if _, err := os.Stat(filepath.Join(legacyDir, "beta-2.tar.gz")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("swapped v1 world written to disk: %v", err)

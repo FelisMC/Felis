@@ -101,7 +101,7 @@ func TestChooseDB(t *testing.T) {
 		},
 		{
 			what: "at most three named", bundles: []put{{5, c(9, 9)}, {4, c(8, 8)}, {3, c(7, 7)}, {2, c(6, 6)}, {1, c(0, 0)}},
-			pick: -1, named: []int{3, 2, 1}, unnamed: []int{0}, says: []string{"felis offsite list"},
+			pick: -1, named: []int{3, 2, 1}, unnamed: []int{0}, says: []string{"List bucket contents"},
 		},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
@@ -170,13 +170,13 @@ func TestChooseDB(t *testing.T) {
 func TestChooseDBRejectsRenamedBundle(t *testing.T) {
 	key := testKey(t)
 	oldTime := dbT0.AddDate(0, 0, -5)
-	fakeFuture := dbbackup.BundleName(time.Date(2099, 12, 31, 23, 59, 59, 0, time.UTC), dbbackup.LabelDaily)
+	newerName := dbbackup.BundleName(dbT0.AddDate(0, 0, 1), dbbackup.LabelDaily)
 	oldPlain := dbBundle(t, oldTime, &dbbackup.Counts{Users: 5, Servers: 3}, 100)
 
-	t.Run("legacy v1 bundle renamed to future timestamp", func(t *testing.T) {
+	t.Run("legacy v1 bundle renamed to a newer timestamp", func(t *testing.T) {
 		b := newMemBucket()
 		putDB(t, b, key, 0, &dbbackup.Counts{Users: 10, Servers: 5})
-		b.objs[DBKey(fakeFuture)] = sealFirstFormat(t, oldPlain, key)
+		b.objs[DBKey(newerName)] = sealFirstFormat(t, oldPlain, key)
 		if name, _, err := ChooseDB(context.Background(), b, key); err == nil || !strings.Contains(err.Error(), "does not match its object name") {
 			t.Fatalf("ChooseDB = %q, %v; want manifest mismatch error", name, err)
 		}
@@ -191,14 +191,14 @@ func TestChooseDBRejectsRenamedBundle(t *testing.T) {
 		}
 	})
 
-	t.Run("v2 object copied to future name", func(t *testing.T) {
+	t.Run("v2 object copied to a newer name", func(t *testing.T) {
 		b := newMemBucket()
 		oldName := dbbackup.BundleName(oldTime, dbbackup.LabelDaily)
 		var sealed bytes.Buffer
 		if err := EncryptObject(&sealed, bytes.NewReader(oldPlain), key, DBKey(oldName)); err != nil {
 			t.Fatal(err)
 		}
-		b.objs[DBKey(fakeFuture)] = sealed.Bytes()
+		b.objs[DBKey(newerName)] = sealed.Bytes()
 		if name, _, err := ChooseDB(context.Background(), b, key); !errors.Is(err, ErrAuth) {
 			t.Fatalf("ChooseDB = %q, %v; want ErrAuth", name, err)
 		}

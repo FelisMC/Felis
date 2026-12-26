@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/dbbackup"
 )
 
 const (
@@ -19,18 +21,21 @@ const (
 // IndexHistory is how long replaced index versions and their objects stay, so a rebuilt, still empty host cannot prune the copies it needs.
 const IndexHistory = 14 * 24 * time.Hour
 
-// ErrNoUploadIndex means no sync has copied an uploads volume, as on a platform where nothing was ever uploaded.
-var ErrNoUploadIndex = errors.New("the bucket holds no uploads index: no sync has copied the uploads volume yet")
+var (
+	// ErrNoImageIndex means no sync has reached the registry step yet.
+	ErrNoImageIndex = errors.New("the bucket holds no registry index: no sync has copied images yet")
+	// ErrNoUploadIndex means no sync has copied an uploads volume, as on a platform where nothing was ever uploaded.
+	ErrNoUploadIndex = errors.New("the bucket holds no uploads index: no sync has copied the uploads volume yet")
+)
 
 var (
 	ImageIndexes = IndexKind[*ImageIndex]{
 		name: "registry index", dir: imageIndexDir, objects: []string{imageBlobsDir, imageManifestsDir},
-		maxBytes: 64 << 20, empty: newImageIndex,
-		missing: errors.New("the bucket holds no registry index: no sync has copied images yet"),
+		maxBytes: 64 << 20, empty: newImageIndex, merge: mergeImages, missing: ErrNoImageIndex,
 	}
 	UploadIndexes = IndexKind[*UploadIndex]{
 		name: "uploads index", dir: uploadIndexDir, objects: []string{uploadBlobsDir},
-		maxBytes: 16 << 20, empty: newUploadIndex, missing: ErrNoUploadIndex,
+		maxBytes: 16 << 20, empty: newUploadIndex, merge: mergeUploads, missing: ErrNoUploadIndex,
 	}
 )
 
@@ -48,23 +53,31 @@ type IndexKind[T Index] struct {
 	objects  []string // key prefixes of the objects the index refers to
 	maxBytes int64
 	empty    func(at time.Time) T
+	merge    func(into, later T)
 	missing  error
 }
 
 func (k IndexKind[T]) key(stamp string) string { return k.dir + stamp + indexExt }
 
-// stamps returns the versions among the keys, oldest first.
-func (k IndexKind[T]) stamps(keys map[string]int64) []string {
-	var out []string
+// stamps returns the versions among the keys, oldest first, with postdated ones before all others.
+func (k IndexKind[T]) stamps(keys map[string]int64, now time.Time) []string {
+	var postdated, out []string
 	for key := range keys {
 		stamp, isIndex := strings.CutPrefix(key, k.dir)
 		stamp, isJSON := strings.CutSuffix(stamp, indexExt)
-		if _, err := time.Parse(indexStampLayout, stamp); isIndex && isJSON && err == nil {
-			out = append(out, stamp)
+		at, err := time.Parse(indexStampLayout, stamp)
+		if !isIndex || !isJSON || err != nil {
+			continue
 		}
+		if dbbackup.Postdated(at, now) {
+			postdated = append(postdated, stamp)
+			continue
+		}
+		out = append(out, stamp)
 	}
+	slices.Sort(postdated)
 	slices.Sort(out)
-	return out
+	return append(postdated, out...)
 }
 
 // Versions lists the versions in the bucket, oldest first.
@@ -77,7 +90,7 @@ func (k IndexKind[T]) Versions(ctx context.Context, b Bucket) ([]string, error) 
 	for _, o := range objs {
 		keys[o.Key] = o.Size
 	}
-	return k.stamps(keys), nil
+	return k.stamps(keys, time.Now()), nil
 }
 
 func (k IndexKind[T]) Load(ctx context.Context, b Bucket, sealKey []byte, stamp string) (T, error) {
@@ -87,9 +100,52 @@ func (k IndexKind[T]) Load(ctx context.Context, b Bucket, sealKey []byte, stamp 
 		return x, err
 	}
 	if err := json.Unmarshal(raw, x); err != nil {
-		return x, fmt.Errorf("%s %s: %w", k.name, stamp, err)
+		return x, damaged("%s %s: %v", k.name, stamp, err)
 	}
 	return x, nil
+}
+
+// ForBundle merges the version in force when a database bundle was taken with every later one, and also returns the versions it could not read.
+func (k IndexKind[T]) ForBundle(ctx context.Context, b Bucket, sealKey []byte, taken time.Time) (T, []string, error) {
+	x := k.empty(time.Time{})
+	versions, err := k.Versions(ctx, b)
+	if err != nil {
+		return x, nil, err
+	}
+	if len(versions) == 0 {
+		return x, nil, k.missing
+	}
+	from := inForce(versions, taken)
+	// The newest readable version before a damaged one in force is the closest state left.
+	for ; from > 0; from-- {
+		if _, err := k.Load(ctx, b, sealKey, versions[from]); !unreadable(err) {
+			break
+		}
+	}
+	var damagedVersions []string
+	for _, v := range versions[from:] {
+		later, err := k.Load(ctx, b, sealKey, v)
+		if unreadable(err) {
+			damagedVersions = append(damagedVersions, fmt.Sprintf("%s %s: %v", k.name, v, err))
+			continue
+		}
+		if err != nil {
+			return x, nil, err
+		}
+		k.merge(x, later)
+	}
+	return x, damagedVersions, nil
+}
+
+// inForce returns the position of the newest version not later than at, or 0 when all are later.
+func inForce(versions []string, at time.Time) int {
+	stamp := at.UTC().Format(indexStampLayout)
+	for i, v := range slices.Backward(versions) {
+		if v <= stamp {
+			return i
+		}
+	}
+	return 0
 }
 
 // Choose loads version at, or the newest one unless it is empty while older versions hold data: a rebuilt host records that before its restore.
@@ -131,17 +187,32 @@ func (k IndexKind[T]) Choose(ctx context.Context, b Bucket, sealKey []byte, at s
 		k.name, newest, strings.Join(older, ", "))
 }
 
-// latest loads the newest of versions, or an empty index when there is none.
-func (k IndexKind[T]) latest(ctx context.Context, s *Syncer, versions []string) (T, error) {
-	if len(versions) == 0 {
-		return k.empty(time.Time{}), nil
+// latest loads the newest undamaged version, or an empty index when there is none; its first error is the damage it passed over, its second ends the step.
+func (k IndexKind[T]) latest(ctx context.Context, s *Syncer, versions []string, remote map[string]int64) (T, error, error) {
+	var damage error
+	for _, v := range slices.Backward(versions) {
+		x, err := k.Load(ctx, s.Bucket, s.Key, v)
+		if err == nil {
+			return x, damage, nil
+		}
+		err = fmt.Errorf("read the %s %s from the bucket: %w", k.name, v, err)
+		if !damagedCopy(err) {
+			return x, nil, err
+		}
+		if damage == nil {
+			damage = err
+		}
 	}
-	newest := versions[len(versions)-1]
-	x, err := k.Load(ctx, s.Bucket, s.Key, newest)
-	if err != nil {
-		return x, fmt.Errorf("read the %s %s from the bucket: %w", k.name, newest, err)
+	if damage != nil && !k.keyFits(ctx, s, remote) {
+		return k.empty(time.Time{}), nil, damage
 	}
-	return x, nil
+	return k.empty(time.Time{}), damage, nil
+}
+
+// keyFits reports whether the key opens an object of this kind, or the bucket holds none that a wrong key could lose.
+func (k IndexKind[T]) keyFits(ctx context.Context, s *Syncer, remote map[string]int64) bool {
+	objs := slices.DeleteFunc(slices.Sorted(maps.Keys(remote)), func(key string) bool { return !k.isObject(key) })
+	return len(objs) == 0 || opensAny(ctx, s.Bucket, s.Key, objs)
 }
 
 // record writes x as the newest version and returns the versions the bucket then holds.
@@ -173,6 +244,10 @@ func (k IndexKind[T]) prune(ctx context.Context, s *Syncer, versions []string, n
 	mark(newest)
 	for _, v := range keep {
 		x, err := k.Load(ctx, s.Bucket, s.Key, v)
+		if damagedCopy(err) {
+			s.logf("nothing pruned, since the damaged %s %s may name any object: %v", k.name, v, err)
+			return 0
+		}
 		if err != nil {
 			fail("read the %s %s from the bucket: %v; nothing pruned", k.name, v, err)
 			return 0

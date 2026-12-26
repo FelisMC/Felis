@@ -33,13 +33,13 @@ const offsiteUsage = `usage:
   felis offsite sync         [-config path] [-archive-dir dir | -archive-url url] [-db-dir dir]
                              [-registry host:port|off] [-uploads-dir dir]
                              [-status-file path | -status-configmap name] [-if-configured]
-  felis offsite status       [-config path] [-status-file path]
+  felis offsite status       [-config path] [-status-file path | -status-configmap name]
   felis offsite list         [-config path]
   felis offsite fetch-db     [-config path | -endpoint url -bucket name [-region r] [-prefix p]]
                              [-dir dir] latest|<bundle>
   felis offsite fetch-worlds [-config path] [-archive-dir dir | -archive-url url]
-  felis offsite fetch-images [-config path] [-registry host:port] [-at version]
-  felis offsite fetch-uploads [-config path] [-uploads-dir dir] [-at version]
+  felis offsite fetch-images [-config path] [-registry host:port] [-at version | -bundle name]
+  felis offsite fetch-uploads [-config path] [-uploads-dir dir] [-at version | -bundle name]
   felis offsite check-key    [-config path]
   felis offsite take-over    [-config path] [-status-file path | -status-configmap name] [-yes]
   felis offsite keygen
@@ -50,7 +50,14 @@ FELIS_OFFSITE_SECRET_KEY, FELIS_OFFSITE_KEY), taking any that are unset from
 -env-file (default /etc/felis/offsite.env). -archive-url reaches the world
 archive volume through the archive service, with the key in FELIS_ARCHIVE_KEY.
 -status-configmap keeps the record and the writer id in a ConfigMap, for a
-run in a pod.
+run in a pod; status reads it there by default. The Web panel's off-site copy
+card runs sync, list, check-key and take-over with the stored credentials.
+
+fetch-images and fetch-uploads take the newest version unless -at names one;
+-bundle takes the state that belongs to a database bundle. Both exit 6 when
+only copies that are missing or damaged in the bucket were left out, and
+fetch-worlds does when only damaged ones were. It lists the archives without
+an off-site copy, and they do not change its exit code.
 
 check-key tells whether the key is the one the bucket's objects are sealed
 with, writing nothing; it exits 3 when they are sealed with another key, and
@@ -157,7 +164,7 @@ func resolveOffsite(c config.OffsiteConfig) (*offsiteEnv, error) {
 	need := func(ref, what string) (string, error) {
 		v := os.Getenv(ref)
 		if v == "" {
-			return "", fmt.Errorf("%s: environment variable %s is empty (set it, or put it in %s)", what, ref, defaultOffsiteEnvFile)
+			return "", fmt.Errorf("%s: environment variable %s is empty; the Web panel's off-site copy card runs this with the stored credentials (elsewhere set it, or put it in %s)", what, ref, defaultOffsiteEnvFile)
 		}
 		return v, nil
 	}
@@ -214,7 +221,7 @@ func offsiteSync(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 	archiveURL := fs.String("archive-url", "", "archive service that serves the world archive volume, in place of -archive-dir")
 	ifConfigured := fs.Bool("if-configured", false, "exit 0 without copying when no [offsite] bucket is configured")
 	dbDir := fs.String("db-dir", dbbackup.DefaultDir, `database bundle directory ("" copies no bundles)`)
-	stateDir := fs.String("state-dir", dbbackup.DefaultStateDir, `host state directory bundled into the database bundle taken after archives are copied ("" for none)`)
+	stateDir := fs.String("state-dir", dbbackup.DefaultStateDir, `host state directory bundled into the database bundle that the sync takes ("" for none)`)
 	registry := fs.String("registry", "", `host[:port] of the registry whose user images are copied (default: the in-cluster registry's Service; "off" copies none)`)
 	uploadsDir := fs.String("uploads-dir", "", "host directory of the submission uploads volume (default: resolved from the uploads PVC through the cluster)")
 	uploadsPVC := fs.String("uploads-pvc", platform.UploadsPVCName, `the submission uploads PVC, in the control-plane namespace ("" copies no uploads)`)
@@ -232,13 +239,23 @@ func offsiteSync(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "felis offsite sync: %v\n", err)
 		return 1
 	}
+	if *statusCM != "" {
+		job, err := otherOffsiteSync(context.Background())
+		if err != nil {
+			fmt.Fprintf(stderr, "felis offsite sync: look for another running copy: %v\n", err)
+		}
+		if job != "" {
+			fmt.Fprintf(stdout, "felis offsite sync: Job %s is already copying; nothing to do\n", job)
+			return 0
+		}
+	}
 	statusPath, finishStatus, err := offsiteStatusPath(*statusFile, *statusCM)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis offsite sync: %v\n", err)
 		return 1
 	}
 	st, lease := startRun(env.cfg, env.key, statusPath, time.Now())
-	lease.Host = leaseHost(cfg, lease.Host)
+	lease.Host, lease.Keep = leaseHost(cfg, lease.Host), hostIDKeeper(*statusCM)
 	res, err := runOffsiteSync(cfg, env, offsiteSources{
 		archiveDir: *archiveDir, backupPVC: *backupPVC, archiveURL: *archiveURL, dbDir: *dbDir, stateDir: *stateDir,
 		registry:   offsiteRegistryEndpoint(*registry, cfg.Registry),
@@ -312,7 +329,7 @@ func recordRun(st *offsite.Status, res offsite.Result, err error, lease offsite.
 			st.Writer = we.Writer
 		}
 	} else {
-		st.LastSuccess = st.LastAttempt
+		st.LastSuccess = time.Now().UTC()
 	}
 	if lease.Inherited {
 		id, _ := lease.ID()
@@ -328,7 +345,7 @@ type offsiteSources struct {
 	uploadsDir, uploadsPVC            string
 }
 
-// offsiteRunLimit ends a pass before the next daily run, which the CronJob would skip while this one is still going.
+// offsiteRunLimit ends a pass that hangs, since the CronJob starts no other one meanwhile.
 const offsiteRunLimit = 23 * time.Hour
 
 func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lease *offsite.Lease, log io.Writer) (offsite.Result, error) {
@@ -374,7 +391,11 @@ func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lea
 	s.Catalog = offsite.PGCatalog{DB: drv.DB()}
 	s.Archives = archives
 	if src.registry != "" {
-		s.Images = newRegistryImages(src.registry)
+		user, pass, err := registryWriteCredential("/etc/felis/secrets.env")
+		if err != nil {
+			return offsite.Result{}, err
+		}
+		s.Images = newRegistryImages(src.registry, user, pass)
 		s.ImagePins = imagePins(drv.DB(), cfg.Registry.URL, cfg.K8s.Namespace)
 	}
 	return s.Run(ctx)
@@ -427,19 +448,23 @@ func offsiteSnapshot(db config.DatabaseConfig, ns, dir, stateDir string, log io.
 			Keep: defaultKeep[dbbackup.LabelOffsite], StateDir: stateDir, Version: version,
 			ExportServers: serverExport(ns), RequireServers: true, FactorKey: os.Getenv("FELIS_FACTOR_KEY"), Log: log,
 		})
-		if err == nil {
-			fmt.Fprintf(log, "felis offsite: took database bundle %s, which lists the archives just copied\n", filepath.Base(path))
+		if err != nil {
+			return err
 		}
-		return err
+		fmt.Fprintf(log, "felis offsite: took database bundle %s with the server definitions\n", filepath.Base(path))
+		if err := dbbackup.RecordNewest(ctx, db.URL, tools, dir); err != nil {
+			fmt.Fprintf(log, "felis offsite: record the newest backup for the panel: %v\n", err)
+		}
+		return nil
 	}
 }
 
-// volumeKind names a PVC in messages, with the flag that bypasses finding it through the cluster.
-type volumeKind struct{ what, dirFlag, empty string }
+// volumeKind names a PVC in messages, with the component whose pod mounts it and the flag that bypasses finding it through the cluster.
+type volumeKind struct{ what, component, dirFlag, empty string }
 
 var (
-	archiveVolume = volumeKind{"archive volume", "-archive-dir", "no world has been archived"}
-	uploadsVolume = volumeKind{"uploads volume", "-uploads-dir", "no modpack has been uploaded"}
+	archiveVolume = volumeKind{"archive volume", "archive", "-archive-dir", "no world has been archived"}
+	uploadsVolume = volumeKind{"uploads volume", "api", "-uploads-dir", "no modpack has been uploaded"}
 )
 
 // An unbound PVC returns an empty path unless bind requests allocation for restore.
@@ -478,10 +503,11 @@ func resolveVolumeDir(ctx context.Context, ns, pvcName string, kind volumeKind, 
 	case pv.Spec.HostPath != nil:
 		dir = pv.Spec.HostPath.Path
 	case pv.Spec.CSI != nil:
-		// A replicated volume (controller high availability) is a directory only where a pod has it mounted: on the host leader.
+		// A replicated volume (controller high availability) is a directory only on the node of the pod that has it mounted.
 		mounted, err := csiMountDir(kubeletRoot, pv.Name)
 		if err != nil {
-			return "", fmt.Errorf("%s %s is mounted on no pod on this host; run this on the host leader (felis ha leader), or pass %s", kind.what, pv.Name, kind.dirFlag)
+			return "", fmt.Errorf("%s %s is mounted on another node; run this on the node of the pod that mounts it (sudo k3s kubectl -n %s get pod -l app.kubernetes.io/component=%s -o wide), or pass %s",
+				kind.what, pv.Name, ns, kind.component, kind.dirFlag)
 		}
 		dir = mounted
 	default:
@@ -545,6 +571,7 @@ func bindVolume(ctx context.Context, cl client.Client, ns, pvcName string, kind 
 func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
 	statusFile := fs.String("status-file", offsite.DefaultStatusFile, "the record `sync` writes")
+	statusCM := fs.String("status-configmap", "", "ConfigMap in the control-plane namespace that holds the record, in place of -status-file (default in a pod: "+offsiteStatusConfigMap+")")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -564,13 +591,13 @@ func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintf(stdout, ", prefix %s", o.Prefix)
 	}
 	fmt.Fprintln(stdout)
-	st, err := offsite.ReadStatus(*statusFile)
+	st, err := readOffsiteStatus(*statusFile, *statusCM)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis offsite status: %v\n", err)
 		return 1
 	}
 	if st == nil {
-		fmt.Fprintf(stdout, "last sync:    never (sudo k3s kubectl -n %s create job --from=cronjob/felis-offsite felis-offsite-now)\n", platform.ControlNamespace())
+		fmt.Fprintln(stdout, "last sync:    never (Copy now on the Web panel's off-site copy card starts one)")
 		return 1
 	}
 	return printOffsiteStatus(st, time.Now(), stdout)
@@ -588,11 +615,11 @@ func printOffsiteStatus(st *offsite.Status, now time.Time, stdout io.Writer) int
 		fmt.Fprintf(stdout, "last error:   %s\n", st.LastError)
 	}
 	if st.KeyMismatch {
-		fmt.Fprintf(stdout, "\nThe last run was refused: the bucket's objects are sealed with another key than this host's (key id %s). No sync copies or prunes anything there until FELIS_OFFSITE_KEY in %s is theirs (sudo felis offsite check-key).\n", st.KeyID, defaultOffsiteEnvFile)
+		fmt.Fprintf(stdout, "\nThe last run was refused: the bucket's objects are sealed with another key than this host's (key id %s). No sync copies or prunes anything there until the key on the Web panel's off-site copy card is theirs (Check key there tests it).\n", st.KeyID)
 		return 1
 	}
 	if st.Displaced && st.Writer != nil {
-		fmt.Fprintf(stdout, "\nThe last run was refused: %s took the bucket over (it last wrote it at %s), and this host copies nothing there any more. If that host is a rehearsal machine, take the bucket back: sudo felis offsite take-over -yes\n",
+		fmt.Fprintf(stdout, "\nThe last run was refused: %s took the bucket over (it last wrote it at %s), and this host copies nothing there any more. If that host is a rehearsal machine, take the bucket back: Take over the bucket on the Web panel's off-site copy card\n",
 			st.Writer, st.Writer.At.Local().Format(time.DateTime))
 		return 1
 	}
@@ -612,7 +639,7 @@ func printOffsiteStandbyNotice(st *offsite.Status, now time.Time, stdout io.Writ
 	default:
 		fmt.Fprint(stdout, "\nThis host copies nothing into the bucket: it holds copies this host did not write, and names no host writing it.")
 	}
-	fmt.Fprintln(stdout, " Once this host replaces that one for good: sudo felis offsite take-over -yes")
+	fmt.Fprintln(stdout, " Once this host replaces that one for good: Take over the bucket on the Web panel's off-site copy card")
 }
 
 func printOffsiteSyncSummary(st *offsite.Status, now time.Time, stdout io.Writer) int {
@@ -724,8 +751,8 @@ func printDBBundles(ctx context.Context, b offsite.Bucket, key []byte, bundles [
 			continue
 		}
 		gap := ""
-		if m.ServersError != "" {
-			gap = ", no MinecraftServer objects"
+		if !m.HasServers() {
+			gap = ", no server definitions"
 		}
 		fmt.Fprintf(stdout, "  %s  %s  %s%s\n", o.Key, offsite.HumanBytes(o.Size), m.Counts.String(), gap)
 	}
@@ -809,7 +836,7 @@ func offsiteTakeOver(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 		return 1
 	}
 	lease := offsite.HostLease(statusPath)
-	lease.Host = leaseHost(cfg, lease.Host)
+	lease.Host, lease.Keep = leaseHost(cfg, lease.Host), hostIDKeeper(*statusCM)
 	code := takeOver(ctx, env.bucket, env.key, lease, statusPath, *yes, time.Now(), stdout, stderr)
 	if err := finishStatus(true); err != nil {
 		fmt.Fprintf(stderr, "felis offsite take-over: keep the writer id in ConfigMap %s: %v\n", *statusCM, err)
@@ -855,11 +882,11 @@ func takeOver(ctx context.Context, b offsite.Bucket, key []byte, lease offsite.L
 	}
 	if !yes {
 		if role == offsite.RoleDisplaced {
-			fmt.Fprintf(stdout, "It took the bucket over from this host: this host copies nothing there any more, and its watchdog mails the owners about it. If that host is a rehearsal machine, take the bucket back:\n  sudo felis offsite take-over -yes\n")
+			fmt.Fprintf(stdout, "It took the bucket over from this host: this host copies nothing there any more, and its watchdog mails the owners about it. If that host is a rehearsal machine, take the bucket back: -yes, or Take over the bucket on the Web panel's off-site copy card.\n")
 			return 5
 		}
 		fmt.Fprintf(stdout, "This host was built from its backup and copies nothing into the bucket.\n")
-		fmt.Fprintf(stdout, "Taking it over makes this host the one that copies into the bucket and prunes it; %s stops at its next copy and mails its owners. Do it once that host is gone for good, or is a rehearsal machine you are done with:\n  sudo felis offsite take-over -yes\n", who)
+		fmt.Fprintf(stdout, "Taking it over makes this host the one that copies into the bucket and prunes it; %s stops at its next copy and mails its owners. Do it once that host is gone for good, or is a rehearsal machine you are done with: -yes, or Take over the bucket on the Web panel's off-site copy card.\n", who)
 		return 4
 	}
 	if _, err := lease.TakeOver(ctx, b, now); err != nil {
@@ -946,7 +973,7 @@ func fetchDB(ctx context.Context, b offsite.Bucket, key []byte, arg, dir string,
 		}
 	}
 	if _, _, ok := dbbackup.ParseBundleName(name); !ok {
-		fmt.Fprintf(stderr, "felis offsite fetch-db: %q is not a bundle name (felis-db-<stamp>-<label>.tar); see `felis offsite list`\n", name)
+		fmt.Fprintf(stderr, "felis offsite fetch-db: %q is not a bundle name (felis-db-<stamp>-<label>.tar); List bucket contents on the Web panel's off-site copy card shows them\n", name)
 		return 2
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -976,8 +1003,8 @@ func fetchDB(ctx context.Context, b offsite.Bucket, key []byte, arg, dir string,
 	if m.Counts.Fresh() {
 		fmt.Fprintln(stdout, "  This database holds no servers and at most one account, like a new install's. Check it is the state to restore before `felis db restore`.")
 	}
-	if m.ServersError != "" {
-		fmt.Fprintf(stdout, "  This bundle lacks the MinecraftServer objects (%s): `felis db restore` brings back the database, and the servers come from k8s/minecraftservers.json in the newest bundle `felis offsite list` shows without that gap.\n", m.ServersError)
+	if !m.HasServers() {
+		fmt.Fprintf(stdout, "  This bundle lacks the server definitions: `felis db restore` brings back the database, and the servers come from %s in the newest bundle that holds them (List bucket contents on the off-site copy card marks those without).\n", dbbackup.ServersEntry)
 	}
 	return 0
 }
@@ -996,7 +1023,7 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "felis offsite fetch-worlds: %v\n", err)
 		return 1
 	}
-	ctx, cancel := signalTimeout(6 * time.Hour)
+	ctx, cancel := signalTimeout(12 * time.Hour)
 	defer cancel()
 	archives, err := archiveService(*archiveURL)
 	if err != nil {
@@ -1026,11 +1053,55 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 	for _, m := range res.Missing {
 		fmt.Fprintf(stdout, "  no off-site copy: %s\n", m)
 	}
-	if err != nil {
-		fmt.Fprintf(stderr, "felis offsite fetch-worlds: %v\n", err)
+	return finishFetch("fetch-worlds", res.FetchProblems, err, stdout, stderr)
+}
+
+// bundleTime returns when the bundle given with -bundle was taken, or the zero time without one.
+func bundleTime(at, bundle string) (time.Time, error) {
+	if bundle == "" {
+		return time.Time{}, nil
+	}
+	if at != "" {
+		return time.Time{}, errors.New("-at and -bundle cannot be combined")
+	}
+	taken, _, ok := dbbackup.ParseBundleName(bundle)
+	if !ok {
+		return time.Time{}, fmt.Errorf("%q is not a bundle name (felis-db-<stamp>-<label>.tar)", bundle)
+	}
+	return taken, nil
+}
+
+// chooseIndex loads the state that belongs to a bundle, or else version at or the newest, and also returns the versions it could not read.
+func chooseIndex[T offsite.Index](ctx context.Context, env *offsiteEnv, kind offsite.IndexKind[T], at string, taken time.Time) (string, T, []string, error) {
+	if taken.IsZero() {
+		stamp, x, err := kind.Choose(ctx, env.bucket, env.key, at)
+		return stamp, x, nil, err
+	}
+	x, lost, err := kind.ForBundle(ctx, env.bucket, env.key, taken)
+	return "of " + taken.Format(time.RFC3339), x, lost, err
+}
+
+// finishFetch prints what a fetch left out, the damaged copies after the rest, and returns the exit code.
+func finishFetch(verb string, p offsite.FetchProblems, err error, stdout, stderr io.Writer) int {
+	if err == nil && len(p.Unreadable) > 0 {
+		err = offsite.ErrIncomplete
+	}
+	for _, f := range p.Failures {
+		fmt.Fprintf(stderr, "felis offsite %s: %s\n", verb, f)
+	}
+	for _, u := range p.Unreadable {
+		fmt.Fprintf(stdout, "  damaged off-site copy: %s\n", u)
+	}
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, offsite.ErrIncomplete):
+		fmt.Fprintf(stderr, "felis offsite %s: %v\n", verb, err)
+		return offsiteIncompleteExit
+	default:
+		fmt.Fprintf(stderr, "felis offsite %s: %v (a second run fetches only what is still missing)\n", verb, err)
 		return 1
 	}
-	return 0
 }
 
 func signalTimeout(d time.Duration) (context.Context, context.CancelFunc) {

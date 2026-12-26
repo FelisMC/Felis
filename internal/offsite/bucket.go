@@ -44,7 +44,17 @@ type S3 struct {
 	prefix string
 }
 
-const partSize = 16 << 20
+const (
+	partSize = 16 << 20
+	// maxParts is the S3 limit on the parts of one object.
+	maxParts = 10000
+)
+
+// partSizeFor grows the parts in whole MiB for objects that would need more than maxParts of them.
+func partSizeFor(size int64) uint64 {
+	const mib = 1 << 20
+	return uint64(max(partSize, (size/maxParts/mib+1)*mib))
+}
 
 // NewS3 does no network I/O; Check validates access.
 func NewS3(c S3Config) (*S3, error) {
@@ -105,9 +115,24 @@ func (s *S3) Check(ctx context.Context) error {
 func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64) error {
 	_, err := s.client.PutObject(ctx, s.bucket, s.prefix+key, r, size, minio.PutObjectOptions{
 		ContentType: "application/octet-stream",
-		PartSize:    partSize,
+		PartSize:    partSizeFor(size),
 	})
 	return err
+}
+
+// wholeObject reports an end before the object's size as a broken connection, so that only damaged objects read as cut short.
+type wholeObject struct {
+	io.ReadCloser
+	left int64
+}
+
+func (o *wholeObject) Read(p []byte) (int, error) {
+	n, err := o.ReadCloser.Read(p)
+	o.left -= int64(n)
+	if o.left > 0 && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
+		return n, errors.New("offsite: the bucket closed the connection before the end of the object")
+	}
+	return n, err
 }
 
 func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -116,14 +141,15 @@ func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	// Stat the lazy object before returning it so missing keys are reported before the first read.
-	if _, err := obj.Stat(); err != nil {
+	st, err := obj.Stat()
+	if err != nil {
 		obj.Close()
 		if isNotFound(err) {
 			return nil, fmt.Errorf("%w: %s", ErrNotFound, key)
 		}
 		return nil, err
 	}
-	return obj, nil
+	return &wholeObject{ReadCloser: obj, left: st.Size}, nil
 }
 
 func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {

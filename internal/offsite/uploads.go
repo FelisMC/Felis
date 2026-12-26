@@ -66,6 +66,8 @@ func newUploadIndex(at time.Time) *UploadIndex {
 	return &UploadIndex{Created: at, Contexts: map[string]UploadContext{}}
 }
 
+func mergeUploads(into, later *UploadIndex) { maps.Copy(into.Contexts, later.Contexts) }
+
 func uploadBlobKey(digest string) string {
 	return uploadBlobsDir + strings.TrimPrefix(digest, "sha256:") + objExt
 }
@@ -79,11 +81,14 @@ func (s *Syncer) syncUploads(ctx context.Context, res *Result, fail func(string,
 		fail("list %s in the bucket: %v", uploadsDir, err)
 		return
 	}
-	versions := UploadIndexes.stamps(remote)
-	prev, err := UploadIndexes.latest(ctx, s, versions)
+	versions := UploadIndexes.stamps(remote, s.now())
+	prev, damage, err := UploadIndexes.latest(ctx, s, versions, remote)
 	if err != nil {
 		fail("%v", err)
 		return
+	}
+	if damage != nil {
+		fail("%v; a new index takes its place", damage)
 	}
 	entries, err := os.ReadDir(s.UploadsDir)
 	if err != nil {
@@ -92,7 +97,7 @@ func (s *Syncer) syncUploads(ctx context.Context, res *Result, fail func(string,
 	}
 	next := newUploadIndex(s.now().UTC())
 	// failed prevents pruning when the next index could omit unread or failed contexts.
-	failed := false
+	failed := damage != nil
 	for _, e := range entries {
 		id := e.Name()
 		if !e.IsDir() || !uploadIDRE.MatchString(id) {
@@ -121,7 +126,7 @@ func (s *Syncer) syncUploads(ctx context.Context, res *Result, fail func(string,
 		}
 	}
 
-	if len(versions) == 0 || !maps.EqualFunc(prev.Contexts, next.Contexts, sameContext) {
+	if len(versions) == 0 || damage != nil || !maps.EqualFunc(prev.Contexts, next.Contexts, sameContext) {
 		if versions, err = UploadIndexes.record(ctx, s, versions, next, next.Created); err != nil {
 			fail("write the uploads index: %v", err)
 			return
@@ -190,10 +195,10 @@ func hashFile(p string) (string, error) {
 }
 
 type FetchUploadsResult struct {
-	Written  int
-	Present  int
-	Bytes    int64
-	Failures []string
+	Written int
+	Present int
+	Bytes   int64
+	FetchProblems
 }
 
 // FetchUploads verifies temporary files before rename; uid or gid -1 preserves caller ownership.
@@ -205,13 +210,13 @@ func FetchUploads(ctx context.Context, b Bucket, key []byte, x *UploadIndex, dir
 		}
 		c := x.Contexts[id]
 		if !uploadIDRE.MatchString(id) {
-			res.Failures = append(res.Failures, fmt.Sprintf("%s: not a submission id", id))
+			res.note(id, damaged("not a submission id"))
 			continue
 		}
 		wrote, err := fetchUpload(ctx, b, key, id, c, dir, uid, gid)
 		switch {
 		case err != nil:
-			res.Failures = append(res.Failures, fmt.Sprintf("%s: %v", id, err))
+			res.note(id, err)
 		case wrote:
 			res.Written++
 			res.Bytes += c.Size
@@ -222,10 +227,7 @@ func FetchUploads(ctx context.Context, b Bucket, key []byte, x *UploadIndex, dir
 			res.Present++
 		}
 	}
-	if len(res.Failures) > 0 {
-		return res, fmt.Errorf("%d contexts failed; first: %s", len(res.Failures), res.Failures[0])
-	}
-	return res, nil
+	return res, res.outcome("submission uploads")
 }
 
 func fetchUpload(ctx context.Context, b Bucket, key []byte, id string, c UploadContext, dir string, uid, gid int) (bool, error) {

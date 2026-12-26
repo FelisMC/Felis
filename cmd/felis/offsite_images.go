@@ -22,7 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// registryImages reads the registry anonymously and restores with the platform credential.
+// registryImages lists and restores with the platform credential and reads manifests and blobs anonymously.
 type registryImages struct {
 	host   string
 	index  *registryprune.Client
@@ -30,10 +30,10 @@ type registryImages struct {
 	pusher *imagepush.Pusher
 }
 
-func newRegistryImages(endpoint string) *registryImages {
+func newRegistryImages(endpoint, user, pass string) *registryImages {
 	return &registryImages{
 		host:   endpoint,
-		index:  &registryprune.Client{Endpoint: "http://" + endpoint},
+		index:  &registryprune.Client{Endpoint: "http://" + endpoint, User: user, Token: pass},
 		source: &imagepush.Source{Scheme: "http"},
 	}
 }
@@ -160,8 +160,14 @@ func offsiteFetchImages(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 	envFile := fs.String("env-file", defaultOffsiteEnvFile, "file with the [offsite] secrets, for variables not already set")
 	registry := fs.String("registry", "", "host[:port] of the registry to push into (default: the in-cluster registry's Service)")
 	secrets := fs.String("secrets-env", "/etc/felis/secrets.env", "installer secrets file holding REGISTRY_PLATFORM_TOKEN, read when FELIS_REGISTRY_PASSWORD is unset")
-	at := fs.String("at", "", "registry index version to restore (default: the newest; `felis offsite list` shows them)")
+	at := fs.String("at", "", "registry index `version` to restore (default: the newest; List bucket contents on the off-site copy card shows them)")
+	bundle := fs.String("bundle", "", "restore the images that belong to this database bundle `name`, instead of one index version")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	taken, err := bundleTime(*at, *bundle)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis offsite fetch-images: %v\n", err)
 		return 2
 	}
 	cfg, env, err := loadOffsite(*cfgPath, *envFile)
@@ -181,24 +187,22 @@ func offsiteFetchImages(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 	}
 	ctx, cancel := signalTimeout(6 * time.Hour)
 	defer cancel()
-	stamp, idx, err := offsite.ImageIndexes.Choose(ctx, env.bucket, env.key, *at)
+	stamp, idx, lost, err := chooseIndex(ctx, env, offsite.ImageIndexes, *at, taken)
+	if errors.Is(err, offsite.ErrNoImageIndex) && *at == "" {
+		fmt.Fprintln(stdout, "felis offsite fetch-images: the bucket holds no images, so there is nothing to put back")
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "felis offsite fetch-images: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "felis offsite fetch-images: restoring registry index %s (%d repositories, %d images) into %s\n",
 		stamp, len(idx.Repositories), idx.Images(), endpoint)
-	target := newRegistryImages(endpoint)
+	target := newRegistryImages(endpoint, user, pass)
 	target.pusher = &imagepush.Pusher{Scheme: "http", Username: user, Password: pass}
 	res, err := offsite.FetchImages(ctx, env.bucket, env.key, idx, target, stderr)
 	fmt.Fprintf(stdout, "felis offsite fetch-images: %d of %d repositories restored, %d images, %d tags, %d blobs pushed (%s)\n",
 		res.Repositories, len(idx.Repositories), res.Manifests, res.Tags, res.BlobsPushed, offsite.HumanBytes(res.BytesPushed))
-	for _, f := range res.Failures {
-		fmt.Fprintf(stderr, "felis offsite fetch-images: %s\n", f)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "felis offsite fetch-images: %v (a second run pushes only what is still missing)\n", err)
-		return 1
-	}
-	return 0
+	res.Unreadable = append(lost, res.Unreadable...)
+	return finishFetch("fetch-images", res.FetchProblems, err, stdout, stderr)
 }

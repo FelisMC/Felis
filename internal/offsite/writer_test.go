@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -118,6 +119,81 @@ func TestLeaseAcquire(t *testing.T) {
 	if err := testLease(t, "").Acquire(ctx, b, true, now); err == nil || !strings.Contains(err.Error(), "access denied") {
 		t.Errorf("unwritable record: err = %v", err)
 	}
+}
+
+func TestLeaseKeepsItsIDBeforeTheBucketNamesIt(t *testing.T) {
+	ctx := context.Background()
+	b := newMemBucket()
+	l := testLease(t, "")
+	l.Keep = func(context.Context, string) (string, error) { return "", errors.New("no answer") }
+	if err := l.Acquire(ctx, b, true, now); err == nil || len(b.objs) != 0 {
+		t.Fatalf("Acquire without a kept id = %v, bucket %v; want an error and nothing written", err, b.objs)
+	}
+
+	// Another pass of this host has kept its id first.
+	l.Keep = func(context.Context, string) (string, error) { return myID + "\n", nil }
+	if err := l.Acquire(ctx, b, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := BucketWriter(ctx, b); err != nil || w == nil || w.HostID != myID {
+		t.Fatalf("record = %+v, %v; want the kept id %s", w, err, myID)
+	}
+}
+
+func TestSyncStopsOnceAnotherHostTakesOver(t *testing.T) {
+	const alpha = "worlds/alpha-1.tar.gz.fenc"
+	setup := func(t *testing.T) (*Syncer, *memBucket, *fakeCatalog) {
+		cat := &fakeCatalog{servers: true, rows: []*row{
+			{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present"},
+		}}
+		s, b := newSyncer(t, cat)
+		writeFile(t, s.ArchiveDir, "alpha-1.tar.gz", 100)
+		l := testLease(t, myID)
+		s.Lease = &l
+		return s, b, cat
+	}
+
+	t.Run("between two steps", func(t *testing.T) {
+		s, b, cat := setup(t)
+		for _, name := range []string{"felis-db-20260922T030000Z-daily.tar", "felis-db-20260923T030000Z-daily.tar"} {
+			b.objs[DBKey(name)] = []byte("copied")
+		}
+		s.Snapshot = func(context.Context) error {
+			writeFile(t, s.DBDir, "felis-db-20260924T030000Z-daily.tar", 50)
+			putWriter(t, b, otherID, "prod-2", now)
+			return nil
+		}
+		if _, err := s.Run(context.Background()); !errors.Is(err, ErrDisplaced) {
+			t.Fatalf("Run error = %v, want ErrDisplaced", err)
+		}
+		if _, copied := b.objs[alpha]; copied || len(b.removed) != 0 || !cat.rows[0].offsite.IsZero() {
+			t.Errorf("the displaced host copied alpha (%v) or removed %v", copied, b.removed)
+		}
+	})
+
+	t.Run("during an upload", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, b, _ := setup(t)
+			s.UploadGrace = 24 * time.Hour
+			b.stall = map[string]bool{alpha: true}
+			start := time.Now()
+			done := make(chan error, 1)
+			go func() {
+				_, err := s.Run(context.Background())
+				done <- err
+			}()
+			synctest.Wait()
+			b.mu.Lock()
+			putWriter(t, b, otherID, "prod-2", now)
+			b.mu.Unlock()
+			if err := <-done; !errors.Is(err, ErrDisplaced) {
+				t.Fatalf("Run error = %v, want ErrDisplaced", err)
+			}
+			if waited := time.Since(start); waited >= WriterLive {
+				t.Errorf("the displaced host went on for %s", waited)
+			}
+		})
+	})
 }
 
 func TestStandsBy(t *testing.T) {

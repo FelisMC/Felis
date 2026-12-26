@@ -137,8 +137,12 @@ func DecryptObject(dst io.Writer, src io.Reader, key []byte, objKey string) erro
 		return err
 	}
 	hdr := make([]byte, headerSize)
-	if _, err := io.ReadFull(src, hdr); err != nil {
-		return fmt.Errorf("offsite: object too short for its header: %w", err)
+	_, err = io.ReadFull(src, hdr)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return damaged("offsite: object too short for its header")
+	}
+	if err != nil {
+		return fmt.Errorf("offsite: read the object's header: %w", err)
 	}
 	var aad []byte
 	switch string(hdr[:len(magic)]) {
@@ -147,7 +151,7 @@ func DecryptObject(dst io.Writer, src io.Reader, key []byte, objKey string) erro
 	case magicV2:
 		aad = objectAAD(objKey)
 	default:
-		return errors.New("offsite: not a Felis off-site object (bad magic)")
+		return damaged("offsite: not a Felis off-site object (bad magic)")
 	}
 	prefix := hdr[len(magic):]
 	sealed := segmentSize + aead.Overhead()
@@ -158,7 +162,7 @@ func DecryptObject(dst io.Writer, src io.Reader, key []byte, objKey string) erro
 		n, err := io.ReadFull(in, buf)
 		switch {
 		case errors.Is(err, io.EOF):
-			return fmt.Errorf("offsite: object is cut short after %d segments", i)
+			return damaged("offsite: object is cut short after %d segments", i)
 		case errors.Is(err, io.ErrUnexpectedEOF):
 			err = nil
 		case err != nil:

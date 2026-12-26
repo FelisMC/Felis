@@ -90,17 +90,32 @@ func TestSyncSnapshotsAfterCopyingWorlds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := dbKeys(b); !slices.Equal(got, []string{daily, nextDaily}) || sn.calls != 1 || res.DBPruned != 1 {
-		t.Fatalf("after the next daily: bucket %v, snapshots %d, result %+v; want the snapshot pruned, both dailies kept", got, sn.calls, res)
+	nextSnap := dbbackup.BundleName(next, dbbackup.LabelOffsite)
+	if got := dbKeys(b); !slices.Equal(got, []string{daily, snap, nextDaily, nextSnap}) || sn.calls != 2 || res.NewestDB != nextSnap {
+		t.Fatalf("after the next daily: bucket %v, snapshots %d, result %+v; want a new snapshot past it, all bundles kept", got, sn.calls, res)
 	}
 }
 
-func TestSyncBucketKeepsDailiesPastSnapshots(t *testing.T) {
+func TestSyncSnapshotsServersWithoutAnArchive(t *testing.T) {
+	s, b := newSyncer(t, &fakeCatalog{servers: true})
+	sn := withSnapshot(t, s)
+	daily := "felis-db-20260924T030000Z-daily.tar"
+	writeFile(t, s.DBDir, daily, 50)
+
+	if _, err := s.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dbKeys(b), []string{daily, dbbackup.BundleName(now, dbbackup.LabelOffsite)}; !slices.Equal(got, want) || sn.calls != 1 {
+		t.Fatalf("bucket bundles = %v after %d snapshots, want %v", got, sn.calls, want)
+	}
+}
+
+func TestSyncBucketKeepsBundlesOfEachLabel(t *testing.T) {
 	s, b := newSyncer(t, &fakeCatalog{})
 	for _, name := range []string{
 		"felis-db-20260922T030000Z-daily.tar",
 		"felis-db-20260923T030000Z-daily.tar",
-		"felis-db-20260924T030000Z-daily.tar",
+		"felis-db-20260924T083000Z-daily.tar",
 	} {
 		b.objs[DBKey(name)] = []byte("daily")
 	}
@@ -114,17 +129,15 @@ func TestSyncBucketKeepsDailiesPastSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"felis-db-20260923T030000Z-daily.tar", "felis-db-20260924T030000Z-daily.tar", "felis-db-20260924T090000Z-offsite.tar"}
+	want := []string{
+		"felis-db-20260923T030000Z-daily.tar", "felis-db-20260924T080000Z-offsite.tar",
+		"felis-db-20260924T083000Z-daily.tar", "felis-db-20260924T090000Z-offsite.tar",
+	}
 	if got := dbKeys(b); !slices.Equal(got, want) {
 		t.Fatalf("bucket bundles = %v, want %v", got, want)
 	}
-	if res.RemoteDB != 3 || res.DBPruned != 7 || res.NewestDB != want[2] {
-		t.Fatalf("result = %+v, want 3 held, 7 pruned, the snapshot newest", res)
-	}
-
-	got := keptBundles([]string{"felis-db-20260925T030000Z-daily.tar", "felis-db-20260924T090000Z-offsite.tar", "felis-db-20260924T030000Z-daily.tar"}, 2)
-	if len(got) != 2 || got["felis-db-20260924T090000Z-offsite.tar"] {
-		t.Fatalf("kept = %v, want the two dailies: a snapshot older than a daily lists nothing it does not", got)
+	if res.RemoteDB != 4 || res.DBPruned != 6 || res.NewestDB != want[3] {
+		t.Fatalf("result = %+v, want 4 held, 6 pruned, the snapshot newest", res)
 	}
 }
 

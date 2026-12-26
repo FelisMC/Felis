@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"slices"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -44,9 +43,14 @@ type WorldBackup struct {
 	Ref     string
 	SHA256  string
 	Created time.Time
+	Corrupt bool // the archive was found damaged, perhaps while it was missing
 }
 
 type Catalog interface {
+	HasServers(ctx context.Context) (bool, error)
+	MarkCorrupt(ctx context.Context, id string, at time.Time) error
+	// MarkVerified clears the damage mark of an archive that matches its recorded SHA-256.
+	MarkVerified(ctx context.Context, id string, at time.Time) error
 	PendingWorlds(ctx context.Context) ([]WorldBackup, error)
 	MarkOffsite(ctx context.Context, id string, at time.Time) error
 	// UnmarkOffsite makes copied archives pending again and returns how many were marked.
@@ -67,7 +71,7 @@ type Syncer struct {
 	Archives   Archives
 	ArchiveDir string
 	DBDir      string
-	DBKeep     int // bundles of each label, besides the newest snapshot bundle
+	DBKeep     int // bundles of each label
 	// Snapshot=nil disables fresh dbbackup.LabelOffsite bundles.
 	Snapshot func(ctx context.Context) error
 	// OrphanAfter=0 preserves unreferenced world objects.
@@ -77,6 +81,8 @@ type Syncer struct {
 	ImagePins  func(ctx context.Context) (map[string][]string, error)
 	UploadsDir string
 	Lease      *Lease // nil disables writer checks
+	// RenewEvery is how often a long pass renews the writer record; zero selects defaultRenewEvery.
+	RenewEvery time.Duration
 	// Upload budget is UploadGrace plus size/MinRate in bytes per second; zero selects defaults.
 	UploadGrace time.Duration
 	MinRate     int64
@@ -163,23 +169,43 @@ func (s *Syncer) Run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("list %s in the bucket: %w", worldsDir, err)
 	}
-	s.syncDB(ctx, &res, fail)
-	s.unmarkAbsent(ctx, remoteWorlds, fail)
-	s.syncWorlds(ctx, remoteWorlds, &res, fail)
-	s.snapshotDB(ctx, &res, fail)
-	s.syncImages(ctx, &res, fail)
-	s.syncUploads(ctx, &res, fail)
-	s.expireWorlds(ctx, remoteWorlds, &res, fail)
-	s.sweepWorlds(ctx, remoteWorlds, &res, fail)
+	ctx, release := s.holdLease(ctx)
+	defer release()
+	err = s.runSteps(ctx, []func(){
+		func() { s.syncDB(ctx, &res, fail) },
+		// A bundle with the server definitions goes ahead of the worlds, which can take many hours.
+		func() { s.snapshotDB(ctx, &res, fail) },
+		func() { s.unmarkAbsent(ctx, remoteWorlds, fail) },
+		func() { s.syncWorlds(ctx, remoteWorlds, &res, fail) },
+		func() { s.snapshotDB(ctx, &res, fail) },
+		func() { s.syncImages(ctx, &res, fail) },
+		func() { s.syncUploads(ctx, &res, fail) },
+		func() { s.expireWorlds(ctx, remoteWorlds, &res, fail) },
+		func() { s.sweepWorlds(ctx, remoteWorlds, &res, fail) },
+	})
 
 	for _, size := range remoteWorlds {
 		res.RemoteWorlds++
 		res.RemoteBytes += size
 	}
+	if err != nil {
+		return res, err
+	}
 	if len(res.Errors) > 0 {
 		return res, fmt.Errorf("%d of this run's steps failed; first: %s", len(res.Errors), res.Errors[0])
 	}
 	return res, nil
+}
+
+// runSteps ends the pass before the next step once this host is no longer the bucket's writer.
+func (s *Syncer) runSteps(ctx context.Context, steps []func()) error {
+	for _, step := range steps {
+		if err := s.stillWriter(ctx); err != nil {
+			return err
+		}
+		step()
+	}
+	return lostLease(ctx)
 }
 
 func (s *Syncer) listSizes(ctx context.Context, prefix string) (map[string]int64, error) {
@@ -264,9 +290,10 @@ func (s *Syncer) syncWorlds(ctx context.Context, remote map[string]int64, res *R
 		want := SealedSize(local)
 		// If an earlier run uploaded but did not record an object, record it without resending.
 		if size, ok := remote[key]; !ok || size != want {
-			if err := s.putArchive(ctx, archives, key, name, local); err != nil {
+			if err := s.putArchive(ctx, archives, key, name, w.SHA256, local); err != nil {
 				fail("upload %s (%s): %v", name, w.Server, err)
 				res.WorldsPending++
+				s.markDamaged(ctx, archives, w, err, fail)
 				continue
 			}
 			remote[key] = want
@@ -279,6 +306,20 @@ func (s *Syncer) syncWorlds(ctx context.Context, remote map[string]int64, res *R
 			res.WorldsPending++
 		}
 	}
+}
+
+// markDamaged takes an archive that failed its checksum during the upload out of later runs, unless a second read matches.
+func (s *Syncer) markDamaged(ctx context.Context, a Archives, w WorldBackup, uploadErr error, fail func(string, ...any)) {
+	name := path.Base(w.Ref)
+	var mismatch damagedError
+	if !errors.As(uploadErr, &mismatch) || hashesTo(ctx, a, name, w.SHA256) {
+		return
+	}
+	if err := s.Catalog.MarkCorrupt(ctx, w.ID, s.now()); err != nil {
+		fail("mark %s as damaged: %v", name, err)
+		return
+	}
+	s.logf("world archive %s (%s) is marked as damaged and is not copied again", name, w.Server)
 }
 
 func (s *Syncer) syncDB(ctx context.Context, res *Result, fail func(string, ...any)) {
@@ -310,8 +351,7 @@ func (s *Syncer) syncDB(ctx context.Context, res *Result, fail func(string, ...a
 	for _, b := range local {
 		names[b.Name] = true
 	}
-	ranked := slices.Sorted(maps.Keys(names))
-	slices.Reverse(ranked)
+	ranked := slices.SortedFunc(maps.Keys(names), newestFirst(s.now()))
 	kept := keptBundles(ranked, keep)
 	for _, b := range local {
 		if !kept[b.Name] {
@@ -331,39 +371,58 @@ func (s *Syncer) syncDB(ctx context.Context, res *Result, fail func(string, ...a
 		res.BytesUploaded += b.Size
 		s.logf("copied database bundle %s (%s)", b.Name, HumanBytes(b.Size))
 	}
-	for _, name := range ranked {
-		key := DBKey(name)
-		if _, ok := remote[key]; !ok || kept[name] {
-			continue
-		}
-		if err := s.Bucket.Remove(ctx, key); err != nil {
-			fail("prune database bundle %s: %v", name, err)
-			continue
-		}
-		delete(remote, key)
-		res.DBPruned++
+	if err := s.stillWriter(ctx); err != nil {
+		fail("%v", err)
+		return
 	}
+	// Only a bundle that reached the bucket replaces an older one.
+	held := slices.DeleteFunc(ranked, func(name string) bool {
+		_, ok := remote[DBKey(name)]
+		return !ok
+	})
+	kept = keptBundles(held, keep)
 	res.RemoteDB, res.NewestDB = 0, ""
-	for _, name := range ranked {
-		if _, ok := remote[DBKey(name)]; ok {
-			res.RemoteDB++
-			if res.NewestDB == "" {
-				res.NewestDB = name
+	for _, name := range held {
+		if !kept[name] {
+			err := s.Bucket.Remove(ctx, DBKey(name))
+			if err == nil {
+				res.DBPruned++
+				continue
 			}
+			fail("prune database bundle %s: %v", name, err)
+		}
+		res.RemoteDB++
+		if res.NewestDB == "" {
+			res.NewestDB = name
 		}
 	}
 }
 
-// keptBundles keeps the newest bundles of each label, and the newest snapshot only while it is newest overall.
+// newestFirst orders bundle names by their time, with postdated ones after all others.
+func newestFirst(now time.Time) func(a, b string) int {
+	postdated := func(name string) bool {
+		created, _, _ := dbbackup.ParseBundleName(name)
+		return dbbackup.Postdated(created, now)
+	}
+	return func(a, b string) int {
+		late := postdated(a)
+		if late == postdated(b) {
+			return strings.Compare(b, a)
+		}
+		if late {
+			return 1
+		}
+		return -1
+	}
+}
+
+// keptBundles keeps the newest bundles of each label.
 func keptBundles(ranked []string, keep int) map[string]bool {
 	kept := map[string]bool{}
 	n := map[string]int{}
-	for i, name := range ranked {
+	for _, name := range ranked {
 		_, label, _ := dbbackup.ParseBundleName(name)
 		n[label]++
-		if label == dbbackup.LabelOffsite && i > 0 {
-			continue
-		}
 		if n[label] <= keep {
 			kept[name] = true
 		}
@@ -371,7 +430,7 @@ func keptBundles(ranked []string, keep int) map[string]bool {
 	return kept
 }
 
-// snapshotDB uploads a bundle after newly copied archives so their catalog rows are present in the next recovery database.
+// snapshotDB uploads a bundle with the server definitions unless the newest one is such a snapshot and no archive was copied after it.
 func (s *Syncer) snapshotDB(ctx context.Context, res *Result, fail func(string, ...any)) {
 	if s.Snapshot == nil || s.DBDir == "" {
 		return
@@ -381,14 +440,20 @@ func (s *Syncer) snapshotDB(ctx context.Context, res *Result, fail func(string, 
 		fail("read when an archive was last copied: %v", err)
 		return
 	}
-	if copied.IsZero() {
+	taken, label, _ := dbbackup.ParseBundleName(res.NewestDB)
+	if label == dbbackup.LabelOffsite && !copied.Truncate(time.Second).After(taken) {
 		return
 	}
-	if taken, _, ok := dbbackup.ParseBundleName(res.NewestDB); ok && !copied.Truncate(time.Second).After(taken) {
+	hasServers, err := s.Catalog.HasServers(ctx)
+	if err != nil {
+		fail("read whether the platform has servers: %v", err)
+		return
+	}
+	if copied.IsZero() && !hasServers {
 		return
 	}
 	if err := s.Snapshot(ctx); err != nil {
-		fail("take a database bundle listing the archives just copied: %v", err)
+		fail("take a database bundle with the server definitions: %v", err)
 		return
 	}
 	s.syncDB(ctx, res, fail)
@@ -475,13 +540,18 @@ func (s *Syncer) putFile(ctx context.Context, key, p string, size int64) error {
 	return s.putStream(ctx, key, io.LimitReader(f, size), size)
 }
 
-func (s *Syncer) putArchive(ctx context.Context, a Archives, key, name string, size int64) error {
+// putArchive leaves the object in the bucket as it is when the archive does not hash to a non-empty sum.
+func (s *Syncer) putArchive(ctx context.Context, a Archives, key, name, sum string, size int64) error {
 	rc, err := a.Open(ctx, name)
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
-	return s.putStream(ctx, key, io.LimitReader(rc, size), size)
+	src := io.LimitReader(rc, size)
+	if sum != "" {
+		src = newDigestReader(src, "sha256:"+strings.ToLower(strings.TrimSpace(sum)), size)
+	}
+	return s.putStream(ctx, key, src, size)
 }
 
 // putStream uses a known sealed length and per-object deadline, failing on source errors without buffering the whole object.
@@ -503,12 +573,13 @@ func (s *Syncer) putStream(ctx context.Context, key string, src io.Reader, size 
 }
 
 type FetchResult struct {
-	Fetched  []string
-	Present  int
-	Missing  []string
-	Failures []string
+	Fetched []string
+	Present int
+	Missing []string
+	FetchProblems
 }
 
+// FetchWorlds stores the archives the volume lacks and clears the damage mark of each one that matches its recorded SHA-256.
 func FetchWorlds(ctx context.Context, b Bucket, cat Catalog, key []byte, archives Archives, log io.Writer) (FetchResult, error) {
 	var res FetchResult
 	worlds, err := cat.PresentWorlds(ctx)
@@ -519,29 +590,37 @@ func FetchWorlds(ctx context.Context, b Bucket, cat Catalog, key []byte, archive
 	for _, w := range worlds {
 		objKey, ok := WorldKey(w.Ref)
 		if !ok {
-			res.Failures = append(res.Failures, fmt.Sprintf("%s: unusable path %q", w.ID, w.Ref))
+			res.note(w.ID, damaged("unusable path %q", w.Ref))
 			continue
 		}
 		name := path.Base(w.Ref)
-		if _, err := archives.Size(ctx, name); err == nil {
+		_, err := archives.Size(ctx, name)
+		inPlace := err == nil
+		if errors.Is(err, os.ErrNotExist) {
+			err = fetchWorld(ctx, b, key, objKey, archives, name, w.SHA256)
+		}
+		if errors.Is(err, ErrNotFound) {
+			res.Missing = append(res.Missing, fmt.Sprintf("%s (%s)", name, w.Server))
 			continue
 		}
-		switch err := fetchWorld(ctx, b, key, objKey, archives, name, w.SHA256); {
-		case errors.Is(err, ErrNotFound):
-			res.Missing = append(res.Missing, fmt.Sprintf("%s (%s)", name, w.Server))
-		case err != nil:
-			res.Failures = append(res.Failures, fmt.Sprintf("%s: %v", name, err))
-		default:
+		if err != nil {
+			res.note(name, err)
+			continue
+		}
+		if !inPlace {
 			res.Fetched = append(res.Fetched, name)
 			if log != nil {
 				fmt.Fprintf(log, "felis offsite: restored %s (%s)\n", name, w.Server)
 			}
 		}
+		if w.SHA256 == "" || inPlace && !(w.Corrupt && hashesTo(ctx, archives, name, w.SHA256)) {
+			continue
+		}
+		if err := cat.MarkVerified(ctx, w.ID, time.Now()); err != nil {
+			return res, fmt.Errorf("record %s as verified: %w", name, err)
+		}
 	}
-	if len(res.Failures) > 0 {
-		return res, fmt.Errorf("%d archives failed; first: %s", len(res.Failures), res.Failures[0])
-	}
-	return res, nil
+	return res, res.outcome("archives")
 }
 
 // alignOwner changes ownership only as root; otherwise restored archives remain readable under caller ownership.
@@ -606,7 +685,8 @@ func ListDB(ctx context.Context, b Bucket) ([]Object, error) {
 		o.Key = name
 		out = append(out, o)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key > out[j].Key })
+	newest := newestFirst(time.Now())
+	slices.SortFunc(out, func(a, b Object) int { return newest(a.Key, b.Key) })
 	return out, nil
 }
 
@@ -671,7 +751,7 @@ func ChooseDB(ctx context.Context, b Bucket, key []byte) (string, dbbackup.Manif
 		return newest, m, nil
 	}
 	return "", dbbackup.Manifest{}, fmt.Errorf("the newest bundle %s holds %s, like the database a rebuilt host backs up before its restore; "+
-		"fetch an older one by name instead of latest (all of them: felis offsite list): %s", newest, m.Counts, strings.Join(older, ", "))
+		"enter an older one as the database backup (List bucket contents on the off-site copy card shows all of them): %s", newest, m.Counts, strings.Join(older, ", "))
 }
 
 func HumanBytes(n int64) string {

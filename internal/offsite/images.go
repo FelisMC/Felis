@@ -100,6 +100,23 @@ func newImageIndex(at time.Time) *ImageIndex {
 	return &ImageIndex{Created: at, Repositories: map[string]ImageRepo{}, Manifests: map[string]ImageManifest{}}
 }
 
+// mergeImages adds what later lists to into; a tag both hold names the image of later.
+func mergeImages(into, later *ImageIndex) {
+	maps.Copy(into.Manifests, later.Manifests)
+	for repo, entry := range later.Repositories {
+		into.Repositories[repo] = mergeRepo(into.Repositories[repo], entry)
+	}
+}
+
+func mergeRepo(old, later ImageRepo) ImageRepo {
+	manifests := slices.Concat(old.Manifests, later.Manifests)
+	slices.Sort(manifests)
+	tags := map[string]string{}
+	maps.Copy(tags, old.Tags)
+	maps.Copy(tags, later.Tags)
+	return ImageRepo{Manifests: slices.Compact(manifests), Tags: tags}
+}
+
 var imageDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 func imageBlobKey(digest string) string {
@@ -196,13 +213,16 @@ func (s *Syncer) syncImages(ctx context.Context, res *Result, fail func(string, 
 		fail("list %s in the bucket: %v", registryDir, err)
 		return
 	}
-	versions := ImageIndexes.stamps(remote)
-	prev, err := ImageIndexes.latest(ctx, s, versions)
+	versions := ImageIndexes.stamps(remote, s.now())
+	prev, damage, err := ImageIndexes.latest(ctx, s, versions, remote)
 	if err != nil {
 		fail("%v", err)
 		return
 	}
-	c := &imageCopy{s: s, remote: remote, prev: prev, next: newImageIndex(s.now().UTC()), res: res, fail: fail}
+	if damage != nil {
+		fail("%v; a new index takes its place", damage)
+	}
+	c := &imageCopy{s: s, remote: remote, prev: prev, next: newImageIndex(s.now().UTC()), res: res, fail: fail, failed: damage != nil}
 	repos, err := s.Images.Repositories(ctx)
 	if err != nil {
 		fail("list the registry's repositories: %v", err)
@@ -233,7 +253,7 @@ func (s *Syncer) syncImages(ctx context.Context, res *Result, fail func(string, 
 		c.repo(ctx, repo, pins[repo])
 	}
 
-	if len(versions) == 0 || !sameImages(prev, c.next) {
+	if len(versions) == 0 || damage != nil || !sameImages(prev, c.next) {
 		if versions, err = ImageIndexes.record(ctx, s, versions, c.next, c.next.Created); err != nil {
 			fail("write the registry index: %v", err)
 			return
@@ -248,7 +268,7 @@ func (s *Syncer) syncImages(ctx context.Context, res *Result, fail func(string, 
 	res.RemoteImageBytes = ImageIndexes.objectBytes(remote)
 }
 
-// repo copies reserved repositories without tags and retains previous entries when a full read fails.
+// repo copies reserved repositories without tags and retains previous entries when a read is incomplete.
 func (c *imageCopy) repo(ctx context.Context, repo string, pinned []string) {
 	digests, tags, err := c.s.Images.Revisions(ctx, repo)
 	if err != nil {
@@ -275,10 +295,8 @@ func (c *imageCopy) repo(ctx context.Context, repo string, pinned []string) {
 	}
 	if short {
 		c.failed = true
-		if _, ok := c.prev.Repositories[repo]; ok {
-			c.carry(repo)
-			return
-		}
+		c.carry(repo)
+		entry = mergeRepo(c.prev.Repositories[repo], entry)
 	}
 	sort.Strings(entry.Manifests)
 	for tag, d := range tags {
@@ -439,7 +457,7 @@ func (s *Syncer) putBytes(ctx context.Context, key string, plain []byte) error {
 	return s.Bucket.Put(putCtx, key, &sealed, int64(sealed.Len()))
 }
 
-// digestReader verifies exact size and digest at EOF.
+// digestReader verifies the exact size and digest, and holds back the last bytes of content that differs so no receiver completes it.
 type digestReader struct {
 	r      io.Reader
 	h      hash.Hash
@@ -457,15 +475,16 @@ func (d *digestReader) Read(p []byte) (int, error) {
 	d.h.Write(p[:n])
 	d.n += int64(n)
 	if d.n > d.size {
-		return n, fmt.Errorf("blob %s is longer than the %d bytes recorded for it", d.digest, d.size)
+		return 0, damaged("the content of %s is longer than the %d bytes recorded for it", d.digest, d.size)
 	}
-	if errors.Is(err, io.EOF) {
-		if d.n != d.size {
-			return n, fmt.Errorf("blob %s ended after %d of %d bytes", d.digest, d.n, d.size)
+	if d.n < d.size {
+		if errors.Is(err, io.EOF) {
+			return n, damaged("the content of %s ended after %d of %d bytes", d.digest, d.n, d.size)
 		}
-		if got := "sha256:" + hex.EncodeToString(d.h.Sum(nil)); got != d.digest {
-			return n, fmt.Errorf("blob %s hashes to %s", d.digest, got)
-		}
+		return n, err
+	}
+	if got := "sha256:" + hex.EncodeToString(d.h.Sum(nil)); got != d.digest {
+		return 0, damaged("the content of %s hashes to %s", d.digest, got)
 	}
 	return n, err
 }
@@ -490,7 +509,7 @@ type limitWriter struct {
 
 func (l *limitWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > l.left {
-		return 0, errors.New("object is larger than expected")
+		return 0, damaged("object is larger than expected")
 	}
 	l.left -= int64(len(p))
 	return l.w.Write(p)
@@ -502,7 +521,7 @@ type FetchImagesResult struct {
 	Tags         int
 	BlobsPushed  int
 	BytesPushed  int64
-	Failures     []string
+	FetchProblems
 }
 
 type imageFetchState struct {
@@ -525,7 +544,7 @@ func (f *imageFetchState) manifestBody(ctx context.Context, d string) ([]byte, e
 	}
 	sum := sha256.Sum256(raw)
 	if got := "sha256:" + hex.EncodeToString(sum[:]); got != d {
-		return nil, fmt.Errorf("the stored manifest %s hashes to %s", d, got)
+		return nil, damaged("the stored manifest %s hashes to %s", d, got)
 	}
 	f.bodies[d] = raw
 	return raw, nil
@@ -537,7 +556,7 @@ func (f *imageFetchState) pushManifest(ctx context.Context, repo, d string, done
 	}
 	m, ok := f.index.Manifests[d]
 	if !ok {
-		return fmt.Errorf("the index names %s but does not describe it", d)
+		return damaged("the index names %s but does not describe it", d)
 	}
 	for _, child := range m.Children {
 		if err := f.pushManifest(ctx, repo, child, done); err != nil {
@@ -551,7 +570,14 @@ func (f *imageFetchState) pushManifest(ctx context.Context, repo, d string, done
 				f.res.BlobsPushed++
 				f.res.BytesPushed += bl.Size
 			}
-			return openSealed(ctx, f.b, f.key, imageBlobKey(bl.Digest))
+			rc, err := openSealed(ctx, f.b, f.key, imageBlobKey(bl.Digest))
+			if err != nil {
+				return nil, err
+			}
+			return struct {
+				io.Reader
+				io.Closer
+			}{newDigestReader(rc, bl.Digest, bl.Size), rc}, nil
 		}
 		if err := f.target.PutBlob(ctx, repo, bl.Digest, bl.Size, open); err != nil {
 			return fmt.Errorf("blob %s: %w", bl.Digest, err)
@@ -579,7 +605,7 @@ func (f *imageFetchState) restoreRepository(ctx context.Context, repo string, en
 			return err
 		}
 		if err := f.pushManifest(ctx, repo, d, done); err != nil {
-			f.res.Failures = append(f.res.Failures, fmt.Sprintf("%s@%s: %v", repo, d, err))
+			f.res.note(repo+"@"+d, err)
 			ok = false
 			continue
 		}
@@ -591,7 +617,7 @@ func (f *imageFetchState) restoreRepository(ctx context.Context, repo string, en
 			continue
 		}
 		if err := f.target.PutManifest(ctx, repo, tag, f.index.Manifests[d].MediaType, f.bodies[d]); err != nil {
-			f.res.Failures = append(f.res.Failures, fmt.Sprintf("%s:%s: %v", repo, tag, err))
+			f.res.note(repo+":"+tag, err)
 			ok = false
 			continue
 		}
@@ -618,13 +644,10 @@ func FetchImages(ctx context.Context, b Bucket, key []byte, x *ImageIndex, t Ima
 			return res, err
 		}
 	}
-	if len(res.Failures) > 0 {
-		return res, fmt.Errorf("%d images or tags failed; first: %s", len(res.Failures), res.Failures[0])
-	}
-	return res, nil
+	return res, res.outcome("images or tags")
 }
 
-// openSealed authenticates every segment; the target registry validates the complete digest.
+// openSealed authenticates every segment; the caller validates the complete digest.
 func openSealed(ctx context.Context, b Bucket, key []byte, objKey string) (io.ReadCloser, error) {
 	rc, err := b.Get(ctx, objKey)
 	if err != nil {

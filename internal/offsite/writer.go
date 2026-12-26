@@ -76,6 +76,8 @@ type Lease struct {
 	Host   string
 	// Inherited permits a legacy writer to claim a bucket without an existing writer record.
 	Inherited bool
+	// Keep stores a new id where it outlives this process and returns the id that is kept there.
+	Keep func(ctx context.Context, id string) (string, error)
 }
 
 func BucketWriter(ctx context.Context, b Bucket) (*Writer, error) {
@@ -157,7 +159,7 @@ func (l Lease) record(ctx context.Context, b Bucket, now time.Time) error {
 		return err
 	}
 	if id == "" {
-		if id, err = l.newID(); err != nil {
+		if id, err = l.newID(ctx); err != nil {
 			return err
 		}
 	}
@@ -187,8 +189,15 @@ func (l Lease) ID() (string, error) {
 	return id, nil
 }
 
-func (l Lease) newID() (string, error) {
+func (l Lease) newID(ctx context.Context) (string, error) {
 	id := randid.Hex(8)
+	if l.Keep != nil {
+		kept, err := l.Keep(ctx, id)
+		if err != nil {
+			return "", fmt.Errorf("record this host's id: %w", err)
+		}
+		id = strings.TrimSpace(kept)
+	}
 	if err := os.MkdirAll(filepath.Dir(l.IDFile), 0o700); err != nil {
 		return "", fmt.Errorf("record this host's id: %w", err)
 	}

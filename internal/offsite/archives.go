@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -44,6 +43,20 @@ func (d DirArchives) Put(_ context.Context, name, want string, fill func(io.Writ
 	return nil
 }
 
+// hashesTo reads the stored archive and reports whether want is its SHA-256.
+func hashesTo(ctx context.Context, a Archives, name, want string) bool {
+	rc, err := a.Open(ctx, name)
+	if err != nil {
+		return false
+	}
+	defer rc.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, rc); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == strings.ToLower(strings.TrimSpace(want))
+}
+
 // writeVerified writes dst through a temporary file, which it removes when fill fails or the content does not hash to a non-empty want.
 func writeVerified(dst string, mode os.FileMode, want string, fill func(io.Writer) error) error {
 	tmp := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".partial")
@@ -62,7 +75,7 @@ func writeVerified(dst string, mode os.FileMode, want string, fill func(io.Write
 	}
 	if err == nil && want != "" {
 		if got := hex.EncodeToString(h.Sum(nil)); got != strings.ToLower(strings.TrimSpace(want)) {
-			err = fmt.Errorf("offsite: %s hashes to %s, catalog records %s", filepath.Base(dst), got, want)
+			err = damaged("offsite: %s hashes to %s, catalog records %s", filepath.Base(dst), got, want)
 		}
 	}
 	if err == nil {

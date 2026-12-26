@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -290,6 +291,34 @@ func TestSyncImagesRejectsCorruptBlob(t *testing.T) {
 	}
 }
 
+func TestSyncImagesCopiesTheOthersBesideADamagedImage(t *testing.T) {
+	reg := newFakeRegistry()
+	first := reg.image("user/a", "v1", layer(100))
+	s, b, clock := newImageSyncer(t, reg)
+	if _, err := s.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	bad := layer(100)
+	reg.image("user/a", "v2", bad)
+	reg.corrupt[digestOf(bad)] = true
+	later := reg.image("user/a", "v3", layer(100))
+	*clock = clock.Add(time.Hour)
+
+	res, err := s.Run(context.Background())
+	if err == nil {
+		t.Fatal("Run succeeded with a damaged image")
+	}
+	x, err := ImageIndexes.Load(context.Background(), b, s.Key, res.ImageIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{first, later}
+	slices.Sort(want)
+	if got := x.Repositories["user/a"]; !slices.Equal(got.Manifests, want) || got.Tags["v1"] != first || got.Tags["v3"] != later || got.Tags["v2"] != "" {
+		t.Fatalf("user/a = %+v, want v1 (%s) and v3 (%s)", got, first, later)
+	}
+}
+
 func TestSyncImagesKeepsReplacedStates(t *testing.T) {
 	reg := newFakeRegistry()
 	reg.image("user/a", "v1", layer(100))
@@ -327,6 +356,75 @@ func TestSyncImagesKeepsReplacedStates(t *testing.T) {
 	}
 	if res.ImageObjectsPruned != objects+1 || len(keysUnder(b, imageBlobsDir)) != 0 || len(keysUnder(b, imageIndexDir)) != 1 {
 		t.Fatalf("pruned %d, left blobs %v and versions %v", res.ImageObjectsPruned, keysUnder(b, imageBlobsDir), keysUnder(b, imageIndexDir))
+	}
+}
+
+func TestSyncImagesReplacesADamagedIndexAndKeepsItsObjects(t *testing.T) {
+	ctx := context.Background()
+	reg := newFakeRegistry()
+	a := reg.image("user/a", "v1", layer(100))
+	s, b, clock := newImageSyncer(t, reg)
+	objects := func() []string { return slices.Concat(keysUnder(b, imageBlobsDir), keysUnder(b, imageManifestsDir)) }
+	runSync(t, s)
+	older := objects()
+	reg.image("user/b", "v1", layer(100))
+	*clock = clock.Add(time.Hour)
+	damagedKey := ImageIndexes.key(runSync(t, s).ImageIndex)
+	all := objects()
+	raw := b.objs[damagedKey]
+	raw[len(raw)-1] ^= 1
+
+	x, lost, err := ImageIndexes.ForBundle(ctx, b, s.Key, *clock)
+	if err != nil || len(lost) != 1 || !slices.Equal(x.Repositories["user/a"].Manifests, []string{a}) {
+		t.Fatalf("ForBundle = %+v, %v, %v; want user/a from the older version and one version lost", x, lost, err)
+	}
+
+	// The registry is back at the state of the older version.
+	delete(reg.repos, "user/b")
+	*clock = clock.Add(time.Hour)
+	if _, err := s.Run(ctx); err == nil {
+		t.Fatal("Run did not report the damaged index")
+	}
+	for _, wait := range []time.Duration{time.Hour, IndexHistory - 2*time.Hour} {
+		*clock = clock.Add(wait)
+		res := runSync(t, s)
+		x, err := ImageIndexes.Load(ctx, b, s.Key, res.ImageIndex)
+		if err != nil || !slices.Equal(x.Repositories["user/a"].Manifests, []string{a}) {
+			t.Fatalf("newest index = %+v, %v; want user/a", x, err)
+		}
+		if got := objects(); !slices.Equal(got, all) {
+			t.Fatalf("objects = %v, want those of the damaged version kept: %v", got, all)
+		}
+	}
+
+	*clock = clock.Add(2 * time.Hour)
+	runSync(t, s)
+	if got := objects(); !slices.Equal(got, older) {
+		t.Fatalf("objects = %v after the history, want %v", got, older)
+	}
+	if _, ok := b.objs[damagedKey]; ok {
+		t.Fatal("the damaged version is still there after the history")
+	}
+}
+
+func TestSyncChangesNoIndexThatAnotherKeySealed(t *testing.T) {
+	reg := newFakeRegistry()
+	reg.image("user/a", "v1", layer(100))
+	s, b, clock := newImageSyncer(t, reg)
+	s.UploadsDir = t.TempDir()
+	putContext(t, s.UploadsDir, "sub-aaa", []byte("pack a"), now.Add(-time.Hour))
+	runSync(t, s)
+
+	s.Key = testKey(t)
+	b.objs[keyMark] = []byte(KeyID(s.Key) + "\n")
+	before := maps.Clone(b.objs)
+	*clock = clock.Add(2 * IndexHistory)
+	res, err := s.Run(context.Background())
+	if err == nil || len(res.Errors) != 2 {
+		t.Fatalf("Run = %v (%v), want images and uploads refused", err, res.Errors)
+	}
+	if !maps.EqualFunc(b.objs, before, bytes.Equal) {
+		t.Fatalf("the run removed %v and left %d objects of %d", b.removed, len(b.objs), len(before))
 	}
 }
 
