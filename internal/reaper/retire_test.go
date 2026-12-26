@@ -99,23 +99,66 @@ func TestChangesDuringARunKeepTheWorld(t *testing.T) {
 	}
 }
 
-func TestRetireReusesOnlyAnArchiveTakenAfterTheRequest(t *testing.T) {
-	c := retiring("gamma", "user-3", false)
+func TestDeletionRemovesEveryVolumeBeforeTheServer(t *testing.T) {
+	r, st, cl, _ := newReaper(DefaultConfig(), retiring("beta", "user-2", true))
+	cl.crds["beta"] = ServerCRD{PVC: "world-beta-m1", UID: "uid-beta", Moved: true}
+	cl.copies = map[string][]string{"beta": {"world-beta-m1", "world-beta-f1"}}
 
-	r, st, _, ar := newReaper(DefaultConfig(), c)
-	st.backups = append(st.backups, &fakeBackup{id: "old", server: "gamma", ref: "ref-old", reason: ReasonInactive,
-		status: "present", createdAt: c.RetireRequestedAt.Add(-1), sha: "sha-ref-old"})
 	mustRun(t, r)
-	if ar.archives != 1 {
-		t.Fatalf("archives = %d: an archive older than the request was reused", ar.archives)
+	want := []string{"hold", "archive", "insert", "deletePVC", "deletePVC", "deletePVC", "deleteServer", "deleteRow", "audit:" + ActionDeleteServer, "unhold"}
+	if !reflect.DeepEqual(st.rec.events, want) {
+		t.Fatalf("call order = %v, want %v", st.rec.events, want)
 	}
+	if got := []string{"world-beta-m1", "world-beta-0", "world-beta-f1"}; !reflect.DeepEqual(cl.deletedPVCs, got) {
+		t.Fatalf("volumes deleted = %v, want %v", cl.deletedPVCs, got)
+	}
+}
 
-	r, st, _, ar = newReaper(DefaultConfig(), c)
-	st.backups = append(st.backups, &fakeBackup{id: "new", server: "gamma", ref: "ref-new", reason: ReasonReleased,
-		status: "present", createdAt: c.RetireRequestedAt.Add(1), sha: "sha-ref-new"})
-	mustRun(t, r)
-	if ar.archives != 0 {
-		t.Fatalf("archives = %d: the archive taken after the request was not reused", ar.archives)
+func TestVolumesWithoutAServerGoOnlyAfterTheirRemovalStarted(t *testing.T) {
+	for _, started := range []bool{true, false} {
+		t.Run(fmt.Sprintf("started=%t", started), func(t *testing.T) {
+			c := retiring("beta", "user-2", true)
+			c.RemovalStarted = started
+			r, st, cl, _ := newReaper(DefaultConfig(), c)
+			delete(cl.crds, "beta")
+
+			sum := mustRun(t, r)
+			if got := len(cl.deletedPVCs) == 1 && len(st.deleted) == 1; got != started || sum.Failed() == started {
+				t.Fatalf("volumes deleted %v, rows deleted %v, summary %+v", cl.deletedPVCs, st.deleted, sum)
+			}
+			if !started && (cl.deletePVCCalls != 0 || len(st.deleted) != 0) {
+				t.Fatalf("a world without an archive was touched: %v, rows %v", cl.deletedPVCs, st.deleted)
+			}
+		})
+	}
+}
+
+func TestAnArchiveIsReusedOnlyForTheWorldItHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   func(*fakeStore, *fakeCluster)
+		archives int
+	}{
+		{"unchanged", func(*fakeStore, *fakeCluster) {}, 0},
+		{"started since", func(_ *fakeStore, cl *fakeCluster) {
+			crd := cl.crds["gamma"]
+			crd.Revision = "uid-gamma/2"
+			cl.crds["gamma"] = crd
+		}, 1},
+		{"claimed by another user", func(st *fakeStore, _ *fakeCluster) { st.byName["gamma"].OwnerID = "user-9" }, 1},
+		{"asked for again", func(st *fakeStore, _ *fakeCluster) { st.byName["gamma"].RetireRequestedAt = testNow }, 1},
+		{"files edited since", func(st *fakeStore, _ *fakeCluster) { st.changes++ }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, st, cl, ar := newReaper(DefaultConfig(), retiring("gamma", "user-3", false))
+			st.backups = []*fakeBackup{{id: "old", server: "gamma", ref: "ref-old", reason: ReasonReleased, status: "present",
+				createdAt: testNow, expires: testNow.Add(Day), sha: "sha-ref-old", mark: currentMark(t, r, "gamma")}}
+			tc.change(st, cl)
+			mustRun(t, r)
+			if ar.archives != tc.archives || len(cl.deletedPVCs) != 1 {
+				t.Fatalf("archives = %d, volumes deleted %v; want %d new archives before the deletion", ar.archives, cl.deletedPVCs, tc.archives)
+			}
+		})
 	}
 }
 

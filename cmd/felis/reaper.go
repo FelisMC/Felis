@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,9 +23,11 @@ import (
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/mailsettings"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/reaper"
 	"felis.lolicon.best/internal/watchdog"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -57,6 +60,7 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis reaper: %v\n", err)
 		return 1
 	}
+	rcfg.WarnBefore = usableWarnings(rcfg, stderr)
 
 	ctx := ctrl.SetupSignalHandler()
 
@@ -75,6 +79,15 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "felis reaper: build k8s client: %v\n", err)
 			return 1
 		}
+		rebuilding, err := rebuildActive(ctx, cl, platform.ControlNamespace(), time.Now())
+		if err != nil {
+			fmt.Fprintf(stderr, "felis reaper: nothing is removed in this run: %v\n", err)
+			return 1
+		}
+		if rebuilding {
+			fmt.Fprintln(stdout, "felis reaper: a rebuild from the off-site copy is running, so this run is left out")
+			return 0
+		}
 	}
 
 	archiver, err := buildReaperArchiver(ctx, cfg, *worldsRoot, cl, *retentionOnly)
@@ -91,7 +104,8 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 
 	// The Owner's retention policy, when the panel holds one, overrides [archive].
 	if err := archivepolicy.ApplyFrom(ctx, drv.DB(), &rcfg); err != nil {
-		fmt.Fprintf(stderr, "felis reaper: the panel's retention policy is unreadable, [archive] stands: %v\n", err)
+		fmt.Fprintf(stderr, "felis reaper: the panel's retention policy is unreadable, so nothing is removed in this run: %v\n", err)
+		return 1
 	}
 	mode := cfg.Features.EffectiveMode()
 	stored, err := readStoredFeatures(ctx, drv.DB())
@@ -100,7 +114,7 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 	} else if stored != nil {
 		mode = cmp.Or(stored.Mode, mode)
 	}
-	rcfg.KeepIdle = err != nil || mode == config.ModeTeam
+	rcfg.KeepIdle = err != nil || mode != config.ModeCommunity
 
 	r := &reaper.Reaper{
 		Cfg:           rcfg,
@@ -117,8 +131,14 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		}
 		return reportReaperRun(sum, stdout, stderr)
 	}
-	r.Cluster = reaper.NewK8sCluster(cl, cfg.K8s.Namespace).WithDistributed(os.Getenv("FELIS_DISTRIBUTED") == "true")
+	r.Cluster = reaper.NewK8sCluster(cl, cfg.K8s.Namespace)
 	r.Warner = newReaperWarner(ctx, drv.DB(), cfg.SMTP, stderr)
+	if remote, ok := archiver.(*distributed.RemoteArchiver); ok {
+		r.Locate = func(ctx context.Context, server string) error {
+			_, err := remote.Manager.Resolve(ctx, server)
+			return err
+		}
+	}
 
 	sum, err := r.RunOnce(ctx)
 	if err != nil {
@@ -126,6 +146,26 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return reportReaperRun(sum, stdout, stderr)
+}
+
+// rebuildActive keeps the cleanup away while a rebuild fetches archives, which would read as missing until they arrive.
+func rebuildActive(ctx context.Context, cl client.Reader, namespace string, now time.Time) (bool, error) {
+	var jobs batchv1.JobList
+	if err := cl.List(ctx, &jobs, client.InNamespace(namespace)); err != nil {
+		return false, fmt.Errorf("look for a running rebuild from the off-site copy: %w", err)
+	}
+	i := slices.IndexFunc(jobs.Items, func(j batchv1.Job) bool {
+		return strings.HasPrefix(j.Name, rebuildJobName("")) && !maintenance.JobFinished(&j)
+	})
+	if i < 0 {
+		return false, nil
+	}
+	// The deadline counts from the Job's start, which follows its creation.
+	if job := jobs.Items[i]; now.Sub(job.CreationTimestamp.Time) > longestRebuild+time.Hour {
+		return false, fmt.Errorf("the rebuild Job %s/%s has not finished within %d hours; delete it once no rebuild runs any more",
+			job.Namespace, job.Name, longestRebuild/time.Hour)
+	}
+	return true, nil
 }
 
 type storedFeatures struct {
@@ -194,9 +234,9 @@ func newReaperWarner(ctx context.Context, db *sql.DB, smtp config.SMTPConfig, st
 
 // Exit unsuccessfully on incomplete work so Job failure alerts expose unreaped worlds.
 func reportReaperRun(sum reaper.Summary, stdout, stderr io.Writer) int {
-	fmt.Fprintf(stdout, "felis reaper: evaluated=%d reaped=%d released=%d deleted=%d awaiting_offsite=%d awaiting_stop=%d awaiting_node=%d "+
+	fmt.Fprintf(stdout, "felis reaper: evaluated=%d reaped=%d released=%d deleted=%d copies_removed=%d awaiting_offsite=%d awaiting_stop=%d awaiting_node=%d "+
 		"warned=%d skipped=%d store_full=%d evicted=%d expired=%d expire_failed=%d verified=%d corrupt=%d verify_failed=%d swept=%d orphan_archives=%d\n",
-		sum.Evaluated, sum.WorldsReaped, sum.Released, sum.ServersDeleted, sum.AwaitingOffsite, sum.AwaitingStop, sum.AwaitingNode, sum.Warned, sum.Skipped, sum.StoreFull,
+		sum.Evaluated, sum.WorldsReaped, sum.Released, sum.ServersDeleted, sum.CopiesRemoved, sum.AwaitingOffsite, sum.AwaitingStop, sum.AwaitingNode, sum.Warned, sum.Skipped, sum.StoreFull,
 		sum.EvictedEarly, sum.BackupsExpired, sum.ExpireFailed,
 		sum.Verified, sum.Corrupt, sum.VerifyFailed, sum.Swept, sum.OrphanArchives)
 	if !sum.Failed() {
@@ -227,22 +267,53 @@ type noticeNotifier interface {
 	SendNotice(ctx context.Context, email, subject, body string) error
 }
 
-func (w *mailWarner) Warn(ctx context.Context, ownerID, server, remaining string) error {
+func (w *mailWarner) Warn(ctx context.Context, ownerID, server string, remaining time.Duration) error {
 	email, err := w.lookupEmail(ctx, ownerID)
 	if err != nil {
 		return fmt.Errorf("resolve owner email: %w", err)
 	}
-	subject := fmt.Sprintf("Felis: 服务器 %s 将在 %s 后回收 · server reaped in %s", server, remaining, remaining)
+	zh, en := remainingText(remaining)
+	subject := fmt.Sprintf("Felis: 服务器 %s 将在约 %s后回收 · server reaped in about %s", server, zh, en)
 	body := fmt.Sprintf(
 		"Felis 世界回收提醒 / world-reaper notice\r\n"+
 			"\r\n"+
 			"服务器 / Server: %s\r\n"+
-			"距回收 / Time left: %s\r\n"+
+			"距回收 / Time left: 约 %s / about %s\r\n"+
 			"\r\n"+
 			"闲置的服务器会先自动备份，再释放世界；有人加入游戏即可重置倒计时。\r\n"+
 			"Idle servers are backed up and then released; any join resets the countdown.\r\n",
-		server, remaining)
+		server, zh, en)
 	return w.notifier.SendNotice(ctx, email, subject, body)
+}
+
+// remainingText names a span in days, or in hours below one day, in Chinese and English.
+func remainingText(d time.Duration) (zh, en string) {
+	hours := max(1, int(d.Round(time.Hour)/time.Hour))
+	n, zhUnit, enUnit := hours, "小时", "hour"
+	if hours >= 24 {
+		n, zhUnit, enUnit = int(d.Round(reaper.Day)/reaper.Day), "天", "day"
+	}
+	if n != 1 {
+		enUnit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, zhUnit), fmt.Sprintf("%d %s", n, enUnit)
+}
+
+// usableWarnings names the entries of warn_before that are never mailed and leaves them out.
+func usableWarnings(c reaper.Config, stderr io.Writer) []time.Duration {
+	usable := slices.Compact(slices.Sorted(slices.Values(c.WarnBefore)))
+	if n, _ := slices.BinarySearch(usable, c.IdleBeforeReap); n < len(usable) {
+		fmt.Fprintf(stderr, "felis: [archive] warn_before %v is ignored: an idle world is kept for only %d days\n", usable[n:], c.IdleBeforeReap/reaper.Day)
+		usable = usable[:n]
+	}
+	if len(usable) > reaper.MaxWarnings {
+		fmt.Fprintf(stderr, "felis: [archive] warn_before %v is ignored: at most %d warnings are sent\n", usable[reaper.MaxWarnings:], reaper.MaxWarnings)
+		usable = usable[:reaper.MaxWarnings]
+	}
+	if len(usable) == 0 && len(c.WarnBefore) > 0 {
+		return reaper.DefaultConfig().WarnBefore
+	}
+	return usable
 }
 
 // The idle deadline is fixed at 15 days; configured windows control warning and backup retention.
@@ -251,7 +322,7 @@ func reaperConfig(cfg *config.Config) (reaper.Config, error) {
 	if v := cfg.Archive.Retention; v != "" {
 		d, err := parseSpanDuration(v)
 		if err != nil {
-			return rc, fmt.Errorf("[archive] retention %q: %w", v, err)
+			return rc, fmt.Errorf("[archive] retention %q: want a span such as 90d, at most 106751d", v)
 		}
 		rc.Retention = d
 	}

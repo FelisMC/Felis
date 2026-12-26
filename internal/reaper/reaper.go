@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
-	"strconv"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
@@ -36,7 +35,11 @@ const (
 	ActionReleaseWorld = "release_world"
 	ActionDeleteServer = "delete_server"
 	ActionDiscardWorld = "discard_world"
+	ActionRemoveCopy   = "remove_old_copy"
 )
+
+// oldCopyAge is how long the volume a migration left behind stays next to the new one.
+const oldCopyAge = 7 * Day
 
 // ErrNotFound skips worlds whose missing CRD prevents checking system-server exemptions.
 var ErrNotFound = errors.New("reaper: server not found")
@@ -46,6 +49,8 @@ var ErrNotQuiet = errors.New("reaper: world not quiet")
 
 var errStoreFull = errors.New("reaper: backup store full, world preserved")
 
+var errRetention = errors.New("reaper: the archive retention is not longer than zero; nothing is removed")
+
 // Tier names follow warning columns, not fixed durations; offsets come from Config.WarnBefore.
 type Tier int
 
@@ -53,6 +58,9 @@ const (
 	Tier3d Tier = iota
 	Tier1d
 )
+
+// MaxWarnings is the number of tiers, and so the most entries of Config.WarnBefore that are sent.
+const MaxWarnings = 2
 
 type Config struct {
 	IdleBeforeReap  time.Duration
@@ -122,6 +130,8 @@ type Candidate struct {
 	// RetireRequestedAt zero means no request; pending release or deletion bypasses the idle deadline.
 	RetireRequestedAt time.Time
 	RetireDelete      bool
+	// RemovalStarted means an earlier run archived the world and began to delete it.
+	RemovalStarted bool
 }
 
 func (c Candidate) warnedAt(t Tier) time.Time {
@@ -133,22 +143,18 @@ func (c Candidate) warnedAt(t Tier) time.Time {
 
 func (c Candidate) retiring() bool { return !c.RetireRequestedAt.IsZero() }
 
-// worldSince requires archives newer than the last join and any retirement request.
-func (c Candidate) worldSince() time.Time {
-	if c.RetireRequestedAt.After(c.LastActiveAt) {
-		return c.RetireRequestedAt
-	}
-	return c.LastActiveAt
-}
-
 func (c Candidate) lossConfirmed(crd ServerCRD) bool {
 	return c.retiring() && c.RetireDelete && crd.WorldLost == v1alpha1.WorldLostValue(c.RetireRequestedAt)
 }
 
 type ServerCRD struct {
-	Exempt   bool
-	PVC      string
-	UID      string
+	Exempt bool
+	PVC    string
+	UID    string
+	// Revision changes with every start, because a start changes the server's spec.
+	Revision string
+	// Moved reports a world on a volume that a migration or failover created.
+	Moved    bool
 	Software *Software
 	// WorldLost is the v1alpha1.WorldLostValue of the deletion request a platform Owner confirmed, or empty.
 	WorldLost string
@@ -183,6 +189,8 @@ type BackupRecord struct {
 	SHA256         string
 	SkippedEntries int
 	Software       *Software
+	// WorldMark names the state of the world a reaper archive holds; an archive without one is never reused.
+	WorldMark string
 }
 
 type Fresh struct {
@@ -218,16 +226,25 @@ type Store interface {
 	// StartRemoval marks the server so its request can no longer be cancelled, or returns ErrNotQuiet when it changed since c was read.
 	StartRemoval(ctx context.Context, c Candidate) error
 
-	// FreshBackup selects intact reaper archives since activity and claim, preferring offsite copies so retries reuse existing backups.
-	FreshBackup(ctx context.Context, server string, since time.Time) (b Fresh, ok bool, err error)
+	// WorldMark changes with the server's owner, claim, activity, restore, request and recorded world changes.
+	WorldMark(ctx context.Context, server string) (string, error)
+
+	// FreshBackup selects an intact reaper archive written for the same mark, preferring offsite copies so retries reuse existing backups.
+	FreshBackup(ctx context.Context, server, mark string) (b Fresh, ok bool, err error)
+
+	// BackupSince reports an intact backup of the server taken between since and now.
+	BackupSince(ctx context.Context, server string, since time.Time) (bool, error)
 
 	InsertBackup(ctx context.Context, rec BackupRecord) error
 
 	// ReleaseWorld clears ownership, warnings, tags and wake grants while preserving the server row and pending deletion.
 	ReleaseWorld(ctx context.Context, name string, at time.Time, clearPorts func(string) error) error
 
-	// DeleteServerRow soft-deletes only a pending deletion and returns ErrNotQuiet when there is none.
+	// DeleteServerRow soft-deletes only a server with a pending request and returns ErrNotQuiet when there is none.
 	DeleteServerRow(ctx context.Context, name string, at time.Time) error
+
+	// DropUnmade soft-deletes the unused row that a creation cut short left behind during the last day.
+	DropUnmade(ctx context.Context, name string, at time.Time) (bool, error)
 
 	// RestartClock clears warnings on servers with no world to avoid retrying them as idle every run.
 	RestartClock(ctx context.Context, name string, at time.Time) error
@@ -264,6 +281,10 @@ type Cluster interface {
 	// HoldWorld returns a context cancelled when the renewable lock is lost; never archive or delete after cancellation.
 	HoldWorld(ctx context.Context, name string) (held context.Context, release func(), err error)
 	WorldExists(ctx context.Context, pvc string) (bool, error)
+	// WorldVolumes lists every volume of the server, including those it no longer uses.
+	WorldVolumes(ctx context.Context, server string) ([]string, error)
+	// OldCopies lists the volumes the server's current one replaced more than age ago, and when the server first ran on the current one.
+	OldCopies(ctx context.Context, server string, age time.Duration) (volumes []string, ranSince time.Time, err error)
 	DeletePVC(ctx context.Context, pvc string) error
 	// DeleteServer requires the inspected UID and treats absence as success, leaving a same-name replacement untouched.
 	DeleteServer(ctx context.Context, name, uid string) error
@@ -272,7 +293,7 @@ type Cluster interface {
 
 // Warner failures never block reaping; stamp warning delivery only after a successful send so later runs can retry.
 type Warner interface {
-	Warn(ctx context.Context, ownerID, server, remaining string) error
+	Warn(ctx context.Context, ownerID, server string, remaining time.Duration) error
 }
 
 // Reaper defaults Log to slog.Default and permits nil Warner and ClockUnsynced.
@@ -286,7 +307,9 @@ type Reaper struct {
 	Now      func() time.Time
 	// ClockUnsynced reports a host clock that NTP has not set.
 	ClockUnsynced func() bool
-	IDGen         func() string
+	// Locate returns placement.ErrNodeLost for a world that cannot be read now; nil when every world is on this machine.
+	Locate func(ctx context.Context, server string) error
+	IDGen  func() string
 }
 
 type Summary struct {
@@ -294,6 +317,7 @@ type Summary struct {
 	WorldsReaped   int
 	Released       int
 	ServersDeleted int
+	CopiesRemoved  int
 	Warned         int
 	// Skipped counts failures requiring retry, excluding exempt and missing-CRD servers unless an unguarded leftover world prevents deletion.
 	Skipped         int
@@ -376,6 +400,9 @@ func (r *Reaper) RunOnce(ctx context.Context) (Summary, error) {
 }
 
 func (r *Reaper) beginRun(ctx context.Context, now time.Time) (time.Time, error) {
+	if r.Cfg.Retention <= 0 {
+		return time.Time{}, errRetention
+	}
 	expireAsOf, err := r.Store.BeginRun(ctx, now, r.ClockUnsynced != nil && r.ClockUnsynced())
 	if err != nil {
 		return time.Time{}, fmt.Errorf("reaper: record the run: %w", err)
@@ -417,16 +444,12 @@ func (r *Reaper) evaluateCurrent(ctx context.Context, now time.Time, onHold bool
 	return r.evaluate(ctx, now, onHold, offs, c, sum)
 }
 
-// evaluate leaves idle worlds alone while onHold; a requested release or deletion goes ahead.
+// evaluate leaves idle worlds alone while onHold; a requested release or deletion and the end of an interrupted removal go ahead.
 func (r *Reaper) evaluate(ctx context.Context, now time.Time, onHold bool, offs []time.Duration, c Candidate, sum *Summary) error {
 	crd, err := r.Cluster.Inspect(ctx, c.Name)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			if c.RetireDelete {
-				return r.forgetServer(ctx, now, c, sum)
-			}
-			r.log().Warn("reaper: CRD missing, skipping", "server", c.Name)
-			return nil
+			return r.forgetServer(ctx, now, c, sum)
 		}
 		return fmt.Errorf("inspect: %w", err)
 	}
@@ -437,10 +460,20 @@ func (r *Reaper) evaluate(ctx context.Context, now time.Time, onHold bool, offs 
 		return nil
 	}
 	if c.retiring() {
-		return r.reap(ctx, now, c, crd, sum)
+		return r.reap(ctx, now, c, sum)
+	}
+	if c.RemovalStarted {
+		if done, err := r.settleRemoval(ctx, now, c, crd, sum); done || err != nil {
+			return err
+		}
 	}
 	if onHold {
 		return nil
+	}
+	if crd.Moved {
+		if err := r.removeOldCopies(ctx, c, sum); err != nil {
+			return err
+		}
 	}
 	announce := !r.Cfg.KeepIdle && !c.Protected && now.Sub(c.LastActiveAt) > r.Cfg.IdleBeforeReap-r.Cfg.Notice()
 	switch {
@@ -453,10 +486,24 @@ func (r *Reaper) evaluate(ctx context.Context, now time.Time, onHold bool, offs 
 	}
 	removal := r.Cfg.RemovalAt(c.LastActiveAt, c.IdleNoticeAt)
 	if now.After(removal) {
-		return r.reap(ctx, now, c, crd, sum)
+		return r.reap(ctx, now, c, sum)
 	}
 	r.maybeWarn(ctx, now, removal.Sub(now), offs, c, sum)
 	return nil
+}
+
+// settleRemoval finishes an interrupted idle removal whose volume is gone, and withdraws one whose volume is left without an announcement.
+func (r *Reaper) settleRemoval(ctx context.Context, now time.Time, c Candidate, crd ServerCRD, sum *Summary) (done bool, err error) {
+	exists, err := r.Cluster.WorldExists(ctx, crd.PVC)
+	switch {
+	case err != nil:
+		return true, fmt.Errorf("look up world volume: %w", err)
+	case !exists:
+		return true, r.reap(ctx, now, c, sum)
+	case c.IdleNoticeAt.IsZero():
+		return false, r.setIdleNotice(ctx, c.Name, time.Time{})
+	}
+	return false, nil
 }
 
 func (r *Reaper) setIdleNotice(ctx context.Context, server string, at time.Time) error {
@@ -466,11 +513,56 @@ func (r *Reaper) setIdleNotice(ctx context.Context, server string, at time.Time)
 	return nil
 }
 
+// removeOldCopies deletes the volumes earlier migrations left behind once an intact backup holds the world as the server ran it on its current volume.
+func (r *Reaper) removeOldCopies(ctx context.Context, c Candidate, sum *Summary) error {
+	volumes, ranSince, err := r.Cluster.OldCopies(ctx, c.Name, oldCopyAge)
+	if err != nil {
+		return fmt.Errorf("list old copies of the world: %w", err)
+	}
+	if len(volumes) == 0 {
+		return nil
+	}
+	saved, err := r.Store.BackupSince(ctx, c.Name, ranSince)
+	if err != nil {
+		return fmt.Errorf("look up a newer backup: %w", err)
+	}
+	if !saved {
+		return nil
+	}
+	for _, volume := range volumes {
+		if err := r.Cluster.DeletePVC(ctx, volume); err != nil {
+			return fmt.Errorf("delete old copy %s: %w", volume, err)
+		}
+		sum.CopiesRemoved++
+		r.log().Info("reaper: old copy of a moved world removed", "server", c.Name, "volume", volume)
+		if err := r.Store.Audit(ctx, AuditRecord{Action: ActionRemoveCopy, ServerName: c.Name}); err != nil {
+			r.log().Error("reaper: audit remove_old_copy failed", "server", c.Name, "err", err)
+		}
+	}
+	return nil
+}
+
+// worldMark names the state of a held world without using a clock, so an archive matches it only until the world changes.
+func (r *Reaper) worldMark(ctx context.Context, server string, crd ServerCRD) (string, error) {
+	recorded, err := r.Store.WorldMark(ctx, server)
+	if err != nil {
+		return "", fmt.Errorf("read the state of the world: %w", err)
+	}
+	return crd.Revision + " " + recorded, nil
+}
+
 func (r *Reaper) ensureWorldArchive(ctx context.Context, now time.Time, c Candidate, crd ServerCRD, sum *Summary) (string, bool, error) {
+	mark, err := r.worldMark(ctx, c.Name, crd)
+	if err != nil {
+		return "", false, err
+	}
 	// Reuse an intact archive of the current world after partial failures instead of creating duplicates.
-	fresh, ok, err := r.Store.FreshBackup(ctx, c.Name, c.worldSince())
+	fresh, ok, err := r.Store.FreshBackup(ctx, c.Name, mark)
 	if err != nil {
 		return "", false, fmt.Errorf("lookup fresh backup: %w", err)
+	}
+	if ok && r.Cfg.RequireOffsite && !fresh.Offsite {
+		return fresh.Ref, false, nil
 	}
 	if ok {
 		// Read back a reused archive before it becomes the only copy; corrupt archives are replaced while the world still exists.
@@ -482,13 +574,17 @@ func (r *Reaper) ensureWorldArchive(ctx context.Context, now time.Time, c Candid
 			return fresh.Ref, fresh.Offsite, nil
 		}
 	}
+	if err := r.makeRoom(ctx, now, c, crd, sum); err != nil {
+		return "", false, err
+	}
 	a, err := r.Archiver.Archive(ctx, c.Name, crd.PVC)
 	if err != nil {
 		return "", false, fmt.Errorf("archive: %w", err)
 	}
-	if len(a.Skipped) > 0 {
+	skipped := max(len(a.Skipped), a.SkippedCount)
+	if skipped > 0 {
 		r.log().Warn("reaper: archive leaves out entries that are not plain files or directories",
-			"server", c.Name, "count", len(a.Skipped), "first", a.Skipped[:min(len(a.Skipped), 5)])
+			"server", c.Name, "count", skipped, "first", a.Skipped[:min(len(a.Skipped), 5)])
 	}
 	reason := ReasonInactive
 	if c.retiring() {
@@ -497,7 +593,7 @@ func (r *Reaper) ensureWorldArchive(ctx context.Context, now time.Time, c Candid
 	rec := BackupRecord{
 		ID: r.id(), ServerName: c.Name, FormerOwner: c.OwnerID,
 		BackupRef: string(a.Ref), SizeBytes: a.Size, Reason: reason,
-		ExpiresAt: now.Add(r.Cfg.Retention), SHA256: a.SHA256, SkippedEntries: len(a.Skipped), Software: crd.Software,
+		ExpiresAt: now.Add(r.Cfg.Retention), SHA256: a.SHA256, SkippedEntries: skipped, Software: crd.Software, WorldMark: mark,
 	}
 	if err := r.Store.InsertBackup(ctx, rec); err != nil {
 		if derr := r.Archiver.Delete(ctx, a.Ref); derr != nil {
@@ -508,8 +604,29 @@ func (r *Reaper) ensureWorldArchive(ctx context.Context, now time.Time, c Candid
 	return string(a.Ref), false, nil
 }
 
+// makeRoom evicts backups only for an archive that can be written now, so a world on a lost node costs nobody a backup.
+func (r *Reaper) makeRoom(ctx context.Context, now time.Time, c Candidate, crd ServerCRD, sum *Summary) error {
+	if r.Cfg.MaxLocalBytes <= 0 || c.lossConfirmed(crd) {
+		return nil
+	}
+	if r.Locate != nil {
+		if err := r.Locate(ctx, c.Name); err != nil {
+			return fmt.Errorf("locate world: %w", err)
+		}
+	}
+	ok, err := r.ensureCapacity(ctx, now, sum)
+	if err != nil {
+		return fmt.Errorf("ensure capacity: %w", err)
+	}
+	if !ok {
+		r.log().Error("reaper: backup store full, world preserved", "server", c.Name)
+		return errStoreFull
+	}
+	return nil
+}
+
 // reap holds the stopped world, writes and records its archive, then deletes the PVC and releases ownership in that order.
-func (r *Reaper) reap(ctx context.Context, now time.Time, c Candidate, crd ServerCRD, sum *Summary) error {
+func (r *Reaper) reap(ctx context.Context, now time.Time, c Candidate, sum *Summary) error {
 	held, release, err := r.Cluster.HoldWorld(ctx, c.Name)
 	if err != nil {
 		return fmt.Errorf("hold world: %w", err)
@@ -517,23 +634,17 @@ func (r *Reaper) reap(ctx context.Context, now time.Time, c Candidate, crd Serve
 	defer release()
 	ctx = held
 
+	// The volume and the revision are read under the lock, after which neither can change.
+	crd, err := r.Cluster.Inspect(ctx, c.Name)
+	if err != nil {
+		return fmt.Errorf("inspect the held world: %w", err)
+	}
 	exists, err := r.Cluster.WorldExists(ctx, crd.PVC)
 	if err != nil {
 		return fmt.Errorf("look up world volume: %w", err)
 	}
 	if !exists {
 		return r.reapNoWorld(ctx, now, c, crd, sum)
-	}
-
-	if r.Cfg.MaxLocalBytes > 0 && !c.lossConfirmed(crd) {
-		ok, err := r.ensureCapacity(ctx, now, sum)
-		if err != nil {
-			return fmt.Errorf("ensure capacity: %w", err)
-		}
-		if !ok {
-			r.log().Error("reaper: backup store full, world preserved", "server", c.Name)
-			return errStoreFull
-		}
 	}
 
 	ref, offsite, err := r.ensureWorldArchive(ctx, now, c, crd, sum)
@@ -593,26 +704,22 @@ func (r *Reaper) finishReap(ctx context.Context, now time.Time, c Candidate, crd
 	return nil
 }
 
-// reapNoWorld finishes interrupted deletions with a fresh archive; otherwise release an owned empty server or reset its idle clock.
+// reapNoWorld finishes an interrupted removal; otherwise it releases an owned empty server or resets its idle clock.
 func (r *Reaper) reapNoWorld(ctx context.Context, now time.Time, c Candidate, crd ServerCRD, sum *Summary) error {
-	fresh, ok, err := r.Store.FreshBackup(ctx, c.Name, c.worldSince())
-	if err != nil {
-		return fmt.Errorf("lookup fresh backup: %w", err)
-	}
-	if err := r.Store.StartRemoval(ctx, c); err != nil {
-		return err
-	}
-	if ok {
-		return r.finishReap(ctx, now, c, crd, fresh.Ref, sum)
-	}
-	if c.retiring() {
-		return r.retire(ctx, now, c, crd, sum)
-	}
-	if c.OwnerID == "" {
+	if !c.RemovalStarted && !c.retiring() && c.OwnerID == "" {
 		if err := r.Store.RestartClock(ctx, c.Name, now); err != nil {
 			return fmt.Errorf("restart clock: %w", err)
 		}
 		return nil
+	}
+	if err := r.Store.StartRemoval(ctx, c); err != nil {
+		return err
+	}
+	if c.RemovalStarted {
+		return r.finishReap(ctx, now, c, crd, "recorded by an earlier run", sum)
+	}
+	if c.retiring() {
+		return r.retire(ctx, now, c, crd, sum)
 	}
 	if err := r.releaseWorld(ctx, now, c, crd); err != nil {
 		return err
@@ -636,6 +743,13 @@ func (r *Reaper) retire(ctx context.Context, now time.Time, c Candidate, crd Ser
 		r.log().Info("reaper: server given up and released", "server", c.Name, "former_owner", c.OwnerID)
 		return nil
 	}
+	volumes, err := r.Cluster.WorldVolumes(ctx, c.Name)
+	if err != nil {
+		return fmt.Errorf("list world volumes: %w", err)
+	}
+	if err := r.deleteVolumes(ctx, volumes); err != nil {
+		return err
+	}
 	// Mark the row deleted last so interrupted retirement remains pending for the next run.
 	if err := r.Cluster.DeleteServer(ctx, c.Name, crd.UID); err != nil {
 		return fmt.Errorf("delete server: %w", err)
@@ -658,28 +772,43 @@ func (r *Reaper) releaseWorld(ctx context.Context, now time.Time, c Candidate, c
 	return nil
 }
 
-// forgetServer refuses unarchived leftover PVCs when no CRD remains to hold the world safely for archival.
+func (r *Reaper) deleteVolumes(ctx context.Context, volumes []string) error {
+	for _, volume := range volumes {
+		if err := r.Cluster.DeletePVC(ctx, volume); err != nil {
+			return fmt.Errorf("delete world volume %s: %w", volume, err)
+		}
+	}
+	return nil
+}
+
+// forgetServer drops the row of a server without a CRD, and leftover volumes only once their removal had started, because no CRD remains to hold the world for archival.
 func (r *Reaper) forgetServer(ctx context.Context, now time.Time, c Candidate, sum *Summary) error {
-	if cluster, ok := r.Cluster.(interface {
-		RetainedWorlds(context.Context, string) (bool, error)
-	}); ok {
-		retained, err := cluster.RetainedWorlds(ctx, c.Name)
-		if err != nil {
+	volumes, err := r.Cluster.WorldVolumes(ctx, c.Name)
+	if err != nil {
+		return fmt.Errorf("list world volumes: %w", err)
+	}
+	switch {
+	case c.retiring() && len(volumes) == 0:
+		return r.deleteRow(ctx, now, c, sum)
+	case c.RetireDelete && c.RemovalStarted:
+		if err := r.deleteVolumes(ctx, volumes); err != nil {
 			return err
 		}
-		if retained {
-			return fmt.Errorf("retained world volumes require explicit administrator cleanup")
+		return r.deleteRow(ctx, now, c, sum)
+	case c.RetireDelete:
+		return fmt.Errorf("its MinecraftServer is gone but the world volumes %v are still there; archive and remove them by hand to finish the deletion", volumes)
+	case !c.retiring() && len(volumes) == 0:
+		dropped, err := r.Store.DropUnmade(ctx, c.Name, now)
+		if err != nil {
+			return fmt.Errorf("drop the row of an unfinished creation: %w", err)
+		}
+		if dropped {
+			r.log().Info("reaper: dropped a server whose creation was cut short", "server", c.Name, "owner", c.OwnerID)
+			return nil
 		}
 	}
-	pvc := WorldPVCName(c.Name)
-	exists, err := r.Cluster.WorldExists(ctx, pvc)
-	if err != nil {
-		return fmt.Errorf("look up world volume: %w", err)
-	}
-	if exists {
-		return fmt.Errorf("its MinecraftServer is gone but world volume %s is still there; archive and remove it by hand to finish the deletion", pvc)
-	}
-	return r.deleteRow(ctx, now, c, sum)
+	r.log().Warn("reaper: CRD missing, skipping", "server", c.Name)
+	return nil
 }
 
 func (r *Reaper) deleteRow(ctx context.Context, now time.Time, c Candidate, sum *Summary) error {
@@ -736,34 +865,30 @@ func (r *Reaper) ensureCapacity(ctx context.Context, now time.Time, sum *Summary
 	return used < r.Cfg.MaxLocalBytes, nil
 }
 
+// maybeWarn sends one warning for the latest tier that is due and marks the earlier tiers with it.
 func (r *Reaper) maybeWarn(ctx context.Context, now time.Time, remaining time.Duration, offs []time.Duration, c Candidate, sum *Summary) {
-	if c.OwnerID == "" {
+	due := 0
+	for due < min(len(offs), MaxWarnings) && remaining < offs[due] {
+		due++
+	}
+	if c.OwnerID == "" || due == 0 || !c.warnedAt(Tier(due-1)).IsZero() {
 		return
 	}
-	for i := 0; i < len(offs) && i < 2; i++ {
-		if remaining >= offs[i] {
-			continue
-		}
-		tier := Tier(i)
-		if !c.warnedAt(tier).IsZero() {
-			continue
-		}
-		if r.Warner == nil {
-			r.log().Warn("reaper: warning suppressed — no warner wired",
-				"server", c.Name, "owner", c.OwnerID, "remaining", formatRemaining(offs[i]))
-			return
-		}
-		if err := r.Warner.Warn(ctx, c.OwnerID, c.Name, formatRemaining(offs[i])); err != nil {
-			r.log().Warn("reaper: warn delivery failed; will retry next run", "server", c.Name, "err", err)
-			return
-		}
-		if err := r.Store.MarkWarned(ctx, c.Name, tier, now); err != nil {
+	if r.Warner == nil {
+		r.log().Warn("reaper: warning suppressed — no warner wired", "server", c.Name, "owner", c.OwnerID, "remaining", remaining)
+		return
+	}
+	if err := r.Warner.Warn(ctx, c.OwnerID, c.Name, remaining); err != nil {
+		r.log().Warn("reaper: warn delivery failed; will retry next run", "server", c.Name, "err", err)
+		return
+	}
+	for i := range due {
+		if err := r.Store.MarkWarned(ctx, c.Name, Tier(i), now); err != nil {
 			r.log().Error("reaper: mark warned failed", "server", c.Name, "err", err)
 			return
 		}
-		sum.Warned++
-		return
 	}
+	sum.Warned++
 }
 
 func (r *Reaper) expireBackups(ctx context.Context, now, asOf time.Time, sum *Summary) {
@@ -867,14 +992,4 @@ func (r *Reaper) sweepArchives(ctx context.Context, now time.Time, sum *Summary)
 		r.log().Warn("reaper: archives no backup records are kept until they are older than the retention",
 			"count", len(res.Orphans), "bytes", res.OrphanBytes, "first", res.Orphans[:min(len(res.Orphans), 5)])
 	}
-}
-
-func formatRemaining(d time.Duration) string {
-	if d%Day == 0 {
-		return strconv.FormatInt(int64(d/Day), 10) + "d"
-	}
-	if d%time.Hour == 0 {
-		return strconv.FormatInt(int64(d/time.Hour), 10) + "h"
-	}
-	return d.String()
 }

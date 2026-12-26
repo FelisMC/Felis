@@ -5,10 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"time"
+
+	"felis.lolicon.best/internal/watchdog"
 )
 
 // Grace retains spent sign-in records for incident correlation.
@@ -90,6 +93,68 @@ func deleteBatched(ctx context.Context, db *sql.DB, table, where string, cutoff 
 	}
 }
 
+const (
+	// absence between two runs means the host was off or its clock changed.
+	absence = 48 * time.Hour
+	hold    = 24 * time.Hour
+)
+
+const lastRunKey = "retention_last_run"
+
+type lastRun struct {
+	At time.Time `json:"at"`
+	// HeldSince is when a long absence or a changed clock stopped the removal, zero while rows are removed.
+	HeldSince time.Time `json:"heldSince,omitzero"`
+}
+
+// next holds the removal for a day after an absence or a clock change, and longer while the clock is not synchronized.
+func (l lastRun) next(now time.Time, clockUnsynced bool) lastRun {
+	switch {
+	case now.Before(l.At) || now.Sub(l.At) > absence:
+		l.HeldSince = now
+	case !clockUnsynced && now.Sub(l.HeldSince) >= hold:
+		l.HeldSince = time.Time{}
+	}
+	l.At = now
+	return l
+}
+
+// beginRun records the run and reports whether it must remove nothing.
+func beginRun(ctx context.Context, db *sql.DB, now time.Time, clockUnsynced bool) (held bool, err error) {
+	last, err := readLastRun(ctx, db, now)
+	if err != nil {
+		return true, err
+	}
+	last = last.next(now, clockUnsynced)
+	raw, err := json.Marshal(last)
+	if err != nil {
+		return true, err
+	}
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO platform_settings (key, value) VALUES ($1, $2::jsonb)
+		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, lastRunKey, string(raw))
+	return err != nil || !last.HeldSince.IsZero(), err
+}
+
+// readLastRun starts from the reaper's last run where this loop has not run yet.
+func readLastRun(ctx context.Context, db *sql.DB, now time.Time) (lastRun, error) {
+	last := lastRun{At: now}
+	var raw []byte
+	err := db.QueryRowContext(ctx, `SELECT value::text FROM platform_settings WHERE key = $1`, lastRunKey).Scan(&raw)
+	if err == nil {
+		err = json.Unmarshal(raw, &last)
+		return last, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return last, err
+	}
+	err = db.QueryRowContext(ctx, `SELECT COALESCE(hold_as_of, last_run_at) FROM reaper_state`).Scan(&last.At)
+	if errors.Is(err, sql.ErrNoRows) {
+		return last, nil
+	}
+	return last, err
+}
+
 // Loop reads policy on every run so retention changes need no restart.
 func Loop(ctx context.Context, db *sql.DB, policy func(context.Context) Policy, every time.Duration, log *slog.Logger) {
 	t := time.NewTimer(time.Minute)
@@ -100,23 +165,40 @@ func Loop(ctx context.Context, db *sql.DB, policy func(context.Context) Policy, 
 			return
 		case <-t.C:
 		}
-		res, err := Prune(ctx, db, time.Now(), policy(ctx))
-		if err != nil {
-			log.Error("retention: prune failed", "err", err, "deleted", res.Total())
-		} else if res.Total() > 0 {
-			args := []any{"deleted", res.Total()}
-			for _, s := range sweeps {
-				if res[s.table] > 0 {
-					args = append(args, s.table, res[s.table])
-				}
-			}
-			if res["audit_logs"] > 0 {
-				args = append(args, "audit_logs", res["audit_logs"])
-			}
-			log.Info("retention: pruned spent rows", args...)
-		}
+		run(ctx, db, policy, log)
 		t.Reset(every)
 	}
+}
+
+func run(ctx context.Context, db *sql.DB, policy func(context.Context) Policy, log *slog.Logger) {
+	now := time.Now()
+	held, err := beginRun(ctx, db, now, watchdog.ClockUnsynced())
+	if err != nil {
+		log.Error("retention: nothing is removed in this run", "err", err)
+		return
+	}
+	if held {
+		log.Warn("retention: runs stopped for more than two days or the clock changed; for one day, and longer while the clock is not synchronized, no row is removed")
+		return
+	}
+	res, err := Prune(ctx, db, now, policy(ctx))
+	if err != nil {
+		log.Error("retention: prune failed", "err", err, "deleted", res.Total())
+		return
+	}
+	if res.Total() == 0 {
+		return
+	}
+	args := []any{"deleted", res.Total()}
+	for _, s := range sweeps {
+		if res[s.table] > 0 {
+			args = append(args, s.table, res[s.table])
+		}
+	}
+	if res["audit_logs"] > 0 {
+		args = append(args, "audit_logs", res["audit_logs"])
+	}
+	log.Info("retention: pruned spent rows", args...)
 }
 
 type AuditRow struct {

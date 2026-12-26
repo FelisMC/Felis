@@ -82,12 +82,18 @@ func (a *API) stopForRetirement(ctx context.Context, name, desired string) error
 	if a.Distribution == nil && desired == string(v1alpha1.DesiredStopped) {
 		return nil
 	}
-	if a.Distribution != nil {
-		if err := a.Distribution.KeepStopped(ctx, name); err != nil {
-			return err
-		}
+	if err := a.keepStopped(ctx, name); err != nil {
+		return err
 	}
 	return a.Cluster.SetDesiredState(ctx, name, v1alpha1.DesiredStopped)
+}
+
+// keepStopped makes a failover in progress leave the server stopped.
+func (a *API) keepStopped(ctx context.Context, name string) error {
+	if a.Distribution == nil {
+		return nil
+	}
+	return a.Distribution.KeepStopped(ctx, name)
 }
 
 // handleRetire refuses reaper-exempt system servers because the reaper cannot complete their retirement.
@@ -131,7 +137,7 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 
 	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
 	switch {
-	case errors.Is(err, ErrNotFound) && req.Delete:
+	case errors.Is(err, ErrNotFound):
 		// A manually deleted CR can leave its PVC behind; archiving that unguarded volume requires operator intervention.
 		switch exists, err := a.Cluster.WorldVolumeExists(r.Context(), rec.Name); {
 		case err != nil:
@@ -165,7 +171,7 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	st, err := a.Repo.RequestRetire(r.Context(), rec.Name, req.Delete, rec.Protected)
+	st, err := a.Repo.RequestRetire(r.Context(), rec.Name, rec.OwnerID, req.Delete, rec.Protected)
 	if err != nil {
 		writeLookupError(w, r, err)
 		return

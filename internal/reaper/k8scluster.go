@@ -34,24 +34,83 @@ type K8sCluster struct {
 	namespace string
 	now       func() time.Time
 	// beat defaults to maintenance.Grace/4.
-	beat        time.Duration
-	distributed bool
+	beat time.Duration
 }
 
 func NewK8sCluster(c client.Client, namespace string) *K8sCluster {
 	return &K8sCluster{c: c, namespace: namespace}
 }
 
-func (k *K8sCluster) WithDistributed(enabled bool) *K8sCluster { k.distributed = enabled; return k }
-func (k *K8sCluster) RetainedWorlds(ctx context.Context, name string) (bool, error) {
-	if !k.distributed {
-		return false, nil
+// worldClaims lists the server's claims that are not being deleted, newest first.
+func (k *K8sCluster) worldClaims(ctx context.Context, server string) ([]corev1.PersistentVolumeClaim, error) {
+	var list corev1.PersistentVolumeClaimList
+	if err := k.c.List(ctx, &list, client.InNamespace(k.namespace), client.MatchingLabels{maintenance.LabelServer: server}); err != nil {
+		return nil, err
 	}
-	var pvcs corev1.PersistentVolumeClaimList
-	if err := k.c.List(ctx, &pvcs, client.InNamespace(k.namespace), client.MatchingLabels{maintenance.LabelServer: name}); err != nil {
-		return false, err
+	claims, first := list.Items, WorldPVCName(server)
+	if !slices.ContainsFunc(claims, func(c corev1.PersistentVolumeClaim) bool { return c.Name == first }) {
+		var claim corev1.PersistentVolumeClaim
+		err := k.c.Get(ctx, types.NamespacedName{Namespace: k.namespace, Name: first}, &claim)
+		if client.IgnoreNotFound(err) != nil {
+			return nil, err
+		}
+		if err == nil {
+			claims = append(claims, claim)
+		}
 	}
-	return len(pvcs.Items) > 0, nil
+	claims = slices.DeleteFunc(claims, func(c corev1.PersistentVolumeClaim) bool { return c.DeletionTimestamp != nil })
+	slices.SortStableFunc(claims, func(a, b corev1.PersistentVolumeClaim) int {
+		return b.CreationTimestamp.Compare(a.CreationTimestamp.Time)
+	})
+	return claims, nil
+}
+
+func (k *K8sCluster) WorldVolumes(ctx context.Context, server string) ([]string, error) {
+	claims, err := k.worldClaims(ctx, server)
+	return claimNames(claims), err
+}
+
+func claimNames(claims []corev1.PersistentVolumeClaim) []string {
+	names := make([]string, 0, len(claims))
+	for _, c := range claims {
+		names = append(names, c.Name)
+	}
+	return names
+}
+
+// OldCopies leaves out the volume a failover replaced, and everything older, because it may hold progress that no backup has.
+func (k *K8sCluster) OldCopies(ctx context.Context, server string, age time.Duration) ([]string, time.Time, error) {
+	var ms v1alpha1.MinecraftServer
+	if err := k.get(ctx, server, &ms); err != nil {
+		return nil, time.Time{}, err
+	}
+	current := ms.Spec.Storage.ClaimName
+	fromFailover := func(claim string) bool { return strings.HasPrefix(claim, "world-"+server+"-f") }
+	migrating := maintenance.LockKind(ms.Annotations[maintenance.Annotation]) == maintenance.KindMigration
+	if current == "" || fromFailover(current) || migrating {
+		return nil, time.Time{}, nil
+	}
+	claims, err := k.worldClaims(ctx, server)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	at := slices.IndexFunc(claims, func(c corev1.PersistentVolumeClaim) bool { return c.Name == current })
+	if at < 0 || k.clock().Sub(claims[at].CreationTimestamp.Time) < age {
+		return nil, time.Time{}, nil
+	}
+	created := claims[at].CreationTimestamp.Time
+	started := slices.IndexFunc(ms.Status.Events, func(e v1alpha1.ServerEvent) bool {
+		return e.Type == v1alpha1.EventStarted && e.At.After(created)
+	})
+	if started < 0 {
+		return nil, time.Time{}, nil
+	}
+	copies := claims[at+1:]
+	failover := slices.IndexFunc(copies, func(c corev1.PersistentVolumeClaim) bool { return fromFailover(c.Name) })
+	if failover >= 0 && failover < len(copies)-1 {
+		copies = copies[:failover]
+	}
+	return claimNames(copies), ms.Status.Events[started].At.Time, nil
 }
 
 func (k *K8sCluster) clock() time.Time {
@@ -68,6 +127,7 @@ func (k *K8sCluster) Inspect(ctx context.Context, name string) (ServerCRD, error
 	}
 	return ServerCRD{
 		Exempt: ms.Spec.ReaperExempt, PVC: ms.WorldPVC(), UID: string(ms.UID), Software: SoftwareOf(ms.Spec.Software),
+		Revision: fmt.Sprintf("%s/%d", ms.UID, ms.Generation), Moved: ms.Spec.Storage.ClaimName != "",
 		WorldLost: ms.Annotations[v1alpha1.AnnotationWorldLost],
 	}, nil
 }
@@ -219,11 +279,33 @@ func (k *K8sCluster) DeletePVC(ctx context.Context, pvc string) error {
 	if err := k.deleteJobsMounting(ctx, pvc); err != nil {
 		return err
 	}
+	if err := k.forgetDiskUsage(ctx, pvc); err != nil {
+		return err
+	}
 	obj := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Namespace: k.namespace, Name: pvc},
 	}
 	if err := k.c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
 		return err
+	}
+	return nil
+}
+
+// forgetDiskUsage drops the usage measured on a world volume, which would mark its server as full without a world.
+func (k *K8sCluster) forgetDiskUsage(ctx context.Context, pvc string) error {
+	var servers v1alpha1.MinecraftServerList
+	if err := k.c.List(ctx, &servers, client.InNamespace(k.namespace)); err != nil {
+		return err
+	}
+	patch := client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"metadata":{"annotations":{%q:null}}}`, v1alpha1.AnnotationDiskUsage))
+	for i := range servers.Items {
+		server := &servers.Items[i]
+		if server.Annotations[v1alpha1.AnnotationDiskUsage] == "" || server.WorldPVC() != pvc {
+			continue
+		}
+		if err := k.c.Patch(ctx, server, patch); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("drop the disk usage of %s: %w", server.Name, err)
+		}
 	}
 	return nil
 }

@@ -117,10 +117,13 @@ func TestRetireRequest(t *testing.T) {
 		{"unknown server", retireAdmin, `{"confirm":"survival","delete":true}`,
 			func(repo *fakeRepo, _ *fakeCluster) { delete(repo.byName, "survival") },
 			http.StatusNotFound, "not_found"},
-		{"release of a server with no MinecraftServer", retireAdmin, `{"confirm":"survival"}`,
-			func(_ *fakeRepo, cl *fakeCluster) { delete(cl.byName, "survival") },
-			http.StatusNotFound, "not_found"},
 		{"world volume left without its server", retireAdmin, `{"confirm":"survival","delete":true}`,
+			func(_ *fakeRepo, cl *fakeCluster) {
+				delete(cl.byName, "survival")
+				cl.orphanWorld = map[string]bool{"survival": true}
+			},
+			http.StatusConflict, "world_volume_orphaned"},
+		{"release while a world volume is left without its server", retireOwner, `{"confirm":"survival"}`,
 			func(_ *fakeRepo, cl *fakeCluster) {
 				delete(cl.byName, "survival")
 				cl.orphanWorld = map[string]bool{"survival": true}

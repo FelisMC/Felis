@@ -224,6 +224,52 @@ func TestDeleteServerRemovesOnlyTheInspectedServer(t *testing.T) {
 	}
 }
 
+func TestOldCopiesAreOnlyTheVolumesAMigrationReplacedAWeekAgo(t *testing.T) {
+	now := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
+	claim := func(suffix string, daysOld int) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "world-survival-" + suffix, Namespace: "minecraft",
+			Labels:            map[string]string{maintenance.LabelServer: "survival"},
+			CreationTimestamp: metav1.NewTime(now.AddDate(0, 0, -daysOld))}}
+	}
+	for _, tc := range []struct {
+		name       string
+		current    string
+		startedAgo int // days, 0 = never
+		locked     bool
+		claims     []client.Object
+		want       []string
+	}{
+		{"never moved", "", 1, false, []client.Object{claim("0", 30)}, nil},
+		{"moved a week ago", "world-survival-m2", 6, false, []client.Object{claim("0", 30), claim("m1", 20), claim("m2", 8), claim("m3", 2)},
+			[]string{"world-survival-m1", "world-survival-0"}},
+		{"moved three days ago", "world-survival-m1", 2, false, []client.Object{claim("0", 30), claim("m1", 3)}, nil},
+		{"never started on the new volume", "world-survival-m1", 0, false, []client.Object{claim("0", 30), claim("m1", 8)}, nil},
+		{"being moved again", "world-survival-m1", 6, true, []client.Object{claim("0", 30), claim("m1", 8)}, nil},
+		{"replaced by a failover", "world-survival-f1", 6, false, []client.Object{claim("0", 30), claim("f1", 8)}, nil},
+		{"moved after a failover", "world-survival-m2", 6, false, []client.Object{claim("0", 30), claim("f1", 20), claim("m1", 15), claim("m2", 8)},
+			[]string{"world-survival-m1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ms := holdServer(v1alpha1.DesiredRunning, v1alpha1.PhaseRunning)
+			ms.Spec.Storage.ClaimName = tc.current
+			if tc.startedAgo > 0 {
+				ms.Status.Events = []v1alpha1.ServerEvent{{Type: v1alpha1.EventStarted, At: metav1.NewTime(now.AddDate(0, 0, -tc.startedAgo))}}
+			}
+			if tc.locked {
+				ms.Annotations = map[string]string{maintenance.Annotation: maintenance.LockValue(maintenance.KindMigration, now)}
+			}
+			k, _, _ := holdCluster(t, append(tc.claims, ms)...)
+			got, ranSince, err := k.OldCopies(context.Background(), "survival", 7*Day)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("OldCopies = %v, %v; want %v", got, err, tc.want)
+			}
+			if len(tc.want) > 0 && !ranSince.Equal(now.AddDate(0, 0, -tc.startedAgo)) {
+				t.Fatalf("ran since %v, want its first start", ranSince)
+			}
+		})
+	}
+}
+
 func TestDeletePVCKeepsARunningWriteAndFreesTheVolumeOfEverythingElse(t *testing.T) {
 	job := func(name, claim, managedBy, mode string, finished bool) *batchv1.Job {
 		j := &batchv1.Job{

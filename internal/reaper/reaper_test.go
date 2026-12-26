@@ -7,11 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 	"time"
 
 	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/placement"
 )
 
 // Idle time is an offset back from testNow.
@@ -106,6 +108,9 @@ type fakeCluster struct {
 	holds    []string
 	lost     context.CancelCauseFunc
 
+	copies   map[string][]string // volumes a server no longer uses
+	ranSince time.Time           // when servers first ran on their current volume
+
 	deletedServers  []string // name/uid of each DeleteServer
 	deleteServerErr error
 	clearPortsErr   error
@@ -135,7 +140,30 @@ func (c *fakeCluster) HoldWorld(ctx context.Context, name string) (context.Conte
 }
 
 func (c *fakeCluster) WorldExists(_ context.Context, pvc string) (bool, error) {
-	return !c.noWorld[pvc], nil
+	return !c.noWorld[pvc] && !slices.Contains(c.deletedPVCs, pvc), nil
+}
+
+func (c *fakeCluster) WorldVolumes(ctx context.Context, server string) ([]string, error) {
+	var out []string
+	for _, pvc := range append([]string{WorldPVCName(server)}, c.copies[server]...) {
+		if exists, _ := c.WorldExists(ctx, pvc); exists {
+			out = append(out, pvc)
+		}
+	}
+	return out, nil
+}
+
+func (c *fakeCluster) OldCopies(_ context.Context, server string, _ time.Duration) ([]string, time.Time, error) {
+	return c.copies[server], c.ranSince, nil
+}
+
+func (c *fakeCluster) inUse(pvc string) bool {
+	for _, crd := range c.crds {
+		if crd.PVC == pvc {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *fakeCluster) Inspect(_ context.Context, name string) (ServerCRD, error) {
@@ -154,7 +182,7 @@ func (c *fakeCluster) DeletePVC(ctx context.Context, pvc string) error {
 	if c.deletePVCErr != nil {
 		return c.deletePVCErr
 	}
-	if len(c.held) == 0 || ctx.Err() != nil {
+	if c.inUse(pvc) && len(c.held) == 0 || ctx.Err() != nil {
 		return fmt.Errorf("deleted %s without holding its world", pvc)
 	}
 	c.deletedPVCs = append(c.deletedPVCs, pvc)
@@ -202,6 +230,7 @@ type fakeBackup struct {
 	verifiedAt         time.Time
 	corruptAt          time.Time
 	held               bool
+	mark               string
 }
 
 type fakeStore struct {
@@ -218,6 +247,7 @@ type fakeStore struct {
 	insertErr error
 	liveErr   error
 	idn       int
+	changes   int // recorded world changes
 }
 
 func (s *fakeStore) ListActiveServers(context.Context) ([]Candidate, error) {
@@ -245,13 +275,27 @@ func (s *fakeStore) StartRemoval(_ context.Context, c Candidate) error {
 		!cur.RetireRequestedAt.Equal(c.RetireRequestedAt) || cur.RetireDelete != c.RetireDelete {
 		return ErrNotQuiet
 	}
+	cur.RemovalStarted = true
 	return nil
 }
 
-func (s *fakeStore) FreshBackup(_ context.Context, server string, since time.Time) (Fresh, bool, error) {
+func (s *fakeStore) WorldMark(_ context.Context, server string) (string, error) {
+	c := s.byName[server]
+	return fmt.Sprintf("%s %v %v %d", c.OwnerID, c.LastActiveAt, c.RetireRequestedAt, s.changes), nil
+}
+
+func (s *fakeStore) BackupSince(_ context.Context, server string, since time.Time) (bool, error) {
+	return slices.ContainsFunc(s.backups, func(b *fakeBackup) bool {
+		return b.server == server && b.status == "present" && b.corruptAt.IsZero() && !b.createdAt.Before(since)
+	}), nil
+}
+
+func (s *fakeStore) DropUnmade(context.Context, string, time.Time) (bool, error) { return false, nil }
+
+func (s *fakeStore) FreshBackup(_ context.Context, server, mark string) (Fresh, bool, error) {
 	var found *fakeBackup
 	for _, b := range s.backups {
-		if b.server == server && b.status == "present" && (b.reason == ReasonInactive || b.reason == ReasonReleased) && !b.createdAt.Before(since) && b.corruptAt.IsZero() {
+		if b.server == server && b.status == "present" && (b.reason == ReasonInactive || b.reason == ReasonReleased) && b.mark == mark && b.corruptAt.IsZero() {
 			if found == nil || (b.offsite && !found.offsite) {
 				found = b
 			}
@@ -269,7 +313,7 @@ func (s *fakeStore) InsertBackup(_ context.Context, rec BackupRecord) error {
 	}
 	s.backups = append(s.backups, &fakeBackup{
 		id: rec.ID, server: rec.ServerName, owner: rec.FormerOwner, ref: rec.BackupRef, reason: rec.Reason, size: rec.SizeBytes,
-		status: "present", createdAt: s.clock, expires: rec.ExpiresAt, sha: rec.SHA256, skipped: rec.SkippedEntries,
+		status: "present", createdAt: s.clock, expires: rec.ExpiresAt, sha: rec.SHA256, skipped: rec.SkippedEntries, mark: rec.WorldMark,
 	})
 	s.rec.add("insert")
 	return nil
@@ -286,20 +330,20 @@ func (s *fakeStore) ReleaseWorld(_ context.Context, name string, at time.Time, c
 	c.Warned1dAt = time.Time{}
 	c.IdleNoticeAt = time.Time{}
 	if !c.RetireDelete {
-		c.RetireRequestedAt = time.Time{}
+		c.RetireRequestedAt, c.RemovalStarted = time.Time{}, false
 	}
 	s.released = append(s.released, name)
 	s.rec.add("release")
 	return nil
 }
 
-// DeleteServerRow drops the row only when it asks for its deletion, as PGStore does.
+// DeleteServerRow drops the row only while a request is pending, as PGStore does.
 func (s *fakeStore) DeleteServerRow(_ context.Context, name string, _ time.Time) error {
 	if s.deleteErr != nil {
 		return s.deleteErr
 	}
 	c := s.byName[name]
-	if c == nil || !c.RetireDelete {
+	if c == nil || !c.retiring() {
 		return ErrNotQuiet
 	}
 	delete(s.byName, name)
@@ -320,6 +364,7 @@ func (s *fakeStore) RestartClock(_ context.Context, name string, at time.Time) e
 	c.Warned3dAt = time.Time{}
 	c.Warned1dAt = time.Time{}
 	c.IdleNoticeAt = time.Time{}
+	c.RemovalStarted = false
 	s.rec.add("restartClock")
 	return nil
 }
@@ -333,6 +378,7 @@ func (s *fakeStore) SetIdleNotice(_ context.Context, name string, at time.Time) 
 	c.IdleNoticeAt = at
 	c.Warned3dAt = time.Time{}
 	c.Warned1dAt = time.Time{}
+	c.RemovalStarted = false
 	return nil
 }
 
@@ -488,6 +534,19 @@ func newReaper(cfg Config, cands ...Candidate) (*Reaper, *fakeStore, *fakeCluste
 		IDGen: func() string { st.idn++; return fmt.Sprintf("bk-%d", st.idn) },
 	}
 	return r, st, cl, ar
+}
+
+func currentMark(t *testing.T, r *Reaper, name string) string {
+	t.Helper()
+	crd, err := r.Cluster.Inspect(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark, err := r.worldMark(context.Background(), name, crd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mark
 }
 
 func mustRun(t *testing.T, r *Reaper) Summary {
@@ -824,7 +883,7 @@ func TestReapReadsBackReusedArchive(t *testing.T) {
 		Candidate{Name: "kilo", OwnerID: "user-1", LastActiveAt: idleBy(20 * Day)})
 	ca := checking(r, ar)
 	st.backups = []*fakeBackup{{id: "old", server: "kilo", ref: "ref-old", reason: ReasonInactive, size: 5,
-		status: "present", createdAt: idleBy(Day), expires: testNow.Add(89 * Day), sha: "sha-ref-old"}}
+		status: "present", createdAt: idleBy(Day), expires: testNow.Add(89 * Day), sha: "sha-ref-old", mark: currentMark(t, r, "kilo")}}
 
 	sum := mustRun(t, r)
 	if sum.WorldsReaped != 1 || ar.archives != 0 || len(cl.deletedPVCs) != 1 {
@@ -844,7 +903,7 @@ func TestReapReplacesCorruptArchive(t *testing.T) {
 	ca := checking(r, ar)
 	ca.corrupt["ref-rotten"] = true
 	st.backups = []*fakeBackup{{id: "rotten", server: "lima", ref: "ref-rotten", reason: ReasonInactive, size: 5,
-		status: "present", createdAt: idleBy(Day), expires: testNow.Add(89 * Day)}}
+		status: "present", createdAt: idleBy(Day), expires: testNow.Add(89 * Day), mark: currentMark(t, r, "lima")}}
 
 	sum := mustRun(t, r)
 	if sum.WorldsReaped != 1 || sum.Corrupt != 1 || !sum.Failed() {
@@ -868,7 +927,7 @@ func TestReapKeepsWorldWhenReadBackFails(t *testing.T) {
 	ca := checking(r, ar)
 	ca.verifyErr = errors.New("input/output error")
 	st.backups = []*fakeBackup{{id: "b", server: "mike", ref: "ref-b", reason: ReasonInactive, size: 5,
-		status: "present", createdAt: idleBy(Day), expires: testNow.Add(89 * Day)}}
+		status: "present", createdAt: idleBy(Day), expires: testNow.Add(89 * Day), mark: currentMark(t, r, "mike")}}
 
 	sum := mustRun(t, r)
 	if sum.WorldsReaped != 0 || sum.Skipped != 1 || cl.deletePVCCalls != 0 || ar.archives != 0 {
@@ -958,10 +1017,8 @@ func TestReapLostHoldKeepsWorld(t *testing.T) {
 
 func TestReapFinishesInterruptedReap(t *testing.T) {
 	r, st, cl, ar := newReaper(DefaultConfig(),
-		Candidate{Name: "lambda", OwnerID: "user-5", LastActiveAt: idleBy(20 * Day)})
+		Candidate{Name: "lambda", OwnerID: "user-5", LastActiveAt: idleBy(20 * Day), RemovalStarted: true})
 	cl.noWorld = map[string]bool{"world-lambda-0": true}
-	st.backups = []*fakeBackup{{id: "prev", server: "lambda", ref: "ref-prev", reason: ReasonInactive, size: 5,
-		status: "present", createdAt: idleBy(Day), expires: testNow.Add(89 * Day)}}
 
 	sum := mustRun(t, r)
 	if sum.WorldsReaped != 1 || ar.archives != 0 || cl.deletePVCCalls != 0 {
@@ -969,6 +1026,100 @@ func TestReapFinishesInterruptedReap(t *testing.T) {
 	}
 	if st.byName["lambda"].OwnerID != "" || len(st.audits) != 1 {
 		t.Fatalf("owner %q audits %+v", st.byName["lambda"].OwnerID, st.audits)
+	}
+}
+
+func TestAnInterruptedRemovalEndsAfterIdleRemovalWasTurnedOff(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		gone     bool
+		wantUser string
+	}{
+		{"world already deleted", true, ""},
+		{"world still there", false, "user-5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.KeepIdle = true
+			r, st, cl, ar := newReaper(cfg, Candidate{Name: "mu", OwnerID: "user-5", LastActiveAt: idleBy(20 * Day), RemovalStarted: true})
+			st.byName["mu"].IdleNoticeAt = time.Time{}
+			cl.noWorld = map[string]bool{"world-mu-0": tc.gone}
+
+			mustRun(t, r)
+			if got := *st.byName["mu"]; got.OwnerID != tc.wantUser || got.RemovalStarted {
+				t.Fatalf("owner %q, removal started %v; want owner %q and a server that may start again", got.OwnerID, got.RemovalStarted, tc.wantUser)
+			}
+			if ar.archives != 0 || cl.deletePVCCalls != 0 {
+				t.Fatalf("archives = %d, deletes = %d; want no further removal", ar.archives, cl.deletePVCCalls)
+			}
+		})
+	}
+}
+
+func TestNoBackupIsEvictedForAWorldThatCannotBeRead(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxLocalBytes = 100
+	r, st, cl, ar := newReaper(cfg, Candidate{Name: "far", OwnerID: "user-1", LastActiveAt: idleBy(20 * Day)})
+	r.Locate = func(context.Context, string) error {
+		return fmt.Errorf("%w: node \"w1\" is offline", placement.ErrNodeLost)
+	}
+	st.backups = []*fakeBackup{
+		{id: "man", server: "live", ref: "ref-man", reason: "manual", size: 150, status: "present", createdAt: idleBy(2 * Day), expires: testNow.Add(28 * Day)},
+	}
+
+	sum := mustRun(t, r)
+	if st.backups[0].status != "present" || len(ar.deletes) != 0 || sum.EvictedEarly != 0 {
+		t.Fatalf("summary = %+v, backup %s: an owner's backup was evicted for a world on a lost node", sum, st.backups[0].status)
+	}
+	if sum.AwaitingNode != 1 || cl.deletePVCCalls != 0 {
+		t.Fatalf("summary = %+v, deletes = %d: want the world to wait for its node", sum, cl.deletePVCCalls)
+	}
+}
+
+func TestOldCopyOfAMovedWorldNeedsANewerIntactBackup(t *testing.T) {
+	moved := idleBy(8 * Day)
+	for _, tc := range []struct {
+		name    string
+		backup  fakeBackup
+		removed []string
+	}{
+		{"backup from before the move", fakeBackup{createdAt: moved.Add(-time.Hour)}, nil},
+		{"corrupt backup", fakeBackup{createdAt: moved.Add(time.Hour), corruptAt: testNow}, nil},
+		{"intact backup of the moved world", fakeBackup{createdAt: moved.Add(time.Hour)}, []string{"world-trek-0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, st, cl, _ := newReaper(DefaultConfig(), Candidate{Name: "trek", OwnerID: "user-1", LastActiveAt: idleBy(time.Hour)})
+			cl.crds["trek"] = ServerCRD{PVC: "world-trek-m1", UID: "uid-trek", Moved: true}
+			cl.copies = map[string][]string{"trek": {"world-trek-0"}}
+			cl.ranSince = moved
+			b := tc.backup
+			b.id, b.server, b.ref, b.reason, b.status, b.expires, b.verifiedAt = "b", "trek", "ref-b", "scheduled", "present", testNow.Add(Day), testNow
+			st.backups = []*fakeBackup{&b}
+
+			mustRun(t, r)
+			if !slices.Equal(cl.deletedPVCs, tc.removed) {
+				t.Fatalf("volumes deleted = %v, want %v", cl.deletedPVCs, tc.removed)
+			}
+		})
+	}
+}
+
+func TestRunRefusesARetentionThatIsNotPositive(t *testing.T) {
+	for _, retention := range []time.Duration{0, -106751 * Day} {
+		cfg := DefaultConfig()
+		cfg.Retention = retention
+		r, st, cl, ar := newReaper(cfg, retiring("alpha", "user-1", true))
+		ca := checking(r, ar)
+		st.backups = []*fakeBackup{{id: "gone", server: "s1", ref: "ref-gone", status: "present", createdAt: idleBy(Day), expires: idleBy(time.Hour)}}
+		_, err := r.RunOnce(context.Background())
+		_, retentionErr := r.RunRetention(context.Background())
+		if err == nil || retentionErr == nil {
+			t.Fatalf("retention %v: RunOnce = %v, RunRetention = %v, want both refused", retention, err, retentionErr)
+		}
+		if ar.archives != 0 || cl.deletePVCCalls != 0 || len(ar.deletes) != 0 || ca.sweepCutoffs != nil {
+			t.Fatalf("retention %v: archives %d, volumes deleted %d, archives deleted %v, swept %v",
+				retention, ar.archives, cl.deletePVCCalls, ar.deletes, ca.sweepCutoffs)
+		}
 	}
 }
 
