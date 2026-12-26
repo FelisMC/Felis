@@ -136,6 +136,9 @@ final class LobbyMenu implements Listener, PluginMessageListener {
                 if (frame.server() != null && markUnavailable(screen, frame)) {
                     break; // a tile's status query failed: shown on the tile itself
                 }
+                if (ControlFrame.STATUS_BUSY.equals(frame.code())) {
+                    break; // the menu with that tile is closed or on another page
+                }
                 screen.chat("⚠ " + errorText(frame, screen.zh()), Tone.ERROR);
                 break;
             case ControlFrame.TRANSFER_READY:
@@ -272,9 +275,17 @@ final class LobbyMenu implements Listener, PluginMessageListener {
                 case "not_linked":
                     return zh ? "请先绑定账号——运行 /link，然后在网页控制台完成绑定。"
                               : "Link your account first — run /link, then finish on the web console.";
+                case "link_unconfirmed":
+                    return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认——请运行 /link，并在网页控制台输入绑定码。"
+                              : "This game account was linked from the web console without an in-game code — "
+                                + "run /link and enter the code in the web console.";
                 case "quota_exceeded":
-                    return zh ? "你已达到服务器配额上限。"
-                              : "You've reached your server quota.";
+                    return zh ? "这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。"
+                              : "That server does not fit in your quota (servers, CPU, memory or storage).";
+                case "claim_cpu_limit_required":
+                    return zh ? "你的账户设有 CPU 配额，而这台服务器没有 CPU 上限，无法认领。请联系管理员为它设置 CPU 上限。"
+                              : "Your account has a CPU quota and that server has no CPU limit, so you can't claim it. "
+                                + "Ask an administrator to set its CPU limit.";
                 case "already_claimed":
                     return zh ? "该服务器已被认领。"
                               : "That server is already claimed.";
@@ -302,6 +313,7 @@ final class LobbyMenu implements Listener, PluginMessageListener {
                     return zh ? "这台服务器已不存在。"
                               : "That server no longer exists.";
                 case "busy":
+                case ControlFrame.STATUS_BUSY:
                     return zh ? "Felis 现在很忙，请过一会儿再试。"
                               : "Felis is busy right now — try again in a moment.";
                 case "transport_error":

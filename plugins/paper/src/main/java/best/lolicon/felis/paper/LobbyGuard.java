@@ -1,6 +1,9 @@
 package best.lolicon.felis.paper;
 
+import best.lolicon.felis.link.Control;
 import best.lolicon.felis.link.ExperienceConfig;
+import io.papermc.paper.event.player.PlayerFlowerPotManipulateEvent;
+import io.papermc.paper.event.player.PlayerOpenSignEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
@@ -26,14 +29,18 @@ import org.bukkit.event.block.BlockIgniteEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
+import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerRegisterChannelEvent;
+import org.bukkit.event.player.PlayerTakeLecternBookEvent;
 import org.bukkit.event.vehicle.VehicleDestroyEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 
@@ -123,12 +130,24 @@ final class LobbyGuard implements Listener {
             if (settings.flag("teleportOnJoin", true)) {
                 player.teleport(player.getWorld().getSpawnLocation());
             }
+        } else if (gameMode == player.getGameMode()
+                && (gameMode == GameMode.ADVENTURE || gameMode == GameMode.SPECTATOR)) {
+            // Minecraft restores the mode this lobby gave the player before the permission was granted.
+            player.setGameMode(GameMode.CREATIVE);
         }
         if (settings.flag("showWelcome", true)) {
             player.sendMessage(hint(FelisPaperPlugin.zh(player)));
         }
-        if (settings.flag("openMenuOnJoin", false)) {
+        if (settings.flag("openMenuOnJoin", false) && player.getListeningPluginChannels().contains(Control.CHANNEL)) {
             player.performCommand("menu");
+        }
+    }
+
+    /** The proxy registers its channel after the join, and Paper drops what is sent to it before that. */
+    @EventHandler
+    public void onChannel(PlayerRegisterChannelEvent event) {
+        if (settings.flag("openMenuOnJoin", false) && Control.CHANNEL.equals(event.getChannel())) {
+            event.getPlayer().performCommand("menu");
         }
     }
 
@@ -193,15 +212,64 @@ final class LobbyGuard implements Listener {
         }
     }
 
-    /** Stepping on farmland or turtle eggs destroys them; pressure plates stay usable. */
     @EventHandler(priority = EventPriority.LOW)
-    public void onTrample(PlayerInteractEvent event) {
-        Block block = event.getClickedBlock();
-        if (event.getAction() != Action.PHYSICAL || block == null || !guarded(event.getPlayer())) {
+    public void onInteract(PlayerInteractEvent event) {
+        if (!guarded(event.getPlayer())) {
             return;
         }
-        Material type = block.getType();
-        if (type == Material.FARMLAND || type == Material.TURTLE_EGG) {
+        Block block = event.getClickedBlock();
+        if (event.getMaterial().name().endsWith("_SPAWN_EGG")
+                || block != null && changes(event.getAction(), block.getType())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Stepping destroys farmland and turtle eggs, and a click empties or moves the other blocks listed here. */
+    private static boolean changes(Action action, Material type) {
+        if (action == Action.PHYSICAL) {
+            return type == Material.FARMLAND || type == Material.TURTLE_EGG;
+        }
+        return switch (type) {
+            case CHISELED_BOOKSHELF, DECORATED_POT, JUKEBOX, DRAGON_EGG -> true;
+            default -> type.name().endsWith("_SHELF");
+        };
+    }
+
+    /** Right-clicking a flower pot takes or places its plant. */
+    @EventHandler(priority = EventPriority.LOW)
+    public void onFlowerPot(PlayerFlowerPotManipulateEvent event) {
+        if (guarded(event.getPlayer())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Only the editor stays closed: a sign that runs a command keeps working. */
+    @EventHandler(priority = EventPriority.LOW)
+    public void onSign(PlayerOpenSignEvent event) {
+        if (guarded(event.getPlayer())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOW)
+    public void onLectern(PlayerTakeLecternBookEvent event) {
+        if (guarded(event.getPlayer())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Raised for paintings and item frames. */
+    @EventHandler(priority = EventPriority.LOW)
+    public void onHangingPlace(HangingPlaceEvent event) {
+        if (guardedCulprit(event.getPlayer())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Raised for armor stands, boats, minecarts and end crystals. */
+    @EventHandler(priority = EventPriority.LOW)
+    public void onEntityPlace(EntityPlaceEvent event) {
+        if (guardedCulprit(event.getPlayer())) {
             event.setCancelled(true);
         }
     }
@@ -222,9 +290,10 @@ final class LobbyGuard implements Listener {
         }
     }
 
+    /** Protects mobs and objects; between players, "pvp" and "invulnerable" decide. */
     @EventHandler(priority = EventPriority.LOW)
     public void onHit(EntityDamageByEntityEvent event) {
-        if (guardedCulprit(event.getDamager())) {
+        if (!(event.getEntity() instanceof Player) && guardedCulprit(event.getDamager())) {
             event.setCancelled(true);
         }
     }

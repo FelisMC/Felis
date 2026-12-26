@@ -19,6 +19,7 @@ final class MenuTiles {
     static final String OWNER = "owner";
     static final String RETIRING = "retiring";
     static final String START_FAILED = "start_failed";
+    static final String LINK_UNCONFIRMED = "link_unconfirmed";
     static final String OWNER_ONLY = "owner_only";
     static final String ALLOWLIST = "allowlist";
 
@@ -75,6 +76,9 @@ final class MenuTiles {
             case START_FAILED:
                 return zh ? List.of("启动失败或崩溃后已停止", "需要在网页控制台处理")
                           : List.of("It failed to start or crashed", "It needs a fix on the web console");
+            case LINK_UNCONFIRMED:
+                return zh ? List.of("此游戏账号尚未在游戏内确认", "请运行 /link，并在网页控制台输入绑定码")
+                          : List.of("This game account is not confirmed in game", "Run /link and enter the code in the web console");
             case OWNER_ONLY:
                 return zh ? List.of("只有主人能启动这台服务器", "它运行时任何人都能加入")
                           : List.of("Only its owner can start it", "Anyone can join while it's running");

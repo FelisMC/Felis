@@ -37,10 +37,9 @@ public final class MotdResponder {
         ServerPing.Builder b = event.getPing().asBuilder();
         b.description(Component.text("« " + v.name() + " » ", NamedTextColor.AQUA)
                 .append(Component.text(statusLine(v), statusColor(v))));
-        if (v.ready()) {
-            b.onlinePlayers(v.playersOnline());
-            b.maximumPlayers(Math.max(v.playersMax(), v.playersOnline()));
-        }
+        int online = v.ready() ? v.playersOnline() : 0;
+        b.onlinePlayers(online);
+        b.maximumPlayers(Math.max(v.playersMax(), online));
         event.setPing(b.build());
     }
 
@@ -70,10 +69,10 @@ public final class MotdResponder {
         String en = frozen ? "hibernated" : "stopped";
         String zhWake = frozen ? "唤醒" : "启动";
         String enWake = frozen ? "resume" : "start";
-        if (!v.protectedServer() && "public".equals(v.autostartPolicy())) {
+        if ("public".equals(v.autostartPolicy())) {
             return zh + "，加入即" + zhWake + " / " + en + " — join to " + enWake;
         }
-        if (!v.protectedServer() && "allowlist".equals(v.autostartPolicy())) {
+        if ("allowlist".equals(v.autostartPolicy())) {
             return zh + "，名单内玩家加入即" + zhWake + " / " + en + " — allowlisted players can " + enWake + " it";
         }
         return zh + "，仅服主与协作者可" + zhWake + " / " + en + " — only the owner and collaborators can " + enWake + " it";

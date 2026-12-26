@@ -22,8 +22,7 @@ public record ServerView(
         int autoRestarts, // pods recreated for starts that timed out
         boolean startGaveUp, // a failed server without it may still retry
         boolean crashStopped, // starts only by its owner or an admin, never by a join
-        boolean retiring, // waiting to be given up or deleted; refuses every start
-        boolean protectedServer) { // starts only by its owner and collaborators, whatever the autostart policy
+        boolean retiring) { // waiting to be given up or deleted; refuses every start
 
     public static ServerView fromJson(Map<?, ?> o) {
         return new ServerView(
@@ -42,15 +41,14 @@ public record ServerView(
                 Json.integer(o, "autoRestarts"),
                 Json.flag(o, "startGaveUp"),
                 Json.flag(o, "crashStopped"),
-                o.get("retiring") instanceof Map,
-                Json.flag(o, "protected"));
+                o.get("retiring") instanceof Map);
     }
 
-    /** The proxy's single-server status answer leaves retiring and protected out, so both come from the last full list. */
+    /** The proxy's single-server status answer leaves retiring out, so it comes from the last full list. */
     public ServerView withListFlags(ServerView listed) {
         return new ServerView(name, subdomain, phase, ready, autostartPolicy, desiredState, endpointMode, endpointAddress,
                 playersOnline, playersMax, legacyForwarding, offlineIdentity, autoRestarts, startGaveUp, crashStopped,
-                listed.retiring, listed.protectedServer);
+                listed.retiring);
     }
 
     // Skip non-object server entries but reject malformed list envelopes.
@@ -102,7 +100,6 @@ public record ServerView(
             if (v.retiring) {
                 b.append(",\"retiring\":{}");
             }
-            b.append(",\"protected\":").append(v.protectedServer);
             b.append('}');
         }
         return b.append("]}").toString();

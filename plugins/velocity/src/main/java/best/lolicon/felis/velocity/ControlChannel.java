@@ -5,6 +5,7 @@ import best.lolicon.felis.link.ControlFrame;
 import best.lolicon.felis.link.FelisApiClient;
 import best.lolicon.felis.link.LinkException;
 import best.lolicon.felis.link.MenuStatus;
+import best.lolicon.felis.link.MonotonicClock;
 import best.lolicon.felis.link.ServerView;
 
 import com.velocitypowered.api.event.Subscribe;
@@ -36,7 +37,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
     // Two full menu pages (45 tiles + the list each) in a burst, then 10 frames a second.
     private static final int FRAME_BURST = 96;
     private static final double FRAME_REFILL_PER_SECOND = 10.0;
-    // Upper bound on tiles in one ListUpdate: a proxy-to-backend plugin message is capped at 32767 bytes, and 500 names with verdicts come to about 25 KB.
+    // Upper bound on tiles in one ListUpdate: a proxy-to-backend plugin message is capped at 32767 bytes, and 500 names with verdicts come to about 27 KB.
     static final int MAX_LISTED = 500;
     // The menu-access verdict for a server the player owns; those tiles lead the list.
     static final String MENU_OWNER = "owner";
@@ -46,7 +47,8 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
     static final int MAX_FRAME_BYTES = 4096;
     // Claim refusals after which the player may still be allowed to join the server.
     private static final Set<String> JOIN_WITHOUT_CLAIM =
-            Set.of("quota_exceeded", "already_claimed", "server_protected", "feature_disabled");
+            Set.of("not_linked", "link_unconfirmed", "quota_exceeded", "claim_cpu_limit_required",
+                    "already_claimed", "server_protected", "feature_disabled");
 
     private final ProxyServer proxy;
     private final Logger log;
@@ -58,7 +60,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
     private final String loginServer;
     private final String lobbyServer;
     private final FrameBudget budget =
-            new FrameBudget(FRAME_BURST, FRAME_REFILL_PER_SECOND, System::currentTimeMillis);
+            new FrameBudget(FRAME_BURST, FRAME_REFILL_PER_SECOND, MonotonicClock::millis);
     private final Map<String, CachedStatus> statusCache = new ConcurrentHashMap<>();
     private final Map<String, Long> lastRefusalLog = new ConcurrentHashMap<>();
 
@@ -129,6 +131,9 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         if (!budget.tryTake(player.getUniqueId())) {
             log.debug("Felis: felis:control budget exhausted for {}; dropping '{}'",
                     player.getUniqueId(), frame.type());
+            if (ControlFrame.STATUS_QUERY.equals(frame.type())) {
+                send(source, busyFrame(ControlFrame.STATUS_BUSY, frame.server())); // without an answer the tile would stay on "Loading…"
+            }
             return;
         }
 
@@ -211,7 +216,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
             log.debug("Felis: dropping felis:control {} from {}: not a managed user server", what, sourceName);
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = MonotonicClock.millis();
         Long last = lastRefusalLog.get(sourceName);
         if (last != null && now - last < REFUSAL_LOG_INTERVAL_MILLIS) {
             return;
@@ -225,7 +230,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
 
     private void handleStatusQuery(ServerConnection source, String server) {
         CachedStatus cached = statusCache.get(server);
-        if (cached != null && System.currentTimeMillis() - cached.atMillis <= STATUS_TTL_MILLIS) {
+        if (cached != null && MonotonicClock.millis() - cached.atMillis <= STATUS_TTL_MILLIS) {
             send(source, cached.frame);
             return;
         }
@@ -234,14 +239,14 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
                 MenuStatus s = api.menuStatus(server);
                 ControlFrame frame = ControlFrame.statusUpdate(
                         s.name(), s.phase(), s.ready(), s.playersOnline(), s.playersMax(), s.claimable());
-                statusCache.put(server, new CachedStatus(frame, System.currentTimeMillis()));
+                statusCache.put(server, new CachedStatus(frame, MonotonicClock.millis()));
                 send(source, frame);
             } catch (LinkException e) {
                 send(source, errorFrame(e, server));
             }
         });
         if (!taken) {
-            send(source, busyFrame(server));
+            send(source, busyFrame(ControlFrame.STATUS_BUSY, server));
         }
     }
 
@@ -265,7 +270,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
             router.enqueueFromMenu(player, server);
         });
         if (!taken) {
-            send(source, busyFrame(server));
+            send(source, busyFrame("busy", server));
         }
     }
 
@@ -289,9 +294,9 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         return ControlFrame.error(code, message, server);
     }
 
-    // busyFrame answers a frame whose felis-api call the bounded pool refused.
-    private static ControlFrame busyFrame(String server) {
-        return ControlFrame.error("busy",
+    // busyFrame answers a frame refused by the player's budget or the bounded call pool.
+    private static ControlFrame busyFrame(String code, String server) {
+        return ControlFrame.error(code,
                 "Felis 现在很忙，请稍后再试 / Felis is busy right now — please try again in a moment.", server);
     }
 

@@ -5,11 +5,15 @@ import best.lolicon.felis.paper.Fakes.FakePlayer;
 import java.util.Map;
 import best.lolicon.felis.paper.Fakes.FakeWorld;
 
+import io.papermc.paper.event.player.PlayerFlowerPotManipulateEvent;
+import io.papermc.paper.event.player.PlayerOpenSignEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.Sign;
+import org.bukkit.block.sign.Side;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Arrow;
@@ -29,14 +33,17 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageEvent.DamageCause;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
+import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerTakeLecternBookEvent;
 import org.bukkit.event.vehicle.VehicleDestroyEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -99,6 +106,17 @@ public final class LobbyGuardTest {
                 Fakes.bare(ArmorStand.class), null, null, EquipmentSlot.HEAD, EquipmentSlot.HAND)));
         cases.add(new Case("light a fire", p -> new BlockIgniteEvent(Fakes.block(Material.GRASS_BLOCK),
                 BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL, p)));
+        cases.add(new Case("take a book from a shelf",
+                p -> interact(p, Action.RIGHT_CLICK_BLOCK, Material.CHISELED_BOOKSHELF)));
+        cases.add(new Case("empty a flower pot",
+                p -> new PlayerFlowerPotManipulateEvent(p, Fakes.block(Material.POTTED_POPPY), null, false)));
+        cases.add(new Case("hang a painting", p -> new HangingPlaceEvent(Fakes.bare(Painting.class), p,
+                Fakes.block(Material.STONE), BlockFace.NORTH, EquipmentSlot.HAND, null)));
+        cases.add(new Case("place an armor stand", p -> new EntityPlaceEvent(Fakes.bare(ArmorStand.class), p,
+                Fakes.block(Material.STONE), BlockFace.UP, EquipmentSlot.HAND)));
+        cases.add(new Case("edit a sign", p -> new PlayerOpenSignEvent(p, Fakes.bare(Sign.class), Side.FRONT,
+                PlayerOpenSignEvent.Cause.INTERACT)));
+        cases.add(new Case("take a book from a lectern", p -> new PlayerTakeLecternBookEvent(p, null, null)));
         return cases;
     }
 
@@ -259,7 +277,17 @@ public final class LobbyGuardTest {
         } else if (event instanceof PlayerInteractEntityEvent e) {
             GUARD.onFrame(e);
         } else if (event instanceof PlayerInteractEvent e) {
-            GUARD.onTrample(e);
+            GUARD.onInteract(e);
+        } else if (event instanceof PlayerFlowerPotManipulateEvent e) {
+            GUARD.onFlowerPot(e);
+        } else if (event instanceof PlayerOpenSignEvent e) {
+            GUARD.onSign(e);
+        } else if (event instanceof PlayerTakeLecternBookEvent e) {
+            GUARD.onLectern(e);
+        } else if (event instanceof HangingPlaceEvent e) {
+            GUARD.onHangingPlace(e);
+        } else if (event instanceof EntityPlaceEvent e) {
+            GUARD.onEntityPlace(e);
         } else if (event instanceof BlockBreakEvent e) {
             GUARD.onBreak(e);
         } else if (event instanceof BlockPlaceEvent e) {

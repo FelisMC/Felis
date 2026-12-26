@@ -43,17 +43,11 @@ final class ProxyStats {
         return delta;
     }
 
-    /** line is the periodic health line for one window, or null when the window was idle (an idle proxy logs nothing). */
+    /** line is the periodic health line for one window. */
     static String line(long minutes, ApiStats.Snapshot api, long[] events, int waiting) {
-        boolean any = api.calls > 0 || waiting > 0;
         StringBuilder sb = new StringBuilder();
         for (Event e : EVENTS) {
-            long n = events[e.ordinal()];
-            any |= n > 0;
-            sb.append(", ").append(e.label).append('=').append(n);
-        }
-        if (!any) {
-            return null;
+            sb.append(", ").append(e.label).append('=').append(events[e.ordinal()]);
         }
         return "Felis: last " + minutes + " min: felis-api " + api.summary() + sb + ", waiting now=" + waiting;
     }

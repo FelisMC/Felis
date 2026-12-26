@@ -3,6 +3,8 @@ package best.lolicon.felis.link;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,7 +14,7 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.UnaryOperator;
 
-// Environment overrides properties; absent values create a template and fail, while invalid timeouts are rejected.
+// Environment overrides properties; absent values create a template and fail, while an invalid address or timeout is rejected.
 public final class LinkConfigLoader {
     public static final String ENV_URL = "FELIS_API_BASE_URL";
     public static final String ENV_TOKEN = "FELIS_SERVICE_TOKEN";
@@ -28,7 +30,7 @@ public final class LinkConfigLoader {
     private LinkConfigLoader() {
     }
 
-    // Create a template when absent but reject missing required values or invalid timeouts.
+    // Create a template when absent but reject missing required values and an invalid address or timeout.
     public static LinkConfig load(Path propertiesFile) throws IOException {
         return load(propertiesFile, msg -> { });
     }
@@ -60,6 +62,10 @@ public final class LinkConfigLoader {
             throw new IOException("set " + ENV_URL + "/" + ENV_TOKEN
                     + " or fill in " + propertiesFile + " (" + KEY_URL + ", " + KEY_TOKEN + ")");
         }
+        if (!isHttpAddress(url.trim())) {
+            throw new IOException(KEY_URL + " (" + ENV_URL + ") must be an address such as http://10.43.0.10:8081, got \""
+                    + url.trim() + "\"");
+        }
         Duration connect = seconds(KEY_CONNECT_TIMEOUT, ENV_CONNECT_TIMEOUT,
                 firstNonBlank(env.apply(ENV_CONNECT_TIMEOUT), props.getProperty(KEY_CONNECT_TIMEOUT)));
         Duration request = seconds(KEY_REQUEST_TIMEOUT, ENV_REQUEST_TIMEOUT,
@@ -68,6 +74,16 @@ public final class LinkConfigLoader {
             return new LinkConfig(url, new FileToken(propertiesFile, KEY_TOKEN, token, clock, notice), connect, request);
         }
         return new LinkConfig(url, token, connect, request);
+    }
+
+    private static boolean isHttpAddress(String url) {
+        try {
+            URI uri = new URI(url);
+            return uri.getHost() != null
+                    && ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()));
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     private static Duration seconds(String key, String envName, String raw) throws IOException {

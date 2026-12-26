@@ -6,15 +6,18 @@ import best.lolicon.felis.link.EntryPolicy.OfflineAction;
 import best.lolicon.felis.link.EntryPolicy.WaitingSpace;
 import best.lolicon.felis.link.FelisApiClient;
 import best.lolicon.felis.link.LinkConfig;
+import best.lolicon.felis.link.MonotonicClock;
 import best.lolicon.felis.link.ServerView;
 
 import com.velocitypowered.api.event.Continuation;
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
+import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.PlayerChooseInitialServerEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
+import net.kyori.adventure.text.Component;
 
 import java.nio.file.Files;
 import java.time.Duration;
@@ -69,6 +72,7 @@ public final class WaitingRouterTest {
             queue();
             wakeAnswers();
             longStart();
+            lostConnections();
             menuAndCommands();
             joins();
             slowApi();
@@ -438,18 +442,14 @@ public final class WaitingRouterTest {
         assertEq("the wake carried the joining player", true,
                 api.bodies.get("POST " + SERVERS + "lambda/wake").contains(owner.id.toString()));
 
-        // Up since the last refresh, so the host path still wakes and the API answers 202 ready.
+        // Up since the last refresh, so the list still shows it as stopped.
         api.policy.put("omicron", "ownerOnly");
         api.ready.put("omicron", true);
         Fakes.FakePlayer friend = player("omicron.mc.test", true);
         choose(friend);
-        assertEq("up behind a stale list: released to the lobby", "lobby", allowedTo(release(friend)));
-        assertEq("up behind a stale list: not refused", false, friend.said("not allowed"));
-        assertEq("up behind a stale list: no promise of a start", false, friend.said("Starting « omicron »"));
-        assertEq("up behind a stale list: queued", 2, router.waitingCount());
-        router.tick();
-        assertEq("up behind a stale list: moved at the next drain", List.of("omicron"), List.copyOf(friend.connects));
-        assertEq("up behind a stale list: only the owner's wait is left", 1, router.waitingCount());
+        assertEq("up behind a stale list: released straight to it", "omicron", allowedTo(release(friend)));
+        assertEq("up behind a stale list: not woken", 0, api.count("POST " + SERVERS + "omicron/wake"));
+        assertEq("up behind a stale list: only the owner waits", 1, router.waitingCount());
 
         // Failed but inside its restart backoff, so the next attempt is coming and the wake is a 202.
         api.phase.put("sigma", "Failed");
@@ -546,8 +546,59 @@ public final class WaitingRouterTest {
             assertEq("stuck: dropped at the backstop", 0, router.waitingCount());
             assertEq("stuck: told", true, stuck.said("« kappa » is taking longer than expected"));
         } finally {
-            router.setClock(System::currentTimeMillis);
+            router.setClock(MonotonicClock::millis);
         }
+    }
+
+    // felis-api still reports a server as ready in the first seconds after its process died.
+    private static void lostConnections() {
+        assertEq("lost connection: queue empty to begin with", 0, router.waitingCount());
+        AtomicLong now = new AtomicLong(1_000_000_000L);
+        router.setClock(now::get);
+        try {
+            Fakes.FakePlayer crashed = player(null, true);
+            crashed.current = beta;
+            Component lost = Component.translatable("velocity.error.internal-server-connection-error");
+            assertEq("crash: sent to the lobby", "lobby", redirectedTo(kicked(crashed, beta, lost)));
+            assertEq("crash: waits for the server", 1, router.waitingCount());
+            advance(now, 60, 2);
+            assertEq("crash: not dialled while the redirect is under way", 0, crashed.connects.size());
+            crashed.current = lobby;
+            advance(now, 2, 2);
+            assertEq("crash: moved back in", List.of("beta"), List.copyOf(crashed.connects));
+
+            Fakes.FakePlayer second = player(null, true);
+            second.current = beta;
+            kicked(second, beta, lost);
+            second.current = lobby;
+            advance(now, 8, 2);
+            assertEq("crash: not dialled on the old state", 0, second.connects.size());
+            advance(now, 2, 2);
+            assertEq("crash: dialled ten seconds later", List.of("beta"), List.copyOf(second.connects));
+
+            Fakes.FakePlayer banned = player(null, true);
+            banned.current = beta;
+            assertEq("kick: sent to the lobby", "lobby",
+                    redirectedTo(kicked(banned, beta, Component.text("You are banned from this server"))));
+            assertEq("kick: no way back", 0, router.waitingCount());
+
+            // The login gate and the queue both bring a player back to a restarted lobby.
+            Fakes.FakePlayer home = player(null, true);
+            home.current = lobby;
+            assertEq("lobby restart: sent to the login space", "login", redirectedTo(kicked(home, lobby, lost)));
+            home.current = login;
+            home.preConnect = target -> null; // the gate's own release is still being authorized
+            advance(now, 10, 2);
+            assertEq("lobby restart: the queue dialled too", true, home.said("« lobby » is ready — moving you in"));
+            assertEq("lobby restart: queue empty", 0, router.waitingCount());
+            assertEq("lobby restart: no failure reported", false, home.said("Couldn't connect you"));
+        } finally {
+            router.setClock(MonotonicClock::millis);
+        }
+    }
+
+    private static String redirectedTo(KickedFromServerEvent.ServerKickResult result) {
+        return result instanceof KickedFromServerEvent.RedirectPlayer to ? to.getServer().getServerInfo().getName() : null;
     }
 
     // advance moves the waiting queue's clock on by seconds, draining every step.
@@ -842,6 +893,23 @@ public final class WaitingRouterTest {
         router.onServerConnected(new ServerConnectedEvent(hopper.player, beta, lobby));
         assertEq("hopper: a wait older than the dial ends with it", queued, router.waitingCount());
         router.onDisconnect(new DisconnectEvent(hopper.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
+
+        // A start request that outlives its connection leaves the player's next connection out of the queue.
+        Fakes.FakePlayer quitter = player(null, true);
+        quitter.current = lobby;
+        int wakes = api.count(omegaWake);
+        CountDownLatch staleHeld = new CountDownLatch(1);
+        api.holds.put(omegaWake, staleHeld);
+        router.enqueueFromCommand(quitter.player, "omega");
+        Fakes.await("quitter: omega being woken", () -> api.count(omegaWake) == wakes + 1);
+        router.onDisconnect(new DisconnectEvent(quitter.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
+        Fakes.FakePlayer rejoined = new Fakes.FakePlayer(net, quitter.name, quitter.id);
+        rejoined.current = beta;
+        staleHeld.countDown();
+        api.holds.remove(omegaWake);
+        Fakes.await("quitter: the wake answered", () -> quitter.said("Starting « omega »"));
+        Thread.sleep(200); // let anything wrongly queued land too
+        assertEq("quitter: the next connection waits for nothing", queued, router.waitingCount());
     }
 
     // The lobby is a system server, so it is not among the servers /felis go knows.
@@ -1015,7 +1083,7 @@ public final class WaitingRouterTest {
         net.remove("login");
         Fakes.FakePlayer stranded = player("beta.mc.test", true);
         PlayerChooseInitialServerEvent e = new PlayerChooseInitialServerEvent(stranded.player, null);
-        chooseEvent(e);
+        run(router.onChooseInitialServer(e));
         assertEq("no login: no initial server", false, e.getInitialServer().isPresent());
         assertEq("no login: disconnected with a reason", "The Felis login gate is unavailable. Please reconnect shortly.",
                 stranded.disconnectedWith);
@@ -1034,22 +1102,27 @@ public final class WaitingRouterTest {
     // choose fires PlayerChooseInitialServerEvent with login preset, as Velocity does, and returns where the player will land.
     private static String choose(Fakes.FakePlayer p) {
         PlayerChooseInitialServerEvent e = new PlayerChooseInitialServerEvent(p.player, login);
-        chooseEvent(e);
+        run(router.onChooseInitialServer(e));
         return e.getInitialServer().map(s -> s.getServerInfo().getName()).orElse(null);
     }
 
-    private static void chooseEvent(PlayerChooseInitialServerEvent event) {
-        EventTask task = router.onChooseInitialServer(event);
-        if (task != null) task.execute(new Continuation() {
-            public void resume() { }
-            public void resumeWithException(Throwable error) { throw new AssertionError(error); }
-        });
-    }
-
-    // release is the login gate asking to move the player to the lobby, with the router's async part run to completion.
+    // release is the login gate asking to move the player to the lobby, with the router's async part run to completion and the player landed.
     private static ServerPreConnectEvent release(Fakes.FakePlayer p) {
         p.current = login;
-        return preConnect(p, lobby);
+        ServerPreConnectEvent e = preConnect(p, lobby);
+        if (e.getResult().isAllowed()) {
+            p.current = e.getResult().getServer().orElse(lobby);
+        }
+        return e;
+    }
+
+    // kicked is a backend connection ending with this reason, as Velocity reports it.
+    private static KickedFromServerEvent.ServerKickResult kicked(Fakes.FakePlayer p, RegisteredServer from, Component reason) {
+        KickedFromServerEvent e = new KickedFromServerEvent(p.player, from, reason, false,
+                KickedFromServerEvent.Notify.create(Component.empty()));
+        run(router.onKickedFromServer(e));
+        p.current = null;
+        return e.getResult();
     }
 
     // gated runs every connection request the player makes through the router's pre-connect check, as the proxy does.
@@ -1063,20 +1136,25 @@ public final class WaitingRouterTest {
 
     private static ServerPreConnectEvent preConnect(Fakes.FakePlayer p, RegisteredServer target) {
         ServerPreConnectEvent e = new ServerPreConnectEvent(p.player, target, p.current);
-        EventTask task = router.onServerPreConnect(e);
-        if (task != null) {
-            task.execute(new Continuation() {
-                @Override
-                public void resume() {
-                }
-
-                @Override
-                public void resumeWithException(Throwable t) {
-                    throw new AssertionError("pre-connect task failed", t);
-                }
-            });
-        }
+        run(router.onServerPreConnect(e));
         return e;
+    }
+
+    // run carries out what a listener left to Velocity's event threads.
+    private static void run(EventTask task) {
+        if (task == null) {
+            return;
+        }
+        task.execute(new Continuation() {
+            @Override
+            public void resume() {
+            }
+
+            @Override
+            public void resumeWithException(Throwable t) {
+                throw new AssertionError("event task failed", t);
+            }
+        });
     }
 
     private static String allowedTo(ServerPreConnectEvent e) {

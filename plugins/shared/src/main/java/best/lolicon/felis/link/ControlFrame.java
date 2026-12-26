@@ -27,6 +27,9 @@ public final class ControlFrame {
     /** Upstream (login gate): the player finished signing in; move them to the lobby (player). */
     public static final String LOGIN_RELEASE = "LoginRelease";
 
+    /** The {@link #ERROR} code for a {@link #STATUS_QUERY} refused under load; only its tile shows it. */
+    public static final String STATUS_BUSY = "status_busy";
+
     private final String type;
     private final String player;
     private final String server;

@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.function.Consumer;
 
-// Keep login and lobby distinct; without a root-domain every player enters through the entry policy's default.
+// Keep login and lobby distinct; a proxy without a root-domain routes joins only when its mode asks for it.
 final class FelisVelocityConfig {
     static final String ENV_ROOT_DOMAIN = "FELIS_ROOT_DOMAIN";
     static final String ENV_LOGIN = "FELIS_LOGIN_SERVER";
@@ -28,6 +28,7 @@ final class FelisVelocityConfig {
     private static final String KEY_PANEL_PORT = "panel-port";
     private static final String KEY_MODE = "mode";
     static final String MODE_NANO = "nano";
+    static final String MODE_ROUTING = "routing"; // set by the platform's proxy image
     private static final String DEFAULT_LOGIN = "login";
     private static final String DEFAULT_LOBBY = "lobby";
 
@@ -38,11 +39,11 @@ final class FelisVelocityConfig {
     private final String lobbyServer;
     private final String panelHostname;  // null → fall back to console.<root>
     private final String adminHostname;  // null → fall back to op.console.<root>
-    private final boolean nano;
+    private final String mode;  // null → routing follows the root-domain
 
     private FelisVelocityConfig(Path file, LinkConfig linkConfig, String rootDomain,
                                 String loginServer, String lobbyServer,
-                                String panelHostname, String adminHostname, boolean nano) {
+                                String panelHostname, String adminHostname, String mode) {
         this.file = file;
         this.linkConfig = linkConfig;
         this.rootDomain = rootDomain;
@@ -50,7 +51,7 @@ final class FelisVelocityConfig {
         this.lobbyServer = lobbyServer;
         this.panelHostname = panelHostname;
         this.adminHostname = adminHostname;
-        this.nano = nano;
+        this.mode = mode;
     }
 
     // load reads the file; notice hears of a service token replaced in it later.
@@ -67,7 +68,7 @@ final class FelisVelocityConfig {
         String lobby = lobbyName(System.getenv(ENV_LOBBY), props.getProperty(KEY_LOBBY));
         String panel = trimToNull(firstNonBlank(System.getenv(ENV_PANEL_HOSTNAME), props.getProperty(KEY_PANEL_HOSTNAME)));
         String admin = trimToNull(firstNonBlank(System.getenv(ENV_ADMIN_HOSTNAME), props.getProperty(KEY_ADMIN_HOSTNAME)));
-        boolean nano = nanoMode(firstNonBlank(System.getenv(ENV_MODE), props.getProperty(KEY_MODE)));
+        String mode = proxyMode(firstNonBlank(System.getenv(ENV_MODE), props.getProperty(KEY_MODE)));
         login = login == null ? DEFAULT_LOGIN : login;
         if (login.equalsIgnoreCase(lobby)) {
             throw new IOException("login-server and lobby-server must be different");
@@ -75,7 +76,7 @@ final class FelisVelocityConfig {
         return new FelisVelocityConfig(
                 file, link, root == null ? null : root.toLowerCase(Locale.ROOT), login, lobby,
                 panel == null ? null : panel.toLowerCase(Locale.ROOT),
-                admin == null ? null : admin.toLowerCase(Locale.ROOT), nano);
+                admin == null ? null : admin.toLowerCase(Locale.ROOT), mode);
     }
 
     LinkConfig linkConfig() {
@@ -157,20 +158,27 @@ final class FelisVelocityConfig {
         return "https://" + host;
     }
 
-    /** nano is true on a Felis-nano network: the proxy keeps its own routing and Felis handles only sign-in. */
+    /** nano is true on a Felis-nano network. */
     boolean nano() {
-        return nano;
+        return MODE_NANO.equals(mode);
     }
 
-    static boolean nanoMode(String raw) throws IOException {
+    /** signInOnly is true when the proxy keeps its own servers and routing and Felis handles only sign-in. */
+    boolean signInOnly() {
+        return nano() || (mode == null && rootDomain == null);
+    }
+
+    private static String proxyMode(String raw) throws IOException {
         String mode = trimToNull(raw);
         if (mode == null) {
-            return false;
+            return null;
         }
-        if (MODE_NANO.equalsIgnoreCase(mode)) {
-            return true;
+        String known = mode.toLowerCase(Locale.ROOT);
+        if (known.equals(MODE_NANO) || known.equals(MODE_ROUTING)) {
+            return known;
         }
-        throw new IOException("mode must be \"" + MODE_NANO + "\" or left out (got \"" + mode + "\")");
+        throw new IOException("mode must be \"" + MODE_NANO + "\", \"" + MODE_ROUTING
+                + "\" or left out (got \"" + mode + "\")");
     }
 
     // lobbyName prefers the environment; a name set but left blank means the install has no lobby, an unset one the default.

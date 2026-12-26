@@ -254,7 +254,8 @@ public final class LobbyMenuTest {
         assertEq("... and keeps the tile", MenuTiles.Kind.JOIN, kind(s, 1));
 
         rig.frame(s, ControlFrame.error("quota_exceeded", "quota", null));
-        assertEq("a refusal naming no server goes to chat", "ERROR ⚠ 你已达到服务器配额上限。", last(s.chat));
+        assertEq("a refusal naming no server goes to chat", "ERROR ⚠ 这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。",
+                last(s.chat));
         rig.frame(s, ControlFrame.error("already_claimed", "claimed", "elsewhere"));
         assertEq("a refusal for a server not on the page goes to chat", "ERROR ⚠ 该服务器已被认领。", last(s.chat));
         s.close();

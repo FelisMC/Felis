@@ -216,7 +216,7 @@ public final class ControlChannelTest {
         for (int i = 0; i < ControlChannel.MAX_LISTED + 100; i++) {
             String n = String.format("%032d", i);
             longest.add(n);
-            worst.put(n, "start_failed");
+            worst.put(n, "link_unconfirmed");
         }
         int bytes = Control.encode(ControlChannel.menuList(longest, worst)).length;
         assertEq("worst case fits one plugin message (" + bytes + " bytes)", true, bytes < 32767);
@@ -267,17 +267,27 @@ public final class ControlChannelTest {
     }
 
     private static void claims() {
-        // A claim without a linked account answers with the refusal and never wakes.
+        // On a platform that requires a sign-in, a claim by a player who has not signed in never wakes.
         api.claimError.put("gamma", "412 not_linked");
-        Fakes.FakePlayer p = player(true);
-        p.current = lobby;
-        message(p.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.claimRequest("someone-else", "gamma")));
-        Fakes.await("claim refusal answered", () -> p.pluginMessages.size() == 1);
-        assertEq("claim refused", "Error not_linked gamma", brief(frames(p).get(0)));
+        Fakes.FakePlayer u = player(false);
+        u.current = lobby;
+        message(u.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.claimRequest("someone-else", "gamma")));
+        Fakes.await("claim refusal answered", () -> u.pluginMessages.size() == 1);
+        assertEq("claim refused", "Error not_linked gamma", brief(frames(u).get(0)));
+        Fakes.await("told to sign in", () -> u.said("Finish signing in before joining a server"));
         assertEq("claim refused: not woken", 0, api.count("POST " + SERVERS + "gamma/wake"));
         assertEq("the claim acted as the connection's player",
-                true, api.bodies.get("POST " + SERVERS + "gamma/claim").contains(p.id.toString()));
+                true, api.bodies.get("POST " + SERVERS + "gamma/claim").contains(u.id.toString()));
 
+        // A player whom the sign-in rule admits still joins the server that cannot be claimed.
+        Fakes.FakePlayer g = player(true);
+        g.current = lobby;
+        message(g.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.claimRequest(g.name, "gamma")));
+        Fakes.await("unclaimable server woken", () -> api.count("POST " + SERVERS + "gamma/wake") == 1);
+        Fakes.await("joiner queued", () -> router.waitingCount() == 1);
+
+        Fakes.FakePlayer p = player(true);
+        p.current = lobby;
         // The shared answer is warmed right before, so only the claim can have dropped it.
         Fakes.FakePlayer w = player(true);
         int reads = api.count("GET " + SERVERS + "alpha/menu");
@@ -287,7 +297,7 @@ public final class ControlChannelTest {
         assertEq("warmed (read at most once more)", true, warm == reads || warm == reads + 1);
         message(p.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.claimRequest(p.name, "alpha")));
         Fakes.await("claimed server woken", () -> api.count("POST " + SERVERS + "alpha/wake") == 1);
-        Fakes.await("claimer queued", () -> router.waitingCount() == 1);
+        Fakes.await("claimer queued", () -> router.waitingCount() == 2);
         assertEq("the wake acted as the connection's player",
                 true, api.bodies.get("POST " + SERVERS + "alpha/wake").contains(p.id.toString()));
         Fakes.FakePlayer q = player(true);
@@ -301,8 +311,8 @@ public final class ControlChannelTest {
         Fakes.FakePlayer p = player(true);
         p.current = lobby;
         message(p.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.wakeRequest("forged-name", "gamma")));
-        Fakes.await("gamma woken", () -> api.count("POST " + SERVERS + "gamma/wake") == 1);
-        Fakes.await("waker queued", () -> router.waitingCount() == 2);
+        Fakes.await("gamma woken", () -> api.count("POST " + SERVERS + "gamma/wake") == 2);
+        Fakes.await("waker queued", () -> router.waitingCount() == 3);
         api.ready.put("gamma", true);
         router.tick();
         List<ControlFrame> r = frames(p);

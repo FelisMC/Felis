@@ -6,6 +6,7 @@ import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkConfig;
 import best.lolicon.felis.link.ExperienceConfig;
 import best.lolicon.felis.link.LinkConfigLoader;
+import best.lolicon.felis.link.MonotonicClock;
 
 import com.loohp.limbo.events.EventHandler;
 import com.loohp.limbo.events.Listener;
@@ -23,7 +24,7 @@ import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/** Serves {@code /healthz} and runs {@link LoginFlow}, which stays off without a link config or root domain. */
+/** Serves {@code /healthz} and runs {@link LoginFlow}, which stays off without a valid link config. */
 public final class FelisLimboPlugin extends LimboPlugin implements Listener {
 
     private static final Logger LOG = Logger.getLogger("FelisLimbo");
@@ -95,13 +96,13 @@ public final class FelisLimboPlugin extends LimboPlugin implements Listener {
                 ? System.getenv("FELIS_LOGIN_TIMEOUT_SECONDS")
                 : Long.toString(experience.number("loginTimeoutSeconds", GateConfig.DEFAULT_TIMEOUT_SECONDS))) * 1000L;
         this.flow = new LoginFlow(new LimboGate(), new FelisApiClient(cfg),
-                consoleUrl, timeoutMillis, !lobby.isEmpty(), System::currentTimeMillis, LOG);
+                consoleUrl, timeoutMillis, !lobby.isEmpty(), MonotonicClock::millis, LOG);
         LOG.info("FelisLimbo: login flow ON — console=" + (consoleUrl == null ? "from felis-api" : consoleUrl)
                 + ", lobby=" + (lobby.isEmpty() ? "none" : lobby) + ", window=" + (timeoutMillis / 1000) + "s");
     }
 
     private static void logLoginOff() {
-        LOG.warning("FelisLimbo: login flow OFF (missing FELIS_API_BASE_URL/FELIS_SERVICE_TOKEN) "
+        LOG.warning("FelisLimbo: login flow OFF (missing or invalid FELIS_API_BASE_URL/FELIS_SERVICE_TOKEN) "
                 + "— serving readiness only; this gate will NOT authenticate players");
     }
 

@@ -4,6 +4,7 @@ import best.lolicon.felis.link.ConsoleUrls;
 import best.lolicon.felis.link.FelisApiClient;
 import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkException;
+import best.lolicon.felis.link.MonotonicClock;
 import best.lolicon.felis.link.OpLoginView;
 import best.lolicon.felis.link.OutageTracker;
 import best.lolicon.felis.link.ServerView;
@@ -39,10 +40,11 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
-/** Velocity side of Felis: /link, /felis, /invite and routing; routing needs online mode, and subdomains need a root-domain. */
+/** Velocity side of Felis: /link, /felis, /invite and routing; routing needs online mode, and a root-domain or mode=routing. */
 @Plugin(
         id = "felis-link",
         name = "Felis Velocity",
@@ -69,14 +71,14 @@ public final class FelisVelocityPlugin {
     private final Path dataDirectory;
     private final InviteBook invites = new InviteBook(INVITE_TTL.toMillis(), INVITE_COOLDOWN.toMillis());
     // Per player: burst of 5, then one command every 5 s; each acting command is a felis-api call.
-    private final FrameBudget commandBudget = new FrameBudget(5, 0.2, System::currentTimeMillis);
+    private final FrameBudget commandBudget = new FrameBudget(5, 0.2, MonotonicClock::millis);
     private final OpConfirmations opConfirmations =
-            new OpConfirmations(OP_CONFIRM_TTL.toMillis(), System::currentTimeMillis);
+            new OpConfirmations(OP_CONFIRM_TTL.toMillis(), MonotonicClock::millis);
     private final BoundedExecutor apiCalls;
-    private final AtomicLong lastBusyLog = new AtomicLong();
+    private final AtomicLong lastBusyLog = new AtomicLong(-BUSY_LOG_INTERVAL_MILLIS);
     private final ProxyStats stats = new ProxyStats();
     private final OutageTracker refreshOutage =
-            new OutageTracker(REFRESH_OUTAGE_REPEAT_MILLIS, System::currentTimeMillis);
+            new OutageTracker(REFRESH_OUTAGE_REPEAT_MILLIS, MonotonicClock::millis);
 
     private FelisVelocityConfig config;
     private FelisApiClient apiClient;
@@ -120,6 +122,14 @@ public final class FelisVelocityPlugin {
         if (config.nano()) {
             logger.info("Felis-nano: sign-in only — /link and /felis web op approve are registered; "
                     + "this proxy keeps its own servers and routing.");
+            return;
+        }
+        if (config.signInOnly()) {
+            logger.warn("Felis routing DISABLED: no root-domain is configured, so this proxy keeps its own servers and "
+                    + "routing. /link and /felis web op approve are registered. To route joins, set root-domain in "
+                    + "felis-link.properties (or {}); on an install without a domain, set mode={} (or {}={}).",
+                    FelisVelocityConfig.ENV_ROOT_DOMAIN, FelisVelocityConfig.MODE_ROUTING,
+                    FelisVelocityConfig.ENV_MODE, FelisVelocityConfig.MODE_ROUTING);
             return;
         }
         registerInviteCommand();
@@ -205,7 +215,7 @@ public final class FelisVelocityPlugin {
             return true;
         }
         stats.count(ProxyStats.Event.POOL_REFUSED);
-        long now = System.currentTimeMillis();
+        long now = MonotonicClock.millis();
         long last = lastBusyLog.get();
         if (now - last >= BUSY_LOG_INTERVAL_MILLIS && lastBusyLog.compareAndSet(last, now)) {
             logger.warn("Felis: felis-api is not keeping up ({} calls running, {} waiting); refusing new calls "
@@ -219,11 +229,8 @@ public final class FelisVelocityPlugin {
     }
 
     private void logStats() {
-        String line = ProxyStats.line(STATS_INTERVAL.toMinutes(), apiClient.stats().window(), stats.window(),
-                router.waitingCount());
-        if (line != null) {
-            logger.info(line);
-        }
+        logger.info(ProxyStats.line(STATS_INTERVAL.toMinutes(), apiClient.stats().window(), stats.window(),
+                router.waitingCount()));
     }
 
     /** Like {@link #async(Runnable)}, telling the player at once when refused. */
@@ -388,7 +395,7 @@ public final class FelisVelocityPlugin {
                                                                             StringArgumentType.getString(ctx, "number"));
                                                                     return Command.SINGLE_SUCCESS;
                                                                 })))))));
-        if (!config.nano()) {
+        if (!config.signInOnly()) {
             root.then(BrigadierCommand.literalArgumentBuilder("server")
                             .executes(ctx -> {
                                 sendServerList(ctx.getSource());
@@ -440,7 +447,7 @@ public final class FelisVelocityPlugin {
             return false;
         }
         boolean waiting = router != null && router.isWaiting(player.getUniqueId()); // admitted, only parked there
-        if (!config.nano() && !waiting && config.loginServer().equalsIgnoreCase(current.get().getServerInfo().getName())) {
+        if (!config.signInOnly() && !waiting && config.loginServer().equalsIgnoreCase(current.get().getServerInfo().getName())) {
             player.sendMessage(Component.text(
                     zh ? "请先完成登录——登录区内无法使用 /felis。"
                        : "Finish signing in first — /felis isn't available from the login area.",
@@ -461,10 +468,10 @@ public final class FelisVelocityPlugin {
         boolean zh = zh(source);
         source.sendMessage(Component.text("Felis proxy", NamedTextColor.AQUA));
         source.sendMessage(field("online-mode", String.valueOf(onlineMode)));
-        if (config.nano() && onlineMode) {
+        if (config.signInOnly() && onlineMode) {
             source.sendMessage(Component.text(
-                    zh ? "  Felis-nano：只管登录，服务器与路由由本代理自行管理"
-                       : "  Felis-nano: sign-in only; this proxy keeps its own servers and routing",
+                    zh ? "  Felis 只负责登录，服务器与路由由本代理自行管理"
+                       : "  Felis handles sign-in only; this proxy keeps its own servers and routing",
                     NamedTextColor.GRAY));
             source.sendMessage(Component.text(
                     zh ? "  /felis help 查看命令" : "  /felis help for commands", NamedTextColor.GRAY));
@@ -499,7 +506,7 @@ public final class FelisVelocityPlugin {
     private void sendHelp(CommandSource source) {
         boolean zh = zh(source);
         source.sendMessage(Component.text(zh ? "Felis 命令" : "Felis commands", NamedTextColor.AQUA));
-        if (config.nano()) {
+        if (config.signInOnly()) {
             helpLine(source, "/felis", zh ? "代理状态" : "proxy status");
             helpLine(source, "/link", zh ? "把游戏账号绑定到网页控制台账户" : "link your game account to a web console account");
             helpLine(source, "/felis web", zh ? "网页控制台地址" : "where the web consoles live");
@@ -552,10 +559,16 @@ public final class FelisVelocityPlugin {
         }
     }
 
-    /** Returns false when a guard refused (and told the player). */
-    private boolean doGo(CommandSource source, String serverArg) {
+    private void doGo(CommandSource source, String serverArg) {
         Player player = requirePlayer(source);
-        if (player == null || !ensureOutOfLimbo(player)) {
+        if (player != null) {
+            go(player, serverArg, () -> withinBudget(player));
+        }
+    }
+
+    /** Returns false when a guard refused (and told the player). */
+    private boolean go(Player player, String serverArg, BooleanSupplier budget) {
+        if (!ensureOutOfLimbo(player)) {
             return false;
         }
         boolean zh = zh(player);
@@ -589,7 +602,7 @@ public final class FelisVelocityPlugin {
                        : "You're already on « " + match.name() + " ».", NamedTextColor.GRAY));
             return false;
         }
-        if (!withinBudget(player)) {
+        if (!budget.getAsBoolean()) {
             return false;
         }
         router.enqueueFromCommand(player, match.name());
@@ -626,7 +639,7 @@ public final class FelisVelocityPlugin {
             return;
         }
         String name = current.get().getServerInfo().getName();
-        if (!registry.isManaged(name)) {
+        if (isSystemServer(name) || !registry.isManaged(name)) {
             player.sendMessage(Component.text(
                     zh ? "「" + name + "」不是可认领的 felis 服务器。"
                        : "« " + name + " » isn't a claimable felis server.", NamedTextColor.YELLOW));
@@ -931,7 +944,9 @@ public final class FelisVelocityPlugin {
         Optional<Player> found = proxy.getPlayer(target);
         if (found.isEmpty()) {
             inviter.sendMessage(Component.text(
-                    zh ? "「" + target + "」不在线。" : "« " + target + " » isn't online.",
+                    zh ? "「" + target + "」没有连接到你所用的入口：该玩家可能离线，或通过另一个入口进入。"
+                       : "« " + target + " » isn't connected through your entry point. They may be offline"
+                         + " or connected through another one.",
                     NamedTextColor.YELLOW));
             return;
         }
@@ -960,7 +975,7 @@ public final class FelisVelocityPlugin {
         }
 
         // last gate, so refused invites do not use up the cooldown
-        long now = System.currentTimeMillis();
+        long now = MonotonicClock.millis();
         long wait = invites.cooldownRemaining(inviter.getUniqueId(), now);
         if (wait > 0) {
             long secs = (wait + 999) / 1000; // round up
@@ -1006,7 +1021,7 @@ public final class FelisVelocityPlugin {
             return;
         }
         boolean zh = zh(player);
-        long now = System.currentTimeMillis();
+        long now = MonotonicClock.millis();
         InviteBook.Invite pending = invites.peek(player.getUniqueId(), now);
         if (pending == null) {
             player.sendMessage(Component.text(
@@ -1022,6 +1037,10 @@ public final class FelisVelocityPlugin {
                     NamedTextColor.YELLOW));
             return;
         }
+        // checked before taking: an accept refused for its rate leaves the invite for the next click
+        if (accept && !withinBudget(player)) {
+            return;
+        }
         // peek-then-take is not atomic; a racing newer invite is taken instead, which matches newest-wins
         InviteBook.Invite invite = invites.take(player.getUniqueId(), now);
         if (invite == null) {
@@ -1033,9 +1052,9 @@ public final class FelisVelocityPlugin {
                     zh ? "已拒绝邀请。" : "Invite declined.", NamedTextColor.GRAY));
             return;
         }
-        // doGo re-runs every guard; the inviter is told after the handoff, not on the click
+        // go re-runs the other guards; the inviter is told after the handoff, not on the click
         notifyInviter(invite, player.getUsername(),
-                doGo(player, invite.server()) ? Answer.ACCEPTED : Answer.FAILED);
+                go(player, invite.server(), () -> true) ? Answer.ACCEPTED : Answer.FAILED);
     }
 
     private enum Answer { ACCEPTED, DECLINED, FAILED }
@@ -1073,7 +1092,7 @@ public final class FelisVelocityPlugin {
         if (!onlineMode) {
             text = zh ? "此代理处于离线模式，Felis 功能已禁用。"
                       : "Felis is disabled on this proxy because it runs in offline mode.";
-        } else if (config.nano()) {
+        } else if (config.signInOnly()) {
             text = zh ? "Felis 在此代理上只负责登录，服务器与路由由代理自行管理。"
                       : "Felis only handles sign-in on this proxy; the proxy keeps its own servers and routing.";
         } else {
@@ -1101,13 +1120,27 @@ public final class FelisVelocityPlugin {
             return zh ? "「" + server + "」正在释放、删除或归档，暂时无法认领。"
                       : "« " + server + " » is being released, deleted or archived and can't be claimed now.";
         }
+        if ("quota_exceeded".equals(e.errorCode())) {
+            return zh ? "「" + server + "」超出了你的配额（服务器数量、CPU、内存或存储），无法认领。"
+                      : "« " + server + " » does not fit in your quota (servers, CPU, memory or storage), so you can't claim it.";
+        }
+        if ("claim_cpu_limit_required".equals(e.errorCode())) {
+            return zh ? "你的账户设有 CPU 配额，而「" + server + "」没有 CPU 上限，无法认领。请联系管理员为它设置 CPU 上限。"
+                      : "Your account has a CPU quota and « " + server + " » has no CPU limit, so you can't claim it. "
+                        + "Ask an administrator to set its CPU limit.";
+        }
+        if ("link_unconfirmed".equals(e.errorCode())) {
+            return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认。请先运行 /link，并在网页控制台输入绑定码，然后再认领服务器。"
+                      : "This game account was linked from the web console without an in-game code. "
+                        + "Run /link and enter the code in the web console, then claim the server.";
+        }
         switch (e.statusCode()) {
             case 412:
                 return zh ? "请先在网页控制台绑定账户，再认领服务器。"
                           : "Link your account on the web console before claiming a server.";
             case 403:
-                return zh ? "你已达到服务器数量上限——无法再认领。"
-                          : "You've reached your server limit — you can't claim another.";
+                return zh ? "你无权认领「" + server + "」。"
+                          : "You're not allowed to claim « " + server + " ».";
             case 409:
                 return zh ? "「" + server + "」已有主人。"
                           : "« " + server + " » is already owned.";
@@ -1159,6 +1192,10 @@ public final class FelisVelocityPlugin {
                 return zh ? "没有携带该码的待处理管理员登录（可能已过期）。"
                           : "No pending operator sign-in with that code (it may have expired).";
             case 409:
+                if ("op_login_already_approved".equals(e.errorCode())) {
+                    return zh ? "该登录已获批准，对方可以完成登录。"
+                              : "That sign-in is already approved. They can finish signing in.";
+                }
                 return zh ? "该登录属于另一个账户，未批准。运行 /felis web op approve " + code + " 查看是谁的登录。"
                           : "That sign-in is for a different account, so it was not approved. Run /felis web op approve "
                             + code + " to see whose it is.";

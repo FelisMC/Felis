@@ -18,7 +18,7 @@ fetch() { # relpath sha256 -> path
       break
     fi
   done
-  printf '%s  %s\n' "$want" "$file" | sha256sum -c - >&2
+  printf '%s  %s\n' "$want" "$file" | sha256sum -c - >&2 || return 1
   printf '%s\n' "$file"
 }
 adventure_api="$(fetch "adventure-api/5.2.0/adventure-api-5.2.0.jar" \
