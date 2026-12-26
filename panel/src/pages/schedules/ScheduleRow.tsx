@@ -6,8 +6,9 @@ import { Switch } from "@/components/ui/switch";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Schedule } from "@/lib/types";
-import { commandsOf, progress, RESULT_STYLE, STEP_ICONS, stepsText, summary, titleOf } from "./schedule.utils";
+import { commandsOf, RESULT_STYLE, STEP_ICONS, stepsText, summary, titleOf } from "./schedule.utils";
 import { detailText } from "./scheduleDetail.utils";
+import { canDelete, canSwitch, progress } from "./scheduleRun.utils";
 import { Why } from "./ScheduleStepsFieldset";
 
 export function ScheduleRow({
@@ -38,7 +39,8 @@ export function ScheduleRow({
   const commands = commandsOf(s.steps);
   const busy = s.run_state !== "";
   const why = busy ? t("busy_hint") : undefined;
-  const deletable = !busy || (s.run_state === "queued" && !s.run_resume);
+  const switchable = canSwitch(s);
+  const deletable = canDelete(s);
   const result = s.last_result ? RESULT_STYLE[s.last_result] : null;
   const detail = detailText(s, t);
 
@@ -129,8 +131,8 @@ export function ScheduleRow({
           {detail && (
             <p
               className={cn(
-                "line-clamp-2 wrap-break-word text-xs",
-                s.last_result === "failed" ? "text-destructive" : "text-muted-foreground",
+                "wrap-break-word text-xs",
+                s.last_result === "failed" ? "text-destructive" : "line-clamp-2 text-muted-foreground",
               )}
               title={s.last_detail}
             >
@@ -141,11 +143,11 @@ export function ScheduleRow({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pl-12 sm:flex-col sm:items-end sm:pl-0">
-        <Why why={why}>
+        <Why why={switchable ? undefined : why}>
           <Switch
             checked={s.enabled}
             aria-label={t("toggle_label", { name: title })}
-            disabled={busy || toggling}
+            disabled={!switchable || toggling}
             onCheckedChange={onToggle}
           />
         </Why>

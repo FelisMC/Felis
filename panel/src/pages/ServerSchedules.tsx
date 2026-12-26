@@ -8,6 +8,7 @@ import { MessageLine } from "@/components/MessageLine";
 import { EmptyState, ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
 import { useAsync, usePolling, STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, type ActionMessage } from "@/lib/hooks";
 import type { Schedule } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
@@ -53,7 +54,7 @@ export function ServerSchedules() {
 
   // The switch resaves the schedule as listed with `enabled` flipped, refused if it changed since; a one-time task whose moment has passed opens the editor instead.
   async function toggle(s: Schedule) {
-    if (!s.enabled && s.run_once_at && Date.parse(s.run_once_at) <= Date.now()) {
+    if (!s.enabled && s.run_once_at && Date.parse(s.run_once_at) <= serverNow()) {
       setMsg(null);
       setEditor({ editing: s, form: { ...fromSchedule(s), enabled: true } });
       return;
@@ -76,7 +77,7 @@ export function ServerSchedules() {
     }
   }
 
-  const now = Date.now();
+  const now = serverNow();
   const locale = i18n.language;
   const browser = browserZone();
   const list = listQ.data;

@@ -10,6 +10,7 @@ import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { EditConflict } from "@/components/EditConflict";
 import { InlineError } from "@/components/MessageLine";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
 import { cn } from "@/lib/utils";
 import type { Schedule, ScheduleStep, ScheduleStepType, ScheduleWarnMinutes } from "@/lib/types";
 import { FieldNote, ScheduleStepsFieldset } from "./ScheduleStepsFieldset";
@@ -61,7 +62,7 @@ export function ScheduleDialog({
   const focusAfter = useRef<string | null>(null);
   const browser = browserZone();
   const zones = useMemo(() => zoneList(browser), [browser]);
-  const bad = problems(form, t, Date.now(), base?.enabled ? base.run_count : 0);
+  const bad = problems(form, t, serverNow(), base?.enabled ? base.run_count : 0);
   const invalid = Object.keys(bad).length > 0;
   const labelLength = [...form.label.trim()].length;
   const stepId = (key: number, part: string) => `${id}-step-${key}-${part}`;

@@ -342,12 +342,6 @@ export function titleOf(s: Schedule, t: TFunction): string {
   return s.label || stepsText(s.steps, t);
 }
 
-// progress is what a run in progress is doing: "Step 2 of 3: Waiting for the server to stop…".
-export function progress(s: Schedule, t: TFunction): string {
-  const state = t(`run_state_${s.run_state}`);
-  return s.steps.length > 1 ? t("run_progress", { step: s.run_step + 1, total: s.steps.length, state }) : state;
-}
-
 export function commandsOf(steps: ScheduleStep[]): string[] {
   return steps.filter((step) => step.type === "command").map((step) => step.command ?? "");
 }
