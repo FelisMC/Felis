@@ -50,6 +50,15 @@ func TestInternalRestoreRebuildsAWorld(t *testing.T) {
 		t.Errorf("a running server = %d %s (restores %d, ensured %v)", w.Code, w.Body.String(), restorer.calls, cl.ensured)
 	}
 
+	for _, desired := range []v1alpha1.DesiredState{v1alpha1.DesiredRunning, v1alpha1.DesiredStopped} {
+		a, repo, cl, restorer = mk()
+		repo.restoredSinceRebuild = map[string]string{"survival": "bk-0"}
+		cl.byName["survival"].Ready, cl.byName["survival"].DesiredState = desired == v1alpha1.DesiredRunning, string(desired)
+		if w = do(a.InternalHandler(), "POST", path, "", nil); w.Code != http.StatusOK || restorer.calls != 0 {
+			t.Errorf("a %s server restored by hand since the rebuild = %d %s (restores %d)", desired, w.Code, w.Body.String(), restorer.calls)
+		}
+	}
+
 	a, repo, cl, restorer = mk()
 	repo.backups[0].view.FormerOwner = "previous-owner"
 	if w = do(a.InternalHandler(), "POST", path, "", nil); w.Code != http.StatusNotFound || decodeErr(t, w) != "no_backup" || restorer.calls != 0 || len(cl.ensured) != 0 {

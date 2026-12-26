@@ -24,6 +24,7 @@ import (
 
 const (
 	envLoginImage         = "FELIS_LOGIN_IMAGE"
+	envCustomLoginImage   = "FELIS_CUSTOM_LOGIN_IMAGE"
 	envLobbyImage         = "FELIS_LOBBY_IMAGE"
 	envAdminHostname      = "FELIS_ADMIN_HOSTNAME"
 	velocityLinkConfigMap = "felis-velocity-link"
@@ -33,7 +34,7 @@ const (
 func applyGameImageEnv(v *config.VelocityConfig, getenv func(string) string) {
 	if img := getenv(envLoginImage); img != "" {
 		v.LoginImage = img
-		if v.GameVersion == "" {
+		if v.GameVersion == "" && getenv(envCustomLoginImage) == "" {
 			v.GameVersion = felis.ShippedGameVersion
 		}
 	}
@@ -51,6 +52,7 @@ func keepPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 		var log strings.Builder
 		err := syncPlayerEntry(ctx, cl, cfg, ns, &log)
 		if err == nil {
+			fmt.Fprintf(stderr, "felis api: player entry checked\n%s", log.String())
 			return
 		}
 		fmt.Fprintf(stderr, "felis api: player entry: %v; retrying in %s\n%s", err, playerEntryRetry, log.String())
@@ -87,12 +89,20 @@ func syncPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 // annotationShippedImage records the image Felis last put a system server on, telling it apart from one chosen in the panel.
 const annotationShippedImage = v1alpha1.GroupName + "/shipped-image"
 
-// followsShippedImage is false once someone moved the server off the image Felis last put it on.
+// followsShippedImage is false while the server runs an image chosen in the panel; server software lacks the Felis plugins and never counts as one.
 func followsShippedImage(ms *v1alpha1.MinecraftServer, image string) bool {
+	if ms.Spec.Software != nil || runsImage(ms, image) {
+		return true
+	}
 	if shipped, ok := ms.Annotations[annotationShippedImage]; ok {
-		return ms.Spec.Image == shipped
+		return runsImage(ms, shipped)
 	}
 	return imageRepository(ms.Spec.Image) == imageRepository(image)
+}
+
+// runsImage also accepts the digest the panel adds to an image chosen there.
+func runsImage(ms *v1alpha1.MinecraftServer, image string) bool {
+	return ms.Spec.Image == image || strings.HasPrefix(ms.Spec.Image, image+"@")
 }
 
 func imageRepository(ref string) string {
@@ -121,14 +131,15 @@ func followSystemImages(ctx context.Context, cl client.Client, ns string, images
 		if ms.Labels[v1alpha1.LabelSystemRole] != name {
 			continue
 		}
-		moved := false
+		moved, kept := false, false
 		_, err := patchOnConflictRetry(ctx, cl, &ms, func() bool {
-			moved = false
-			if !followsShippedImage(&ms, image) || (ms.Spec.Image == image && ms.Annotations[annotationShippedImage] == image) {
+			moved, kept = false, !followsShippedImage(&ms, image)
+			onImage := ms.Spec.Image == image && ms.Spec.Software == nil
+			if kept || (onImage && ms.Annotations[annotationShippedImage] == image) {
 				return false
 			}
-			moved = ms.Spec.Image != image
-			ms.Spec.Image = image
+			moved = !onImage
+			ms.Spec.Image, ms.Spec.Software = image, nil
 			if ms.Annotations == nil {
 				ms.Annotations = map[string]string{}
 			}
@@ -140,6 +151,9 @@ func followSystemImages(ctx context.Context, cl client.Client, ns string, images
 			out = append(out, systemServerOutcome{name: name, err: fmt.Errorf("update image: %w", err)})
 		case moved:
 			out = append(out, systemServerOutcome{name: name, available: true, changes: []string{"spec.image " + image}})
+		case kept:
+			out = append(out, systemServerOutcome{name: name, available: true,
+				skipped: fmt.Sprintf("stays on %s, chosen in the panel; the configured image is %s", ms.Spec.Image, image)})
 		}
 	}
 	return out

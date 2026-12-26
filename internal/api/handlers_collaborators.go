@@ -9,7 +9,7 @@ import (
 )
 
 type setProtectionRequest struct {
-	Protected bool `json:"protected"`
+	Protected *bool `json:"protected"`
 }
 
 type setCollaboratorRequest struct {
@@ -17,6 +17,8 @@ type setCollaboratorRequest struct {
 }
 
 const collaboratorCandidatesShown = 50
+
+var errUnknownCollaborator = newError(http.StatusBadRequest, "unknown_user", "collaborator must be an active account")
 
 type collaboratorsView struct {
 	Server         string                  `json:"server"`
@@ -64,7 +66,12 @@ func (a *API) handleSetServerProtection(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, err)
 		return
 	}
-	withdrawn, err := a.Repo.SetServerProtected(r.Context(), name, body.Protected, p.UserID)
+	if body.Protected == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "protected is required"))
+		return
+	}
+	protected := *body.Protected
+	withdrawn, err := a.Repo.SetServerProtected(r.Context(), name, protected, p.UserID)
 	if errors.Is(err, ErrRemovalStarted) {
 		err = errRemovalStarted
 	}
@@ -72,12 +79,12 @@ func (a *API) handleSetServerProtection(w http.ResponseWriter, r *http.Request) 
 		writeLookupError(w, r, err)
 		return
 	}
-	detail := map[string]any{"protected": body.Protected}
+	detail := map[string]any{"protected": protected}
 	if withdrawn {
 		detail["removal_cancelled"] = true
 	}
 	a.auditDetail(r, "server.protection", name, detail)
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "protected": body.Protected})
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "protected": protected})
 }
 
 func (a *API) handleListCollaborators(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +160,7 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := a.Repo.UserDetail(r.Context(), userID)
 	if errors.Is(err, ErrNotFound) || (err == nil && (target.Disabled || target.DeletedAt != nil)) {
-		writeError(w, r, newError(http.StatusBadRequest, "unknown_user", "collaborator must be an active account"))
+		writeError(w, r, errUnknownCollaborator)
 		return
 	}
 	if err != nil {
@@ -164,12 +171,19 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "platform owner already has full access"))
 		return
 	}
-	saved, err := a.Repo.UpsertServerCollaborator(r.Context(), rec.Name, userID, body.Role, p.UserID)
-	if err != nil {
-		writeError(w, r, err)
+	if userID == rec.OwnerID {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "the server's owner already has full access"))
 		return
 	}
-	if body.Role != CollabRoleManager {
+	saved, err := a.Repo.UpsertServerCollaborator(r.Context(), rec.Name, rec.OwnerID, userID, body.Role, p.UserID)
+	if errors.Is(err, ErrConflict) {
+		err = newError(http.StatusConflict, "conflict", "the server's owner changed; reload before saving")
+	}
+	if err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	if !managesServerFiles(rec, userID, target.Role, body.Role) {
 		a.endUploads(rec.Name, func(user string) bool { return user == userID })
 	}
 	a.auditDetail(r, "server.collaborator.set", rec.Name, map[string]any{"user_id": userID, "role": body.Role})
@@ -206,9 +220,24 @@ func (a *API) handleRemoveCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	a.endUploads(rec.Name, func(user string) bool { return user == userID })
+	target, err := a.Repo.UserDetail(r.Context(), userID)
+	if err != nil || !managesServerFiles(rec, userID, target.Role, "") {
+		a.endUploads(rec.Name, func(user string) bool { return user == userID })
+	}
 	a.auditDetail(r, "server.collaborator.remove", rec.Name, map[string]any{"user_id": userID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func managesServerFiles(rec *ServerRecord, userID, platformRole, collabRole string) bool {
+	return serverAccessAllowed(serverAccessInput{
+		UserID:       userID,
+		PlatformRole: platformRole,
+		ServerOwner:  rec.OwnerID,
+		Protected:    rec.Protected,
+		CollabRole:   collabRole,
+		System:       naming.IsSystemServer(rec.Name),
+		Action:       ActionManage,
+	})
 }
 
 // endUploads drops the unfinished uploads to server of accounts that lost their access to its files.

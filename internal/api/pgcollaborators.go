@@ -89,6 +89,7 @@ func (p *PGRepo) CollaboratorCandidates(ctx context.Context, server, query strin
 		WHERE u.deleted_at IS NULL AND NOT u.disabled AND u.role <> 'owner'
 		  AND (u.username ILIKE $2 OR lower(u.email) = lower($4))
 		  AND NOT EXISTS (SELECT 1 FROM server_collaborators sc WHERE sc.server_name = $1 AND sc.user_id = u.id)
+		  AND NOT EXISTS (SELECT 1 FROM servers s WHERE s.name = $1 AND s.owner_id = u.id)
 		ORDER BY (u.role = 'admin') DESC, u.username ASC
 		LIMIT $3`
 	rows, err := p.db.QueryContext(ctx, q, server, "%"+likeEscaper.Replace(query)+"%", limit, query)
@@ -152,7 +153,7 @@ func (p *PGRepo) HasAnyCollaboratorAccess(ctx context.Context, userID string) (b
 	return ok, err
 }
 
-func (p *PGRepo) UpsertServerCollaborator(ctx context.Context, name, userID, role, grantedBy string) (*CollaboratorRecord, error) {
+func (p *PGRepo) UpsertServerCollaborator(ctx context.Context, name, ownerID, userID, role, grantedBy string) (*CollaboratorRecord, error) {
 	const q = `INSERT INTO server_collaborators (server_name, user_id, role, granted_by)
 		VALUES ($1, $2, $3, NULLIF($4, ''))
 		ON CONFLICT (server_name, user_id)
@@ -164,19 +165,40 @@ func (p *PGRepo) UpsertServerCollaborator(ctx context.Context, name, userID, rol
 	}
 	defer tx.Rollback()
 	var rec CollaboratorRecord
-	if err := tx.QueryRowContext(ctx, q, name, userID, role, grantedBy).Scan(
-		&rec.ServerName, &rec.UserID, &rec.Role, &rec.GrantedBy, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT username, COALESCE(email, ''), role::text FROM users
+		 WHERE id = $1 AND NOT disabled AND deleted_at IS NULL FOR SHARE`, userID).
+		Scan(&rec.Username, &rec.Email, &rec.UserRole); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, errUnknownCollaborator
+	case err != nil:
 		return nil, err
 	}
-	if err := tx.QueryRowContext(ctx,
-		`SELECT username, COALESCE(email, ''), role::text FROM users WHERE id = $1`, userID).
-		Scan(&rec.Username, &rec.Email, &rec.UserRole); err != nil {
+	if err := requireServerOwnerTx(ctx, tx, name, ownerID); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRowContext(ctx, q, name, userID, role, grantedBy).Scan(
+		&rec.ServerName, &rec.UserID, &rec.Role, &rec.GrantedBy, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if err := disableStrandedSchedulesTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
 	return &rec, tx.Commit()
+}
+
+// requireServerOwnerTx keeps the server's owner unchanged until the transaction ends.
+func requireServerOwnerTx(ctx context.Context, tx *sql.Tx, name, ownerID string) error {
+	var owner string
+	err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(owner_id, '') FROM servers WHERE name = $1 AND deleted_at IS NULL FOR SHARE`, name).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err == nil && owner != ownerID {
+		return ErrConflict
+	}
+	return err
 }
 
 func (p *PGRepo) DeleteServerCollaborator(ctx context.Context, name, userID string) error {

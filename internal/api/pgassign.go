@@ -56,7 +56,11 @@ func assignState(ctx context.Context, q rowQuerier, name, userID string, res Res
 	if err != nil {
 		return "", nil, err
 	}
-	return owner, quotaExcess(caps, used, oneServer(res)), nil
+	over := quotaExcess(caps, used, oneServer(res))
+	if caps.MaxCPU.Valid && res.CPUMilli <= 0 && int64(used.CPUMilli) <= caps.MaxCPU.Int64 {
+		over = append(over, QuotaExcess{Resource: "cpu_milli", Limit: caps.MaxCPU.Int64, After: int64(used.CPUMilli), Unlimited: true})
+	}
+	return owner, over, nil
 }
 
 func (p *PGRepo) AssignPreview(ctx context.Context, name, userID string, res ResourceSpec) (string, []QuotaExcess, error) {
@@ -86,6 +90,9 @@ func (p *PGRepo) AssignServer(ctx context.Context, name, userID string, expected
 	}
 	if len(over) > 0 && !allowOver {
 		return previous, over, ErrQuotaExceeded
+	}
+	if err := carryWorldTx(ctx, tx, name); err != nil {
+		return "", nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE servers SET owner_id = $2, claimed_at = now(), last_active_at = now(),

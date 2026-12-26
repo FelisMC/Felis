@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,13 +16,16 @@ import (
 const (
 	// Events older than serverNoticeMaxAge are marked handled without mail.
 	serverNoticeMaxAge = time.Hour
-	// crashMailHold lets a crash settle so the restart outcome lands in the same mail.
+	// crashMailHold lets a crash settle so that further crashes and the restart outcome land in the same mail.
 	crashMailHold = 3 * time.Minute
 	// serverNoticeRetryEvery spaces the attempts for a server whose mail reached no recipient.
 	serverNoticeRetryEvery = 2 * time.Minute
 )
 
-var errMailBudget = errors.New("mail budget spent")
+var (
+	errMailBudget       = errors.New("install-wide mail budget spent")
+	errServerMailBudget = errors.New("mail budget of this server spent")
+)
 
 func (a *API) NotifyServerEvents(ctx context.Context) error {
 	feeds, err := a.Cluster.ServerEventFeeds(ctx)
@@ -37,20 +41,39 @@ func (a *API) NotifyServerEvents(ctx context.Context) error {
 	return nil
 }
 
-func (a *API) mailServerEvents(ctx context.Context, f *ServerEventFeed, now time.Time) error {
+// unmailedEvents ignores a mark above the newest event, which a recreated server inherits from its predecessor.
+func unmailedEvents(f *ServerEventFeed) []ServerEvent {
+	mailed := f.Mailed
+	if n := len(f.Events); n > 0 && f.Events[n-1].Seq < mailed {
+		mailed = 0
+	}
 	var pending []ServerEvent
 	for _, ev := range f.Events {
-		if ev.Seq > f.Mailed {
+		if ev.Seq > mailed {
 			pending = append(pending, ev)
 		}
 	}
-	if len(pending) == 0 {
+	return pending
+}
+
+// staysDown reports an event after which the server runs again only when a person acts.
+func staysDown(events []ServerEvent) bool {
+	return slices.ContainsFunc(events, func(ev ServerEvent) bool {
+		return ev.Stopping || ev.Type == v1alpha1.EventStartFailed
+	})
+}
+
+func crashSettling(pending []ServerEvent, now time.Time) bool {
+	first := slices.IndexFunc(pending, func(ev ServerEvent) bool { return ev.Type == v1alpha1.EventCrashed })
+	return first >= 0 && now.Sub(pending[first].At) < crashMailHold && !staysDown(pending)
+}
+
+func (a *API) mailServerEvents(ctx context.Context, f *ServerEventFeed, now time.Time) error {
+	pending := unmailedEvents(f)
+	if len(pending) == 0 || crashSettling(pending, now) {
 		return nil
 	}
 	last := pending[len(pending)-1]
-	if last.Type == v1alpha1.EventCrashed && !last.Stopping && now.Sub(pending[0].At) < crashMailHold {
-		return nil
-	}
 	var mail []ServerEvent
 	for i, ev := range pending {
 		if now.Sub(ev.At) <= serverNoticeMaxAge && mailWorthy(f.Notify, pending, i) {
@@ -62,7 +85,9 @@ func (a *API) mailServerEvents(ctx context.Context, f *ServerEventFeed, now time
 		if !a.otpLimiter().allowed(retryKey, serverNoticeRetryEvery) {
 			return nil
 		}
-		if err := a.sendServerNotice(ctx, f, mail); err != nil && !errors.Is(err, errMailBudget) {
+		err := a.sendServerNotice(ctx, f, mail)
+		// The budget of one server drops the mails of a crash loop, but never the one that needs a person.
+		if err != nil && (!errors.Is(err, errServerMailBudget) || staysDown(mail)) {
 			a.otpLimiter().record(retryKey)
 			return err
 		}
@@ -74,6 +99,8 @@ func isProblem(ev ServerEvent) bool {
 	switch ev.Type {
 	case v1alpha1.EventCrashed, v1alpha1.EventHostRestarted, v1alpha1.EventStartFailed, v1alpha1.EventDiskWarning, v1alpha1.EventDiskFull:
 		return true
+	case v1alpha1.EventStopped:
+		return ev.Reason == v1alpha1.ReasonWakeFailed || ev.Reason == v1alpha1.ReasonHibernationLost
 	}
 	return false
 }
@@ -84,6 +111,9 @@ func mailWorthy(n ServerNotify, batch []ServerEvent, i int) bool {
 	case v1alpha1.EventStarted:
 		return n.Started || (n.Problems && i > 0 && isProblem(batch[i-1]))
 	case v1alpha1.EventStopped:
+		if isProblem(ev) {
+			return n.Problems || n.Stopped
+		}
 		// A stop caused by a problem is already in that problem's mail.
 		return n.Stopped && !(n.Problems && ev.Reason != "" && ev.Reason != v1alpha1.StopIdle && ev.Reason != v1alpha1.StopExited)
 	}
@@ -104,27 +134,25 @@ func (a *API) sendServerNotice(ctx context.Context, f *ServerEventFeed, events [
 		return nil
 	}
 	if ok, _ := a.serverNoticeGate().peek(f.Name); !ok {
-		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
-		return errMailBudget
+		metrics.MailTotal.WithLabelValues("notice", "limited").Inc()
+		return errServerMailBudget
 	}
 	subject, body := renderServerNotice(f, events, a.panelURL())
 	delivered := false
 	var failed error
 	for _, addr := range to {
-		if ok, _ := a.mailGate().peek(serverNoticeGateKey); !ok {
+		if ok, _ := a.takeMail(mailServerNotice); !ok {
 			metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
-			if failed == nil {
-				failed = errMailBudget
-			}
+			failed = errors.Join(failed, errMailBudget)
 			break
 		}
 		if err := sender.SendNotice(ctx, addr, subject, body); err != nil {
+			a.mailGate().refund(mailGateKey)
 			metrics.MailTotal.WithLabelValues("notice", "failed").Inc()
 			failed = errors.Join(failed, err)
 			continue
 		}
 		metrics.MailTotal.WithLabelValues("notice", "sent").Inc()
-		a.mailGate().take(serverNoticeGateKey)
 		delivered = true
 	}
 	if !delivered {
@@ -151,6 +179,8 @@ func eventRank(ev ServerEvent) int {
 	case ev.Type == v1alpha1.EventHostRestarted:
 		return 2
 	case ev.Type == v1alpha1.EventDiskWarning:
+		return 2
+	case ev.Type == v1alpha1.EventStopped && isProblem(ev):
 		return 2
 	case ev.Type == v1alpha1.EventStopped:
 		return 1
@@ -202,6 +232,12 @@ func eventHeadline(ev ServerEvent) (zh, en string) {
 	case v1alpha1.EventStarted:
 		return "已启动", "started"
 	case v1alpha1.EventStopped:
+		switch ev.Reason {
+		case v1alpha1.ReasonWakeFailed:
+			return "唤醒失败，已重新启动", "could not wake and started again"
+		case v1alpha1.ReasonHibernationLost:
+			return "的休眠进程已丢失", "lost its hibernated process"
+		}
 		return "已停止", "stopped"
 	case v1alpha1.EventStartFailed:
 		return "启动失败", "failed to start"
@@ -246,6 +282,12 @@ func eventLine(ev ServerEvent) (zh, en string) {
 			return "服务器在主机重启后保持停止。", "The server stayed stopped after a host restart."
 		case v1alpha1.StopDiskFull:
 			return "服务器已因磁盘配额限制而停止。", "The server was stopped by its disk quota."
+		case v1alpha1.ReasonWakeFailed:
+			return "冻结的进程无法恢复，服务器已从休眠前保存的世界重新启动。",
+				"The frozen process could not resume; the server started again from the world saved before hibernation."
+		case v1alpha1.ReasonHibernationLost:
+			return "冻结的进程已不存在（例如主机曾重启），休眠前保存的世界已保留。",
+				"The frozen process no longer exists, for example after a host restart; the world saved before hibernation is kept."
 		}
 		return "服务器已停止。", "The server stopped."
 	case v1alpha1.EventStartFailed:
@@ -288,6 +330,9 @@ func crashCause(ev ServerEvent) (zh, en string) {
 		return "服务器进程自行退出（退出码 0）", "The server process exited on its own (exit code 0)"
 	case v1alpha1.CrashUnresponsive:
 		return "服务器停止响应", "The server stopped responding"
+	case v1alpha1.CrashScratchFull:
+		return "服务器根目录以外的文件超过 5 GiB 上限，进程被终止",
+			"Files outside the server's root folder exceeded their limit of 5 GiB and the server process was ended"
 	}
 	return fmt.Sprintf("服务器进程意外退出（退出码 %d）", ev.ExitCode),
 		fmt.Sprintf("The server process exited unexpectedly (exit code %d)", ev.ExitCode)

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -95,7 +96,9 @@ func (a *API) handleEmergencyStop(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	a.callOffRestartsBriefly(ctx, name)
-	if err := stopper.EmergencyStop(ctx, name); err != nil {
+	err := errors.Join(a.keepStopped(ctx, name), stopper.EmergencyStop(ctx, name))
+	a.callOffRestartsBriefly(ctx, name)
+	if err != nil {
 		a.audit(r, "emergency_stop.failed", name)
 		writeLookupError(w, r, err)
 		return

@@ -12,6 +12,7 @@ func callerTokensForTest() CallerTokens {
 		CallerLimbo:    "tok-limbo",
 		CallerBuild:    "tok-build",
 		CallerOps:      "tok-ops",
+		CallerMod:      "tok-mod",
 	}
 }
 
@@ -40,7 +41,7 @@ func TestInternalRoutesServeOnlyTheirCallers(t *testing.T) {
 	}{
 		{"GET", "/api/v1/servers", []Caller{CallerVelocity}},
 		{"GET", "/api/v1/internal/submissions/sub-1/context", []Caller{CallerBuild}},
-		{"POST", "/api/v1/internal/account/link/code", []Caller{CallerVelocity, CallerLimbo}},
+		{"POST", "/api/v1/internal/account/link/code", []Caller{CallerVelocity, CallerLimbo, CallerMod}},
 		{"GET", "/api/v1/internal/account/link/status/00000000-0000-0000-0000-000000000001", []Caller{CallerVelocity, CallerLimbo}},
 		{"GET", "/api/v1/internal/player/blacklist/00000000-0000-0000-0000-000000000001", []Caller{CallerVelocity, CallerLimbo}},
 		{"POST", "/api/v1/internal/op-login/req-1/approve", []Caller{CallerVelocity}},
@@ -54,9 +55,8 @@ func TestInternalRoutesServeOnlyTheirCallers(t *testing.T) {
 		{"GET", "/api/v1/internal/host-tasks", []Caller{CallerOps}},
 		{"POST", "/api/v1/internal/host-tasks", []Caller{CallerOps}},
 	}
-	tokens := map[Caller]string{CallerVelocity: "tok-velocity", CallerLimbo: "tok-limbo", CallerBuild: "tok-build", CallerOps: "tok-ops"}
 	for _, tc := range cases {
-		for caller, tok := range tokens {
+		for caller, tok := range callerTokensForTest() {
 			allowed := false
 			for _, c := range tc.allowed {
 				allowed = allowed || c == caller

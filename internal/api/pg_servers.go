@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -28,7 +29,7 @@ func (p *PGRepo) ServerBySubdomain(ctx context.Context, subdomain string) (*Serv
 
 func (p *PGRepo) ServerByName(ctx context.Context, name string) (*ServerRecord, error) {
 	const q = `SELECT s.name, COALESCE(sa.subdomain, ''), COALESCE(s.owner_id, ''), s.protected, s.claimed_at, COALESCE(s.cached_phase, ''),
-		s.retire_requested_at, s.retire_delete, to_jsonb(s.tags), COALESCE(s.claimed_at, s.created_at), s.last_active_at, s.idle_notice_at,
+		s.retire_requested_at, s.retire_delete, to_jsonb(s.tags), COALESCE(s.claimed_at, s.created_at), s.last_active_at, s.idle_notice_at, ` + removalStarted + `,
 		EXISTS (SELECT 1 FROM world_backups b WHERE b.server_name = s.name AND b.status = 'present'
 		  AND b.reason IN ('released', 'inactive_15d') AND b.corrupt_at IS NULL AND b.offsite_at IS NULL AND b.created_at >= s.retire_requested_at)
 		FROM servers s LEFT JOIN server_aliases sa ON sa.server_name = s.name
@@ -39,7 +40,7 @@ func (p *PGRepo) ServerByName(ctx context.Context, name string) (*ServerRecord, 
 	var retireDelete, awaitingOffsite bool
 	var rawTags []byte
 	switch err := p.db.QueryRowContext(ctx, q, name).Scan(&r.Name, &r.Subdomain, &r.OwnerID, &r.Protected, &claimedAt, &r.CachedPhase,
-		&retireAt, &retireDelete, &rawTags, &r.HeldSince, &lastActive, &noticeAt, &awaitingOffsite); {
+		&retireAt, &retireDelete, &rawTags, &r.HeldSince, &lastActive, &noticeAt, &r.RemovalStarted, &awaitingOffsite); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
@@ -109,6 +110,35 @@ func (p *PGRepo) UpdateUnownedServerResources(ctx context.Context, name string, 
 	_, err := p.db.ExecContext(ctx,
 		`UPDATE servers SET cached_cpu_milli = $2, cached_memory_mb = $3, cached_storage_mb = $4 WHERE name = $1 AND owner_id IS NULL AND deleted_at IS NULL`,
 		name, cpuMilli, memoryMB, storageMB)
+	return err
+}
+
+// ServerResources returns the cached sizes of all live servers by name.
+func (p *PGRepo) ServerResources(ctx context.Context) (map[string]ResourceSpec, error) {
+	rows, err := p.db.QueryContext(ctx,
+		`SELECT name, cached_cpu_milli, cached_memory_mb, cached_storage_mb FROM servers WHERE deleted_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ResourceSpec{}
+	for rows.Next() {
+		var name string
+		var size ResourceSpec
+		if err := rows.Scan(&name, &size.CPUMilli, &size.MemoryMB, &size.StorageMB); err != nil {
+			return nil, err
+		}
+		out[name] = size
+	}
+	return out, rows.Err()
+}
+
+// correctServerResources leaves a size alone that has changed since it was read.
+func (p *PGRepo) correctServerResources(ctx context.Context, name string, d sizeDrift) error {
+	_, err := p.db.ExecContext(ctx,
+		`UPDATE servers SET cached_cpu_milli = $2, cached_memory_mb = $3, cached_storage_mb = $4
+		 WHERE name = $1 AND cached_cpu_milli = $5 AND cached_memory_mb = $6 AND cached_storage_mb = $7 AND deleted_at IS NULL`,
+		name, d.actual.CPUMilli, d.actual.MemoryMB, d.actual.StorageMB, d.cached.CPUMilli, d.cached.MemoryMB, d.cached.StorageMB)
 	return err
 }
 
@@ -255,6 +285,9 @@ func (p *PGRepo) resizeServer(ctx context.Context, name string, to ResourceSpec,
 	return prev, false, tx.Commit()
 }
 
+var errClaimCPULimitRequired = newError(http.StatusForbidden, "claim_cpu_limit_required",
+	"your account has a total CPU quota and this server has no CPU limit; an administrator must set a CPU limit on the server before it can be claimed")
+
 func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -288,12 +321,22 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 		return false, errServerProtected
 	}
 
-	fits, err := quotaFits(ctx, tx, userID, name, cached)
+	caps, err := readQuota(ctx, tx, userID)
+	if err != nil {
+		return false, err
+	}
+	if caps.MaxCPU.Valid && cached.CPUMilli <= 0 {
+		return false, errClaimCPULimitRequired
+	}
+	fits, err := ownerQuotaFits(ctx, tx, userID, name, caps, cached)
 	if err != nil {
 		return false, err
 	}
 	if !fits {
 		return false, ErrQuotaExceeded
+	}
+	if err := carryWorldTx(ctx, tx, name); err != nil {
+		return false, err
 	}
 
 	res, err := tx.ExecContext(ctx,
@@ -323,19 +366,47 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	return true, nil
 }
 
-func (p *PGRepo) RequestRetire(ctx context.Context, name string, deleteServer, protected bool) (RetireState, error) {
+func (p *PGRepo) RequestRetire(ctx context.Context, name, owner string, deleteServer, protected bool) (RetireState, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return RetireState{}, err
+	}
+	defer tx.Rollback()
 	var st RetireState
-	switch err := p.db.QueryRowContext(ctx,
+	switch err := tx.QueryRowContext(ctx,
 		`UPDATE servers
 		    SET retire_requested_at = COALESCE(retire_requested_at, now()), retire_delete = retire_delete OR $2
-		  WHERE name = $1 AND deleted_at IS NULL AND protected = $3
-		  RETURNING retire_requested_at, retire_delete`, name, deleteServer, protected).Scan(&st.RequestedAt, &st.Delete); {
+		  WHERE name = $1 AND deleted_at IS NULL AND protected = $3 AND COALESCE(owner_id, '') = $4
+		  RETURNING retire_requested_at, retire_delete`, name, deleteServer, protected, owner).Scan(&st.RequestedAt, &st.Delete); {
 	case errors.Is(err, sql.ErrNoRows):
 		return RetireState{}, ErrConflict
 	case err != nil:
 		return RetireState{}, err
 	}
-	return st, nil
+	if deleteServer {
+		if err := refuseEntryTargetTx(ctx, tx, name); err != nil {
+			return RetireState{}, err
+		}
+	}
+	return st, tx.Commit()
+}
+
+// refuseEntryTargetTx blocks settings changes until the deletion commits, so a policy saved at the same moment is seen here or sees the deletion.
+func refuseEntryTargetTx(ctx context.Context, tx *sql.Tx, name string) error {
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE platform_settings IN SHARE MODE`); err != nil {
+		return err
+	}
+	var targeted bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM platform_settings
+		 WHERE key = $1 AND $2 IN (value->>'defaultServer', value->>'fallbackServer'))`,
+		entryPolicyKey, name).Scan(&targeted); err != nil {
+		return err
+	}
+	if targeted {
+		return errEntryTarget
+	}
+	return nil
 }
 
 // removalStarted ignores the mark of an interrupted removal once the server was used, claimed or given up again.
@@ -371,6 +442,17 @@ func (p *PGRepo) CancelRetire(ctx context.Context, name string, mayCancelDelete 
 
 // withdrawRetireTx leaves a deleted account's server without an owner.
 func withdrawRetireTx(ctx context.Context, tx *sql.Tx, name string) error {
+	var ownerDeleted bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM servers s JOIN users u ON u.id = s.owner_id
+		 WHERE s.name = $1 AND u.deleted_at IS NOT NULL)`, name).Scan(&ownerDeleted); err != nil {
+		return err
+	}
+	if ownerDeleted {
+		if err := carryWorldTx(ctx, tx, name); err != nil {
+			return err
+		}
+	}
 	_, err := tx.ExecContext(ctx,
 		`UPDATE servers SET retire_requested_at = NULL, retire_delete = false,
 		   owner_id = (SELECT u.id FROM users u WHERE u.id = servers.owner_id AND u.deleted_at IS NULL)
@@ -467,8 +549,8 @@ func (p *PGRepo) MyServers(ctx context.Context, userID string) ([]MyServerView, 
 }
 
 func (p *PGRepo) ServerOwners(ctx context.Context) (map[string]ServerOwnership, error) {
-	const q = `SELECT s.name, COALESCE(s.owner_id, ''), COALESCE(NULLIF(u.email, ''), u.username, ''),
-		s.protected, s.retire_requested_at, s.retire_delete, s.last_active_at, s.idle_notice_at
+	const q = `SELECT s.name, COALESCE(s.owner_id, ''), COALESCE(NULLIF(u.email, ''), u.username, ''), COALESCE(u.username, ''),
+		s.protected, s.retire_requested_at, s.retire_delete, s.last_active_at, s.idle_notice_at, ` + removalStarted + `
 		FROM servers s LEFT JOIN users u ON u.id = s.owner_id
 		WHERE s.deleted_at IS NULL`
 	rows, err := p.db.QueryContext(ctx, q)
@@ -483,7 +565,7 @@ func (p *PGRepo) ServerOwners(ctx context.Context) (map[string]ServerOwnership, 
 		var retireAt, noticeAt sql.NullTime
 		var lastActive time.Time
 		var retireDelete bool
-		if err := rows.Scan(&name, &o.OwnerID, &o.Owner, &o.Protected, &retireAt, &retireDelete, &lastActive, &noticeAt); err != nil {
+		if err := rows.Scan(&name, &o.OwnerID, &o.Owner, &o.Username, &o.Protected, &retireAt, &retireDelete, &lastActive, &noticeAt, &o.RemovalStarted); err != nil {
 			return nil, err
 		}
 		o.Retire = retireState(retireAt, retireDelete)
@@ -491,6 +573,14 @@ func (p *PGRepo) ServerOwners(ctx context.Context) (map[string]ServerOwnership, 
 		out[name] = o
 	}
 	return out, rows.Err()
+}
+
+// OwnerFor gives the address of the owner to the platform Owner only.
+func (o ServerOwnership) OwnerFor(p *Principal) string {
+	if p.IsOwner() {
+		return o.Owner
+	}
+	return o.Username
 }
 
 func (p *PGRepo) ServerNoticeRecipients(ctx context.Context, server string) ([]string, error) {
@@ -561,6 +651,7 @@ func resetServerRowsTx(ctx context.Context, tx *sql.Tx, name, subdomain string) 
 		`DELETE FROM server_collaborators WHERE server_name = $1`,
 		`DELETE FROM server_aliases WHERE server_name = $1`,
 		`DELETE FROM server_schedules WHERE server_name = $1`,
+		`UPDATE servers s SET world_seq = ` + newestSeq + ` WHERE s.name = $1`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, name); err != nil {
 			return fmt.Errorf("clear an earlier server's rows: %w", err)

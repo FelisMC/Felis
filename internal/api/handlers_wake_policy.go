@@ -59,14 +59,20 @@ func (a *API) handleSetWakePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		wakePolicy
-		Revision string `json:"revision"`
+		MaxRunningServers   *int   `json:"maxRunningServers"`
+		WakeCooldownSeconds *int   `json:"wakeCooldownSeconds"`
+		Revision            string `json:"revision"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if !body.wakePolicy.valid() {
+	if body.MaxRunningServers == nil || body.WakeCooldownSeconds == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "maxRunningServers and wakeCooldownSeconds are required"))
+		return
+	}
+	next := wakePolicy{MaxRunningServers: *body.MaxRunningServers, WakeCooldownSeconds: *body.WakeCooldownSeconds}
+	if !next.valid() {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "running limit must be 0–10000 and wake cooldown 0–3600 seconds"))
 		return
 	}
@@ -79,7 +85,7 @@ func (a *API) handleSetWakePolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusConflict, "conflict", "platform policy changed; reload before saving"))
 		return
 	}
-	raw, _ := json.Marshal(body.wakePolicy)
+	raw, _ := json.Marshal(next)
 	if err := a.Repo.CompareAndSetSetting(r.Context(), wakePolicyKey, expected, raw); err != nil {
 		writeError(w, r, err)
 		return

@@ -290,7 +290,7 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errEULARequired)
 		return
 	}
-	sw, image, err := a.resolveSoftware(ctx, body.Software)
+	sw, image, err := a.resolveSoftware(ctx, body.Software, "")
 	if err != nil {
 		writeError(w, r, err)
 		return

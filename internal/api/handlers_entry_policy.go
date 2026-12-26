@@ -123,6 +123,9 @@ func (a *API) readEntryPolicyForMode(ctx context.Context, teamMode bool) (entryP
 	return view, raw, nil
 }
 
+var errEntryTarget = newError(http.StatusConflict, "entry_target",
+	"the player entry policy sends players to this server; choose another server there first")
+
 func (a *API) entryDoesNotTarget(w http.ResponseWriter, r *http.Request, name string) bool {
 	view, _, err := a.readEntryPolicy(r.Context())
 	if err != nil {
@@ -130,8 +133,7 @@ func (a *API) entryDoesNotTarget(w http.ResponseWriter, r *http.Request, name st
 		return false
 	}
 	if view.DefaultServer == name || view.FallbackServer == name {
-		writeError(w, r, newError(http.StatusConflict, "entry_target",
-			"the player entry policy sends players to this server; choose another server there first"))
+		writeError(w, r, errEntryTarget)
 		return false
 	}
 	return true
@@ -214,6 +216,48 @@ func (a *API) syncLobbyServer(ctx context.Context, useLobby bool) error {
 	return nil
 }
 
+// targets lists the servers the policy names.
+func (p entryPolicy) targets() []string {
+	return slices.DeleteFunc([]string{p.DefaultServer, p.FallbackServer}, func(name string) bool { return name == "" })
+}
+
+// doomedEntryTarget returns the server of the policy that is being deleted, or an empty name.
+func (a *API) doomedEntryTarget(ctx context.Context, p entryPolicy) (string, error) {
+	for _, name := range p.targets() {
+		rec, err := a.Repo.ServerByName(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		if rec.Retire != nil && rec.Retire.Delete {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+func errEntryTargetRetiring(name string) *apiError {
+	return newError(http.StatusConflict, "entry_target_retiring", "%s is being deleted; choose another server", name)
+}
+
+// withdrawEntryPolicy puts the previous policy back unless a newer save already replaced the refused one.
+func (a *API) withdrawEntryPolicy(ctx context.Context, refused []byte, previous entryPolicy) error {
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	raw, _ := json.Marshal(previous)
+	err := a.Repo.CompareAndSetSetting(ctx, entryPolicyKey, refused, raw)
+	if errors.Is(err, ErrConflict) {
+		return nil
+	}
+	return err
+}
+
+// setEntryPolicyRequest tells an absent switch from one that is turned off.
+type setEntryPolicyRequest struct {
+	entryPolicyView
+	UseLobby           *bool `json:"useLobby"`
+	RequireAccountLink *bool `json:"requireAccountLink"`
+}
+
 func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
@@ -222,32 +266,35 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	var body entryPolicyView
+	var body setEntryPolicyRequest
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if !body.entryPolicy.valid(a.NoLobby) {
+	if body.UseLobby == nil || body.RequireAccountLink == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "useLobby and requireAccountLink are required"))
+		return
+	}
+	next := body.entryPolicy
+	next.UseLobby, next.RequireAccountLink = *body.UseLobby, *body.RequireAccountLink
+	if !next.valid(a.NoLobby) {
 		writeError(w, r, newError(400, "bad_request", "invalid entry mode, target or offline policy"))
 		return
 	}
-	for _, name := range []string{body.DefaultServer, body.FallbackServer} {
-		if name == "" {
-			continue
-		}
+	for _, name := range next.targets() {
 		if _, err := a.Cluster.GetServer(r.Context(), name); err != nil {
 			writeLookupError(w, r, err)
 			return
 		}
-		rec, err := a.Repo.ServerByName(r.Context(), name)
-		if err != nil {
-			writeLookupError(w, r, err)
-			return
-		}
-		if rec.Retire != nil && rec.Retire.Delete {
-			writeError(w, r, newError(http.StatusConflict, "entry_target_retiring", "%s is being deleted; choose another server", name))
-			return
-		}
+	}
+	doomed, err := a.doomedEntryTarget(r.Context(), next)
+	if err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	if doomed != "" {
+		writeError(w, r, errEntryTargetRetiring(doomed))
+		return
 	}
 	current, expected, err := a.readEntryPolicy(r.Context())
 	if err != nil {
@@ -258,8 +305,8 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(409, "conflict", "player entry policy changed; reload before saving"))
 		return
 	}
-	enablingLobby := !a.NoLobby && body.UseLobby && !current.UseLobby
-	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(r.Context(), enablingLobby, body.AcceptLobbyEULA)
+	lobbyChanged := next.UseLobby != current.UseLobby
+	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(r.Context(), lobbyChanged && next.UseLobby, body.AcceptLobbyEULA)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -270,14 +317,26 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !a.NoLobby {
-		if err := a.syncLobbyServer(r.Context(), body.UseLobby); err != nil {
-			writeError(w, r, err)
+	var lobbySwitch []byte
+	if lobbyChanged {
+		if lobbySwitch, err = a.switchLobby(r.Context(), next.UseLobby); err != nil {
+			writeLookupError(w, r, err)
 			return
 		}
 	}
-	raw, _ := json.Marshal(body.entryPolicy)
-	if err = a.Repo.CompareAndSetSetting(r.Context(), entryPolicyKey, expected, raw); err != nil {
+	raw, _ := json.Marshal(next)
+	err = a.Repo.CompareAndSetSetting(r.Context(), entryPolicyKey, expected, raw)
+	if err == nil {
+		// A deletion requested since the first check did not see this policy.
+		doomed, _ = a.doomedEntryTarget(r.Context(), next)
+	}
+	if doomed != "" {
+		if err = a.withdrawEntryPolicy(r.Context(), raw, current.entryPolicy); err == nil {
+			err = errEntryTargetRetiring(doomed)
+		}
+	}
+	a.finishLobbySwitch(r.Context(), lobbySwitch, err)
+	if err != nil {
 		writeLookupError(w, r, err)
 		return
 	}

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
 )
 
@@ -19,6 +21,8 @@ type QuotaExcess struct {
 	Resource string `json:"resource"`
 	Limit    int64  `json:"limit"`
 	After    int64  `json:"after"`
+	// Unlimited marks a server without a CPU limit under a CPU quota.
+	Unlimited bool `json:"unlimited,omitempty"`
 }
 
 type assignmentView struct {
@@ -85,6 +89,34 @@ func (a *API) handleAssignPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, assignmentView{Name: name, OwnerID: owner, Over: nonNilExcess(over)})
 }
 
+// holdForAssignment refuses while a backup or another operation holds the world, and keeps a restore from starting until release is called.
+func (a *API) holdForAssignment(ctx context.Context, name string) (release func(), err error) {
+	lock, err := a.Cluster.AcquireMaintenance(ctx, name, maintenance.KindConfigWrite)
+	switch {
+	case err == nil:
+		release = func() { a.releaseMaintenance(ctx, name, lock) }
+	case refusesRestoreToo(err):
+		release = func() {}
+	default:
+		return nil, err
+	}
+	if err := a.Cluster.CheckFileAccess(ctx, name); err != nil {
+		release()
+		return nil, err
+	}
+	if err := a.RecordRestores(ctx); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// refusesRestoreToo reports an AcquireMaintenance error that keeps a restore of the same server from starting as well.
+func refusesRestoreToo(err error) bool {
+	var nodeTask *apiError
+	return errors.Is(err, ErrNotStopped) || errors.As(err, &nodeTask)
+}
+
 func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.requireCommunityMode(w, r) {
 		return
@@ -110,11 +142,12 @@ func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "user_id is required"))
 		return
 	}
-	// A restore or backup that is still running belongs to the present owner.
-	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
+	release, err := a.holdForAssignment(r.Context(), name)
+	if err != nil {
 		writeLookupError(w, r, maintenanceError(err, ""))
 		return
 	}
+	defer release()
 	res, err := a.serverResources(r.Context(), name)
 	if err != nil {
 		writeLookupError(w, r, err)

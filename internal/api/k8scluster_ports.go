@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -50,6 +51,15 @@ func serverExtraPorts(server *v1alpha1.MinecraftServer) ([]ServerExtraPort, bool
 	return ports, !ready && (len(ports) > 0 || len(server.Status.ExtraPorts) > 0 || (condition != nil && condition.Status != metav1.ConditionTrue))
 }
 
+func nodeAddress(node *corev1.Node, kind corev1.NodeAddressType) string {
+	for _, address := range node.Status.Addresses {
+		if address.Type == kind {
+			return address.Address
+		}
+	}
+	return ""
+}
+
 func (k *K8sCluster) extraPortAddresses(ctx context.Context, server *v1alpha1.MinecraftServer, info *ServerInfo) {
 	if len(info.ExtraPorts) == 0 || info.ExtraPortsPending {
 		return
@@ -70,13 +80,11 @@ func (k *K8sCluster) extraPortAddresses(ctx context.Context, server *v1alpha1.Mi
 		if name == "" || k.c.Get(ctx, types.NamespacedName{Name: name}, &node) != nil {
 			return
 		}
-		host = ""
-		for _, address := range node.Status.Addresses {
-			if address.Type == corev1.NodeExternalIP {
-				host = address.Address
-				break
-			}
+		// Under controller HA the public address may belong to another controller, and extra ports answer only on the server's own node.
+		if name != k.controller || k.ControllerHA {
+			host = ""
 		}
+		host = cmp.Or(nodeAddress(&node, corev1.NodeExternalIP), host, nodeAddress(&node, corev1.NodeInternalIP))
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {

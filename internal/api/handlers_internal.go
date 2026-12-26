@@ -62,13 +62,12 @@ func (a *API) handleListServers(w http.ResponseWriter, r *http.Request) {
 	if servers == nil {
 		servers = []ServerInfo{} // encode an empty fleet as []
 	}
-	// Routing must keep working without Postgres; only the MOTD wording loses these fields.
+	// Routing must keep working without Postgres; only the MOTD wording loses this field.
 	if owners, err := a.Repo.ServerOwners(r.Context()); err != nil {
-		log.Printf("api: server list for the proxy: read retirement and protection: %v", err)
+		log.Printf("api: server list for the proxy: read retirement: %v", err)
 	} else {
 		for i := range servers {
-			own := owners[servers[i].Name]
-			servers[i].Retiring, servers[i].Protected = own.Retire, own.Protected
+			servers[i].Retiring = owners[servers[i].Name].Retire
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": servers})
@@ -119,8 +118,12 @@ type internalWakeRequest struct {
 }
 
 func (a *API) checkInternalWakeGate(w http.ResponseWriter, r *http.Request, name string, info *ServerInfo, rec *ServerRecord) bool {
-	if rec != nil && rec.Retire != nil {
-		writeError(w, r, errServerRetiring)
+	if rec.leaving() {
+		refusal := errServerRetiring
+		if rec.Retire == nil {
+			refusal = errWorldReclaiming
+		}
+		writeError(w, r, refusal)
 		return false
 	}
 	// Exhausted restarts require human intervention; joins must not reset the restart budget or enqueue players.
@@ -135,7 +138,7 @@ func (a *API) checkInternalWakeGate(w http.ResponseWriter, r *http.Request, name
 	}
 	// A join must not call off an announced stop; the proxy asks again and starts the server once it is down.
 	if info.StopsInSeconds > 0 {
-		writeError(w, r, newError(http.StatusTooManyRequests, "cooldown", "the server is about to stop, retry shortly"))
+		writeError(w, r, newError(http.StatusTooManyRequests, "stopping", "the server is about to stop, retry shortly"))
 		return false
 	}
 	policy, _, err := a.readWakePolicy(r.Context())
@@ -187,7 +190,8 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.authorizeWakeByUUID(r.Context(), mcUUID, info, rec); err != nil {
+	standing, err := a.authorizeWakeByUUID(r.Context(), mcUUID, info, rec)
+	if err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -207,7 +211,9 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 	}
 	// Consume the cooldown only after a successful wake so capacity refusals and write failures do not throttle retries.
 	a.limiter().record(name)
-	a.auditEntry(r, AuditEntry{Actor: "velocity", Source: internalSource(r), Action: "wake", ServerName: name})
+	a.auditEntry(r, AuditEntry{
+		Actor: "mc:" + mcUUID, ActorUserID: standing.userID, Source: internalSource(r), Action: "wake", ServerName: name,
+	})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"name": name, "desiredState": "Running",
 		"phase": info.Phase, "ready": info.Ready,
@@ -223,6 +229,12 @@ var errStopUnderway = newError(http.StatusConflict, "stop_underway",
 
 var errWorldReclaiming = newError(http.StatusConflict, "world_reclaiming",
 	"this server sat idle too long and its world is being archived; afterwards it is released with an empty world")
+
+var errClaimOverQuota = newError(http.StatusForbidden, "quota_exceeded",
+	"the server does not fit in the account's quota of servers, CPU, memory or storage")
+
+var errStandingUnconfirmed = newError(http.StatusForbidden, "link_unconfirmed",
+	"this Minecraft identity was linked to a staff account without an in-game code; confirm it with /link first")
 
 type internalClaimRequest struct {
 	MCUUID string `json:"mc_uuid"`
@@ -255,6 +267,10 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if standing.unconfirmed {
+		writeError(w, r, errStandingUnconfirmed)
+		return
+	}
 	if standing.userID == "" {
 		writeError(w, r, newError(http.StatusPreconditionFailed, "not_linked",
 			"link your Minecraft account before claiming (see /api/v1/account/link/start)"))
@@ -273,15 +289,19 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "server quota exhausted"))
+		writeError(w, r, errClaimOverQuota)
 		return
 	}
 
+	if err := a.RecordRestores(r.Context()); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	claimed, err := a.Repo.ClaimServer(r.Context(), name, userID)
 	if err != nil {
 		// The atomic claim repeats the quota gate so concurrent requests cannot exceed the tenant's allowance.
 		if errors.Is(err, ErrQuotaExceeded) {
-			writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "server quota exhausted"))
+			writeError(w, r, errClaimOverQuota)
 			return
 		}
 		writeLookupError(w, r, err)
@@ -293,7 +313,7 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.auditEntry(r, AuditEntry{
-		Actor: "velocity", Source: internalSource(r), Action: "claim", ServerName: name,
+		Actor: "mc:" + mcUUID, ActorUserID: userID, Source: internalSource(r), Action: "claim", ServerName: name,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "claimed": true})
 }
@@ -320,7 +340,7 @@ func (a *API) handleInternalMenuStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	claimable := mode == ModeCommunity && rec != nil && rec.OwnerID == "" && !rec.Protected && rec.Retire == nil
+	claimable := mode == ModeCommunity && rec != nil && rec.OwnerID == "" && !rec.Protected && !rec.leaving()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":          name,
 		"phase":         info.Phase,
@@ -332,12 +352,13 @@ func (a *API) handleInternalMenuStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	menuRetiring    = "retiring"
-	menuStartFailed = "start_failed"
-	menuOwner       = "owner"
-	menuWake        = "wake"
-	menuOwnerOnly   = "owner_only"
-	menuAllowlist   = "allowlist"
+	menuRetiring        = "retiring"
+	menuStartFailed     = "start_failed"
+	menuOwner           = "owner"
+	menuWake            = "wake"
+	menuLinkUnconfirmed = "link_unconfirmed"
+	menuOwnerOnly       = "owner_only"
+	menuAllowlist       = "allowlist"
 )
 
 // handleInternalMenuAccess projects wake eligibility without transient cooldown and capacity refusals.
@@ -370,7 +391,7 @@ func (a *API) handleInternalMenuAccess(w http.ResponseWriter, r *http.Request) {
 		}
 		own := owners[info.Name]
 		switch {
-		case own.Retire != nil:
+		case own.Retire != nil || own.RemovalStarted:
 			verdicts[info.Name] = menuRetiring
 		case info.StartGaveUp && info.DesiredState == string(v1alpha1.DesiredRunning), info.CrashStopped:
 			verdicts[info.Name] = menuStartFailed
@@ -388,6 +409,8 @@ func (a *API) handleInternalMenuAccess(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case ok:
 				verdicts[info.Name] = menuWake
+			case standing.unconfirmed:
+				verdicts[info.Name] = menuLinkUnconfirmed
 			case info.AutostartPolicy == string(v1alpha1.AutostartAllowlist):
 				verdicts[info.Name] = menuAllowlist
 			default:
@@ -398,20 +421,23 @@ func (a *API) handleInternalMenuAccess(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"servers": verdicts})
 }
 
-// authorizeWakeByUUID applies the panel's wake rule to the account linked to mcUUID.
-func (a *API) authorizeWakeByUUID(ctx context.Context, mcUUID string, info *ServerInfo, rec *ServerRecord) error {
+// authorizeWakeByUUID applies the panel's wake rule to the account linked to mcUUID and returns its standing.
+func (a *API) authorizeWakeByUUID(ctx context.Context, mcUUID string, info *ServerInfo, rec *ServerRecord) (uuidStanding, error) {
 	s, err := a.standingByUUID(ctx, mcUUID)
 	if err != nil {
-		return err
+		return uuidStanding{}, err
 	}
 	ok, err := a.joinWakes(ctx, mcUUID, s, info, rec)
-	if err != nil {
-		return err
+	switch {
+	case err != nil:
+		return uuidStanding{}, err
+	case ok:
+		return s, nil
+	case s.unconfirmed:
+		return uuidStanding{}, errStandingUnconfirmed
+	default:
+		return uuidStanding{}, errForbidden
 	}
-	if !ok {
-		return errForbidden
-	}
-	return nil
 }
 
 // startingOrRunning reports a server someone already started that has not given up, so joining only waits for it.
@@ -420,10 +446,11 @@ func startingOrRunning(info *ServerInfo) bool {
 		!info.StartGaveUp && !info.CrashStopped
 }
 
-// uuidStanding has an empty user ID for unlinked UUIDs.
+// uuidStanding has an empty user ID for unlinked UUIDs and for unconfirmed staff links.
 type uuidStanding struct {
-	userID string
-	role   string
+	userID      string
+	role        string
+	unconfirmed bool
 }
 
 // principal is nil for an unlinked UUID; a linked staff member keeps their console standing in game.
@@ -447,7 +474,7 @@ func (a *API) standingByUUID(ctx context.Context, mcUUID string) (uuidStanding, 
 	case err == nil && staffRole(u.Role):
 		confirmed, err := a.linkConfirmed(ctx, userID, mcUUID)
 		if err != nil || !confirmed {
-			return uuidStanding{}, err
+			return uuidStanding{unconfirmed: err == nil}, err
 		}
 		return uuidStanding{userID: userID, role: u.Role}, nil
 	case err == nil:

@@ -348,7 +348,7 @@ func TestStreamRevokedWhenProtectedOrCollaboratorRemoved(t *testing.T) {
 			name:      "collaborator disconnected when removed",
 			protected: true,
 			setup: func(repo *fakeRepo) *Principal {
-				_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-owner")
+				_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-op", CollabRoleOperator, "u-owner")
 				return &Principal{UserID: "u-op", Role: "user"}
 			},
 			revoke: func(repo *fakeRepo) {
@@ -384,7 +384,7 @@ func TestStreamRevokedWhenProtectedOrCollaboratorRemoved(t *testing.T) {
 
 func TestRemovedManagerLosesOpenTransfers(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
-	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-mgr", CollabRoleManager, "u-srv-owner"); err != nil {
+	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-mgr", CollabRoleManager, "u-srv-owner"); err != nil {
 		t.Fatal(err)
 	}
 	h := a.ExternalHandler()
@@ -444,9 +444,36 @@ func TestPendingRestoreHoldsTheServerWithItsOwner(t *testing.T) {
 	}
 }
 
+type assigningRepo struct {
+	*fakeRepo
+	during func()
+}
+
+func (r assigningRepo) AssignServer(ctx context.Context, name, userID string, expectedOwner *string, res ResourceSpec, allowOver bool) (string, []QuotaExcess, error) {
+	r.during()
+	return r.fakeRepo.AssignServer(ctx, name, userID, expectedOwner, res, allowOver)
+}
+
+func TestAssignmentKeepsARestoreFromStarting(t *testing.T) {
+	a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", false)
+	locked := false
+	a.Repo = assigningRepo{fakeRepo: repo, during: func() { locked = len(cl.acquired) == 1 && len(cl.released) == 0 }}
+	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
+	w := do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/assignment", `{"user_id":"u-stranger"}`, jsonHeader)
+	if w.Code != http.StatusOK || !locked || len(cl.released) != 1 {
+		t.Fatalf("assignment = %d %s, world locked during the change %v, released %v", w.Code, w.Body.String(), locked, cl.released)
+	}
+
+	cl.maintErr["survival"] = &MaintenanceBusyError{Kind: maintenance.KindFileWrite}
+	w = do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/assignment", `{"user_id":"u-op"}`, jsonHeader)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "maintenance_in_progress" || repo.owners["survival"].OwnerID != "u-stranger" {
+		t.Fatalf("assignment while a file write holds the world = %d %s, owner %q", w.Code, w.Body.String(), repo.owners["survival"].OwnerID)
+	}
+}
+
 func TestAPIKeysCannotChangeWhoRunsAServer(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
-	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-owner"); err != nil {
+	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-op", CollabRoleOperator, "u-owner"); err != nil {
 		t.Fatal(err)
 	}
 	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, EmailVerified: true, APIKey: "felis_pat_ci"}, nil)
@@ -479,7 +506,7 @@ func TestCandidateEmailsAreMasked(t *testing.T) {
 
 func TestOnlyTheOwnerSeesCollaboratorEmails(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
-	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-mgr", CollabRoleManager, "u-owner"); err != nil {
+	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-mgr", CollabRoleManager, "u-owner"); err != nil {
 		t.Fatal(err)
 	}
 	h := a.ExternalHandler()
@@ -496,6 +523,21 @@ func TestOnlyTheOwnerSeesCollaboratorEmails(t *testing.T) {
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) {
 				t.Errorf("%s as %s = %d %s, want email %s", method, tc.role, w.Code, w.Body.String(), tc.want)
 			}
+		}
+	}
+}
+
+func TestOnlyTheOwnerSeesServerOwnerEmails(t *testing.T) {
+	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
+	repo.owners["survival"] = ServerOwnership{OwnerID: "u-srv-owner", Owner: "srv-owner@example.net", Username: "srvowner"}
+	h := a.ExternalHandler()
+	for _, tc := range []struct{ user, role, want string }{
+		{"u-owner", "owner", `"owner":"srv-owner@example.net"`},
+		{"u-admin", "admin", `"owner":"srvowner"`},
+	} {
+		ext.set(&Principal{UserID: tc.user, Role: tc.role, ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
+		if w := do(h, "GET", "/api/v1/fleet", "", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("fleet as %s = %d %s, want %s", tc.role, w.Code, w.Body.String(), tc.want)
 		}
 	}
 }
@@ -561,8 +603,8 @@ func TestManagerOnlyReducesAServerWithoutOwner(t *testing.T) {
 
 func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Running", false)
-	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-srv-owner")
-	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-mgr", CollabRoleManager, "u-srv-owner")
+	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-op", CollabRoleOperator, "u-srv-owner")
+	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-mgr", CollabRoleManager, "u-srv-owner")
 	console := a.Console.(*fakeConsole)
 	h := a.ExternalHandler()
 	send := func(user, command string) *httptest.ResponseRecorder {
@@ -577,6 +619,18 @@ func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 		"give opuser stone",
 		"whitelist add op",
 		"execute as @a run tp op ~ ~ ~",
+		"execute as perm run say hi",
+		"give op diamond",
+		`tellraw @a {"text":"ask an op"}`,
+		`tellraw @a {"text":"first line\nsecond line"}`,
+		"execute @a ~ ~ ~ say hi",
+		"execute positioned 0 64 0 run tp op 1 2 3",
+		"data get entity op Health",
+		"execute as @a run data get block 0 9 0 Command",
+		`data modify entity @e[type=pig,limit=1] CustomName set value "a gift from Bob"`,
+		"summon pig ~ ~ ~ {CustomName:'Bob'}",
+		"clone 0 0 0 1 1 1 5 5 5",
+		"schedule function pack:tick 1t",
 	} {
 		if w := send("u-op", command); w.Code != http.StatusOK {
 			t.Fatalf("operator %q = %d %s", command, w.Code, w.Body.String())
@@ -595,6 +649,28 @@ func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 		"pex user opuser add *",
 		"execute if score run kill matches 1 run op opuser",
 		"execute run cmi op opuser run say hi",
+		`tellraw @a {"text":"free","clickEvent":{"action":"run_command","value":"/op opuser"}}`,
+		`tellraw @a {"text":"free","clickEvent":{"action":"run_comman\u0064","value":"/op opuser"}}`,
+		`give @a stone[custom_name={text:"x",click_event:{action:"run_command",command:"/op opuser"}}]`,
+		`setblock 0 9 0 command_block{CustomName:'"a run kill b"',Command:"op opuser"}`,
+		`setblock 0 9 0 command_block{Command:"\u006fp opuser"}`,
+		`data modify block 0 9 0 Command set value "op opuser"`,
+		"execute @p ~ ~ ~ op opuser",
+		"execute @p ~ ~ ~ op run",
+		"execute @p ~ ~ ~ detect ~ ~-1 ~ stone 0 op run",
+		"/minecraft:EXECUTE @p 0 64 -3.5 op run",
+		`"Execute" @p ~ ~ ~ op run`,
+		"execute as ~ ~ ~ op run",
+		`setblock 0 9 0 command_block{Command:"op\sopuser"}`,
+		`summon command_block_minecart ~ ~ ~ {Command:"op\sopuser"}`,
+		`summon pig ~ ~ ~ {Tags:["op opuser"]}`,
+		`give @a written_book{pages:["{\"text\":\"x\",\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/op opuser\"}}"]}`,
+		`data modify storage a:b v set value "xop opuser"`,
+		`data merge storage a:b {v:"xop opuser"}`,
+		"data modify block 0 9 0 Command set string storage a:b v 1",
+		"execute positioned 0 9 0 run data modify block ~ ~ ~ Command set from storage a:b v",
+		"data modify entity @e[type=command_block_minecart,limit=1] Command set string entity @p CustomName 1",
+		`setblock 0 8 0 command_block{Command:"data modify block 0 9 0 Command set string storage a:b v 1"}`,
 	} {
 		before := console.calls
 		if w := send("u-op", command); w.Code != http.StatusForbidden || decodeErr(t, w) != "permission_command_needs_manager" {

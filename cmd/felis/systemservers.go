@@ -488,9 +488,6 @@ func provisionSecretReplicas(ctx context.Context, cl client.Client, controlNS, m
 		// refresh: the rendered config goes stale (e.g. after a database credential rotation) for the Jobs and reaper that mount it.
 		ensureSecretReplica(ctx, cl, controlNS, minecraftNS,
 			platform.ConfigSecretName, platform.ConfigSecretKey, "config", "minecraft ns", true),
-		// The reaper pod needs a local copy of the SMTP relay password; skipped until the relay is configured.
-		ensureSecretReplica(ctx, cl, controlNS, minecraftNS,
-			"felis-smtp", "password", "smtp", "minecraft ns", false),
 		// The build fetch initContainer reads the submission context with this token; best-effort.
 		ensureSecretReplica(ctx, cl, controlNS, buildNS,
 			naming.BuildTokenSecretName, naming.ServiceTokenSecretKey, "build-token", "felis-build ns", true),

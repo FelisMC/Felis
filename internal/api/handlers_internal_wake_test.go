@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -21,18 +23,77 @@ func internalWake(api *API, body string) *httptest.ResponseRecorder {
 }
 
 func TestUnconfirmedAdminLinkGivesNoStaffStandingInGame(t *testing.T) {
-	api, _ := newInternalWakeAPI("ownerOnly")
+	api, cl := newInternalWakeAPI("ownerOnly")
+	cl.list = []ServerInfo{*cl.byName["survival"]}
 	repo := api.Repo.(*fakeRepo)
 	repo.seedUser(UserView{ID: "u-admin", Username: "admin", Role: "admin"})
 	if err := repo.LinkAccount(context.Background(), "u-admin", wakeUUID, authSourceMojang); err != nil {
 		t.Fatal(err)
 	}
 	body := `{"mc_uuid":"` + wakeUUID + `"}`
-	if w := internalWake(api, body); w.Code != http.StatusForbidden {
-		t.Fatalf("unconfirmed admin link woke the server: %d %s", w.Code, w.Body.String())
+	if w := internalWake(api, body); w.Code != http.StatusForbidden || decodeErr(t, w) != "link_unconfirmed" {
+		t.Fatalf("wake with an unconfirmed admin link = %d %s, want 403 link_unconfirmed", w.Code, w.Body.String())
+	}
+	menu := do(api.InternalHandler(), "GET", "/api/v1/internal/player/menu-access/"+wakeUUID, "", nil)
+	if menu.Code != http.StatusOK || !strings.Contains(menu.Body.String(), `"survival":"link_unconfirmed"`) {
+		t.Fatalf("menu of an unconfirmed admin link = %d %s, want the wake's reason", menu.Code, menu.Body.String())
 	}
 	delete(repo.linkUnconfirmed, wakeUUID)
 	if w := internalWake(api, body); w.Code != http.StatusAccepted {
 		t.Fatalf("confirmed admin link = %d %s, want 202", w.Code, w.Body.String())
+	}
+}
+
+func TestAProtectedServerStartsForPlayersByItsStartPolicy(t *testing.T) {
+	body := `{"mc_uuid":"` + wakeUUID + `"}`
+	for policy, want := range map[string]int{"public": http.StatusAccepted, "ownerOnly": http.StatusForbidden} {
+		api, _ := newInternalWakeAPI(policy)
+		api.Repo.(*fakeRepo).byName["survival"] = &ServerRecord{Name: "survival", Protected: true}
+		if w := internalWake(api, body); w.Code != want {
+			t.Errorf("join of a protected %s server = %d %s, want %d", policy, w.Code, w.Body.String(), want)
+		}
+	}
+}
+
+func TestAJoinDoesNotStartAServerWhoseWorldIsBeingRemoved(t *testing.T) {
+	api, cl := newInternalWakeAPI("public")
+	rec := &ServerRecord{Name: "survival", OwnerID: "u-owner", RemovalStarted: true}
+	api.Repo.(*fakeRepo).byName["survival"] = rec
+	body := `{"mc_uuid":"` + wakeUUID + `"}`
+	w := internalWake(api, body)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "world_reclaiming" || cl.desired["survival"] != "" {
+		t.Fatalf("join during the removal = %d %s, desired %q; want 409 world_reclaiming and no start", w.Code, w.Body.String(), cl.desired["survival"])
+	}
+	rec.Idle, rec.RemovalStarted = &IdleNotice{}, false
+	if w := internalWake(api, body); w.Code != http.StatusAccepted {
+		t.Fatalf("join of a server whose removal is only announced = %d %s, want 202", w.Code, w.Body.String())
+	}
+}
+
+type claimingRepo struct {
+	*fakeRepo
+	recorded []string
+}
+
+func (r *claimingRepo) ClaimServer(ctx context.Context, name, userID string) (bool, error) {
+	r.recorded = slices.Clone(r.restored)
+	return r.fakeRepo.ClaimServer(ctx, name, userID)
+}
+
+func TestAClaimInGameRecordsAFinishedRestoreFirst(t *testing.T) {
+	api, _ := newInternalWakeAPI("public")
+	repo := &claimingRepo{fakeRepo: api.Repo.(*fakeRepo)}
+	api.Repo = repo
+	repo.seedUser(UserView{ID: "u-player", Username: "player", Role: "user"})
+	if err := repo.LinkAccount(context.Background(), "u-player", wakeUUID, authSourceMojang); err != nil {
+		t.Fatal(err)
+	}
+	repo.quota["u-player"], repo.claimOK["survival"] = true, true
+	api.JobStatus = &fakeJobStatus{jobs: []AsyncJob{
+		{Kind: "restore", State: string(JobStateSucceeded), Server: "survival", RestoreRef: "ref-old"},
+	}}
+	w := do(api.InternalHandler(), "POST", "/api/v1/internal/servers/survival/claim", `{"mc_uuid":"`+wakeUUID+`"}`, nil)
+	if w.Code != http.StatusOK || !slices.Equal(repo.recorded, []string{"survival<-ref-old"}) {
+		t.Fatalf("claim = %d %s, restores recorded before it %v; want the finished one", w.Code, w.Body.String(), repo.recorded)
 	}
 }
