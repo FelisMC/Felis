@@ -1,10 +1,14 @@
 package api
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +16,8 @@ import (
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/randid"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // Upload sessions reserve their full size on staging disk until landing ends.
@@ -168,6 +174,19 @@ func hasRunningUploadOp(ops []fileedit.OpState, path string) bool {
 	return false
 }
 
+// uploadOpID ties an operation to its upload session, so a repeated commit finds the operation the first one started.
+func uploadOpID(session, attempt string) string {
+	sum := sha256.Sum256([]byte(session + ":" + attempt))
+	return hex.EncodeToString(sum[:6]) + attempt
+}
+
+// startedUpload returns the index of the session's operation that is running or has landed the file, or -1.
+func startedUpload(ops []fileedit.OpState, session string) int {
+	return slices.IndexFunc(ops, func(op fileedit.OpState) bool {
+		return op.State != fileedit.OpFailed && len(op.ID) == 16 && op.ID == uploadOpID(session, op.ID[12:])
+	})
+}
+
 // Claim the session before checking running Jobs or rotating its fetch token.
 func (a *API) handleCommitFileUpload(w http.ResponseWriter, r *http.Request) {
 	name, ok := a.authorizeFileOp(w, r)
@@ -189,7 +208,7 @@ func (a *API) handleCommitFileUpload(w http.ResponseWriter, r *http.Request) {
 	if err == nil && s.Received != s.Size {
 		err = fmt.Errorf("%w: %d of %d bytes are here", fileedit.ErrUploadIncomplete, s.Received, s.Size)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fileedit.ErrNotStaged) {
 		writeFileSessionError(w, r, err)
 		return
 	}
@@ -198,12 +217,25 @@ func (a *API) handleCommitFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.fileCommits.Delete(id)
+	ops, opsErr := a.fileJobOps(r.Context(), name)
+	if opsErr != nil {
+		writeFileEditError(w, r, opsErr)
+		return
+	}
+	if i := startedUpload(ops, id); i >= 0 {
+		writeJSON(w, http.StatusAccepted, map[string]any{"op": opView(ops[i])})
+		return
+	}
+	if err != nil {
+		writeFileSessionError(w, r, err)
+		return
+	}
 	release, ok := a.acquireFileWorld(w, r, name, maintenance.KindFileWrite, "wait for the server to stop or finish starting before editing its files")
 	if !ok {
 		return
 	}
 	defer release()
-	ops, err := a.Files.Ops(r.Context(), name)
+	ops, err = a.fileJobOps(r.Context(), name)
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
@@ -218,18 +250,19 @@ func (a *API) handleCommitFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op, err := a.Files.StartUpload(r.Context(), name, s.Path, fileedit.UploadSource{
+		OpID:   uploadOpID(id, randid.Hex(2)),
 		URL:    a.InternalBaseURL + "/api/v1/internal/file-uploads/" + id,
 		Token:  staged.Token,
 		Size:   staged.Size,
 		SHA256: staged.SHA256,
 	}, body.Overwrite)
+	a.auditFileChange(r, err, "file.upload", name, s.Path, map[string]any{
+		"state": "started", "size_bytes": staged.Size, "sha256": staged.SHA256, "overwrite": body.Overwrite,
+	})
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file.upload", name, s.Path, map[string]any{
-		"size_bytes": staged.Size, "sha256": staged.SHA256, "overwrite": body.Overwrite,
-	})
 	writeJSON(w, http.StatusAccepted, map[string]any{"op": opView(op)})
 }
 
@@ -258,12 +291,59 @@ func (a *API) handleUnzipFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	op, err := a.Files.StartUnzip(r.Context(), name, path, body.Overwrite)
+	a.auditFileChange(r, err, "file.unzip", name, path, map[string]any{"state": "started", "overwrite": body.Overwrite})
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file.unzip", name, path, map[string]any{"overwrite": body.Overwrite})
 	writeJSON(w, http.StatusAccepted, map[string]any{"op": opView(op)})
+}
+
+// fileJobOps keeps an operation that found no room, because its Job is gone at the next reading.
+func (a *API) fileJobOps(ctx context.Context, server string) ([]fileedit.OpState, error) {
+	ops, err := a.Files.Ops(ctx, server)
+	for _, op := range ops {
+		if op.Reason != corev1.PodReasonUnschedulable && op.Reason != string(corev1.NodeDiskPressure) {
+			continue
+		}
+		if op.Finished.IsZero() {
+			op.Finished = a.now()
+		}
+		a.fileDownloads.add(server, fileDownload{OpState: op})
+	}
+	return ops, err
+}
+
+// SettleFileOps reads unfinished operations while nobody watches them, which ends those whose pod finds no room.
+func (a *API) SettleFileOps(ctx context.Context) error {
+	servers, err := a.FileOpJobs.FileOpActivity(ctx)
+	for server, activity := range servers {
+		if !activity.Unfinished {
+			continue
+		}
+		_, opsErr := a.fileJobOps(ctx, server)
+		err = errors.Join(err, opsErr)
+	}
+	return err
+}
+
+// FileChanges returns when each server's files last changed in a way that can free or take much space, a time ahead while such a change may still go on.
+func (a *API) FileChanges(ctx context.Context) (map[string]time.Time, error) {
+	servers, err := a.FileOpJobs.FileOpActivity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	changes := map[string]time.Time{}
+	for server, activity := range servers {
+		changes[server] = activity.Ended
+	}
+	a.fileChanges.Range(func(server, at any) bool {
+		if at.(time.Time).After(changes[server.(string)]) {
+			changes[server.(string)] = at.(time.Time)
+		}
+		return true
+	})
+	return changes, nil
 }
 
 // handleListFileOps has no stopped-server gate so completed operations remain visible after startup.
@@ -279,12 +359,43 @@ func (a *API) handleListFileOps(w http.ResponseWriter, r *http.Request) {
 	}
 	// Listing downloads before Jobs keeps an operation visible while its landing Job takes it over.
 	downloads := a.fileDownloads.list(name, a.now())
-	jobs, err := a.Files.Ops(r.Context(), name)
+	jobs, err := a.fileJobOps(r.Context(), name)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ops": fileOpViews(jobs, downloads)})
+}
+
+// handleCancelFileOp ends a download that is still arriving or an operation whose Job has not started.
+func (a *API) handleCancelFileOp(w http.ResponseWriter, r *http.Request) {
+	name, ok := a.authorizeServerFiles(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if a.fileDownloads.cancel(name, id) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if a.FileOpJobs == nil {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "files_unavailable",
+			"the file editor is not configured"))
+		return
+	}
+	op, err := a.FileOpJobs.CancelFileOp(r.Context(), name, id)
+	if errors.Is(err, ErrNotFound) {
+		writeFileSessionError(w, r, fileedit.ErrNotStaged)
+		return
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	op.State, op.Finished = fileedit.OpFailed, a.now()
+	op.Result = &fileedit.Result{Code: "file_op_cancelled", Error: "the operation was cancelled before it started"}
+	a.fileDownloads.add(name, fileDownload{OpState: op})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type fileOpView struct {
@@ -300,6 +411,8 @@ type fileOpView struct {
 	Total      int64        `json:"total"`
 	Files      int          `json:"files,omitempty"`
 	Bytes      int64        `json:"bytes,omitempty"`
+	Skipped    int          `json:"skipped,omitempty"`
+	Withheld   int          `json:"withheld,omitempty"`
 	Error      *fileOpError `json:"error,omitempty"`
 }
 
@@ -324,6 +437,7 @@ func opView(op fileedit.OpState) fileOpView {
 	}
 	if op.Result != nil && op.Result.Code == "" {
 		v.Files, v.Bytes = op.Result.Files, op.Result.Bytes
+		v.Skipped, v.Withheld = op.Result.Skipped, op.Result.Withheld
 	}
 	if op.State == fileedit.OpFailed {
 		v.Error = opError(op)
@@ -337,6 +451,10 @@ func opError(op fileedit.OpState) *fileOpError {
 	if res == nil {
 		msg := "the file operation stopped before it could report how it went (%s); run it again"
 		switch op.Reason {
+		case corev1.PodReasonUnschedulable:
+			return &fileOpError{Code: errFilesNoRoom.code, Message: errFilesNoRoom.msg}
+		case string(corev1.NodeDiskPressure):
+			return &fileOpError{Code: errNodeDiskFull.code, Message: errNodeDiskFull.msg}
 		case "DeadlineExceeded":
 			msg = "the file operation ran out of time (%s); run it again"
 		case fileedit.ReasonOOMKilled:

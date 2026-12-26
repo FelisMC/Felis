@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 )
 
 // fakeRunner records the rendered JobParams and replays a canned payload as a Pod's output.
@@ -19,6 +20,7 @@ type fakeRunner struct {
 	startErr error
 	ops      []OpState
 	opsArgs  [][2]string
+	grown    int64
 }
 
 func (f *fakeRunner) Start(_ context.Context, p JobParams) error {
@@ -33,6 +35,12 @@ func (f *fakeRunner) Ops(_ context.Context, namespace, server string) ([]OpState
 
 func (f *fakeRunner) Abandoned(context.Context, string, string) ([]string, error) { return nil, nil }
 
+func (f *fakeRunner) Deleting(context.Context, string, string) ([]string, error) { return nil, nil }
+
+func (f *fakeRunner) Grown(context.Context, string, string, StorageSample) (int64, error) {
+	return f.grown, nil
+}
+
 func (f *fakeRunner) Run(_ context.Context, p JobParams) ([]byte, error) {
 	f.calls++
 	f.got = append(f.got, p)
@@ -46,6 +54,32 @@ func mustPayload(t *testing.T, res Result) []byte {
 		t.Fatalf("marshal: %v", err)
 	}
 	return b
+}
+
+func TestUploadsDoNotFillTheRoomOtherOperationsTook(t *testing.T) {
+	left, sampledAt := int64(1000), time.Now().Add(-time.Minute)
+	r := &fakeRunner{payload: mustPayload(t, Result{Grew: 600})}
+	e := &Editor{Runner: r, Config: Config{Image: "img", StorageLeft: func(context.Context, string) StorageSample {
+		return StorageSample{Left: &left, At: sampledAt}
+	}}}
+	ctx := context.Background()
+	for range 2 {
+		if err := e.Upload(ctx, "survival", "world.dat", UploadSource{Size: 600}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if first, second := *r.got[0].StorageLeft, *r.got[1].StorageLeft; first != 1000 || second != 400 {
+		t.Fatalf("room for the first upload = %d, for the second = %d; want 1000 and 400", first, second)
+	}
+
+	sampledAt = time.Now().Add(time.Minute)
+	r.grown = 300
+	if _, err := e.StartUpload(ctx, "survival", "world.dat", UploadSource{Size: 600}, false); err != nil {
+		t.Fatal(err)
+	}
+	if room := *r.started[0].StorageLeft; room != 700 {
+		t.Fatalf("room beside a running operation of 300 bytes after a new scan = %d, want 700", room)
+	}
 }
 
 func TestEditorReadRefusesBytesChangedOnTheWay(t *testing.T) {

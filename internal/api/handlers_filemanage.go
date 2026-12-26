@@ -92,11 +92,12 @@ func (a *API) handleTransferFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	op, err := a.Files.StartTransfer(r.Context(), name, body.Op, body.Paths, *body.To, body.Overwrite)
+	a.auditFileChange(r, err, "file."+body.Op, name, *body.To,
+		map[string]any{"state": "started", "paths": body.Paths, "overwrite": body.Overwrite})
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file."+body.Op, name, *body.To, map[string]any{"paths": body.Paths, "overwrite": body.Overwrite})
 	writeJSON(w, http.StatusAccepted, map[string]any{"op": opView(op)})
 }
 
@@ -128,11 +129,12 @@ func (a *API) handleZipFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	op, err := a.Files.StartZip(r.Context(), name, body.Paths, body.To, body.Overwrite)
+	a.auditFileChange(r, err, "file.zip", name, body.To,
+		map[string]any{"state": "started", "paths": body.Paths, "overwrite": body.Overwrite})
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file.zip", name, body.To, map[string]any{"paths": body.Paths, "overwrite": body.Overwrite})
 	writeJSON(w, http.StatusAccepted, map[string]any{"op": opView(op)})
 }
 
@@ -242,11 +244,12 @@ func (a *API) handleFileFromURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	release()
-	if err := a.checkDownloadTarget(r.Context(), name, body.Path, body.Overwrite); err != nil {
+	free, err := a.checkDownloadTarget(r.Context(), name, body.Path, body.Overwrite)
+	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	op, err := a.startFileDownload(r, user, name, body)
+	op, err := a.startFileDownload(r, user, name, body, free)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -260,6 +263,8 @@ func newFileDownloadClient() http.Client {
 		DialContext:         dialer.DialContext,
 		TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
 		IdleConnTimeout: 30 * time.Second, DisableKeepAlives: true,
+		// Otherwise the transport stores a .tar.gz labelled Content-Encoding: gzip unpacked.
+		DisableCompression: true,
 	}}
 }
 

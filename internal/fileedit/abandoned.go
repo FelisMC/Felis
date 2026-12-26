@@ -22,7 +22,7 @@ const maxAbandoned = 20
 
 // stagingPath is where an operation on target keeps its temporary files; the ID in the name lets them be found after its Job died.
 func stagingPath(op, target, opID string) string {
-	suffix := opID[:min(len(opID), stagingSuffixLen)]
+	suffix := stagingSuffix(opID)
 	if !hasRandomSuffix(suffix, "") {
 		suffix = randid.Hex(stagingSuffixLen / 2)
 	}
@@ -33,15 +33,46 @@ func stagingPath(op, target, opID string) string {
 		return path.Join(target, unzipTempPrefix+suffix)
 	case OpMove:
 		return path.Join(target, moveTempPrefix+suffix)
+	case OpDelete:
+		return path.Join(path.Dir(target), deleteTempPrefix+suffix)
 	default:
 		return path.Join(path.Dir(target), editTempPrefix+suffix)
 	}
 }
 
-// Abandoned lists where background Jobs of a server that ended without a result kept their temporary files.
+// stagingSuffix is the part of an operation's ID that the names of its temporary entries end with.
+func stagingSuffix(opID string) string { return opID[:min(len(opID), stagingSuffixLen)] }
+
+// Deleting lists the IDs of a server's deletions that may still run; a pod can outlive its Job.
+func (k *K8sRunner) Deleting(ctx context.Context, namespace, server string) ([]string, error) {
+	sel := metav1.ListOptions{LabelSelector: LabelManagedBy + "=" + managedByValue + "," +
+		LabelServer + "=" + server + "," + LabelMode + "=" + OpDelete}
+	jobs, err := k.cs.BatchV1().Jobs(namespace).List(ctx, sel)
+	if err != nil {
+		return nil, fmt.Errorf("fileedit: list deletion jobs: %w", err)
+	}
+	pods, err := k.cs.CoreV1().Pods(namespace).List(ctx, sel)
+	if err != nil {
+		return nil, fmt.Errorf("fileedit: list deletion job pods: %w", err)
+	}
+	var ids []string
+	for i := range jobs.Items {
+		if jobUnfinished(jobs.Items[i]) {
+			ids = append(ids, jobs.Items[i].Labels[LabelOpID])
+		}
+	}
+	for i := range pods.Items {
+		if !podEnded(pods.Items[i]) {
+			ids = append(ids, pods.Items[i].Labels[LabelOpID])
+		}
+	}
+	return ids, nil
+}
+
+// Abandoned lists where background Jobs of a server that ended without a result kept their temporary files; what a deletion left is swept after the next disk scan instead.
 func (k *K8sRunner) Abandoned(ctx context.Context, namespace, server string) ([]string, error) {
 	jobs, err := k.cs.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelManagedBy + "=" + managedByValue + "," +
-		LabelServer + "=" + server + "," + LabelAsync + "=true"})
+		LabelServer + "=" + server + "," + LabelAsync + "=true," + LabelMode + "!=" + OpDelete})
 	if err != nil {
 		return nil, fmt.Errorf("fileedit: list ended file jobs: %w", err)
 	}
@@ -69,7 +100,10 @@ func reclaimAbandoned(r *os.Root, names []string, storageLeft *int64, sampledAt 
 		if !releasable(r, name) {
 			continue
 		}
-		size := allocatedBefore(r, name, sampledAt)
+		var size int64
+		if storageLeft != nil {
+			size = allocatedBefore(r, name, sampledAt)
+		}
 		if releaseTemporary(r, path.Dir(name), path.Base(name)) {
 			freed += size
 		}
@@ -103,6 +137,10 @@ func releasable(r *os.Root, name string) bool {
 	}
 	if _, err := r.Lstat(name); err != nil {
 		return false
+	}
+	// A deleted folder may hold a file of the marker's name.
+	if isBeingDeleted(path.Base(name)) {
+		return true
 	}
 	_, err := r.Lstat(path.Join(name, recoveryMarker))
 	return err != nil

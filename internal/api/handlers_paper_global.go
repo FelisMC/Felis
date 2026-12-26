@@ -68,11 +68,11 @@ func (a *API) handlePatchPaperGlobal(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	config, err := a.Files.PatchPaperGlobal(r.Context(), name, body.Values, body.ExpectSHA256)
+	a.auditFileChange(r, err, "config.paper-global.patch", name, "config/paper-global.yml", nil)
 	if err != nil {
 		writePaperGlobalError(w, r, err)
 		return
 	}
-	a.auditFile(r, "config.paper-global.patch", name, "config/paper-global.yml", nil)
 	writePaperGlobalConfig(w, config)
 }
 
@@ -83,10 +83,14 @@ func writePaperGlobalConfig(w http.ResponseWriter, config fileedit.PaperGlobalCo
 	writeJSON(w, http.StatusOK, config)
 }
 
-// YAML errors may echo stored values, so only sentinel errors reach the client.
+// YAML errors may echo stored values, so only sentinel and platform errors keep their meaning.
 func writePaperGlobalError(w http.ResponseWriter, r *http.Request, err error) {
 	if known := fileedit.KnownError(err); known != nil {
 		writeFileEditError(w, r, known)
+		return
+	}
+	if platformUnavailable(err) {
+		writeError(w, r, err)
 		return
 	}
 	writeError(w, r, newError(http.StatusInternalServerError, "internal",

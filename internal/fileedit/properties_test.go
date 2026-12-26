@@ -35,6 +35,40 @@ func TestWritePreservesRedactedProperties(t *testing.T) {
 	assertNoTemporaries(t, root)
 }
 
+func TestForwardingSecretOutsidePaperGlobalIsHiddenAndKept(t *testing.T) {
+	const secret = "fake-forwarding-key"
+	for _, tc := range []struct{ name, stored string }{
+		{"paper.yml", "settings:\n  velocity-support:\n    enabled: true\n    secret: '" + secret + "'\n  view: 10\n"},
+		{"config/legacy-backup/paper.yml.old", "settings:\n  velocity-support:\n    secret: " + secret + "\n  view: 10\n"},
+		{"config/proxy-compatible-forge.toml", "view = 10\r\n[forwarding]\r\nmode = \"MODERN\"\r\nsecret = \"" + secret + "\"\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			putTransferFile(t, root, tc.name, tc.stored)
+			read, err := Execute(root, Request{Op: OpRead, Path: tc.name})
+			if err != nil || read.Code != "" || len(read.Content) == 0 || bytes.Contains(read.Content, []byte(secret)) {
+				t.Fatalf("read: %+v %v", read, err)
+			}
+			if _, sent := download(t, root, tc.name, false); len(sent) == 0 || bytes.Contains(sent, []byte(secret)) {
+				t.Fatalf("download: %q", sent)
+			}
+			if res, err := Execute(root, Request{Op: OpRename, Path: tc.name, To: "moved.txt"}); err != nil || res.Code != CodeProtected {
+				t.Fatalf("rename: %+v %v", res, err)
+			}
+
+			content := bytes.Replace(read.Content, []byte("10"), []byte("12"), 1)
+			res, err := Execute(root, Request{Op: OpWrite, Path: tc.name, Content: content, ContentSHA256: digest(content), Expect: read.SHA256})
+			if err != nil || res.Code != "" {
+				t.Fatalf("save: %+v %v", res, err)
+			}
+			want := strings.Replace(tc.stored, "10", "12", 1)
+			if body, err := os.ReadFile(filepath.Join(root, tc.name)); err != nil || string(body) != want {
+				t.Fatalf("the save lost the stored secret: %q %v", body, err)
+			}
+		})
+	}
+}
+
 func TestWriteRedactedPropertiesKeepsConcurrentEdit(t *testing.T) {
 	root := t.TempDir()
 	putTransferFile(t, root, propsPath, fakeSecretProperties)

@@ -6,8 +6,11 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestRunWaitsForABusyServersSlot(t *testing.T) {
@@ -50,13 +53,61 @@ func TestRunWaitsForABusyServersSlot(t *testing.T) {
 	<-done
 }
 
-func TestAwaitPodKeepsWritesWaitingForTermination(t *testing.T) {
-	p := testParams(OpWrite)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "file-pod", Namespace: p.Namespace, Labels: filesLabels(p)},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: containerName, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+func TestADeletionReportedAsFailedDoesNotRunLater(t *testing.T) {
+	p := testParams(OpDelete)
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		create := action.(k8stesting.CreateAction)
+		if err := cs.Tracker().Create(create.GetResource(), create.GetObject(), create.GetNamespace()); err != nil {
+			t.Error(err)
+		}
+		return true, nil, apierrors.NewTimeoutError("the answer was lost", 1)
+	})
+	if _, err := NewK8sRunner(cs).Run(context.Background(), p); err == nil {
+		t.Fatal("a creation without an answer was reported as done")
+	}
+	jobs, err := cs.BatchV1().Jobs(p.Namespace).List(context.Background(), metav1.ListOptions{})
+	if err != nil || len(jobs.Items) != 0 {
+		t.Fatalf("the deletion can still run: %+v %v", jobs, err)
+	}
+}
+
+func TestADeletionThatOutlastsItsRequestIsListed(t *testing.T) {
+	p := testParams(OpDelete)
+	p.Path = "world"
+	k := NewK8sRunner(fake.NewSimpleClientset(runningPod(p)))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	if got, err := NewK8sRunner(fake.NewSimpleClientset(pod)).awaitPod(ctx, p); err == nil || got != nil {
+	if _, err := k.Run(ctx, p); err == nil {
+		t.Fatal("a running deletion was reported as done")
+	}
+	ops, err := k.Ops(context.Background(), p.Namespace, p.Server)
+	if err != nil || len(ops) != 1 || ops[0].Op != "delete" || ops[0].Path != "world" || ops[0].State != "running" {
+		t.Fatalf("background operations = %+v, %v; want the running deletion of world", ops, err)
+	}
+	next := opParams(OpUpload)
+	next.OpID, next.Async = "aaaaaaaaaaaa0002", true
+	if err := k.Start(context.Background(), next); err != nil {
+		t.Fatalf("an upload beside the deletion: %v", err)
+	}
+}
+
+func TestAwaitPodKeepsWritesWaitingForTermination(t *testing.T) {
+	p := testParams(OpWrite)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if got, err := NewK8sRunner(fake.NewSimpleClientset(runningPod(p))).awaitPod(ctx, p); err == nil || got != nil {
 		t.Fatalf("a running writer was treated as finished: %v, %v", got, err)
+	}
+}
+
+func runningPod(p JobParams) *corev1.Pod {
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "file-pod", Namespace: p.Namespace, Labels: filesLabels(p)},
+		Status: corev1.PodStatus{
+			Phase:             corev1.PodRunning,
+			ContainerStatuses: []corev1.ContainerStatus{{Name: containerName, State: running}},
+		},
 	}
 }

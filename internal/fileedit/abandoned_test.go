@@ -2,12 +2,14 @@ package fileedit
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -105,6 +107,50 @@ func TestEndedJobNamesTheStagingItsOperationUsed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// localRunner runs operations on a local folder; what runs in the cluster comes from the embedded runner.
+type localRunner struct {
+	*K8sRunner
+	root string
+}
+
+func (l localRunner) Run(_ context.Context, p JobParams) ([]byte, error) {
+	res, err := Execute(l.root, Request{Op: p.Op, Path: p.Path, Paths: p.Paths, OpID: p.OpID, Abandoned: p.Abandoned})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(res)
+}
+
+func TestSweepAfterAScanFinishesOnlyEndedDeletions(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{".felis-delete-aaaaaaaaaaaa/.keep", "world/.felis-delete-bbbbbbbbbbbb/r.0.0.mca", "world/.felis-delete-cccccccccccc/r.0.0.mca"} {
+		putTransferFile(t, root, name, "deleted")
+	}
+	cs := fake.NewSimpleClientset()
+	p := testParams(OpDelete)
+	p.OpID = "bbbbbbbbbbbb0002"
+	addJob(t, cs, p, batchv1.JobStatus{Active: 1})
+	p.OpID = "cccccccccccc0003"
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-without-job", Namespace: p.Namespace, Labels: filesLabels(p)},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	if err := cs.Tracker().Add(pod); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	e := &Editor{Runner: localRunner{NewK8sRunner(cs), root}, Config: Config{Image: "img", Namespace: p.Namespace}}
+	scan, err := e.DiskUsage(ctx, p.Server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Sweep(ctx, p.Server, scan.Leftovers, scan.Deletions); err != nil {
+		t.Fatal(err)
+	}
+	assertAbsent(t, filepath.Join(root, ".felis-delete-aaaaaaaaaaaa"))
+	mustRead(t, filepath.Join(root, "world/.felis-delete-bbbbbbbbbbbb/r.0.0.mca"))
+	mustRead(t, filepath.Join(root, "world/.felis-delete-cccccccccccc/r.0.0.mca"))
 }
 
 func addJob(t *testing.T, cs *fake.Clientset, p JobParams, status batchv1.JobStatus) {

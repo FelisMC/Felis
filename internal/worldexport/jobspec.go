@@ -83,6 +83,7 @@ type JobParams struct {
 	Image          string
 	BackupRoot     string
 	WorldsRoot     string
+	BesideArchive  bool
 	Deadline       time.Duration
 	CPULimit       string
 	MemLimit       string
@@ -206,7 +207,7 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
 		NodeSelector:                 placement.NodeSelector(p.NodeName),
-		Affinity:                     placement.ApprovedExecutionNodeAffinity(),
+		Affinity:                     exportAffinity(p),
 		ServiceAccountName:           p.ServiceAccount,
 		AutomountServiceAccountToken: new(false),
 		SecurityContext:              jobpod.SecurityContext(p.RunAsUser, p.RunAsGroup, p.FSGroup),
@@ -230,6 +231,23 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 			},
 		},
 	}, nil
+}
+
+func exportAffinity(p JobParams) *corev1.Affinity {
+	affinity := placement.ApprovedExecutionNodeAffinity()
+	if p.Mode != ModeBackup || !p.BesideArchive {
+		return affinity
+	}
+	affinity.PodAffinity = &corev1.PodAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{{
+			LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				"app.kubernetes.io/name": "felis",
+				LabelComponent:           "archive",
+			}},
+			TopologyKey: corev1.LabelHostname,
+		}},
+	}
+	return affinity
 }
 
 func readOnlyClaim(name, claim string) corev1.Volume {

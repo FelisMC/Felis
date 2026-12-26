@@ -82,6 +82,7 @@ func TestDownloadNeverLandsOnceAccessEnds(t *testing.T) {
 				Name: naming.SystemLoginServer, Subdomain: naming.SystemLoginServer,
 				Phase: string(v1alpha1.PhaseStopped), DesiredState: string(v1alpha1.DesiredStopped),
 			}
+			a.Files.(*fakeFileEditor).free = 1 << 20
 			owner, _ := ext.Authenticate(nil)
 			client, sendRest := heldSource(t)
 			a.FileDownloadClient = client
@@ -109,7 +110,7 @@ func TestDownloadNeverLandsOnceAccessEnds(t *testing.T) {
 func TestCancelledDownloadNeverReplacesAFile(t *testing.T) {
 	a, _, _, _ := seedCollaboratorFixture(t, "Stopped", false)
 	editor := a.Files.(*fakeFileEditor)
-	editor.entries = []fileedit.Entry{{Name: "plugin.jar"}}
+	editor.entries, editor.free = []fileedit.Entry{{Name: "plugin.jar"}}, 1<<20
 	client, sendRest := heldSource(t)
 	a.FileDownloadClient = client
 

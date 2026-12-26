@@ -72,7 +72,7 @@ func sourceEntries(r *os.Root, names []string, moving bool) archiveWalk {
 func redactSourceEntry(r *os.Root, at string, info fs.FileInfo, entry archiveEntry) (archiveEntry, Result) {
 	f, err := safeopen.Same(r, at, info)
 	if errors.Is(err, safeopen.ErrChanged) {
-		return archiveEntry{}, Result{Code: CodeConflict, Error: "source changed during the operation"}
+		return archiveEntry{}, sourceChanged(at)
 	}
 	if err != nil {
 		return archiveEntry{}, failure(err, at)
@@ -132,13 +132,16 @@ func walkSources(r *os.Root, names []string, moving bool, guard Guard) archiveWa
 		for _, name := range names {
 			var res Result
 			err := safeopen.Walk(r, name, func(at string, de fs.DirEntry, err error) error {
+				var entry archiveEntry
 				if err != nil {
 					res = failure(err, at)
-					return fs.SkipAll
+				} else {
+					entry, res = buildSourceEntry(r, name, at, de, moving, guard)
 				}
-				entry, entryRes := buildSourceEntry(r, name, at, de, moving, guard)
-				if entryRes.Code != "" {
-					res = entryRes
+				if res.Code == CodeNotFound && at != name {
+					res = sourceChanged(at)
+				}
+				if res.Code != "" {
 					return fs.SkipAll
 				}
 				res = visit(entry)

@@ -88,6 +88,7 @@ const (
 	browserIdle     = 45 * time.Second
 	browserConnect  = 60 * time.Second
 	browserLifetime = 4 * time.Minute
+	browserWatch    = time.Second
 	maxBrowsers     = 4
 )
 
@@ -131,6 +132,8 @@ type browseSession struct {
 	answers   chan BrowseAnswer
 	serial    chan struct{}
 	done      chan struct{}
+	// reason is what waiting callers get; it is settled before done closes.
+	reason    error
 	once      sync.Once
 	timer     *time.Timer
 	expires   time.Time
@@ -139,16 +142,34 @@ type browseSession struct {
 	pending   string
 }
 
-func (b *Browser) close(s *browseSession) {
+func (b *Browser) close(s *browseSession) { b.end(s, errBrowserClosed) }
+
+func (b *Browser) end(s *browseSession, reason error) {
 	b.mu.Lock()
 	b.endLocked(s)
 	b.mu.Unlock()
 	s.once.Do(func() {
+		s.reason = reason
 		if s.timer != nil {
 			s.timer.Stop()
 		}
 		close(s.done)
 	})
+}
+
+func (b *Browser) find(id string) *browseSession {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.findLocked(id)
+}
+
+func (b *Browser) findLocked(id string) *browseSession {
+	for _, s := range b.sessions {
+		if s.id == id {
+			return s
+		}
+	}
+	return nil
 }
 
 func (b *Browser) session(ctx context.Context, p JobParams, start func(context.Context, JobParams) error) (*browseSession, error) {
@@ -162,7 +183,7 @@ func (b *Browser) session(ctx context.Context, p JobParams, start func(context.C
 		return nil, errBrowserFull
 	}
 	token := randid.Hex(32)
-	s := &browseSession{id: p.OpID, key: key, tokenHash: sha256.Sum256([]byte(token)),
+	s := &browseSession{id: p.OpID, key: key, tokenHash: sha256.Sum256([]byte(token)), reason: errBrowserClosed,
 		commands: make(chan BrowseCommand, 1), answers: make(chan BrowseAnswer, 1), serial: make(chan struct{}, 1), done: make(chan struct{})}
 	if b.sessions == nil {
 		b.sessions = make(map[string]*browseSession)
@@ -204,7 +225,10 @@ func (b *Browser) Run(ctx context.Context, p JobParams, start func(context.Conte
 	payload, err := b.exchange(ctx, p, start)
 	if errors.Is(err, errBrowserClosed) && ctx.Err() == nil {
 		p.OpID = randid.Hex(8)
-		return b.exchange(ctx, p, start)
+		payload, err = b.exchange(ctx, p, start)
+	}
+	if errors.Is(err, errBrowserClosed) {
+		return nil, fmt.Errorf("%w: %w", ErrInterrupted, err)
 	}
 	return payload, err
 }
@@ -219,7 +243,7 @@ func (b *Browser) exchange(ctx context.Context, p JobParams, start func(context.
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-s.done:
-		return nil, errBrowserClosed
+		return nil, s.reason
 	}
 	s.mu.Lock()
 	s.pending = p.OpID
@@ -231,7 +255,7 @@ func (b *Browser) exchange(ctx context.Context, p JobParams, start func(context.
 		return nil, ctx.Err()
 	case <-s.done:
 		<-s.serial
-		return nil, errBrowserClosed
+		return nil, s.reason
 	}
 	select {
 	case answer := <-s.answers:
@@ -245,7 +269,7 @@ func (b *Browser) exchange(ctx context.Context, p JobParams, start func(context.
 		return nil, ctx.Err()
 	case <-s.done:
 		<-s.serial
-		return nil, errBrowserClosed
+		return nil, s.reason
 	}
 }
 
@@ -272,13 +296,7 @@ func (b *Browser) abandon(s *browseSession) {
 func (b *Browser) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, BrowserRoute)
 	b.mu.Lock()
-	var s *browseSession
-	for _, candidate := range b.sessions {
-		if candidate.id == id {
-			s = candidate
-			break
-		}
-	}
+	s := b.findLocked(id)
 	ended, wasEnded := b.ended[id]
 	b.mu.Unlock()
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

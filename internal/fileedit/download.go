@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"felis.lolicon.best/internal/safeopen"
 )
@@ -73,7 +74,7 @@ func OpenSelectedDownload(rootPath string, names []string) (*Download, error) {
 
 func InternalPath(name string) bool {
 	for _, part := range strings.Split(name, "/") {
-		for _, prefix := range []string{editTempPrefix, unzipTempPrefix, moveTempPrefix, ".felis-preserved-", zipTempPrefix} {
+		for _, prefix := range []string{editTempPrefix, unzipTempPrefix, moveTempPrefix, ".felis-preserved-", zipTempPrefix, deleteTempPrefix} {
 			if hasRandomSuffix(part, prefix) {
 				return true
 			}
@@ -136,17 +137,22 @@ func (d *Download) Close() error {
 // WriteTo treats shrinking files as errors; folder entries remain under one top-level folder.
 func (d *Download) WriteTo(ctx context.Context, w io.Writer) error {
 	switch {
-	case d.body != nil:
+	case d.ContentType == DownloadZipType:
+		return d.writeZip(ctx, w)
+	case d.file == nil:
 		_, err := w.Write(d.body)
 		return err
-	case d.file != nil:
-		_, err := io.CopyN(w, ctxReader{ctx, d.file}, d.Size)
-		if errors.Is(err, io.EOF) {
-			return fmt.Errorf("%s shrank while it was being downloaded", d.name)
-		}
-		return err
 	}
-	return d.writeZip(ctx, w)
+	_, err := io.CopyN(w, ctxReader{ctx, d.file}, d.Size)
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("%s shrank while it was being downloaded", d.name)
+	}
+	return err
+}
+
+// vanished reports that a running server removed or replaced an entry after its folder was listed.
+func vanished(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, safeopen.ErrNotRegular)
 }
 
 func (d *Download) writeZipEntry(ctx context.Context, zw *zip.Writer, name, base, p string, de fs.DirEntry) error {
@@ -161,32 +167,30 @@ func (d *Download) writeZipEntry(ctx context.Context, zw *zip.Writer, name, base
 		return nil
 	}
 	entry := base + p[len(name):]
-	info, err := de.Info()
-	if err != nil {
-		return err
+	if de.IsDir() {
+		return d.writeZipFolder(zw, entry, de)
 	}
-	switch {
-	case de.IsDir():
-		hdr := &zip.FileHeader{Name: entry + "/", Modified: info.ModTime()}
-		hdr.SetMode(info.Mode().Perm() | fs.ModeDir)
-		_, err := zw.CreateHeader(hdr)
-		return err
-	case !de.Type().IsRegular():
+	if !de.Type().IsRegular() {
 		d.Skipped++
 		return nil
 	}
-	withhold, redact := d.guard.RuleNow(d.root, info)
-	if withhold {
-		d.Withheld++
+	f, info, err := safeopen.Regular(d.root, p)
+	if vanished(err) {
+		d.Skipped++
 		return nil
 	}
-	f, err := safeopen.Same(d.root, p, info)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	withhold, redact := d.guard.RuleNow(d.root, info)
+	pathWithhold, pathRedact := ArchiveRule(p)
+	if withhold || pathWithhold {
+		d.Withheld++
+		return nil
+	}
 	var src io.Reader = ctxReader{ctx, f}
-	if redact {
+	if redact || pathRedact {
 		b, err := io.ReadAll(io.LimitReader(f, MaxReadBytes+1))
 		if err != nil {
 			return err
@@ -207,7 +211,22 @@ func (d *Download) writeZipEntry(ctx context.Context, zw *zip.Writer, name, base
 	return err
 }
 
-// writeZip uses fast deflate and excludes links, devices and sockets.
+func (d *Download) writeZipFolder(zw *zip.Writer, entry string, de fs.DirEntry) error {
+	info, err := de.Info()
+	if vanished(err) {
+		d.Skipped++
+		return fs.SkipDir
+	}
+	if err != nil {
+		return err
+	}
+	hdr := &zip.FileHeader{Name: entry + "/", Modified: info.ModTime()}
+	hdr.SetMode(info.Mode().Perm() | fs.ModeDir)
+	_, err = zw.CreateHeader(hdr)
+	return err
+}
+
+// writeZip uses fast deflate and excludes links, devices, sockets and what disappears while it runs.
 func (d *Download) writeZip(ctx context.Context, w io.Writer) error {
 	zw := zip.NewWriter(w)
 	zw.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
@@ -220,6 +239,10 @@ func (d *Download) writeZip(ctx context.Context, w io.Writer) error {
 	for _, name := range names {
 		base := path.Base(name)
 		err := safeopen.Walk(d.root, name, func(p string, de fs.DirEntry, err error) error {
+			if de != nil && vanished(err) {
+				d.Skipped++
+				return fs.SkipDir
+			}
 			if err != nil {
 				return err
 			}

@@ -27,9 +27,13 @@ func isPartialFile(name string) bool {
 	return hasRandomSuffix(name, editTempPrefix) || hasRandomSuffix(name, zipTempPrefix)
 }
 
+func isBeingDeleted(name string) bool {
+	return hasRandomSuffix(name, deleteTempPrefix)
+}
+
 // IsTemporary reports whether an entry of this name exists only while a file operation runs.
 func IsTemporary(name string) bool {
-	return IsStaging(name) || isPartialFile(name)
+	return IsStaging(name) || isPartialFile(name) || isBeingDeleted(name)
 }
 
 const stagingSuffixLen = 12
@@ -75,6 +79,9 @@ func sweepFolders(r *os.Root, dirs []string) Result {
 // releaseTemporary removes a dead operation's entry, after bringing files only it holds back into view, and reports whether its space is free.
 func releaseTemporary(r *os.Root, dir, name string) bool {
 	tmp := path.Join(dir, name)
+	if isBeingDeleted(name) {
+		return removeTree(r, tmp) == nil
+	}
 	if isPartialFile(name) {
 		info, err := r.Lstat(tmp)
 		return err == nil && info.Mode().IsRegular() && r.Remove(tmp) == nil

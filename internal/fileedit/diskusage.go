@@ -3,6 +3,7 @@ package fileedit
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path"
@@ -27,6 +28,10 @@ const (
 	diskUsageCPU         = "250m"
 	diskUsageMemory      = "128Mi"
 	maxLeftoverDirs      = 20
+	// The sample is stored in an annotation, whose length is bounded.
+	maxStagedOps = 16
+	// The usage counts at least this much per entry, so the storage quota also bounds how many files a world holds.
+	diskUsageEntryBytes = 4096
 )
 
 var (
@@ -46,9 +51,18 @@ type diskUsageScan struct {
 	// folders are the names from the volume root to the folder being read.
 	folders []string
 	used    int64
+	counted int64
 	// partial is set when a limit left entries uncounted, which makes used a lower bound.
-	partial   bool
+	partial bool
+	// closed counts the entries the game user may not open, whose contents are missing from used.
+	closed    int
 	leftovers []string
+	// deletions are the hidden folders whose contents were being deleted when the scan met them.
+	deletions []string
+	// staged holds the bytes that running operations have added in their temporary entries, by the random suffix of the entry's name.
+	staged map[string]int64
+	// staging is the suffix of the temporary entry being read, empty outside of one.
+	staging string
 }
 
 func diskUsage(r *os.Root) Result {
@@ -60,11 +74,12 @@ func diskUsage(r *os.Root) Result {
 		}
 		return Result{Code: code, Error: "the world could not be fully sampled: " + err.Error()}
 	}
-	return Result{UsedBytes: &scan.used, Truncated: scan.partial, Leftovers: scan.leftovers}
+	used := max(scan.used, scan.counted*diskUsageEntryBytes)
+	return Result{UsedBytes: &used, Truncated: scan.partial, Closed: scan.closed, Leftovers: scan.leftovers, Deletions: scan.deletions, Staged: scan.staged}
 }
 
 func measureDiskUsage(r *os.Root, maxEntries int, deadline time.Time) (*diskUsageScan, error) {
-	scan := &diskUsageScan{started: time.Now(), deadline: deadline, remaining: maxEntries, seen: make(map[diskInode]struct{})}
+	scan := &diskUsageScan{started: time.Now(), deadline: deadline, remaining: maxEntries, seen: make(map[diskInode]struct{}), staged: map[string]int64{}}
 	if err := scan.checkDeadline(); err != nil {
 		return nil, err
 	}
@@ -123,10 +138,11 @@ func (s *diskUsageScan) add(stat unix.Stat_t) (bool, error) {
 		return false, errDiskUsageOverflow
 	}
 	s.used += stat.Blocks * 512
+	s.counted++
 	return true, nil
 }
 
-// walk tolerates entries that come and go during the scan.
+// walk tolerates entries that come and go during the scan and counts a folder closed to the game user without its contents, so that deleting files can still clear a full volume.
 func (s *diskUsageScan) walk(dir *os.File) error {
 	for {
 		entries, readErr := dir.ReadDir(diskUsageReadBatch)
@@ -134,7 +150,12 @@ func (s *diskUsageScan) walk(dir *os.File) error {
 			return readErr
 		}
 		for _, entry := range entries {
-			if err := s.visit(dir, entry.Name()); err != nil && !errors.Is(err, unix.ENOENT) {
+			err := s.visit(dir, entry.Name())
+			switch {
+			case err == nil, errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR), errors.Is(err, unix.ELOOP):
+			case errors.Is(err, fs.ErrPermission):
+				s.closed++
+			default:
 				return err
 			}
 			if s.remaining%diskUsageBatch == 0 {
@@ -159,8 +180,16 @@ func (s *diskUsageScan) visit(dir *os.File, name string) error {
 	if IsTemporary(name) {
 		s.noteLeftover(dir, name, stat)
 	}
+	defer func(outer string) { s.staging = outer }(s.staging)
+	s.enterStaging(name, stat)
+	if counted {
+		s.addStaged(stat)
+	}
 	if !counted || stat.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return nil
+	}
+	if isBeingDeleted(name) {
+		s.noteDeletion(name)
 	}
 	if len(s.folders) >= diskUsageMaxDepth {
 		s.partial = true
@@ -172,9 +201,47 @@ func (s *diskUsageScan) visit(dir *os.File, name string) error {
 	return err
 }
 
+// enterStaging notes whose new files name holds; the files an operation replaces wait in "old" and are no growth.
+func (s *diskUsageScan) enterStaging(name string, stat unix.Stat_t) {
+	switch {
+	case isPartialFile(name), hasRandomSuffix(name, unzipTempPrefix):
+		s.staging = ""
+		if !s.outlived(stat) {
+			s.staging = name[len(name)-stagingSuffixLen:]
+		}
+	case name == "old" && len(s.folders) > 0 && IsTemporary(s.folders[len(s.folders)-1]):
+		s.staging = ""
+	}
+}
+
+// addStaged counts a new file's data up to its allocated space, because used contains no more than that.
+func (s *diskUsageScan) addStaged(stat unix.Stat_t) {
+	size := min(stat.Size, stat.Blocks*512)
+	if s.staging == "" || size <= 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG {
+		return
+	}
+	if _, ok := s.staged[s.staging]; ok || len(s.staged) < maxStagedOps {
+		s.staged[s.staging] += size
+	}
+}
+
+// outlived reports a temporary entry older than any file operation can run.
+func (s *diskUsageScan) outlived(stat unix.Stat_t) bool {
+	return s.started.Sub(time.Unix(stat.Mtim.Unix())) > stagingMaxAge
+}
+
+// noteDeletion leaves out a folder inside another temporary entry, which goes together with that one.
+func (s *diskUsageScan) noteDeletion(name string) {
+	parent := strings.Join(s.folders, "/")
+	at := shownName(path.Join(parent, name))
+	if len(s.deletions) < maxLeftoverDirs && len(at) <= unix.PathMax && !InternalPath(parent) {
+		s.deletions = append(s.deletions, at)
+	}
+}
+
 // noteLeftover records the folder of a temporary entry whose file operation died, unless an administrator has to recover it.
 func (s *diskUsageScan) noteLeftover(dir *os.File, name string, stat unix.Stat_t) {
-	if s.started.Sub(time.Unix(stat.Mtim.Unix())) <= stagingMaxAge || len(s.leftovers) >= maxLeftoverDirs {
+	if !s.outlived(stat) || len(s.leftovers) >= maxLeftoverDirs {
 		return
 	}
 	at := shownName(path.Clean(strings.Join(s.folders, "/")))
@@ -183,7 +250,7 @@ func (s *diskUsageScan) noteLeftover(dir *os.File, name string, stat unix.Stat_t
 		return
 	}
 	var marker unix.Stat_t
-	if unix.Fstatat(int(dir.Fd()), path.Join(name, recoveryMarker), &marker, unix.AT_SYMLINK_NOFOLLOW) != nil {
+	if isBeingDeleted(name) || unix.Fstatat(int(dir.Fd()), path.Join(name, recoveryMarker), &marker, unix.AT_SYMLINK_NOFOLLOW) != nil {
 		s.leftovers = append(s.leftovers, at)
 	}
 }

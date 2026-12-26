@@ -409,11 +409,17 @@ func (a *API) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if !a.startExport(w, r, e, token, worldexport.Request{BackupRef: backup.BackupRef, BackupSHA256: backup.SHA256}) {
+	req := worldexport.Request{BackupRef: backup.BackupRef, BackupSHA256: backup.SHA256, Deadline: slowestDownload(backup.SizeBytes)}
+	if !a.startExport(w, r, e, token, req) {
 		return
 	}
 	a.auditDetail(r, "backup.export", rec.Name, map[string]any{"backup_id": backup.ID, "size_bytes": backup.SizeBytes})
 	writeJSON(w, http.StatusAccepted, exportTicketView{Ticket: e.ticket, State: exportPending, Filename: e.filename})
+}
+
+// slowestDownload is the time an archive takes at exportMinRate, with an hour for starting and reading it.
+func slowestDownload(bytes int64) time.Duration {
+	return time.Hour + time.Duration(float64(bytes)/exportMinRate)*time.Second
 }
 
 // handleExportWorld holds the stopped world's volume until download ends to prevent startup during archival.

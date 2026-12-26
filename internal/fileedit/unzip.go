@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -19,6 +21,8 @@ const (
 	// CodeArchiveSymlink rejects the whole archive rather than extracting links with unverifiable future targets.
 	CodeArchiveSymlink   = "archive_symlink"
 	CodeArchiveEncrypted = "archive_encrypted"
+	// CodeArchiveUnsupported names an intact entry packed with a method other than Deflate.
+	CodeArchiveUnsupported = "archive_unsupported"
 	// CodeTypeConflict cannot be overridden because replacing a folder or link could destroy unrelated data.
 	CodeTypeConflict = "type_conflict"
 )
@@ -38,6 +42,8 @@ const (
 	moveTempPrefix  = ".felis-move-"
 	editTempPrefix  = ".felis-edit-"
 	zipTempPrefix   = ".felis-zip-"
+	// deleteTempPrefix hides a folder while its contents are deleted.
+	deleteTempPrefix = ".felis-delete-"
 )
 
 // unzip stages and verifies before journaled renames; failures roll back, but termination during placement may leave a partial application.
@@ -106,6 +112,10 @@ func applyPlan(r *os.Root, rootPath, tmp string, p unzipPlan, req Request) Resul
 			_ = r.RemoveAll(tmp)
 		}
 	}()
+	grew := need
+	for name := range replaced {
+		grew -= fileSize(r, path.Join(dest, name))
+	}
 
 	if res := extractAll(r, staged, p, req.Progress); res.Code != "" {
 		return res
@@ -119,7 +129,7 @@ func applyPlan(r *os.Root, rootPath, tmp string, p unzipPlan, req Request) Resul
 		}
 		return res
 	}
-	return Result{Files: len(p.files), Bytes: p.bytes}
+	return Result{Files: len(p.files), Bytes: p.bytes, Grew: grew}
 }
 
 func conflictResult(dest string, replaced map[string]bool) Result {
@@ -327,16 +337,16 @@ func extractAll(r *os.Root, staged string, p unzipPlan, progress func(done, tota
 		}
 		file, ok := expected[name]
 		if !ok || entry.size != file.size {
-			return Result{Code: CodeConflict, Entry: name, Error: "source changed during the operation"}
+			return sourceChanged(name)
 		}
 		delete(expected, name)
-		return extractOne(r, path.Join(staged, name), file, entry.open, count)
+		return extractOne(r, path.Join(staged, name), file, entry, count)
 	})
 	if res.Code != "" {
 		return res
 	}
 	if len(expected) != 0 {
-		return Result{Code: CodeConflict, Error: "source changed during the operation"}
+		return sourceChanged(slices.Sorted(maps.Keys(expected))[0])
 	}
 	for _, d := range p.dirs {
 		syncDir(r, path.Join(staged, d))
@@ -345,14 +355,30 @@ func extractAll(r *os.Root, staged string, p unzipPlan, progress func(done, tota
 	return Result{}
 }
 
-func extractOne(r *os.Root, at string, zf zipFile, open func() (io.ReadCloser, error), count func(int)) Result {
-	invalid := func(err error) Result {
-		return Result{Code: CodeArchiveInvalid, Entry: zf.name, Error: fmt.Sprintf(
-			"%s in the archive is damaged: %v; nothing was changed", zf.name, err)}
+func sourceChanged(name string) Result {
+	return Result{Code: CodeSourceChanged, Entry: name, Error: name + " changed during the operation; nothing was changed"}
+}
+
+// sourceFailure tells a damaged archive entry from a file of the world that changed while it was copied.
+func sourceFailure(entry archiveEntry, name string, err error) Result {
+	failed := failure(err, name)
+	switch {
+	case failed.Code == CodeInterrupted:
+		return failed
+	case entry.archive:
+		return Result{Code: CodeArchiveInvalid, Entry: name, Error: fmt.Sprintf(
+			"%s in the archive is damaged: %v; nothing was changed", name, err)}
+	case errors.Is(err, fs.ErrPermission):
+		return failed
+	default:
+		return sourceChanged(name)
 	}
-	src, err := open()
+}
+
+func extractOne(r *os.Root, at string, zf zipFile, entry archiveEntry, count func(int)) Result {
+	src, err := entry.open()
 	if err != nil {
-		return invalid(err)
+		return sourceFailure(entry, zf.name, err)
 	}
 	defer src.Close()
 	w, err := r.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, zf.mode)
@@ -368,13 +394,13 @@ func extractOne(r *os.Root, at string, zf zipFile, open func() (io.ReadCloser, e
 		w.Close()
 		var ae *archiveError
 		if errors.As(err, &ae) {
-			return invalid(ae.err)
+			return sourceFailure(entry, zf.name, ae.err)
 		}
 		return unzipWriteFailure(err, zf.name)
 	}
 	if n != zf.size {
 		w.Close()
-		return invalid(fmt.Errorf("read %d bytes, expected %d", n, zf.size))
+		return sourceFailure(entry, zf.name, fmt.Errorf("read %d bytes, expected %d", n, zf.size))
 	}
 	if err := syncWritten(w); err != nil {
 		w.Close()

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"felis.lolicon.best/internal/safeopen"
@@ -61,7 +62,14 @@ func search(r *os.Root, base, query string) Result {
 			}
 			result.Entries = append(result.Entries, Entry{Name: shownName(relative), Size: info.Size(), IsDir: info.IsDir(), ModTime: info.ModTime()})
 		}
-		if entry.IsDir() && (entry.Name() == "region" || entry.Name() == "entities" || entry.Name() == "poi" || strings.Count(relative, "/") >= MaxSearchDepth) {
+		if !entry.IsDir() {
+			return nil
+		}
+		if strings.Count(relative, "/") >= MaxSearchDepth {
+			result.Truncated = true
+			return fs.SkipDir
+		}
+		if holdsChunks(r, name) {
 			return fs.SkipDir
 		}
 		return nil
@@ -70,4 +78,31 @@ func search(r *os.Root, base, query string) Result {
 		return failure(err, base)
 	}
 	return result
+}
+
+// holdsChunks tells a world's chunk folder from another folder of the same name.
+func holdsChunks(r *os.Root, dir string) bool {
+	switch path.Base(dir) {
+	case "region", "entities", "poi":
+	default:
+		return false
+	}
+	f, err := r.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	for {
+		names, err := f.Readdirnames(256)
+		if slices.ContainsFunc(names, isChunkFile) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
+
+func isChunkFile(name string) bool {
+	return strings.HasSuffix(name, ".mca") || strings.HasSuffix(name, ".mcr")
 }

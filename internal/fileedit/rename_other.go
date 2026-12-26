@@ -4,9 +4,10 @@ package fileedit
 
 import (
 	"errors"
+	"fmt"
 	"os"
 )
 
 func renameNoReplace(_ *os.Root, _, _ string) error {
-	return errors.New("fileedit: atomic file placement requires Linux")
+	return fmt.Errorf("fileedit: atomic file placement requires Linux: %w", errors.ErrUnsupported)
 }

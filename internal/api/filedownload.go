@@ -15,6 +15,7 @@ import (
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/randid"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 const (
@@ -32,7 +33,7 @@ type fileDownload struct {
 	cancel context.CancelFunc
 }
 
-// fileDownloads lists the downloads from a URL that no landing Job carries yet, newest first per server.
+// fileDownloads lists the operations no Job carries, newest first per server: downloads from a URL before their landing and operations that ended before they started.
 type fileDownloads struct {
 	mu       sync.Mutex
 	byServer map[string][]fileDownload
@@ -44,7 +45,8 @@ func (l *fileDownloads) add(server string, d fileDownload) {
 	if l.byServer == nil {
 		l.byServer = map[string][]fileDownload{}
 	}
-	l.byServer[server] = recentDownloads(append([]fileDownload{d}, l.byServer[server]...), d.Started)
+	others := slices.DeleteFunc(l.byServer[server], func(other fileDownload) bool { return other.ID == d.ID })
+	l.byServer[server] = recentDownloads(append([]fileDownload{d}, others...), d.Started)
 }
 
 func (l *fileDownloads) list(server string, now time.Time) []fileedit.OpState {
@@ -92,10 +94,11 @@ func (l *fileDownloads) fail(server, id string, at time.Time, cause *apiError) {
 	})
 }
 
-func (l *fileDownloads) remove(server, id string) {
+// landed drops a running download that its landing Job now carries.
+func (l *fileDownloads) landed(server, id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	downloads := slices.DeleteFunc(l.byServer[server], func(d fileDownload) bool { return d.ID == id })
+	downloads := slices.DeleteFunc(l.byServer[server], func(d fileDownload) bool { return d.ID == id && d.State == fileedit.OpRunning })
 	if len(downloads) == 0 {
 		delete(l.byServer, server)
 		return
@@ -154,30 +157,38 @@ func (b *downloadBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// checkDownloadTarget refuses before the download what the landing would refuse after it.
-func (a *API) checkDownloadTarget(ctx context.Context, server, target string, overwrite bool) error {
+// checkDownloadTarget refuses before the download what the landing would refuse after it, and returns the free bytes, negative when unknown.
+func (a *API) checkDownloadTarget(ctx context.Context, server, target string, overwrite bool) (int64, error) {
 	dir, base := filepath.Split(filepath.Clean(target))
 	ls, err := a.Files.List(ctx, server, strings.TrimSuffix(dir, "/"))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	i := slices.IndexFunc(ls.Entries, func(e fileedit.Entry) bool { return e.Name == base })
 	switch {
 	case i < 0:
-		return nil
 	case ls.Entries[i].IsDir:
-		return fmt.Errorf("%w: %s is a folder", fileedit.ErrBadPath, target)
+		return 0, fmt.Errorf("%w: %s is a folder", fileedit.ErrBadPath, target)
 	case !overwrite:
-		return fmt.Errorf("%w: %s", fileedit.ErrExists, target)
+		return 0, fmt.Errorf("%w: %s", fileedit.ErrExists, target)
 	}
-	return nil
+	ops, err := a.fileJobOps(ctx, server)
+	// The landing first frees the space that failed operations still occupy.
+	if err != nil || slices.ContainsFunc(ops, func(op fileedit.OpState) bool { return op.State == fileedit.OpFailed }) {
+		return -1, nil
+	}
+	return ls.Free, nil
 }
 
 // startFileDownload returns once the source has answered and staging room is reserved; the rest outlives the request.
-func (a *API) startFileDownload(r *http.Request, user, server string, req fileFromURLRequest) (fileedit.OpState, error) {
+func (a *API) startFileDownload(r *http.Request, user, server string, req fileFromURLRequest, free int64) (fileedit.OpState, error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	fetchCtx, stopFetch := context.WithTimeout(ctx, fileDownloadTimeout)
 	resp, err := a.fetchPublicFile(fetchCtx, req.URL)
+	if err == nil && free >= 0 && resp.ContentLength > free {
+		resp.Body.Close()
+		err = fileEditError(fmt.Errorf("%w: the file is %d bytes, %d bytes are free", fileedit.ErrNoSpace, resp.ContentLength, free))
+	}
 	if err != nil {
 		stopFetch()
 		cancel()
@@ -216,9 +227,9 @@ func (a *API) startFileDownload(r *http.Request, user, server string, req fileFr
 			a.fileDownloads.fail(server, op.ID, a.now(), asAPIError(r, err))
 			return
 		}
-		a.fileDownloads.remove(server, op.ID)
+		a.fileDownloads.landed(server, op.ID)
 		a.auditFile(r, "file.from_url", server, req.Path, map[string]any{
-			"url": req.URL, "size_bytes": staged.Size, "sha256": staged.SHA256, "overwrite": req.Overwrite,
+			"state": "started", "url": urlWithoutQuery(req.URL), "size_bytes": staged.Size, "sha256": staged.SHA256, "overwrite": req.Overwrite,
 		})
 	}()
 	select {
@@ -229,16 +240,12 @@ func (a *API) startFileDownload(r *http.Request, user, server string, req fileFr
 	}
 }
 
-func (a *API) handleCancelFileDownload(w http.ResponseWriter, r *http.Request) {
-	name, ok := a.authorizeServerFiles(w, r)
-	if !ok {
-		return
+// urlWithoutQuery drops the parts of a download address that may hold an access token.
+func urlWithoutQuery(address string) string {
+	if i := strings.IndexAny(address, "?#"); i >= 0 {
+		return address[:i]
 	}
-	if !a.fileDownloads.cancel(name, r.PathValue("id")) {
-		writeFileSessionError(w, r, fileedit.ErrNotStaged)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return address
 }
 
 func fileDownloadError(err error) error {
@@ -253,7 +260,7 @@ func fileDownloadError(err error) error {
 	return fileSessionError(err)
 }
 
-// landFileDownload repeats the landing while another operation holds the world or every Job slot, or sign-in cannot be checked.
+// landFileDownload repeats the landing while another operation holds the world or every Job slot, or the platform cannot answer.
 func (a *API) landFileDownload(ctx context.Context, r *http.Request, server, opID string, req fileFromURLRequest, staged fileedit.Staged) error {
 	src := fileedit.UploadSource{
 		OpID:  opID,
@@ -274,13 +281,15 @@ func (a *API) landFileDownload(ctx context.Context, r *http.Request, server, opI
 	return fileDownloadError(ctx.Err())
 }
 
+// landingBlocked takes an error without a text of its own for a failure of the cluster or the database.
 func landingBlocked(err error) bool {
-	var ae *apiError
-	if !errors.As(err, &ae) {
-		return false
+	var refused *apiError
+	if !errors.As(err, &refused) {
+		return err != nil
 	}
-	switch ae.status {
-	case http.StatusConflict, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+	switch refused.status {
+	case http.StatusConflict, http.StatusTooManyRequests, http.StatusInternalServerError,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true
 	default:
 		return false
@@ -328,5 +337,9 @@ func (a *API) startDownloadLanding(r *http.Request, server string, req fileFromU
 	}
 	defer release()
 	_, err = a.Files.StartUpload(ctx, server, req.Path, src, req.Overwrite)
+	// The Job name holds the operation ID, so a Job that exists comes from an attempt whose answer was lost.
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
 	return fileEditError(err)
 }

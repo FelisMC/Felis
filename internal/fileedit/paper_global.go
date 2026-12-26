@@ -7,14 +7,19 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
 
+	"felis.lolicon.best/internal/placement"
 	"go.yaml.in/yaml/v3"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 const MaxPaperGlobalPatchBytes = 64 << 10
@@ -146,7 +151,8 @@ func paperGlobalSHA(sum string) bool {
 func KnownError(err error) error {
 	for _, known := range []error{
 		ErrBadPath, ErrNotFound, ErrTooLarge, ErrConflict, ErrNoSpace, ErrReadDamaged, ErrDigestMismatch,
-		ErrTooManyJobs, ErrNoRoom, ErrStageFull, ErrInterrupted, context.DeadlineExceeded, context.Canceled,
+		ErrTooManyJobs, placement.ErrDiskFull, ErrNoRoom, ErrStageFull, ErrInterrupted, placement.ErrNodeLost, placement.ErrNotAdmitted,
+		context.DeadlineExceeded, context.Canceled,
 	} {
 		if errors.Is(err, known) {
 			return known
@@ -159,6 +165,15 @@ func safePaperGlobalError(err error) error {
 	if known := KnownError(err); known != nil {
 		return known
 	}
+	var request *url.Error
+	if errors.As(err, &request) {
+		return err
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Code >= http.StatusInternalServerError {
+		return apierrors.NewServiceUnavailable("the Kubernetes API did not answer")
+	}
+	log.Printf("fileedit: protected configuration operation failed: %v", err)
 	return errors.New("fileedit: protected configuration operation failed")
 }
 

@@ -39,7 +39,9 @@ func packZip(r *os.Root, rootPath string, req Request) Result {
 	}
 	defer d.Close()
 	free, bounded := spaceLeft(rootPath, req.StorageLeft)
+	replaced := fileSize(r, target)
 	var done int64
+	var gone *fs.PathError
 	result, err := landChecked(r, target, stagingPath(OpZip, target, req.OpID), target, 0o644, func(w io.Writer) error {
 		if bounded {
 			w = &spaceWriter{w, free}
@@ -50,16 +52,24 @@ func packZip(r *os.Root, rootPath string, req Request) Result {
 				req.Progress(done, 0)
 			}
 		}}
-		return d.WriteTo(context.Background(), out)
+		err := d.WriteTo(context.Background(), out)
+		if errors.Is(err, fs.ErrNotExist) {
+			_ = errors.As(err, &gone)
+		}
+		return err
 	}, check)
 	if err != nil {
 		return Result{Code: CodeBadPath, Error: fmt.Sprintf("pack zip: %v", err)}
+	}
+	if gone != nil {
+		return sourceChanged(gone.Path)
 	}
 	if result.Code == CodeNoSpace {
 		result.Avail = free
 	}
 	if result.Code == "" {
-		result.Bytes = done
+		result.Bytes, result.Grew = done, done-replaced
+		result.Skipped, result.Withheld = d.Skipped, d.Withheld
 		if req.Progress != nil {
 			req.Progress(done, done)
 		}

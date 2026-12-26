@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/api"
+	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/podnet"
@@ -67,7 +68,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 		err = exportBackup(ctx, *target, token, *ref, *backupRoot, *sum, stdout)
 	case worldexport.ModeWorld:
 		if *rawArchive {
-			err = exportArchive(ctx, *target, token, *worldsRoot, *server, worldexport.HalfRestored(*unfinished))
+			err = exportArchive(ctx, *target, token, *worldsRoot, *server, worldexport.HalfRestored(*unfinished), stdout)
 		} else {
 			err = exportWorld(ctx, *target, token, *worldsRoot, stdout)
 		}
@@ -124,11 +125,17 @@ func exportBackup(ctx context.Context, target, token, ref, root, want string, st
 		src = &digestReader{r: f, sum: sha256.New(), want: want}
 	}
 	var withheld []string
+	var readErr error
 	err = streamExport(ctx, target, token, archiveType, -1, func(w io.Writer) error {
-		var err error
-		withheld, err = backup.FilterTarGz(ctx, w, src, archiveFilter)
-		return err
+		withheld, readErr = backup.FilterTarGz(ctx, w, src, archiveFilter)
+		return readErr
 	})
+	if want != "" && readErr != nil && !errors.Is(readErr, io.ErrClosedPipe) && ctx.Err() == nil {
+		// Unpacking a damaged archive stops early, and its digest is known only at the end of the file.
+		if _, rest := io.Copy(io.Discard, src); errors.Is(rest, errBackupDigest) {
+			err = rest
+		}
+	}
 	if errors.Is(err, errBackupDigest) {
 		return errBackupDigest // the jobs list shows it as it is, not wrapped as a read error
 	}
@@ -137,7 +144,7 @@ func exportBackup(ctx context.Context, target, token, ref, root, want string, st
 }
 
 // exportArchive sends the world complete, secrets included, to the platform's own archive service.
-func exportArchive(ctx context.Context, target, token, root, server string, unfinished worldexport.HalfRestored) error {
+func exportArchive(ctx context.Context, target, token, root, server string, unfinished worldexport.HalfRestored, stdout io.Writer) error {
 	if halfRestored(root) {
 		switch unfinished {
 		case worldexport.HalfRestoredKeep:
@@ -147,10 +154,30 @@ func exportArchive(ctx context.Context, target, token, root, server string, unfi
 			return halfRestoredError(server)
 		}
 	}
-	return streamExport(ctx, target, token, archiveType, -1, func(w io.Writer) error {
-		_, _, err := backup.WriteTarGz(ctx, w, root, nil)
+	if err := backup.CheckEntries(root); err != nil {
+		return err
+	}
+	var skipped []string
+	trailer := http.Header{
+		archivetransfer.SkippedTrailer:  nil,
+		archivetransfer.SoftwareTrailer: {archivetransfer.EncodeSoftware(backup.WorldSoftware(root))},
+	}
+	err := streamExportTrailer(ctx, target, token, archiveType, -1, trailer, func(w io.Writer) error {
+		var err error
+		skipped, _, err = backup.WriteTarGz(ctx, w, root, nil)
+		if err == nil {
+			trailer.Set(archivetransfer.SkippedTrailer, strconv.Itoa(len(skipped)))
+		}
 		return err
 	})
+	reportSkipped(stdout, len(skipped))
+	return err
+}
+
+func reportSkipped(stdout io.Writer, n int) {
+	if n > 0 {
+		fmt.Fprintf(stdout, "felis export: left out %d entries a tar cannot hold (symbolic links, devices, sockets)\n", n)
+	}
 }
 
 func declineArchive(ctx context.Context, target, token string) error {
@@ -176,9 +203,7 @@ func exportWorld(ctx context.Context, target, token, root string, stdout io.Writ
 		skipped, withheld, err = backup.WriteTarGz(ctx, w, root, worldFilter(guard))
 		return err
 	})
-	if len(skipped) > 0 {
-		fmt.Fprintf(stdout, "felis export: left out %d entries a tar cannot hold (symbolic links, devices, sockets)\n", len(skipped))
-	}
+	reportSkipped(stdout, len(skipped))
 	reportWithheld(stdout, len(withheld))
 	return err
 }
@@ -191,11 +216,15 @@ func exportFiles(ctx context.Context, target, token, root, path string, dir bool
 	}
 	defer d.Close()
 	err = streamExport(ctx, target, token, d.ContentType, d.Size, func(w io.Writer) error { return d.WriteTo(ctx, w) })
+	reportLeftOutOfZip(stdout, d)
+	return err
+}
+
+func reportLeftOutOfZip(stdout io.Writer, d *fileedit.Download) {
 	if d.Skipped > 0 {
-		fmt.Fprintf(stdout, "felis export: left out %d entries a zip does not carry (symbolic links, devices, sockets)\n", d.Skipped)
+		fmt.Fprintf(stdout, "felis export: left out %d entries that a zip does not carry (symbolic links, devices, sockets) or that disappeared meanwhile\n", d.Skipped)
 	}
 	reportWithheld(stdout, d.Withheld)
-	return err
 }
 
 func exportSelectedFiles(ctx context.Context, target, token, root string, paths []string, stdout io.Writer) error {
@@ -205,7 +234,7 @@ func exportSelectedFiles(ctx context.Context, target, token, root string, paths 
 	}
 	defer d.Close()
 	err = streamExport(ctx, target, token, d.ContentType, d.Size, func(w io.Writer) error { return d.WriteTo(ctx, w) })
-	reportWithheld(stdout, d.Withheld)
+	reportLeftOutOfZip(stdout, d)
 	return err
 }
 
@@ -255,8 +284,13 @@ func (d *digestReader) Read(p []byte) (int, error) {
 
 // Abort chunked uploads on producer errors; the API verifies the digest before releasing the final bytes.
 func streamExport(ctx context.Context, target, token, contentType string, size int64, write func(io.Writer) error) error {
+	return streamExportTrailer(ctx, target, token, contentType, size, http.Header{}, write)
+}
+
+// streamExportTrailer sends trailer after the body; its keys must exist beforehand, and write may still set their values.
+func streamExportTrailer(ctx context.Context, target, token, contentType string, size int64, trailer http.Header, write func(io.Writer) error) error {
 	pr, pw := io.Pipe()
-	trailer := http.Header{worldexport.DigestTrailer: nil}
+	trailer[worldexport.DigestTrailer] = nil
 	werr := make(chan error, 1)
 	go func() {
 		sum := sha256.New()
@@ -291,9 +325,12 @@ func putExport(ctx context.Context, target, token, contentType string, body io.R
 	return sendExport(req, token)
 }
 
+// answerWait covers the check of a whole uploaded archive, which the archive service finishes before it answers.
+const answerWait = 2 * time.Hour
+
 func sendExport(req *http.Request, token string) error {
 	req.Header.Set("Authorization", "Bearer "+token)
-	client := podnet.Client(10 * time.Minute)
+	client := podnet.Client(answerWait)
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {

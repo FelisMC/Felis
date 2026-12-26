@@ -13,9 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -31,6 +34,8 @@ const (
 	defaultMaxSyncGlobal     = 4
 	syncWait                 = 10 * time.Second
 	deleteJobTimeout         = 5 * time.Second
+	// logWait bounds how long the unreadable log of an ended pod is asked for again.
+	logWait = 10 * time.Second
 )
 
 // K8sRunner gives file Jobs no Kubernetes credentials.
@@ -114,7 +119,7 @@ func (k *K8sRunner) deleteJob(namespace, name string) {
 // Run may stream reads early but waits for mutation termination to preserve world-lock ordering; create collisions remain errors.
 func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 	if k.Browser != nil && !mutates(p.Op) && p.Op != OpDiskUsage {
-		payload, err := k.Browser.Run(ctx, p, k.Start)
+		payload, err := k.Browser.Run(ctx, p, k.startBrowser)
 		// Use bounded one-shot reads when reusable browser workers are at capacity.
 		if !errors.Is(err, errBrowserFull) {
 			return payload, err
@@ -139,21 +144,53 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 
 	pod, err := k.awaitPod(ctx, p)
 	if err != nil {
+		if payload, ok := k.hiddenDeletion(p); ok {
+			return payload, nil
+		}
 		// A write that never started must not run later, after the caller has been told it failed.
 		if !mutates(p.Op) || !k.jobRan(p) {
 			k.deleteJob(p.Namespace, job.Name)
+		} else {
+			k.showDeletion(p)
 		}
 		return nil, err
 	}
-	if p.Op == OpDiskUsage && !containerRan(pod) {
+	if pod.Status.Phase != corev1.PodSucceeded && !containerRan(pod) {
 		k.deleteJob(p.Namespace, job.Name)
-		return nil, fmt.Errorf("fileedit: pod %s failed before the scan ran: %s", pod.Name, pod.Status.Reason)
+		if rejectedForDisk(pod) {
+			return nil, fmt.Errorf("%w: pod %s was rejected", placement.ErrDiskFull, pod.Name)
+		}
+		return nil, fmt.Errorf("%w: pod %s ended before the operation ran: %s", ErrInterrupted, pod.Name, pod.Status.Reason)
 	}
 	if mutates(p.Op) || p.Op == OpDiskUsage {
 		// A finished write holds the world until its Job is marked complete, and a finished scan's pod keeps a deleted server's volume.
 		defer k.deleteJob(p.Namespace, job.Name)
 	}
 
+	payload, err := k.awaitResult(ctx, p, pod)
+	finished = err == nil
+	if err != nil && p.Op == OpDiskUsage && (errors.Is(ctx.Err(), context.DeadlineExceeded) || k.ranOutOfMemory(p)) {
+		return nil, fmt.Errorf("%w: %w", ErrScanFailed, err)
+	}
+	return payload, err
+}
+
+// awaitResult asks again for the log of an ended pod when it cannot be read, because the operation may have succeeded.
+func (k *K8sRunner) awaitResult(ctx context.Context, p JobParams, pod *corev1.Pod) ([]byte, error) {
+	giveUp := time.Now().Add(logWait)
+	for {
+		payload, err := k.readResult(ctx, p, pod)
+		if err == nil || !podEnded(*pod) || errors.Is(err, ErrInterrupted) {
+			return payload, err
+		}
+		if ctx.Err() != nil || time.Now().After(giveUp) {
+			return nil, fmt.Errorf("%w: %w", ErrInterrupted, err)
+		}
+		time.Sleep(pollInterval)
+	}
+}
+
+func (k *K8sRunner) readResult(ctx context.Context, p JobParams, pod *corev1.Pod) ([]byte, error) {
 	stream, err := k.cs.CoreV1().Pods(p.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
 		Container: containerName, Follow: true,
 	}).Stream(ctx)
@@ -166,28 +203,109 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 	var last string
 	for sc.Scan() {
 		if payload, ok := strings.CutPrefix(sc.Text(), ResultPrefix); ok {
-			finished = true
 			return []byte(payload), nil
 		}
 		last = sc.Text()
 	}
-	err = sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("fileedit: read file job result: %w", err)
+	}
+	return nil, fmt.Errorf("%w: pod %s produced no result (phase %s): %s", ErrInterrupted, pod.Name, pod.Status.Phase, tail(last))
+}
+
+// hiddenDeletion answers for a folder deletion that outlasts its caller: the folder is out of view, and the Job removes the rest.
+func (k *K8sRunner) hiddenDeletion(p JobParams) ([]byte, bool) {
+	if p.Op != OpDelete {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pods, err := k.podsOf(ctx, p)
 	if err != nil {
-		err = fmt.Errorf("fileedit: read file job result: %w", err)
-	} else {
-		err = fmt.Errorf("%w: job %s produced no result (phase %s): %s", ErrInterrupted, job.Name, pod.Status.Phase, tail(last))
+		return nil, false
 	}
-	if p.Op == OpDiskUsage && (errors.Is(ctx.Err(), context.DeadlineExceeded) || k.ranOutOfMemory(p)) {
-		return nil, fmt.Errorf("%w: %w", ErrScanFailed, err)
+	for i := range pods {
+		log, _ := k.logTail(ctx, p.Namespace, pods[i].Name)
+		if payload, ok := extractResult(log); ok {
+			return payload, true
+		}
+		if _, ok := lastProgress(log); ok {
+			k.showDeletion(p)
+			return []byte("{}"), true
+		}
 	}
-	return nil, err
+	return nil, false
+}
+
+// showDeletion lists a deletion that outlasts its caller among the background operations, because it still holds a stopped server's world.
+func (k *K8sRunner) showDeletion(p JobParams) {
+	if p.Op != OpDelete {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	patch := []byte(`{"metadata":{"labels":{"` + LabelAsync + `":"true"}}}`)
+	_, _ = k.cs.BatchV1().Jobs(p.Namespace).Patch(ctx, FilesJobName(p.Server, p.OpID), types.MergePatchType, patch, metav1.PatchOptions{})
+}
+
+// startBrowser starts a shared read session and ends it early when its pod finds no room or dies.
+func (k *K8sRunner) startBrowser(ctx context.Context, p JobParams) error {
+	if err := k.Start(ctx, p); err != nil {
+		return err
+	}
+	go k.watchBrowser(p)
+	return nil
+}
+
+func (k *K8sRunner) watchBrowser(p JobParams) {
+	ctx, cancel := context.WithTimeout(context.Background(), browserLifetime)
+	defer cancel()
+	ticker := time.NewTicker(browserWatch)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		s := k.Browser.find(p.OpID)
+		if s == nil {
+			return
+		}
+		pods, err := k.podsOf(ctx, p)
+		switch {
+		case err != nil:
+		case unschedulable(pods):
+			k.Browser.end(s, ErrNoRoom)
+			k.deleteJob(p.Namespace, FilesJobName(p.Server, p.OpID))
+			return
+		case slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return rejectedForDisk(&pod) }):
+			k.Browser.end(s, placement.ErrDiskFull)
+			return
+		case slices.ContainsFunc(pods, podEnded):
+			k.Browser.end(s, errBrowserClosed)
+			return
+		}
+	}
+}
+
+func (k *K8sRunner) podsOf(ctx context.Context, p JobParams) ([]corev1.Pod, error) {
+	pods, err := k.cs.CoreV1().Pods(p.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelOpID + "=" + p.OpID})
+	if err != nil {
+		return nil, fmt.Errorf("fileedit: find file job pod: %w", err)
+	}
+	return pods.Items, nil
+}
+
+func podEnded(pod corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 }
 
 func (k *K8sRunner) ranOutOfMemory(p JobParams) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	pods, err := k.cs.CoreV1().Pods(p.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelOpID + "=" + p.OpID})
-	return err == nil && slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return killedForMemory(&pod) })
+	pods, err := k.podsOf(ctx, p)
+	return err == nil && slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return killedForMemory(&pod) })
 }
 
 // awaitPod returns failed pods too because their logs may carry a valid diagnostic result.
@@ -196,16 +314,14 @@ func (k *K8sRunner) awaitPod(ctx context.Context, p JobParams) (*corev1.Pod, err
 	defer ticker.Stop()
 
 	for {
-		pods, err := k.cs.CoreV1().Pods(p.Namespace).List(ctx, metav1.ListOptions{
-			LabelSelector: LabelOpID + "=" + p.OpID,
-		})
+		pods, err := k.podsOf(ctx, p)
 		if err != nil {
-			return nil, fmt.Errorf("fileedit: find file job pod: %w", err)
+			return nil, err
 		}
-		if pod := findReadyOrTerminalPod(pods.Items, p.Op); pod != nil {
+		if pod := findReadyOrTerminalPod(pods, p.Op); pod != nil {
 			return pod, nil
 		}
-		if unschedulable(pods.Items) {
+		if unschedulable(pods) {
 			return nil, ErrNoRoom
 		}
 
@@ -221,11 +337,7 @@ func findReadyOrTerminalPod(pods []corev1.Pod, op string) *corev1.Pod {
 	readOnly := !mutates(op)
 	for i := range pods {
 		pod := &pods[i]
-		if readOnly && fileJobContainerStarted(pod.Status.ContainerStatuses) {
-			return pod
-		}
-		switch pod.Status.Phase {
-		case corev1.PodSucceeded, corev1.PodFailed:
+		if readOnly && fileJobContainerStarted(pod.Status.ContainerStatuses) || podEnded(*pod) {
 			return pod
 		}
 	}
@@ -242,17 +354,20 @@ func containerRan(pod *corev1.Pod) bool {
 	return false
 }
 
+// rejectedForDisk reports a pod that its node turned away because the node's disk is full.
+func rejectedForDisk(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodFailed && !containerRan(pod) && strings.Contains(pod.Status.Message, string(corev1.NodeDiskPressure))
+}
+
 // jobRan answers yes when it cannot tell, so a write that may be under way is never deleted.
 func (k *K8sRunner) jobRan(p JobParams) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	pods, err := k.cs.CoreV1().Pods(p.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelOpID + "=" + p.OpID})
+	pods, err := k.podsOf(ctx, p)
 	if err != nil {
 		return true
 	}
-	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
-		return containerRan(&pod) || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
-	})
+	return slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return containerRan(&pod) || podEnded(pod) })
 }
 
 func unschedulable(pods []corev1.Pod) bool {
@@ -323,10 +438,27 @@ func (k *K8sRunner) createJob(ctx context.Context, p JobParams) (*batchv1.Job, e
 			return nil, err
 		}
 	}
-	if _, err := k.cs.BatchV1().Jobs(p.Namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil {
-		return nil, fmt.Errorf("fileedit: create file job: %w", err)
+	_, err = k.cs.BatchV1().Jobs(p.Namespace).Create(ctx, job, metav1.CreateOptions{})
+	if err == nil {
+		return job, nil
 	}
-	return job, nil
+	err = fmt.Errorf("fileedit: create file job: %w", err)
+	if !mutates(p.Op) || createRefused(err) {
+		return nil, err
+	}
+	// The Job may be stored all the same, and a change reported as failed must not run later.
+	if k.jobRan(p) {
+		k.showDeletion(p)
+		return nil, fmt.Errorf("%w: %w", ErrInterrupted, err)
+	}
+	k.deleteJob(p.Namespace, job.Name)
+	return nil, err
+}
+
+// createRefused tells an answer that rules out a stored Job from one that leaves it open.
+func createRefused(err error) bool {
+	return apierrors.IsAlreadyExists(err) || apierrors.IsForbidden(err) || apierrors.IsInvalid(err) ||
+		apierrors.IsBadRequest(err) || apierrors.IsNotFound(err) || apierrors.IsTooManyRequests(err)
 }
 
 func jobUnfinished(job batchv1.Job) bool {
@@ -339,8 +471,8 @@ func jobUnfinished(job batchv1.Job) bool {
 	return !terminal || job.Status.Active > 0 || job.Status.Terminating != nil && *job.Status.Terminating > 0
 }
 
-// scanHoldsSlot frees the slot once the Job controller has ended a scan, even while its Pod still terminates on a lost node.
-func scanHoldsSlot(job batchv1.Job) bool {
+// holdsSlot frees a Job's place once the Job controller has ended it, even while its Pod still terminates on a lost node.
+func holdsSlot(job batchv1.Job) bool {
 	if job.Status.Active > 0 {
 		return true
 	}
@@ -355,6 +487,7 @@ func scanHoldsSlot(job batchv1.Job) bool {
 	return true
 }
 
+// checkAsyncJobs leaves out deletions, which free space and may run beside another operation.
 func (k *K8sRunner) checkAsyncJobs(ctx context.Context, namespace, server string) error {
 	maxPerServer := k.MaxAsyncPerServer
 	if maxPerServer <= 0 {
@@ -365,7 +498,7 @@ func (k *K8sRunner) checkAsyncJobs(ctx context.Context, namespace, server string
 		maxGlobal = defaultMaxAsyncGlobal
 	}
 	options := metav1.ListOptions{
-		LabelSelector: LabelManagedBy + "=" + managedByValue + "," + LabelAsync + "=true",
+		LabelSelector: LabelManagedBy + "=" + managedByValue + "," + LabelAsync + "=true," + LabelMode + "!=" + OpDelete,
 		Limit:         100,
 	}
 	var serverCount, globalCount int
@@ -375,11 +508,10 @@ func (k *K8sRunner) checkAsyncJobs(ctx context.Context, namespace, server string
 			return fmt.Errorf("fileedit: check unfinished async Jobs: %w", err)
 		}
 		for _, job := range jobs.Items {
-			if !jobUnfinished(job) {
-				continue
+			if holdsSlot(job) {
+				globalCount++
 			}
-			globalCount++
-			if job.Labels[LabelServer] == server {
+			if job.Labels[LabelServer] == server && jobUnfinished(job) {
 				serverCount++
 			}
 			if serverCount >= maxPerServer || globalCount >= maxGlobal {
@@ -404,7 +536,7 @@ func (k *K8sRunner) checkDiskUsageJobs(ctx context.Context, namespace string) er
 		}
 		unfinished := false
 		for _, job := range jobs.Items {
-			if scanHoldsSlot(job) {
+			if holdsSlot(job) {
 				unfinished = true
 				break
 			}
@@ -429,17 +561,17 @@ const maxOps = 10
 
 const opLogLines = 20
 
-// Ops returns unknown progress for unreadable logs rather than failing the entire listing.
-func (k *K8sRunner) Ops(ctx context.Context, namespace, server string) ([]OpState, error) {
-	sel := metav1.ListOptions{LabelSelector: LabelManagedBy + "=" + managedByValue + "," +
-		LabelServer + "=" + server + "," + LabelAsync + "=true"}
-	jobs, err := k.cs.BatchV1().Jobs(namespace).List(ctx, sel)
+// asyncJobs lists a server's background Jobs and the newest pod of each by operation ID.
+func (k *K8sRunner) asyncJobs(ctx context.Context, namespace, server string) ([]batchv1.Job, map[string]*corev1.Pod, error) {
+	ofServer := LabelManagedBy + "=" + managedByValue + "," + LabelServer + "=" + server
+	jobs, err := k.cs.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: ofServer + "," + LabelAsync + "=true"})
 	if err != nil {
-		return nil, fmt.Errorf("fileedit: list file jobs: %w", err)
+		return nil, nil, fmt.Errorf("fileedit: list file jobs: %w", err)
 	}
-	pods, err := k.cs.CoreV1().Pods(namespace).List(ctx, sel)
+	// The pod of a deletion keeps the labels it started with.
+	pods, err := k.cs.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: ofServer})
 	if err != nil {
-		return nil, fmt.Errorf("fileedit: list file job pods: %w", err)
+		return nil, nil, fmt.Errorf("fileedit: list file job pods: %w", err)
 	}
 	podOf := map[string]*corev1.Pod{}
 	for i := range pods.Items {
@@ -449,7 +581,15 @@ func (k *K8sRunner) Ops(ctx context.Context, namespace, server string) ([]OpStat
 			podOf[id] = pod
 		}
 	}
-	items := jobs.Items
+	return jobs.Items, podOf, nil
+}
+
+// Ops returns unknown progress for unreadable logs rather than failing the entire listing.
+func (k *K8sRunner) Ops(ctx context.Context, namespace, server string) ([]OpState, error) {
+	items, podOf, err := k.asyncJobs(ctx, namespace, server)
+	if err != nil {
+		return nil, err
+	}
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].CreationTimestamp.After(items[j].CreationTimestamp.Time)
 	})
@@ -460,6 +600,13 @@ func (k *K8sRunner) Ops(ctx context.Context, namespace, server string) ([]OpStat
 	for i := range items {
 		log := ""
 		pod := podOf[items[i].Labels[LabelOpID]]
+		if pod != nil && jobUnfinished(items[i]) && pod.Status.Phase == corev1.PodPending && !containerRan(pod) && unschedulable([]corev1.Pod{*pod}) {
+			k.deleteJob(namespace, items[i].Name)
+			st := opState(&items[i], pod, "")
+			st.State, st.Reason, st.Finished = OpFailed, corev1.PodReasonUnschedulable, time.Now()
+			out = append(out, st)
+			continue
+		}
 		if pod != nil && pod.Status.Phase != corev1.PodPending {
 			log, _ = k.logTail(ctx, namespace, pod.Name)
 		}
@@ -522,6 +669,8 @@ func opState(job *batchv1.Job, pod *corev1.Pod, log string) OpState {
 		st.State, st.Reason = OpFailed, reason
 		if killedForMemory(pod) {
 			st.Reason = ReasonOOMKilled
+		} else if pod != nil && rejectedForDisk(pod) {
+			st.Reason = string(corev1.NodeDiskPressure)
 		} else if st.Reason == "" {
 			st.Reason = "Failed"
 		}

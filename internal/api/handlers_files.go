@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/placement"
 )
 
 // FileEditor edits world-volume files; StartUpload and StartUnzip return before their Jobs finish.
@@ -193,12 +195,11 @@ func (a *API) handleWriteFile(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	sum, err := a.Files.Write(r.Context(), name, path, *body.Content, body.ExpectSHA256, body.CreateOnly)
+	a.auditFileChange(r, err, "file.write", name, path, nil)
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-
-	a.auditFile(r, "file.write", name, path, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"path": path, "status": "written", "sha256": sum})
 }
 
@@ -268,11 +269,12 @@ func (a *API) handleMkdir(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	if err := a.Files.Mkdir(r.Context(), name, path); err != nil {
+	err := a.Files.Mkdir(r.Context(), name, path)
+	a.auditFileChange(r, err, "file.mkdir", name, path, nil)
+	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file.mkdir", name, path, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"path": path, "status": "created"})
 }
 
@@ -292,11 +294,13 @@ func (a *API) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	if err := a.Files.Delete(r.Context(), name, path); err != nil {
+	err := a.Files.Delete(r.Context(), name, path)
+	a.auditFileChange(r, err, "file.delete", name, path, nil)
+	a.noteFileChange(name, err)
+	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file.delete", name, path, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"path": path, "status": "deleted"})
 }
 
@@ -333,11 +337,12 @@ func (a *API) handleRenameFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	if err := a.Files.Rename(r.Context(), name, path, body.To); err != nil {
+	err := a.Files.Rename(r.Context(), name, path, body.To)
+	a.auditFileChange(r, err, "file.rename", name, path, map[string]any{"to": body.To})
+	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file.rename", name, path, map[string]any{"to": body.To})
 	writeJSON(w, http.StatusOK, map[string]any{"path": path, "to": body.To, "status": "renamed"})
 }
 
@@ -410,13 +415,14 @@ func (a *API) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		Size:   staged.Size,
 		SHA256: staged.SHA256,
 	}, overwrite)
+	a.auditFileChange(r, err, "file.upload", name, path, map[string]any{
+		"size_bytes": staged.Size, "sha256": staged.SHA256, "overwrite": overwrite,
+	})
+	a.noteFileChange(name, err)
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditFile(r, "file.upload", name, path, map[string]any{
-		"size_bytes": staged.Size, "sha256": staged.SHA256, "overwrite": overwrite,
-	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"path": path, "status": "uploaded", "sha256": staged.SHA256, "size": staged.Size,
 	})
@@ -512,6 +518,44 @@ func (a *API) auditFile(r *http.Request, action, server, path string, extra map[
 	a.auditDetail(r, action, server+":"+path, extra)
 }
 
+// auditFileChange records a change that was made or whose outcome is unknown; a refused one changed nothing.
+func (a *API) auditFileChange(r *http.Request, err error, action, server, path string, extra map[string]any) {
+	switch {
+	case err == nil:
+		a.auditFile(r, action, server, path, extra)
+	case fileOutcomeUnknown(err):
+		detail := map[string]any{}
+		maps.Copy(detail, extra)
+		detail["state"] = "unknown"
+		a.auditFile(r, action, server, path, detail)
+	}
+}
+
+// fileOutcomeUnknown tells errors that leave open whether the Job changed files from refusals that name their reason.
+func fileOutcomeUnknown(err error) bool {
+	switch {
+	case errors.Is(err, placement.ErrNodeLost), errors.Is(err, placement.ErrNotAdmitted):
+		return false
+	case errors.Is(err, fileedit.ErrInterrupted), errors.Is(err, fileedit.ErrReadDamaged), errors.Is(err, context.DeadlineExceeded):
+		return true
+	}
+	var refused *apiError
+	return !errors.As(fileEditError(err), &refused)
+}
+
+// fileJobLimit is how long a deletion or small upload counts as going on after its caller stopped waiting.
+const fileJobLimit = 2 * time.Minute
+
+// noteFileChange tells the disk scan when a deletion or small upload ended, or will have ended when its outcome is unknown.
+func (a *API) noteFileChange(server string, err error) {
+	switch {
+	case err == nil:
+		a.fileChanges.Store(server, a.now())
+	case fileOutcomeUnknown(err):
+		a.fileChanges.Store(server, a.now().Add(fileJobLimit))
+	}
+}
+
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // File ops need a running or fully stopped server not held by maintenance.
@@ -581,11 +625,17 @@ func liveExperienceFile(r *http.Request, name string) bool {
 		r.URL.Query().Get("path") == naming.ExperienceConfigFile
 }
 
+var errFilesNoRoom = newError(http.StatusServiceUnavailable, "files_no_room",
+	"the server's node has no room to run the file operation now; retry once a backup or another file operation has finished")
+
+var errNodeDiskFull = newError(http.StatusServiceUnavailable, "node_disk_full",
+	"the disk of the server's node is full, or was until a few minutes ago, so the node starts no file operation; free space on that disk and retry about five minutes later").retryAfter(time.Minute)
+
 func writeFileEditError(w http.ResponseWriter, r *http.Request, err error) {
 	writeError(w, r, fileEditError(err))
 }
 
-// fileEditError returns unrecognized executor errors unchanged, which writeError hides behind 500.
+// fileEditError returns unrecognized executor errors unchanged, because writeError hides their text.
 func fileEditError(err error) error {
 	switch {
 	case errors.Is(err, fileedit.ErrNotFound):
@@ -612,9 +662,10 @@ func fileEditError(err error) error {
 	case errors.Is(err, fileedit.ErrTooManyJobs):
 		return newError(http.StatusTooManyRequests, "too_many_file_ops",
 			"too many file operations are running; wait for an existing operation to finish")
+	case errors.Is(err, placement.ErrDiskFull):
+		return errNodeDiskFull
 	case errors.Is(err, fileedit.ErrNoRoom):
-		return newError(http.StatusServiceUnavailable, "files_no_room",
-			"the server's node has no room to run the file operation now; retry once a backup or another file operation has finished")
+		return errFilesNoRoom
 	case errors.Is(err, fileedit.ErrInterrupted):
 		log.Printf("api: %v", err)
 		return newError(http.StatusServiceUnavailable, "files_interrupted",

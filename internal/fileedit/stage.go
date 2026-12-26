@@ -154,9 +154,11 @@ func (s *Stage) Put(user string, body io.Reader, size int64, want []byte) (Stage
 		return Staged{}, nil, fmt.Errorf("fileedit: create the upload stage: %w", err)
 	}
 	hold := randid.Hex(16)
-	if err := s.reserve(hold, user, size); err != nil {
+	dropped, err := s.reserve(hold, user, size)
+	if err != nil {
 		return Staged{}, nil, err
 	}
+	removeFiles(dropped)
 	st, path, _, err := stageToFile(s.Dir, body, size, size, ErrStageFull, want)
 	s.mu.Lock()
 	s.reserved -= size
@@ -193,6 +195,7 @@ func (s *Stage) Receive(user, server, path string, body io.Reader, size int64) (
 	if err != nil {
 		return Staged{}, nil, err
 	}
+	removeFiles(plan.dropped)
 
 	st, file, h, err := stageToFile(s.Dir, body, size, plan.budget, plan.exceedErr, nil)
 	s.mu.Lock()
@@ -228,6 +231,8 @@ type receivePlan struct {
 	budget    int64
 	exceedErr error
 	created   time.Time
+	// dropped are the files of idle uploads that made room, for removal after unlocking.
+	dropped []string
 }
 
 func (s *Stage) reserveReceive(id, user, server, path string, size int64, avail, total uint64) (receivePlan, error) {
@@ -237,11 +242,16 @@ func (s *Stage) reserveReceive(id, user, server, path string, size int64, avail,
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var dropped []string
+	need := max(size, 1)
+	if diskRem, _, _ := stageDiskBudget(avail, total, s.MinFree, s.reserved); need <= diskRem {
+		dropped = s.dropStaleLocked(user, need, maxUser, MaxSessionsPerUser, created)
+	}
 	plan, err := s.planReceiveLocked(user, size, maxUser, maxUnknown, avail, total)
 	if err != nil {
 		return receivePlan{}, err
 	}
-	plan.created = created
+	plan.created, plan.dropped = created, dropped
 	if s.sessions == nil {
 		s.sessions = map[string]*session{}
 	}
@@ -339,28 +349,32 @@ func newHandle(h hash.Hash, size int64) (Staged, [sha256.Size]byte) {
 	return st, sha256.Sum256([]byte(st.Token))
 }
 
-// reserve holds disk and the account's staging budget under hold until Put files the upload, so concurrent uploads cannot overcommit either.
-func (s *Stage) reserve(hold, user string, size int64) error {
+// reserve holds disk and the account's staging budget under hold until Put files the upload; the caller removes the returned files of dropped idle uploads.
+func (s *Stage) reserve(hold, user string, size int64) ([]string, error) {
 	avail, total, err := statfs(s.Dir)
 	if err != nil {
-		return fmt.Errorf("fileedit: measure the upload stage: %w", err)
+		return nil, fmt.Errorf("fileedit: measure the upload stage: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, maxUser := s.limits(total)
-	if _, used := s.userUsageLocked(user); size > maxUser-used {
-		return errStagedBytes(used, maxUser)
-	}
 	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
+	var dropped []string
+	if size <= diskRem {
+		dropped = s.dropStaleLocked(user, size, maxUser, math.MaxInt, s.now())
+	}
+	if _, used := s.userUsageLocked(user); size > maxUser-used {
+		return nil, errStagedBytes(used, maxUser)
+	}
 	if size > diskRem {
-		return stageDiskFullErr(avail, total, s.reserved, size, pct)
+		return nil, stageDiskFullErr(avail, total, s.reserved, size, pct)
 	}
 	s.reserved += size
 	if s.items == nil {
 		s.items = map[string]*stagedFile{}
 	}
 	s.items[hold] = &stagedFile{user: user, size: size, used: true}
-	return nil
+	return dropped, nil
 }
 
 // Open atomically spends the staged upload or sealed-session token; all mismatches return ErrNotStaged.

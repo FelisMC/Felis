@@ -39,6 +39,10 @@ func zipEntries(files []*zip.File) archiveWalk {
 			if strings.HasSuffix(entry.name, "/") {
 				entry.mode |= fs.ModeDir
 			}
+			if f.Method != zip.Store && f.Method != zip.Deflate && !entry.mode.IsDir() {
+				return Result{Code: CodeArchiveUnsupported, Entry: entry.name, Error: fmt.Sprintf(
+					"%s is packed with zip method %d, which cannot be read; pack it with Deflate or as tar.gz", entry.name, f.Method)}
+			}
 			if res := visit(entry); res.Code != "" {
 				return res
 			}

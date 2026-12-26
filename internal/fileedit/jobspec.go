@@ -315,7 +315,7 @@ func filesCapabilities(op string) []corev1.Capability {
 }
 
 func filesAnnotations(p JobParams) map[string]string {
-	if !p.Async {
+	if !p.Async && p.Op != OpDelete {
 		return nil
 	}
 	return map[string]string{AnnotationPath: p.Path}

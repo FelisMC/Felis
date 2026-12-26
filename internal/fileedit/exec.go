@@ -19,6 +19,7 @@ import (
 
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/safeopen"
+	"felis.lolicon.best/internal/software"
 )
 
 // World owners can upload executable plugins inside their server mount; all paths remain contained by os.Root.
@@ -75,6 +76,9 @@ const (
 	CodeDigestMismatch = "digest_mismatch"
 	// CodeProtected refuses to move the files Felis manages.
 	CodeProtected = "path_protected"
+	// CodeInterrupted reports a fault of the volume or its node, which says nothing about the path.
+	CodeInterrupted   = "files_interrupted"
+	CodeSourceChanged = "source_changed"
 )
 
 // ResultPrefix identifies compact JSON in merged stdout and stderr; readers select the last marked line.
@@ -122,9 +126,15 @@ type Result struct {
 	PaperGlobal *PaperGlobalConfig `json:"paper_global,omitempty"`
 	LogTail     *LogTailPage       `json:"log_tail,omitempty"`
 	UsedBytes   *int64             `json:"used_bytes,omitempty"`
+	// Closed counts the entries a disk scan could not open.
+	Closed int `json:"closed,omitempty"`
 	// Leftovers lists folders in which a file operation that died left temporary entries.
 	Leftovers []string `json:"leftovers,omitempty"`
 	SweepNow  bool     `json:"sweep_now,omitempty"`
+	// Deletions lists the hidden folders whose contents were being deleted.
+	Deletions []string `json:"deletions,omitempty"`
+	// Staged is how much of UsedBytes lies in the temporary files of each running operation, by stagingSuffix.
+	Staged map[string]int64 `json:"staged,omitempty"`
 	// SHA256 covers on-disk bytes before redaction, or the current file on conflict; use it as the next write's expected hash.
 	SHA256 string `json:"sha256,omitempty"`
 	// ContentSHA256 covers transmitted bytes after redaction.
@@ -140,6 +150,11 @@ type Result struct {
 	Avail int64 `json:"avail,omitempty"`
 	Files int   `json:"files,omitempty"`
 	Bytes int64 `json:"bytes,omitempty"`
+	// Grew is how many bytes the world gained, less the files that were replaced.
+	Grew int64 `json:"grew,omitempty"`
+	// Skipped and Withheld count the entries a zip leaves out.
+	Skipped  int `json:"skipped,omitempty"`
+	Withheld int `json:"withheld,omitempty"`
 }
 
 type Request struct {
@@ -224,7 +239,7 @@ func Execute(root string, req Request) (Result, error) {
 	case OpMkdir:
 		return mkdir(r, path), nil
 	case OpDelete:
-		return remove(r, path), nil
+		return remove(r, path, req), nil
 	case OpRename:
 		return rename(r, path, req.To), nil
 	case OpUpload:
@@ -328,33 +343,6 @@ func read(r *os.Root, name string) Result {
 	return Result{Content: content, SHA256: digest(b), ContentSHA256: digest(content)}
 }
 
-const (
-	propsPath       = "server.properties"
-	rconPasswordKey = "rcon.password"
-	redactedValue   = "<redacted by felis>"
-)
-
-// redactSecretProps masks RCON and forwarding secrets, which writes restore if unchanged.
-func redactSecretProps(name string, content []byte) []byte {
-	if path.Clean(name) != propsPath {
-		return content
-	}
-	var redacted bytes.Buffer
-	redacted.Grow(len(content))
-	for line := range propertyLines(content) {
-		key, value := secretProperty(line)
-		if key == "" {
-			redacted.Write(line)
-			continue
-		}
-		start := bytes.IndexByte(line, '=') + 1
-		redacted.Write(line[:start])
-		redacted.WriteString(redactedValue)
-		redacted.Write(line[start+len(value):])
-	}
-	return redacted.Bytes()
-}
-
 // write checks the expected file hash and incoming content digest before atomic replacement; it never creates parent directories.
 func write(r *os.Root, name string, content []byte, sum, expect string, createOnly bool) Result {
 	if sum != "" {
@@ -394,11 +382,27 @@ func write(r *os.Root, name string, content []byte, sum, expect string, createOn
 	res, _ = landChecked(r, name, stagingPath(OpWrite, target, ""), target, mode, func(w io.Writer) error {
 		_, err := w.Write(content)
 		return err
-	}, check)
+	}, func() Result {
+		if res := check(); res.Code != "" || len(bytes.TrimSpace(content)) > 0 {
+			return res
+		}
+		return forgetKeptSettings(r, name)
+	})
 	if res.Code == "" {
 		res.SHA256 = digest(content)
 	}
 	return res
+}
+
+// KeptSettingsDir holds the settings of the last start, without their credentials, for a start that finds them emptied by a power failure.
+const KeptSettingsDir = software.ManagedDir + "/settings"
+
+// forgetKeptSettings keeps the next start from restoring a file that is emptied on purpose.
+func forgetKeptSettings(r *os.Root, name string) Result {
+	if err := r.RemoveAll(path.Join(KeptSettingsDir, name)); err != nil {
+		return failure(err, name)
+	}
+	return Result{}
 }
 
 // landingTarget follows only contained symlinks and preserves target mode; mayExist=false rejects every existing path, including dangling links.
@@ -509,13 +513,21 @@ func upload(r *os.Root, rootPath, name string, req Request) (Result, error) {
 	if res.Code != "" {
 		return res, nil
 	}
+	replaced := fileSize(r, target)
 	if free, ok := spaceLeft(rootPath, req.StorageLeft); ok && u.Size > free {
 		return Result{Code: CodeNoSpace, Need: u.Size, Avail: free, Error: fmt.Sprintf(
 			"%s is %d bytes and the server has %d free; nothing was changed", name, u.Size, free)}, nil
 	}
-	var check func() Result
-	if !req.Overwrite {
-		check = func() Result { return checkAbsent(r, name) }
+	check := func() Result {
+		if !req.Overwrite {
+			if res := checkAbsent(r, name); res.Code != "" {
+				return res
+			}
+		}
+		if u.Size > 0 {
+			return Result{}
+		}
+		return forgetKeptSettings(r, name)
 	}
 	res, err := landChecked(r, name, stagingPath(OpUpload, target, req.OpID), target, mode, func(w io.Writer) error {
 		body, err := u.Open()
@@ -541,10 +553,22 @@ func upload(r *os.Root, rootPath, name string, req Request) (Result, error) {
 		}
 		return nil
 	}, check)
-	if err == nil && res.Code == "" && u.Landed != nil {
+	if err != nil || res.Code != "" {
+		return res, err
+	}
+	res.Grew = u.Size - replaced
+	if u.Landed != nil {
 		u.Landed()
 	}
-	return res, err
+	return res, nil
+}
+
+func fileSize(r *os.Root, name string) int64 {
+	info, err := r.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	return info.Size()
 }
 
 // sourceReader distinguishes network read errors from destination-space failures.
@@ -577,20 +601,64 @@ func mkdir(r *os.Root, name string) Result {
 	return Result{}
 }
 
-// remove deletes symlinks without following them and refuses the world root; Lstat detects missing paths that RemoveAll ignores.
-func remove(r *os.Root, name string) Result {
+// remove deletes symlinks without following them and refuses the world root; a folder is hidden first, so an interrupted deletion leaves no part of it in view.
+func remove(r *os.Root, name string, req Request) Result {
 	name = path.Clean(name)
 	if name == "." {
 		return Result{Code: CodeBadPath, Error: "the server's root folder cannot be deleted"}
 	}
-	if _, err := r.Lstat(name); err != nil {
+	info, err := r.Lstat(name)
+	if err != nil {
 		return failure(err, name)
 	}
-	if err := r.RemoveAll(name); err != nil {
+	doomed := name
+	if hidden := stagingPath(OpDelete, name, req.OpID); info.IsDir() && renameNoReplace(r, name, hidden) == nil {
+		doomed = hidden
+		syncDir(r, path.Dir(name))
+		if req.Progress != nil {
+			req.Progress(0, 0)
+		}
+	}
+	if err := removeTree(r, doomed); err != nil {
+		_ = renameNoReplace(r, doomed, name)
+		if info.IsDir() {
+			return Result{Code: CodeInterrupted, Error: err.Error()}
+		}
 		return failure(err, name)
 	}
 	syncDir(r, path.Dir(name))
 	return Result{}
+}
+
+// removeTree also deletes folders whose mode denies their owner access.
+func removeTree(r *os.Root, name string) error {
+	err := r.RemoveAll(name)
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	unlockFolders(r, name)
+	return r.RemoveAll(name)
+}
+
+func unlockFolders(r *os.Root, name string) {
+	info, err := r.Lstat(name)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	if info.Mode().Perm()&0o700 != 0o700 {
+		_ = r.Chmod(name, 0o700)
+	}
+	dir, err := r.Open(name)
+	if err != nil {
+		return
+	}
+	entries, _ := dir.ReadDir(-1)
+	dir.Close()
+	for _, entry := range entries {
+		if entry.IsDir() {
+			unlockFolders(r, path.Join(name, entry.Name()))
+		}
+	}
 }
 
 func rename(r *os.Root, from, to string) Result {
@@ -605,15 +673,18 @@ func rename(r *os.Root, from, to string) Result {
 	if res := guardMove(r, from, info); res.Code != "" {
 		return res
 	}
-	if _, err := r.Lstat(to); err == nil {
-		return Result{Code: CodeExists, Error: fmt.Sprintf("%s already exists", to)}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return failure(err, to)
+	defer lockReplacements(r)()
+	if res := checkAbsent(r, to); res.Code != "" {
+		return res
 	}
-	if err := r.Rename(from, to); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return Result{Code: CodeNotFound, Error: fmt.Sprintf("folder %s does not exist", path.Dir(to))}
-		}
+	err = renameFree(r, from, to)
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrExist):
+		return Result{Code: CodeExists, Error: fmt.Sprintf("%s already exists", to)}
+	case errors.Is(err, fs.ErrNotExist):
+		return Result{Code: CodeNotFound, Error: fmt.Sprintf("folder %s does not exist", path.Dir(to))}
+	default:
 		return failure(err, to)
 	}
 	syncDir(r, path.Dir(from))
@@ -621,8 +692,17 @@ func rename(r *os.Root, from, to string) Result {
 	return Result{}
 }
 
+// renameFree relies on the caller's check that to is free where the filesystem has no rename that refuses to replace.
+func renameFree(r *os.Root, from, to string) error {
+	err := renameNoReplace(r, from, to)
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, errors.ErrUnsupported) {
+		return r.Rename(from, to)
+	}
+	return err
+}
+
 // guardedPaths cannot be renamed because moving secret-bearing files would bypass name-based read protection.
-var guardedPaths = []string{secretConfigPath, path.Dir(secretConfigPath), propsPath}
+var guardedPaths = append([]string{secretConfigPath, path.Dir(secretConfigPath), paperBackupDir}, redactedPaths...)
 
 // guardMove compares file identity so aliases and contained symlinks cannot bypass protected-path checks.
 func guardMove(r *os.Root, from string, info fs.FileInfo) Result {
@@ -734,10 +814,17 @@ var ownWritten = func(r *os.Root, name string) error {
 	return r.Chown(name, int(naming.GameUID), int(naming.GameGID))
 }
 
-// failure maps missing paths to not_found and other filesystem errors to bad_path, including os.Root containment failures.
+var volumeFaults = []syscall.Errno{
+	syscall.EIO, syscall.EBUSY, syscall.EROFS, syscall.ESTALE, syscall.EMFILE, syscall.ENFILE, syscall.ENOMEM, syscall.ENOTEMPTY,
+}
+
+// failure maps missing paths to not_found, faults of the volume to files_interrupted and other filesystem errors to bad_path, including os.Root containment failures.
 func failure(err error, path string) Result {
 	if errors.Is(err, fs.ErrNotExist) {
 		return Result{Code: CodeNotFound, Error: fmt.Sprintf("%s does not exist", path)}
+	}
+	if slices.ContainsFunc(volumeFaults, func(fault syscall.Errno) bool { return errors.Is(err, fault) }) {
+		return Result{Code: CodeInterrupted, Error: err.Error()}
 	}
 	return Result{Code: CodeBadPath, Error: err.Error()}
 }

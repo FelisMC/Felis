@@ -125,8 +125,8 @@ func sessionStale(ss *session, now time.Time) bool {
 	return !ss.busy && !sealed && now.Sub(ss.touched) > SessionEmptyIdle
 }
 
-// dropStaleLocked drops the fewest longest-idle uploads that let the account begin one of size bytes, or none if that is not enough.
-func (s *Stage) dropStaleLocked(user string, size, maxUser int64, now time.Time) []string {
+// dropStaleLocked drops the fewest longest-idle uploads that make room for size more bytes and keep the account below maxSessions, or none if that is not enough.
+func (s *Stage) dropStaleLocked(user string, size, maxUser int64, maxSessions int, now time.Time) []string {
 	var stale []string
 	for id, ss := range s.sessions {
 		if ss.user == user && sessionStale(ss, now) {
@@ -137,7 +137,7 @@ func (s *Stage) dropStaleLocked(user string, size, maxUser int64, now time.Time)
 
 	count, used := s.userUsageLocked(user)
 	drop := 0
-	for count-drop >= MaxSessionsPerUser || size > maxUser-used {
+	for count-drop >= maxSessions || size > maxUser-used {
 		if drop == len(stale) {
 			return nil
 		}
@@ -163,7 +163,7 @@ func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, t
 	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
 	var dropped []string
 	if size <= diskRem {
-		dropped = s.dropStaleLocked(user, size, maxUser, now)
+		dropped = s.dropStaleLocked(user, size, maxUser, MaxSessionsPerUser, now)
 	}
 	count, used := s.userUsageLocked(user)
 	if count >= MaxSessionsPerUser {

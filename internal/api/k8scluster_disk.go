@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/placement"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -93,20 +94,20 @@ func (k *K8sCluster) DiskUsageTarget(ctx context.Context, name string) (DiskUsag
 	return DiskUsageTarget{Name: name, ServerUID: server.UID, PVCName: world.Claim, PVCUID: claim.UID, Node: world.Node}, nil
 }
 
-func (k *K8sCluster) PublishDiskUsage(ctx context.Context, target DiskUsageTarget, usedBytes int64, sampledAt time.Time) error {
-	if usedBytes < 0 || sampledAt.IsZero() || sampledAt.After(k.clock()) {
+func (k *K8sCluster) PublishDiskUsage(ctx context.Context, target DiskUsageTarget, scan fileedit.DiskScan, sampledAt time.Time) error {
+	if scan.UsedBytes < 0 || sampledAt.IsZero() || sampledAt.After(k.clock()) {
 		return errors.New("invalid disk usage sample")
 	}
 	return k.patchDiskUsage(ctx, target, func(old v1alpha1.DiskUsageSample, ok bool) (v1alpha1.DiskUsageSample, error) {
 		if ok && old.FailedScans == 0 && !sampledAt.After(old.SampledAt) {
 			return old, ErrConflict
 		}
-		return v1alpha1.DiskUsageSample{UsedBytes: usedBytes, Coverage: v1alpha1.DiskCoverageComplete, SampledAt: sampledAt.UTC()}, nil
+		return v1alpha1.DiskUsageSample{UsedBytes: scan.UsedBytes, Staged: scan.Staged, Coverage: v1alpha1.DiskCoverageComplete, SampledAt: sampledAt.UTC()}, nil
 	})
 }
 
-// RecordDiskUsageFailure counts a failed scan and raises the stored usage to atLeast, the bytes the scan had counted.
-func (k *K8sCluster) RecordDiskUsageFailure(ctx context.Context, target DiskUsageTarget, atLeast int64, failedAt time.Time) error {
+// RecordDiskUsageFailure counts a failed scan and raises the stored usage to the bytes that scan had counted.
+func (k *K8sCluster) RecordDiskUsageFailure(ctx context.Context, target DiskUsageTarget, scan fileedit.DiskScan, failedAt time.Time) error {
 	if failedAt.IsZero() || failedAt.After(k.clock()) {
 		return errors.New("invalid disk usage failure timestamp")
 	}
@@ -115,8 +116,8 @@ func (k *K8sCluster) RecordDiskUsageFailure(ctx context.Context, target DiskUsag
 			old = v1alpha1.DiskUsageSample{Coverage: v1alpha1.DiskCoverageNone, SampledAt: failedAt.UTC()}
 		}
 		old.FailedScans++
-		if atLeast > old.UsedBytes {
-			old.UsedBytes, old.Coverage = atLeast, v1alpha1.DiskCoveragePartial
+		if scan.UsedBytes > old.UsedBytes {
+			old.UsedBytes, old.Staged, old.Coverage = scan.UsedBytes, scan.Staged, v1alpha1.DiskCoveragePartial
 		}
 		return old, nil
 	})
@@ -164,10 +165,13 @@ func (k *K8sCluster) diskQuotaReason(ctx context.Context, server *v1alpha1.Minec
 	}
 	var claim corev1.PersistentVolumeClaim
 	err := k.c.Get(ctx, types.NamespacedName{Namespace: k.namespace, Name: server.WorldPVC()}, &claim)
-	if err != nil && !apierrors.IsNotFound(err) {
+	if apierrors.IsNotFound(err) || err == nil && claim.DeletionTimestamp != nil {
+		return "", nil
+	}
+	if err != nil {
 		return "", err
 	}
-	if claim.Status.Phase != corev1.ClaimBound || claim.DeletionTimestamp != nil {
+	if claim.Status.Phase != corev1.ClaimBound {
 		claim.UID = ""
 	}
 	return v1alpha1.DiskQuotaReason(server, claim.UID, k.clock()), nil
