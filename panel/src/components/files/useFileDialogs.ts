@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { joinPath } from "@/components/files/names";
+import { joinPath, topPaths } from "@/components/files/names";
 import { api } from "@/lib/api";
 import type { ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
-import { urlTargetPath, type FileTask, type Naming, type OpenFile } from "./serverFiles.utils";
+import { urlTargetPath, zipTargetPath, type FileTask, type Naming, type OpenFile } from "./serverFiles.utils";
 
 export function useFileDialogs({
   name,
@@ -14,6 +14,7 @@ export function useFileDialogs({
   reloadWorlds,
   load,
   runTask,
+  refreshOps,
   openCreatedFile,
   setMsg,
 }: {
@@ -24,6 +25,7 @@ export function useFileDialogs({
   reloadWorlds: () => void;
   load: (p: string, cached?: boolean) => Promise<void>;
   runTask: (request: FileTask, overwrite?: boolean) => Promise<void>;
+  refreshOps: () => void;
   openCreatedFile: (file: OpenFile) => void;
   setMsg: (msg: ActionMessage | null) => void;
 }) {
@@ -35,7 +37,7 @@ export function useFileDialogs({
   const [taskPath, setTaskPath] = useState("");
   const [sourceURL, setSourceURL] = useState("");
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
-  const taskTarget = taskDialog === "url" ? urlTargetPath(taskPath, sourceURL) : taskPath.trim();
+  const taskTarget = taskDialog === "url" ? urlTargetPath(taskPath, sourceURL) : zipTargetPath(taskPath);
 
   function ask(next: Naming) {
     setMsg(null);
@@ -81,7 +83,11 @@ export function useFileDialogs({
     if (!deleting) return;
     const p = joinPath(dir, deleting.name);
     requireWorldConfirmation([p]);
-    await api.deleteServerFile(name, p);
+    try {
+      await api.deleteServerFile(name, p);
+    } finally {
+      refreshOps();
+    }
     if (p === "server.properties") reloadWorlds();
     setMsg({ kind: "success", text: t("deleted", { path: p }) });
     void load(dir);
@@ -91,7 +97,7 @@ export function useFileDialogs({
     if (!taskTarget) throw new Error(t("name_required"));
     await runTask(
       taskDialog === "zip"
-        ? { kind: "zip", paths: [...checked], to: taskTarget }
+        ? { kind: "zip", paths: topPaths([...checked]), to: taskTarget }
         : { kind: "url", url: sourceURL.trim(), path: taskTarget },
     );
   }

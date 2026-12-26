@@ -22,8 +22,11 @@ export function topPaths(paths: readonly string[]): string[] {
 /** Must match fileedit.secretConfigPath, the file the read path refuses outright. */
 export const SECRET_CONFIG_PATH = "config/paper-global.yml";
 
+/** Files the server hands out with the proxy forwarding secret blanked. */
+export const REDACTED_SECRET_PATHS = new Set(["paper.yml", "config/legacy-backup/paper.yml.old", "config/proxy-compatible-forge.toml"]);
+
 // Renaming guarded files could bypass read protection; neither backend nor UI permits it.
-const MANAGED_PATHS = new Set([SECRET_CONFIG_PATH, "config", "server.properties"]);
+const MANAGED_PATHS = new Set([SECRET_CONFIG_PATH, "config", "server.properties", "config/legacy-backup", ...REDACTED_SECRET_PATHS]);
 
 export function isManaged(path: string): boolean {
   return MANAGED_PATHS.has(path);

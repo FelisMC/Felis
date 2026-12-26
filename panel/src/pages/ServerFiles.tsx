@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { ArrowLeft, Info, Snowflake, Square, Upload } from "lucide-react";
+import { ArrowLeft, Info, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FileActionDialogs } from "@/components/files/FileActionDialogs";
 import { FileBrowserToolbar } from "@/components/files/FileBrowserToolbar";
 import { FileEditorDialog } from "@/components/files/FileEditorDialog";
 import { FileOps } from "@/components/files/FileOps";
+import { FilesUnavailable } from "@/components/files/FilesUnavailable";
 import { FileTable } from "@/components/files/FileTable";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { UploadQueue } from "@/components/files/UploadQueue";
@@ -14,8 +15,6 @@ import { useFileActions } from "@/components/files/useFileActions";
 import { useFileDialogs } from "@/components/files/useFileDialogs";
 import { useFileEditor } from "@/components/files/useFileEditor";
 import { useFileWorldConfirmation } from "@/components/files/useFileWorldConfirmation";
-import { startFailure } from "@/components/phase.utils";
-import { PowerButton } from "@/components/PowerButton";
 import { DiskUsage } from "@/components/ResourceUsage";
 import { ErrorState, Loading, NotYours } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
@@ -39,7 +38,6 @@ export function ServerFiles() {
 
   const live = status.phase === "Running" && status.desiredState === "Running";
   const accessible = status.phase === "Stopped" || live;
-  const hibernated = status.desiredState === "Hibernated";
 
   const world = useFileWorldConfirmation(name, canManage, live);
   const { confirmed: worldConfirmed, setConfirmed: setWorldConfirmed,
@@ -76,12 +74,14 @@ export function ServerFiles() {
     dir: listing.dir,
     owned: canManage,
     accessible,
+    live,
     entries: listing.entries,
     free: listing.free,
     checked,
     setChecked,
     setMsg,
     load: listing.load,
+    refresh: listing.refresh,
     world,
     clearFolderCache: listing.clearFolderCache,
   });
@@ -109,6 +109,7 @@ export function ServerFiles() {
     reloadWorlds,
     load: listing.load,
     runTask: actions.runTask,
+    refreshOps: actions.fileOps.refresh,
     openCreatedFile: editor.openCreatedFile,
     setMsg,
   });
@@ -131,46 +132,18 @@ export function ServerFiles() {
   );
 
   function renderAccessibleFiles() {
-    if (!accessible) {
-      return (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
-            {hibernated ? <Snowflake className="h-7 w-7 text-muted-foreground/70" /> : <Square className="h-7 w-7 text-muted-foreground/70" />}
-            <div>
-              <p className="font-medium">{t(hibernated ? "hibernated_files_title" : "stopped_required_title")}</p>
-              <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-                {t(hibernated ? "hibernated_files_body" : "stopped_required_body")}
-              </p>
-            </div>
-            <PowerButton
-              name={name}
-              phase={status.phase}
-              desiredState={status.desiredState}
-              failed={startFailure(status) !== null}
-              playersOnline={status.playersOnline}
-              playerCountUnknown={status.playerCountUnknown}
-              retiring={status.retiring}
-              diskFull={status.diskFull}
-              disk={status.disk}
-              stopOnly={!hibernated}
-              onChanged={reloadStatus}
-              className="items-center"
-            />
-          </CardContent>
-        </Card>
-      );
-    }
+    if (!accessible) return <FilesUnavailable name={name} status={status} onChanged={reloadStatus} />;
     if (listing.listLoading && listing.entries === null) return <Loading />;
     if (listing.listErr) {
       return (
         <div>
-          {listing.dir !== "" && (
+          {listing.listTarget !== "" && (
             <Button variant="outline" size="sm" onClick={() => void listing.load("")}>
               <ArrowLeft className="h-3.5 w-3.5" />
               {t("back_to_root")}
             </Button>
           )}
-          <ErrorState error={listing.listErr} onRetry={() => { void listing.load(listing.dir); reloadWorlds(); }} />
+          <ErrorState error={listing.listErr} onRetry={() => { void listing.load(listing.listTarget); reloadWorlds(); }} />
         </div>
       );
     }
@@ -345,6 +318,7 @@ export function ServerFiles() {
         onSourceURLChange={dialogs.setSourceURL}
         onSubmitTask={dialogs.submitTask}
         batchDeleteOpen={dialogs.batchDeleteOpen}
+        batchDeleteWaits={!live && actions.fileOps.ops.some((op) => op.op === "delete" && op.state === "running")}
         onBatchDeleteOpenChange={dialogs.setBatchDeleteOpen}
         onDeleteChecked={actions.deleteChecked}
         paperGlobalOpen={editor.paperGlobalOpen}

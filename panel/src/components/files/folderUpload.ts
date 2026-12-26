@@ -7,6 +7,11 @@ interface FileEntry {
 }
 
 export async function droppedFiles(data: DataTransfer): Promise<{ files: File[]; paths: string[] }> {
+  // The browser empties the drop data at the first await.
+  const dropped = Array.from(data.items ?? [])
+    .filter((item) => item.kind === "file")
+    .map((item) => ({ entry: (item.webkitGetAsEntry?.() ?? null) as FileEntry | null, file: item.getAsFile() }));
+  const plain = data.items?.length ? [] : Array.from(data.files);
   const files: File[] = [];
   const paths: string[] = [];
   async function walk(entry: FileEntry, parent: string) {
@@ -24,18 +29,11 @@ export async function droppedFiles(data: DataTransfer): Promise<{ files: File[];
       for (const child of entries) await walk(child, path);
     }
   }
-  for (const item of Array.from(data.items ?? [])) {
-    if (item.kind !== "file") continue;
-    const entry = item.webkitGetAsEntry?.() as FileEntry | null;
+  for (const { entry, file } of dropped) {
     if (entry) await walk(entry, "");
-    else {
-      const file = item.getAsFile();
-      if (file) { files.push(file); paths.push(file.name); }
-    }
+    else if (file) plain.push(file);
   }
-  if (!data.items?.length) {
-    files.push(...Array.from(data.files));
-    paths.push(...files.map((file) => file.name));
-  }
+  files.push(...plain);
+  paths.push(...plain.map((file) => file.name));
   return { files, paths };
 }

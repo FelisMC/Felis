@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18next from "i18next";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { MAX_ATTEMPTS, retryDelay } from "@/lib/contextUpload";
 import { formatBytes } from "@/lib/format";
 import type { FileOpError, ServerFileEntry } from "@/lib/types";
 import { joinPath, nameTooLong, parentOf } from "./names";
@@ -43,13 +44,15 @@ interface Options {
   /** Runs with the id of each op a file sent in parts is landed by. */
   onOp?: (id: string) => void;
   beforeUpload?: (path: string) => void;
+  /** Runs when an upload was refused because another operation holds the world. */
+  onHeld?: () => void;
   /** Holds the queue: nothing new starts while it is true. */
   hold?: boolean;
   /** Bytes free on the world volume, from the latest listing. */
   free?: number | null;
 }
 
-export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold = false, free = null }: Options) {
+export function useUploads(server: string, { onLanded, onOp, beforeUpload, onHeld, hold = false, free = null }: Options) {
   const [items, setItems] = useState<UploadItem[]>([]);
   const current = useRef(items);
   current.current = items;
@@ -60,10 +63,18 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
   const cancelled = useRef<number | null>(null);
   // The session each file sent in parts went up in, by item.
   const sessions = useRef(new Map<number, { path: string; id: string }>());
-  const hooks = useRef({ onLanded, onOp, beforeUpload });
-  hooks.current = { onLanded, onOp, beforeUpload };
+  const hooks = useRef({ onLanded, onOp, beforeUpload, onHeld });
+  hooks.current = { onLanded, onOp, beforeUpload, onHeld };
   const room = useRef(free);
   room.current = free;
+  // Refusals in a row because an operation holds the world or all file operation places are taken; the queue pauses after each until there are too many.
+  const refusals = useRef(0);
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (!paused) return;
+    const timer = window.setTimeout(() => setPaused(false), retryDelay(refusals.current));
+    return () => window.clearTimeout(timer);
+  }, [paused]);
   // Folders created for this batch; a missing one clears the set, so the next attempt creates it again.
   const directories = useRef(new Set<string>());
   useEffect(() => {
@@ -123,7 +134,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
   );
 
   useEffect(() => {
-    if (hold || running.current !== null) return;
+    if (hold || paused || running.current !== null) return;
     const next = items.find((it) => it.state === "queued");
     if (!next) return;
     running.current = next.id;
@@ -162,11 +173,15 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
     sending.then(
       () => {
         settle();
+        refusals.current = 0;
         patch(next.id, { state: "done", sent: next.file.size });
         hooks.current.onLanded(next.dir);
       },
       (e: unknown) => {
         settle();
+        const held = errorCode(e) === "maintenance_in_progress";
+        const full = errorCode(e) === "too_many_file_ops";
+        if (held) hooks.current.onHeld?.();
         if (e instanceof DOMException && e.name === "AbortError") {
           if (cancelled.current === next.id) discard(next.id);
           cancelled.current = null;
@@ -174,6 +189,10 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
         } else if (errorCode(e) === "file_exists") {
           // The file appeared after the listing; one sent in parts keeps its session, so replacing it reuses the bytes already sent.
           patch(next.id, { state: "exists", sent: 0, landing: null });
+        } else if ((held || full) && refusals.current < MAX_ATTEMPTS) {
+          refusals.current += 1;
+          setPaused(true);
+          patch(next.id, { state: "queued", sent: 0, landing: null });
         } else {
           if (errorCode(e) === "not_found") directories.current.clear();
           const opError = (e as Partial<OpFailure>).opError;
@@ -187,11 +206,12 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
         }
       },
     );
-  }, [items, hold, server, patch, drop, discard, sendLarge]);
+  }, [items, hold, paused, server, patch, drop, discard, sendLarge]);
 
   // Check total queued space before sending; existing names require replace or skip.
   const add = useCallback((files: readonly File[], dir: string, entries: readonly ServerFileEntry[] | null, paths?: readonly string[]) => {
     directories.current.clear();
+    refusals.current = 0;
     const t = i18next.getFixedT(null, "files");
     let budget = room.current;
     const added = files.map((file, index): UploadItem => {
@@ -228,6 +248,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
   // requeue sends the picked items again; one the latest listing has no room for stays failed.
   const requeue = useCallback((pick: (it: UploadItem) => boolean, change: Partial<UploadItem>) => {
     const free = room.current;
+    refusals.current = 0;
     setItems((all) =>
       all.map((it) => {
         if (!pick(it)) return it;

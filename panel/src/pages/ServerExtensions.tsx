@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MessageLine } from "@/components/MessageLine";
 import { TabHeader } from "@/components/TabHeader";
 import { EmptyState, ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
+import { FilesUnavailable } from "@/components/files/FilesUnavailable";
 import { LiveWorldDialog } from "@/components/files/LiveWorldDialog";
 import { UploadQueue } from "@/components/files/UploadQueue";
 import { useFileOps } from "@/components/files/useFileOps";
@@ -19,6 +20,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { STATUS_POLL_FAST_MS, useAsync, usePolling, useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
+import { loginOwnerOnly } from "@/lib/ownership";
+import { useTier } from "@/lib/tier";
 import type { ServerExtension } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
 
@@ -27,6 +30,8 @@ const LOADER_LABELS: Record<string, string> = { bukkit: "Bukkit", paper: "Paper"
 export function ServerExtensions() {
   const { name, data: status, error: statusError, reload: reloadStatus, canManage } = useServer();
   const { t } = useTranslation("servers");
+  const { isOwner } = useTier();
+  const readOnly = loginOwnerOnly(name, isOwner);
   const live = status.phase === "Running" && status.desiredState === "Running";
   const accessible = status.phase === "Stopped" || live;
   const enabled = canManage && accessible;
@@ -40,20 +45,18 @@ export function ServerExtensions() {
   const [target, setTarget] = useState<"plugins" | "mods">("plugins");
   const input = useRef<HTMLInputElement>(null);
   const landed = useRef(false);
-  const fileOps = useFileOps(name, enabled, listing.reload);
+  const fileOps = useFileOps(name, enabled, live, listing.reload);
   const jobs = useWorldJobs(name, enabled, listing.reload);
   const held = !enabled || statusError != null || changing !== null || fileOps.running || jobs.holder !== null;
   const uploads = useUploads(name, {
     onLanded: () => { landed.current = true; },
     onOp: fileOps.ignore,
-    beforeUpload: (path) => {
-      if (held) throw new Error(t("extensions_wait"));
-      world.requireConfirmation([path]);
-    },
+    beforeUpload: (path) => world.requireConfirmation([path]),
+    onHeld: () => { jobs.refresh(); fileOps.refresh(); },
     hold: held,
   });
   const busy = held || uploads.busy;
-  useUnsavedGuard(uploads.busy);
+  useUnsavedGuard(uploads.busy, "upload");
   usePolling(reloadStatus, STATUS_POLL_FAST_MS);
   useEffect(() => {
     if (uploads.busy || !landed.current) return;
@@ -61,6 +64,12 @@ export function ServerExtensions() {
     reloadExtensions();
     reloadWorlds();
   }, [uploads.busy, reloadExtensions, reloadWorlds]);
+
+  function heldElsewhere(error: unknown) {
+    if (errorCode(error) !== "maintenance_in_progress") return;
+    jobs.refresh();
+    fileOps.refresh();
+  }
 
   function requireWritable(paths: string[]) {
     if (busy) throw new Error(t("extensions_wait"));
@@ -80,7 +89,8 @@ export function ServerExtensions() {
       setMessage({ kind: "success", text: t(entry.enabled ? "extensions_disabled_success" : "extensions_enabled_success", { filename: entry.filename }) });
       listing.reload();
     } catch (error) {
-      if (errorCode(error) === "maintenance_in_progress") jobs.refresh();
+      listing.reload();
+      heldElsewhere(error);
       setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setChanging(null);
@@ -98,7 +108,8 @@ export function ServerExtensions() {
       setMessage({ kind: "success", text: t("extensions_deleted_success", { filename: deleting.filename }) });
       listing.reload();
     } catch (error) {
-      if (errorCode(error) === "maintenance_in_progress") jobs.refresh();
+      listing.reload();
+      heldElsewhere(error);
       throw error;
     } finally {
       setChanging(null);
@@ -126,7 +137,13 @@ export function ServerExtensions() {
     if (!canManage) return <NotYours title={t("extensions_not_yours_title")} body={t("extensions_not_yours_body")} />;
     return (
       <div className="space-y-4">
-        {live && (
+        {readOnly && (
+          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t("files:login_owner_only")}
+          </p>
+        )}
+        {live && !readOnly && (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
             <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             {t("extensions_restart_hint")}
@@ -134,21 +151,25 @@ export function ServerExtensions() {
         )}
         {message && <MessageLine kind={message.kind} message={message.text} />}
         {!accessible ? (
-          <EmptyState title={t("files:stopped_required_title")} hint={t("files:stopped_required_body")} />
+          <FilesUnavailable name={name} status={status} onChanged={reloadStatus} />
         ) : (
           <Card className="overflow-hidden">
             <CardContent className="p-0">
               <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3.5 py-2.5">
-                <Select value={target} onValueChange={(value) => setTarget(value as "plugins" | "mods")} disabled={busy}>
-                  <SelectTrigger aria-label={t("extensions_upload_target")} className="w-40"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="plugins">{t("extensions_plugins")}</SelectItem>
-                    <SelectItem value="mods">{t("extensions_mods")}</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button variant="outline" disabled={busy} onClick={pickFiles}>
-                  <Upload className="h-3.5 w-3.5" />{t("extensions_upload")}
-                </Button>
+                {!readOnly && (
+                  <>
+                    <Select value={target} onValueChange={(value) => setTarget(value as "plugins" | "mods")} disabled={busy}>
+                      <SelectTrigger aria-label={t("extensions_upload_target")} className="w-40"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="plugins">{t("extensions_plugins")}</SelectItem>
+                        <SelectItem value="mods">{t("extensions_mods")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button variant="outline" disabled={busy} onClick={pickFiles}>
+                      <Upload className="h-3.5 w-3.5" />{t("extensions_upload")}
+                    </Button>
+                  </>
+                )}
                 <input
                   ref={input}
                   type="file"
@@ -246,19 +267,23 @@ export function ServerExtensions() {
                       </Link>
                     </Button>
                   )}
-                  <Button variant="outline" size="sm" disabled={busy} loading={changing === entry.path} onClick={() => void toggle(entry)}>
-                    {t(entry.enabled ? "extensions_disable" : "extensions_enable")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
-                    disabled={busy}
-                    onClick={() => { setMessage(null); setDeleting(entry); }}
-                    aria-label={t("extensions_delete_item", { filename: entry.filename })}
-                  >
-                    <Trash2 />
-                  </Button>
+                  {!readOnly && (
+                    <>
+                      <Button variant="outline" size="sm" disabled={busy} loading={changing === entry.path} onClick={() => void toggle(entry)}>
+                        {t(entry.enabled ? "extensions_disable" : "extensions_enable")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                        disabled={busy}
+                        onClick={() => { setMessage(null); setDeleting(entry); }}
+                        aria-label={t("extensions_delete_item", { filename: entry.filename })}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </>
+                  )}
                 </div>
               </article>
             ))}

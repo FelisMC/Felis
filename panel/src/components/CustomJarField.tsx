@@ -38,7 +38,7 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
   const modes: Mode[] = [...(readable ? (["existing"] as const) : []), ...(canUpload ? (["upload"] as const) : []), "path"];
   const [chosen, setChosen] = useState<Mode>(server ? "existing" : "upload");
   const mode = modes.includes(chosen) ? chosen : modes[0];
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState(!!file && !jarPathValid(path.trim()));
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
@@ -57,9 +57,14 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
   function take(next: File | null) {
     if (!onFile) return;
     onFile(next);
+    if (!next) {
+      if (path === file?.name) onPath("");
+      return;
+    }
     // The jar lands in the server's root under its own name unless another place was given.
-    if (next && (!path || path === file?.name)) onPath(next.name);
-    if (!next && path === file?.name) onPath("");
+    const target = !path || path === file?.name ? next.name : path;
+    if (target !== path) onPath(target);
+    if (!jarPathValid(target.trim())) setMoving(true);
   }
   function drag(e: DragEvent) {
     e.preventDefault();
@@ -70,7 +75,7 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
   }
 
   const replaces = !!file && jars.some((j) => j.name === path);
-  const pathInvalid = !!path && !jarPathValid(path.trim());
+  const pathInvalid = (!!path || !!file) && !jarPathValid(path.trim());
 
   function renderExistingJars() {
     if (listing.loading && !listing.data) {

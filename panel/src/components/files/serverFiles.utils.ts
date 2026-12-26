@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { joinPath, parentOf, SECRET_CONFIG_PATH } from "@/components/files/names";
+import { isWithin, joinPath, parentOf, REDACTED_SECRET_PATHS, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { holderText } from "@/components/files/useWorldJobs";
 import type { FileOp, ServerFileEntry } from "@/lib/types";
 
@@ -35,6 +35,7 @@ export const OP_FINISHED_KEY = {
   zip: "op_finished_zip",
   unzip: "op_finished_unzip",
   upload: "op_finished_upload",
+  delete: "op_finished_delete",
 } as const;
 
 export function resolveWaitTitle(
@@ -60,6 +61,7 @@ export function downloadErrorText(
 export function downloadSuccessKey(path: string): string {
   if (path === "server.properties") return "download_started_props";
   if (path === parentOf(SECRET_CONFIG_PATH)) return "download_started_config";
+  if (REDACTED_SECRET_PATHS.has(path)) return "download_started_redacted";
   return "download_started";
 }
 
@@ -105,6 +107,18 @@ export function taskTargets(request: FileTask): string[] {
     targets = [request.kind === "zip" ? request.to : request.path];
   }
   return request.kind === "transfer" && request.op === "move" ? [...targets, ...request.paths] : targets;
+}
+
+/** zipTargetPath adds the .zip ending the server requires; it is empty when path names no file. */
+export function zipTargetPath(path: string): string {
+  const target = path.trim();
+  if (target === "" || target.endsWith("/")) return "";
+  return /\.zip$/i.test(target) ? target : `${target}.zip`;
+}
+
+/** pasteRefused reports whether dir already holds one of the paths or lies inside one. */
+export function pasteRefused(paths: readonly string[], dir: string): boolean {
+  return paths.some((path) => parentOf(path) === dir || isWithin(dir, path));
 }
 
 /** urlTargetPath gives a target that names only a folder the file name of the URL; it is empty when no file name is known. */

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18next from "i18next";
-import { parentOf, sortEntries } from "@/components/files/names";
+import { joinPath, parentOf, sortEntries } from "@/components/files/names";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import type { ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
+
+interface Search {
+  dir: string;
+  query: string;
+}
 
 /** listNearest lists path, or its nearest parent that exists. */
 async function listNearest(server: string, path: string) {
@@ -47,9 +52,16 @@ export function useDirectoryListing({
 
   // Only the newest load lands so slow answers cannot overwrite a later folder click.
   const loadSeq = useRef(0);
+  const shown = useRef("");
+  const wanted = useRef(initialDir);
+  const searchShown = useRef<Search | null>(null);
+  const searchWanted = useRef<Search | null>(null);
   const load = useCallback(
     async (p: string, cached = false) => {
       const ticket = ++loadSeq.current;
+      wanted.current = p;
+      searchShown.current = null;
+      searchWanted.current = null;
       setSearching(false);
       if (!cached) folders.current.clear();
       const previous = folders.current.get(`${name}:${p}`);
@@ -67,7 +79,11 @@ export function useDirectoryListing({
         setFree(r.free_bytes ?? null);
         setDir(at);
         setSearchActive(false);
-        setChecked(new Set());
+        // Reading the folder on screen again keeps the selected entries that still exist.
+        const keep = new Set(shown.current === `${name}:${at}` ? (r.entries ?? []).map((e) => joinPath(at, e.name)) : []);
+        setChecked((all) => new Set([...all].filter((path) => keep.has(path))));
+        shown.current = `${name}:${at}`;
+        wanted.current = at;
         setMenuPath(null);
         if (at !== p) setMsg({ kind: "error", text: i18next.t("files:folder_gone", { path: p }) });
       } catch (e) {
@@ -85,6 +101,38 @@ export function useDirectoryListing({
     folders.current.clear();
   }, []);
 
+  const runSearch = useCallback(
+    async (search: Search, repeated: boolean) => {
+      const ticket = ++loadSeq.current;
+      searchWanted.current = search;
+      setSearching(true);
+      try {
+        const result = await api.searchServerFiles(name, search.dir, search.query);
+        if (ticket !== loadSeq.current) return;
+        searchShown.current = search;
+        setEntries(sortEntries(result.entries));
+        setTruncated(result.truncated);
+        setSearchActive(true);
+        const keep = new Set(repeated ? result.entries.map((e) => joinPath(search.dir, e.name)) : []);
+        setChecked((all) => new Set([...all].filter((path) => keep.has(path))));
+      } catch (e) {
+        if (ticket !== loadSeq.current) return;
+        searchWanted.current = searchShown.current;
+        setMsg({ kind: "error", text: humanizeError(e) });
+      } finally {
+        if (ticket === loadSeq.current) setSearching(false);
+      }
+    },
+    [name, setChecked, setMsg],
+  );
+
+  /** refresh reads the folder being opened or shown again after a background change, or repeats the search that replaced it. */
+  const refresh = useCallback(() => {
+    clearFolderCache();
+    if (searchWanted.current) void runSearch(searchWanted.current, true);
+    else void load(wanted.current);
+  }, [clearFolderCache, load, runSearch]);
+
   useEffect(() => () => { ++loadSeq.current; }, []);
   useEffect(() => {
     if (owned && accessible) void load(dir);
@@ -96,21 +144,8 @@ export function useDirectoryListing({
 
   async function searchFiles() {
     if (!query.trim() || searching) return;
-    const ticket = ++loadSeq.current;
-    setSearching(true);
     setMsg(null);
-    try {
-      const result = await api.searchServerFiles(name, dir, query.trim());
-      if (ticket !== loadSeq.current) return;
-      setEntries(sortEntries(result.entries));
-      setTruncated(result.truncated);
-      setSearchActive(true);
-      setChecked(new Set());
-    } catch (e) {
-      if (ticket === loadSeq.current) setMsg({ kind: "error", text: humanizeError(e) });
-    } finally {
-      if (ticket === loadSeq.current) setSearching(false);
-    }
+    await runSearch({ dir, query: query.trim() }, false);
   }
 
   return {
@@ -126,6 +161,7 @@ export function useDirectoryListing({
     searching,
     searchActive,
     load,
+    refresh,
     searchFiles,
     clearFolderCache,
   };

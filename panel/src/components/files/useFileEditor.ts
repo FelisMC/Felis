@@ -166,7 +166,7 @@ export function useFileEditor({
   }
 
   async function handleSave(overwrite = false) {
-    if (!open?.editable || saving || reloading || (!overwrite && open.conflict) || !dirty || tooLarge || invalidConfig) return;
+    if (!open?.editable || saving || reloading || (!overwrite && (open.conflict || !dirty)) || tooLarge || invalidConfig) return;
     setSaving(true);
     setMsg(null);
     setOpen({ ...open, error: null });

@@ -37,6 +37,7 @@ export function FileActionDialogs({
   onSourceURLChange,
   onSubmitTask,
   batchDeleteOpen,
+  batchDeleteWaits,
   onBatchDeleteOpenChange,
   onDeleteChecked,
   paperGlobalOpen,
@@ -80,6 +81,8 @@ export function FileActionDialogs({
   onSourceURLChange: (url: string) => void;
   onSubmitTask: () => Promise<void>;
   batchDeleteOpen: boolean;
+  /** Whether an earlier deletion still holds the stopped server. */
+  batchDeleteWaits: boolean;
   onBatchDeleteOpenChange: (open: boolean) => void;
   onDeleteChecked: () => Promise<void>;
   paperGlobalOpen: boolean;
@@ -127,7 +130,7 @@ export function FileActionDialogs({
         confirmLabel={t(taskDialog === "zip" ? "zip_create" : "from_url_start")}
         confirmVariant="default"
         onConfirm={onSubmitTask}
-        confirmDisabled={!taskTarget || (taskDialog === "url" && !sourceURL.trim()) || needsWorldConfirmation([taskTarget])}
+        confirmDisabled={!taskTarget || (taskDialog === "url" ? !sourceURL.trim() : checked.size === 0) || needsWorldConfirmation([taskTarget])}
       >
         {taskDialog === "url" && (
           <label className="grid gap-2 text-sm">
@@ -164,6 +167,7 @@ export function FileActionDialogs({
             <li key={path}>{path}</li>
           ))}
         </ul>
+        {batchDeleteWaits && <p role="status" className="text-sm text-muted-foreground">{t("batch_delete_waits")}</p>}
         {live && worldConfirmation("batch-delete-world-confirm")}
       </ConfirmDialog>
 

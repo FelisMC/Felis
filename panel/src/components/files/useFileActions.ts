@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/components/Toaster";
+import { deleteInTurn } from "@/components/files/deleteInTurn";
 import { droppedFiles } from "@/components/files/folderUpload";
 import { isWithin, joinPath, topPaths } from "@/components/files/names";
 import { opErrorText } from "@/components/files/opText";
@@ -29,12 +30,14 @@ export function useFileActions({
   dir,
   owned,
   accessible,
+  live,
   entries,
   free,
   checked,
   setChecked,
   setMsg,
   load,
+  refresh,
   world,
   clearFolderCache,
 }: {
@@ -42,12 +45,14 @@ export function useFileActions({
   dir: string;
   owned: boolean;
   accessible: boolean;
+  live: boolean;
   entries: ServerFileEntry[] | null;
   free: number | null;
   checked: ReadonlySet<string>;
   setChecked: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
   setMsg: (msg: ActionMessage | null) => void;
   load: (p: string, cached?: boolean) => Promise<void>;
+  refresh: () => void;
   world: ReturnType<typeof useFileWorldConfirmation>;
   clearFolderCache: () => void;
 }) {
@@ -80,18 +85,19 @@ export function useFileActions({
     if (op.state === "succeeded") {
       const request = taskRequests.current.get(op.id);
       if (request?.kind === "transfer" && request.op === "move") setClipboard(null);
-      void load(dir);
+      refresh();
       reloadWorlds();
       toast.success(t(OP_FINISHED_KEY[op.op]));
     } else if (op.error?.code === "file_exists" && startedHere.current.has(op.id)) {
       showConflicts(op);
-    } else if (op.error?.code !== "download_cancelled") {
+    } else if (op.error?.code !== "download_cancelled" && op.error?.code !== "file_op_cancelled") {
+      if (op.op === "delete") refresh();
       toast.error(opErrorText(op.op, op.error ?? { code: "job_failed", message: "" }));
     }
   }
 
-  const fileOps = useFileOps(name, owned && accessible, opEnded);
-  const worldJobs = useWorldJobs(name, owned && accessible, () => void load(dir));
+  const fileOps = useFileOps(name, owned && accessible, live, opEnded);
+  const worldJobs = useWorldJobs(name, owned && accessible, refresh);
   const held = worldJobs.holder;
   useEffect(() => {
     if (held !== null) clearFolderCache();
@@ -104,6 +110,10 @@ export function useFileActions({
     },
     onOp: fileOps.ignore,
     beforeUpload: (path) => requireWorldConfirmation([path]),
+    onHeld: () => {
+      worldJobs.refresh();
+      fileOps.refresh();
+    },
     hold: fileOps.running || downloading !== null || unzipping !== null || startingTask || held !== null,
     free,
   });
@@ -115,11 +125,11 @@ export function useFileActions({
     if (uploads.busy || landedCount.current === 0) return;
     const count = landedCount.current;
     landedCount.current = 0;
-    void load(dir);
+    refresh();
     reloadWorlds();
     toast.success(t("upload_batch_done", { count }));
-  }, [uploads.busy, dir, load, reloadWorlds, t, toast]);
-  useUnsavedGuard(uploads.busy);
+  }, [uploads.busy, refresh, reloadWorlds, t, toast]);
+  useUnsavedGuard(uploads.busy, "upload");
 
   // Claim file drops across the page so stray browser drops never open a tab and abort the queue.
   useEffect(() => {
@@ -147,6 +157,7 @@ export function useFileActions({
   async function addDropped(data: DataTransfer) {
     try {
       const { files, paths } = await droppedFiles(data);
+      if (files.length === 0) setMsg({ kind: "error", text: t("drop_no_files") });
       addFiles(files, paths);
     } catch (e) {
       setMsg({ kind: "error", text: humanizeError(e) });
@@ -154,7 +165,9 @@ export function useFileActions({
   }
 
   function heldElsewhere(e: unknown) {
-    if (errorCode(e) === "maintenance_in_progress") worldJobs.refresh();
+    if (errorCode(e) !== "maintenance_in_progress") return;
+    worldJobs.refresh();
+    fileOps.refresh();
   }
 
   async function unzip(p: string, overwrite: boolean) {
@@ -237,28 +250,40 @@ export function useFileActions({
   }
 
   async function deleteChecked() {
-    const paths = [...checked];
-    requireWorldConfirmation(paths);
+    const count = checked.size;
+    let left = [...checked];
+    requireWorldConfirmation(left);
     setStartingTask(true);
     try {
-      for (const path of topPaths(paths)) {
+      for (const path of topPaths(left)) {
         requireWorldConfirmation([path]);
         try {
-          await api.deleteServerFile(name, path);
+          await deleteInTurn(name, path, () => {
+            fileOps.refresh();
+            return alive.current;
+          });
         } catch (e) {
-          if (errorCode(e) !== "not_found") throw e;
+          if (errorCode(e) !== "not_found") {
+            heldElsewhere(e);
+            throw new Error(t("batch_delete_failed", { path, reason: humanizeError(e) }));
+          }
         }
-        setChecked((all) => new Set([...all].filter((p) => !isWithin(p, path))));
+        left = left.filter((p) => !isWithin(p, path));
+        setChecked(new Set(left));
       }
-      setMsg({ kind: "success", text: t("batch_deleted", { count: paths.length }) });
+      setMsg({ kind: "success", text: t("batch_deleted", { count }) });
     } finally {
       setStartingTask(false);
-      void load(dir);
       reloadWorlds();
+      fileOps.refresh();
+      await load(dir);
+      // Loading the folder leaves out selected search results from other folders.
+      setChecked(new Set(left));
     }
   }
 
-  function copyPaths(op: "copy" | "move", paths: string[]) {
+  function copyPaths(op: "copy" | "move", selection: string[]) {
+    const paths = topPaths(selection);
     setClipboard({ op, paths });
     setMsg({ kind: "success", text: t(op === "copy" ? "copied_selection" : "cut_selection", { count: paths.length }) });
   }
@@ -268,7 +293,7 @@ export function useFileActions({
     setMsg(null);
     setDownloading(p);
     try {
-      const tk = entry ? await api.downloadServerFile(name, p, entry.is_dir) : await api.downloadServerFiles(name, [...checked]);
+      const tk = entry ? await api.downloadServerFile(name, p, entry.is_dir) : await api.downloadServerFiles(name, topPaths([...checked]));
       const s = await awaitExport(tk.ticket, () => alive.current);
       if (s === null) return;
       if (s.state === "failed") {

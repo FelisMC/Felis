@@ -29,6 +29,7 @@ export function opErrorText(op: FileOp["op"], e: FileOpError): string {
       return t(e.code, { entry });
     // The Job's reason is in the message; only a deadline and a memory kill get their own words.
     case "job_failed":
+      if (op === "delete") return t("op_delete_interrupted");
       if (e.message.includes("OOMKilled")) return op === "unzip" ? t("job_out_of_memory_unzip") : t("job_out_of_memory");
       return e.message.includes("DeadlineExceeded") ? t("job_timed_out") : t("job_failed");
     case "unauthorized":

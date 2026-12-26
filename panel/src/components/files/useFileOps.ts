@@ -21,7 +21,7 @@ function countMisses(watched: ReadonlyMap<string, WatchedOp>, listed: readonly F
 }
 
 // Poll active operations and report each observed completion once, including after revisiting the page.
-export function useFileOps(server: string, enabled: boolean, onEnded: (op: FileOp) => void) {
+export function useFileOps(server: string, enabled: boolean, live: boolean, onEnded: (op: FileOp) => void) {
   const [ops, setOps] = useState<FileOp[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
@@ -71,8 +71,8 @@ export function useFileOps(server: string, enabled: boolean, onEnded: (op: FileO
   }, [enabled, read]);
 
   const unfinished = ops.filter((op) => op.state === "running");
-  // A download that is still being received blocks no other file operation.
-  const running = unfinished.some((op) => !op.receiving);
+  // A download that is still being received blocks no other file operation, and a deletion does so only on a stopped server.
+  const running = unfinished.some((op) => !op.receiving && !(live && op.op === "delete"));
   const poll = useCallback(() => void read(), [read]);
   usePolling(poll, enabled && unfinished.length > 0 ? OP_POLL_MS : null);
 

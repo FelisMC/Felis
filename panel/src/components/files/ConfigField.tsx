@@ -11,6 +11,14 @@ function fieldOptions(field: ConfigFieldSpec): string[] | null {
   return null;
 }
 
+/** Number pads on phones have no minus sign, so a field that accepts negative values keeps the full keyboard. */
+function numberPad(field: ConfigFieldSpec): "decimal" | "numeric" | undefined {
+  if (field.type !== "integer" && field.type !== "number") return undefined;
+  if (field.min === undefined || field.min < 0) return undefined;
+  if (field.type === "integer") return "numeric";
+  return field.allowMinusOne ? undefined : "decimal";
+}
+
 export function ConfigField({ field, value, onChange, problem, disabled }: {
   field: ConfigFieldSpec;
   value: string;
@@ -46,7 +54,7 @@ export function ConfigField({ field, value, onChange, problem, disabled }: {
       <Input
         {...attributes}
         value={value}
-        inputMode={field.type === "number" ? "decimal" : "numeric"}
+        inputMode={numberPad(field)}
         onChange={(event) => onChange(event.target.value)}
       />
     );

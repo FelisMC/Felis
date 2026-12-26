@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { PropertiesParseError, readProperties, setProperty } from "./properties";
 import { onSaveShortcut } from "./saveShortcut";
-import { PROPERTY_FIELDS, PROPERTY_GROUPS, propertyManaged, propertyProblem } from "./serverPropertiesFields";
+import { PROPERTY_FIELDS, PROPERTY_GROUPS, propertyManaged, propertyOptions, propertyProblem } from "./serverPropertiesFields";
 
 const TextFileEditor = lazy(() => import("./TextFileEditor").then((m) => ({ default: m.TextFileEditor })));
 
@@ -60,21 +60,19 @@ export function ServerPropertiesEditor({ server, value, original, onChange, onSa
     if (managed) {
       return <Input {...attributes} value={current ?? ""} placeholder={t("properties_unset")} readOnly />;
     }
-    let options: readonly string[] | null = null;
-    if (field.type === "boolean") options = ["true", "false"];
-    else if (field.type === "enum") options = field.options;
-    if (options) {
+    const options = propertyOptions(field, current);
+    if (options.length > 0) {
       return (
         <Select value={current === undefined ? "unset" : `value:${current}`} onValueChange={(next) => update(field.key, next.slice(6))} disabled={disabled}>
           <SelectTrigger {...attributes}><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="unset" disabled>{t("properties_unset")}</SelectItem>
-            {current !== undefined && !options.includes(current) && (
+            {current !== undefined && !options.some((option) => option.value === current) && (
               <SelectItem value={`value:${current}`}>{t("properties_current_value", { value: current || t("properties_empty_value") })}</SelectItem>
             )}
             {options.map((option) => (
-              <SelectItem key={option} value={`value:${option}`}>
-                {/^[0-4]$/.test(option) ? option : t(`properties_option_${option}`)}
+              <SelectItem key={option.value} value={`value:${option.value}`}>
+                {/^[0-4]$/.test(option.name) ? option.name : t(`properties_option_${option.name}`)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -97,7 +95,7 @@ export function ServerPropertiesEditor({ server, value, original, onChange, onSa
         {...attributes}
         value={current ?? ""}
         placeholder={t("properties_unset")}
-        inputMode={field.type === "integer" ? "numeric" : undefined}
+        inputMode={field.type === "integer" && field.min >= 0 ? "numeric" : undefined}
         onChange={(event) => update(field.key, event.target.value)}
       />
     );
@@ -107,7 +105,7 @@ export function ServerPropertiesEditor({ server, value, original, onChange, onSa
     if (mode === "text") {
       return (
         <Suspense fallback={<Loading />}>
-          <TextFileEditor path="server.properties" value={value} label={t("file_content")} onChange={onChange} onSave={onSave} />
+          <TextFileEditor path="server.properties" value={value} label={t("file_content")} onChange={onChange} onSave={onSave} readOnly={disabled} />
         </Suspense>
       );
     }

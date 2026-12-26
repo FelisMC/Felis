@@ -58,6 +58,7 @@ export function YamlConfigEditor({ path, value, original, onChange, onSave, onVa
             label={t("file_content")}
             onChange={(text) => { if (!disabled) onChange(text); }}
             onSave={() => { if (!disabled) onSave(); }}
+            readOnly={disabled}
           />
         </Suspense>
       );

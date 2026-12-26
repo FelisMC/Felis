@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
+import { RetryNote } from "@/components/RetryNote";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -63,14 +63,16 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
       const rec = info.builds.find((b) => b.recommended) ?? info.builds[0];
       next = { ...next, build: rec?.id ?? "" };
     }
-    if (next.java === 0 || next.java < info.requiredJava) {
-      next = { ...next, java: (info.java ?? 0) as Runtime | 0 };
+    const java = (info.java ?? 0) as Runtime | 0;
+    if (next.java !== java && (next.java === 0 || next.java < info.requiredJava)) {
+      next = { ...next, java };
     }
     if (next !== value) onChange(next);
   }, [info, value, onChange]);
 
   function pickType(next: SoftwareType) {
     if (next === value.type) return;
+    onJarFile?.(null);
     onChange({ ...EMPTY_SOFTWARE, type: next, java: next === "custom" ? 21 : 0 });
   }
 
@@ -132,12 +134,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
             {t("software_show_unstable")}
           </label>
           {!!versions.error && (
-            <div role="alert" className="flex items-center justify-between gap-3 text-xs text-destructive">
-              <span>{t("software_version_failed", { reason: humanizeError(versions.error) })}</span>
-              <Button variant="outline" size="sm" className="shrink-0" onClick={versions.reload}>
-                {t("common:try_again")}
-              </Button>
-            </div>
+            <RetryNote message={t("software_version_failed", { reason: humanizeError(versions.error) })} onRetry={versions.reload} />
           )}
         </div>
       )}
@@ -199,7 +196,11 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
               ))}
             </SelectContent>
           </Select>
-          {info && <p className="text-xs text-muted-foreground">{t("software_java_requirement", { version: info.requiredJava })}</p>}
+          {info && (
+            <p className={cn("text-xs", info.java ? "text-muted-foreground" : "text-destructive")}>
+              {t(info.java ? "software_java_requirement" : "software_java_unavailable", { version: info.requiredJava })}
+            </p>
+          )}
         </div>
       )}
 
@@ -216,7 +217,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
           </p>
         )
       )}
-      {!!detail.error && <p role="alert" className="text-xs text-destructive">{humanizeError(detail.error)}</p>}
+      {!!detail.error && <RetryNote message={humanizeError(detail.error)} onRetry={detail.reload} />}
     </div>
   );
 }

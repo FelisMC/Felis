@@ -17,7 +17,7 @@ import { holderText } from "@/components/files/useWorldJobs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import type { FileTask, Naming } from "./serverFiles.utils";
+import { pasteRefused, type FileTask, type Naming } from "./serverFiles.utils";
 
 export function FileBrowserToolbar({
   dir,
@@ -75,6 +75,7 @@ export function FileBrowserToolbar({
   const { t } = useTranslation("files");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const pasteBlocked = clipboard !== null && pasteRefused(clipboard.paths, dir);
 
   return (
     <>
@@ -239,12 +240,13 @@ export function FileBrowserToolbar({
           <Button
             size="sm"
             variant="outline"
-            disabled={changing || listLoading}
+            disabled={changing || listLoading || pasteBlocked}
             onClick={() => onBeginTask({ kind: "transfer", op: clipboard.op, paths: clipboard.paths, to: dir })}
           >
             {t("paste_count", { count: clipboard.paths.length })}
           </Button>
         )}
+        {!readOnly && pasteBlocked && <p className="w-full text-xs text-muted-foreground">{t("paste_same_folder")}</p>}
       </div>
 
       {checked.size > 0 && (

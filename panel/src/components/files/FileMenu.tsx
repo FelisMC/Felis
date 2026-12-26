@@ -39,6 +39,7 @@ export function FileMenu({ name, open, onOpenChange, actions }: {
     {open && createPortal(<div ref={menu} role="menu" aria-label={t("more_item", { name })}
       style={{ right: Math.max(8, window.innerWidth - (anchor?.right ?? window.innerWidth - 8)), top, maxHeight: window.innerHeight - top - 8 }}
       className="fixed z-50 grid min-w-44 overflow-y-auto rounded-md border border-border bg-background p-1 shadow-lg"
+      onMouseDown={(e) => e.preventDefault()}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && e.relatedTarget !== trigger.current) onOpenChange(false); }}
       onKeyDown={(e) => {
         if (e.key === "Escape") { e.stopPropagation(); onOpenChange(false); trigger.current?.focus(); }

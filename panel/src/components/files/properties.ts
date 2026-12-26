@@ -41,7 +41,8 @@ function decode(value: string): string {
 }
 
 function encode(value: string, key = false): string {
-  return value.replace(/[\\\u0000-\u0020:=#!]/g, (char, index: number) => {
+  // Minecraft before 1.20 reads the file as ISO-8859-1, so other characters are written as escapes.
+  return value.replace(/[\\\u0000-\u0020:=#!\u007f-\uffff]/g, (char, index: number) => {
     switch (char) {
       case "\\": return "\\\\";
       case "\t": return "\\t";

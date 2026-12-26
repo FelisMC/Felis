@@ -9,7 +9,8 @@ type PropertyField = {
 } & (
   | { type: "boolean" }
   | { type: "integer"; min: number; max: number }
-  | { type: "enum"; options: readonly string[] }
+  /** `numbered`: Minecraft before 1.14 stores the position of the option in place of its name. */
+  | { type: "enum"; options: readonly string[]; numbered?: boolean }
   | { type: "text"; multiline?: boolean }
 );
 
@@ -17,8 +18,8 @@ const MAX_INT = 2147483647;
 const MIN_INT = -2147483648;
 
 export const PROPERTY_FIELDS: readonly PropertyField[] = [
-  { key: "difficulty", group: "game", type: "enum", options: ["peaceful", "easy", "normal", "hard"] },
-  { key: "gamemode", group: "game", type: "enum", options: ["survival", "creative", "adventure", "spectator"] },
+  { key: "difficulty", group: "game", type: "enum", options: ["peaceful", "easy", "normal", "hard"], numbered: true },
+  { key: "gamemode", group: "game", type: "enum", options: ["survival", "creative", "adventure", "spectator"], numbered: true },
   { key: "force-gamemode", group: "game", type: "boolean" },
   { key: "hardcore", group: "game", type: "boolean" },
   { key: "allow-flight", group: "game", type: "boolean" },
@@ -74,9 +75,22 @@ export function propertyManaged(field: PropertyField, server: string): boolean {
   return field.managed === "platform" || (field.managed === "login" && server === "login");
 }
 
+function optionValues(field: PropertyField, current: string | undefined): readonly string[] {
+  if (field.type === "boolean") return ["true", "false"];
+  if (field.type !== "enum") return [];
+  const positions = field.options.map((_, index) => String(index));
+  return field.numbered && current !== undefined && positions.includes(current) ? positions : field.options;
+}
+
+/** The choices of a boolean or enum property, in the notation the file already uses. */
+export function propertyOptions(field: PropertyField, current: string | undefined): { value: string; name: string }[] {
+  const names = optionValues(field, undefined);
+  return optionValues(field, current).map((value, index) => ({ value, name: names[index] }));
+}
+
 export function propertyProblem(field: PropertyField, value: string): "boolean" | "integer" | "enum" | "sha1" | "uuid" | undefined {
   if (field.type === "boolean" && value !== "true" && value !== "false") return "boolean";
-  if (field.type === "enum" && !field.options.includes(value)) return "enum";
+  if (field.type === "enum" && !optionValues(field, value).includes(value)) return "enum";
   if (field.type === "integer" && (!/^[+-]?\d+$/.test(value) || Number(value) < field.min || Number(value) > field.max)) return "integer";
   if (field.key === "resource-pack-sha1" && value !== "" && !/^[\da-f]{40}$/i.test(value)) return "sha1";
   if (field.key === "resource-pack-id" && value !== "" && !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)) return "uuid";

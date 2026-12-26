@@ -10,6 +10,8 @@ export const OP_POLL_MS = 2000;
 export const MAX_OP_MISSES = 5; // missed reads of the ops list before an op counts as lost
 const STALE_SESSION_MS = 5 * 60 * 1000; // idle time before a remembered session may be given back; younger ones may still be sending
 
+const GIVEN_UP = 0; // `touched` of a cancelled session the server may still hold
+
 const KEY_PREFIX = "felis-file-upload:";
 
 interface Remembered {
@@ -44,7 +46,7 @@ function recalled(server: string, path: string, file: File): Remembered | null {
   try {
     const raw = storage()?.getItem(keyOf(server, path));
     const r = raw ? (JSON.parse(raw) as Remembered) : null;
-    return r && r.id && r.size === file.size && r.modified === file.lastModified ? r : null;
+    return r && r.id && r.touched !== GIVEN_UP && r.size === file.size && r.modified === file.lastModified ? r : null;
   } catch {
     return null;
   }
@@ -74,31 +76,44 @@ export function forgetSession(server: string, path: string) {
   }
 }
 
-/** Cancels and forgets a session; a busy part is waited out, and an undeletable session is dropped by the server after 6 idle hours. */
+const sessionGone = new Set(["upload_not_found", "not_found"]);
+
+// Cancels a session and forgets it once the server no longer holds it.
+async function dropSession(server: string, path: string, id: string) {
+  try {
+    await api.deleteServerFileUpload(server, id);
+  } catch (e) {
+    if (!sessionGone.has(errorCode(e) ?? "")) throw e;
+  }
+  // A newer upload to the same path may have replaced the note.
+  if (rememberedAll().some((r) => r.id === id)) forgetSession(server, path);
+}
+
+/** Cancels a session; one that could not be cancelled stays remembered as given up, so its place is returned when it is needed. */
 export async function discardSession(server: string, path: string, id: string) {
-  forgetSession(server, path);
+  const held = rememberedAll().find((r) => r.id === id);
+  if (held) remember({ ...held, touched: GIVEN_UP });
   for (let n = 1; n <= 3; n++) {
     try {
-      await api.deleteServerFileUpload(server, id);
+      await dropSession(server, path, id);
       return;
     } catch (e) {
-      if (errorCode(e) !== "upload_busy") return;
-      await wait(retryDelay(n));
+      if (!isTransient(e)) return;
+      await wait(retryDelay(n, e));
     }
   }
 }
 
-// Cancels remembered sessions that have not sent a part lately; reports whether any was still held.
+// Cancels remembered sessions that have not sent a part lately; reports whether any place was returned.
 async function dropStale(): Promise<boolean> {
   let freed = false;
   for (const r of rememberedAll()) {
     if (Date.now() - r.touched < STALE_SESSION_MS) continue;
-    forgetSession(r.server, r.path);
     try {
-      await api.deleteServerFileUpload(r.server, r.id);
+      await dropSession(r.server, r.path, r.id);
       freed = true;
     } catch {
-      /* gone already */
+      /* still remembered for the next try */
     }
   }
   return freed;
@@ -161,12 +176,12 @@ export async function sendInParts(server: string, path: string, file: File, opts
         throw e;
       }
       if (++failures >= MAX_ATTEMPTS) throw e;
-      await wait(retryDelay(failures), signal);
+      await wait(retryDelay(failures, e), signal);
       offset = null;
     }
   }
   opts.beforeCommit?.();
-  return commit(server, path, id!, opts.overwrite, signal);
+  return commit(server, id!, opts.overwrite, signal);
 }
 
 // Four sessions per account is the server's bound; on too_many_uploads this browser's stale sessions are given back first.
@@ -214,34 +229,14 @@ async function holdsTheFile(
   return start === at.received;
 }
 
-// After a lost commit reply, a busy or landed session reveals the created op.
-async function commit(
-  server: string,
-  path: string,
-  id: string,
-  overwrite: boolean,
-  signal?: AbortSignal,
-): Promise<FileOp> {
-  let lost = false;
+// The server answers a repeated commit with the operation the first one started.
+async function commit(server: string, id: string, overwrite: boolean, signal?: AbortSignal): Promise<FileOp> {
   for (let failures = 1; ; failures++) {
     try {
       return (await api.commitServerFileUpload(server, id, overwrite)).op;
     } catch (e) {
-      const c = errorCode(e);
-      if (lost && (c === "maintenance_in_progress" || c === "upload_busy" || c === "upload_not_found")) {
-        const { ops } = await api.listServerFileOps(server);
-        const op = ops.find(
-          (o) => o.op === "upload" && o.path === path && (c === "upload_not_found" || o.state === "running"),
-        );
-        if (op) return op;
-        if (c === "upload_not_found") throw e;
-      } else if (isTransient(e)) {
-        lost = true;
-      } else {
-        throw e;
-      }
-      if (failures >= MAX_ATTEMPTS) throw e;
-      await wait(retryDelay(failures), signal);
+      if (!isTransient(e) || failures >= MAX_ATTEMPTS) throw e;
+      await wait(retryDelay(failures, e), signal);
     }
   }
 }
@@ -255,14 +250,17 @@ export interface WatchOptions {
 export async function watchOp(server: string, id: string, opts: WatchOptions = {}): Promise<FileOp> {
   let failures = 0;
   let misses = 0;
+  let pause = OP_POLL_MS;
   for (;;) {
-    await wait(failures > 0 ? retryDelay(failures) : OP_POLL_MS, opts.signal);
+    await wait(pause, opts.signal);
     let ops: FileOp[];
     try {
       ops = (await api.listServerFileOps(server)).ops;
       failures = 0;
+      pause = OP_POLL_MS;
     } catch (e) {
       if (!isTransient(e) || ++failures >= MAX_ATTEMPTS) throw e;
+      pause = retryDelay(failures, e);
       continue;
     }
     const op = ops.find((o) => o.id === id);

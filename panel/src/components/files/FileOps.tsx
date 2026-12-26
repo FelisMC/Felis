@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { AlertCircle, CheckCircle2, FileArchive, Loader2, Upload, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileArchive, Loader2, Trash2, Upload, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
 import { humanizeError } from "@/lib/api";
@@ -8,6 +8,8 @@ import type { FileOp } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { opErrorText } from "./opText";
 
+const OP_ICONS: Partial<Record<FileOp["op"], LucideIcon>> = { upload: Upload, delete: Trash2 };
+
 interface Props {
   ops: readonly FileOp[];
   /** Why the latest read of the ops failed, if it did. */
@@ -15,7 +17,7 @@ interface Props {
   onDismiss: (id: string) => void;
   /** Opens the list of files an extraction stopped short of replacing. */
   onConflicts: (op: FileOp) => void;
-  /** Ends a download from a URL that is still receiving. */
+  /** Ends a download from a URL that is still receiving, or an operation that has not started. */
   onCancel: (id: string) => void;
 }
 
@@ -55,15 +57,18 @@ interface OpRowProps {
 function OpRow({ op, onDismiss, onConflicts, onCancel }: OpRowProps) {
   const { t } = useTranslation("files");
   const title = t(`op_${op.op}`, { path: op.path });
-  const Kind = op.op === "upload" ? Upload : FileArchive;
+  const Kind = OP_ICONS[op.op] ?? FileArchive;
   const counted = op.total > 0;
   const percent = counted ? Math.min(100, Math.floor((op.done * 100) / op.total)) : 0;
   const failure = op.error ?? { code: "job_failed", message: "" };
   const conflicts = op.state === "failed" && failure.code === "file_exists" && op.op !== "upload";
+  const waiting = op.state === "running" && op.op !== "delete" && !op.receiving && op.done === 0 && op.total === 0;
 
   let status: string;
   if (op.state === "running" && counted) {
     status = t("op_progress", { done: formatBytes(op.done), total: formatBytes(op.total), percent });
+  } else if (op.state === "running" && op.op === "delete") {
+    status = t("op_deleting");
   } else if (op.state === "running") {
     status = op.done > 0 ? t("op_progress_unsized", { done: formatBytes(op.done) }) : t("op_preparing");
   } else if (op.state === "succeeded") {
@@ -102,6 +107,12 @@ function OpRow({ op, onDismiss, onConflicts, onCancel }: OpRowProps) {
           >
             {status}
           </p>
+          {op.state === "succeeded" && !!op.skipped && (
+            <p className="mt-0.5 text-xs text-muted-foreground">{t("op_zip_skipped", { count: op.skipped })}</p>
+          )}
+          {op.state === "succeeded" && !!op.withheld && (
+            <p className="mt-0.5 text-xs text-muted-foreground">{t("op_zip_withheld", { count: op.withheld })}</p>
+          )}
           {op.state === "failed" && failure.recovery_paths && failure.recovery_paths.length > 0 && (
             <ul aria-label={t("recovery_paths")} className="mt-1 grid gap-1 break-all font-mono text-xs">
               {failure.recovery_paths.map((path) => <li key={path}>{path}</li>)}
@@ -126,9 +137,9 @@ function OpRow({ op, onDismiss, onConflicts, onCancel }: OpRowProps) {
             </div>
           )}
         </div>
-        {op.receiving && (
+        {(op.receiving || waiting) && (
           <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={onCancel}>
-            {t("op_cancel")}
+            {t(op.receiving ? "op_cancel" : "op_cancel_waiting")}
           </Button>
         )}
         {op.state !== "running" && (

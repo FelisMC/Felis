@@ -152,6 +152,13 @@ describe("local property editing", () => {
     expect(getProperty(want, "unknown")).toBe("value");
   });
 
+  // Properties.load(InputStream), used by Minecraft before 1.20, decodes the bytes as ISO-8859-1.
+  it("writes a world folder name that older versions read unchanged", () => {
+    const saved = setProperty("level-name=world\n", "level-name", "我的世界");
+    const asOldVersion = new TextDecoder("latin1").decode(new TextEncoder().encode(saved));
+    expect(getProperty(asOldVersion, "level-name")).toBe("我的世界");
+  });
+
   it("escapes a new key so separators and comment indicators cannot create extra properties", () => {
     const key = " #name!:=\t\\";
     const want = "\\ \\#name\\!\\:\\=\\t\\\\=value";
