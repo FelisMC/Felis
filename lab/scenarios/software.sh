@@ -41,7 +41,7 @@ tried() {
 }
 
 pod_field() { root "$h" "k3s kubectl -n minecraft get pod $1-0 -o jsonpath='{$2}'" 2>/dev/null; }
-console_of() { root "$h" "k3s kubectl -n minecraft logs $1-0 -c minecraft --tail=40000" > "$OUT/console-$1.txt" 2>&1; }
+console_of() { root "$h" "k3s kubectl -n minecraft logs $1-0 -c minecraft --tail=40000" > "$OUT/console-$1.txt" 2>&1 || client latest_log "$1" > "$OUT/console-$1.txt" 2>&1; }
 forwarding_of() { felis api main GET "/api/v1/servers/$1/status" | head -1 | jq -r .software.forwarding; }
 
 names_itself() {
@@ -333,14 +333,14 @@ group_change() {
 group_jump() {
   local older name
   : > "$LAB/empty.json"
-  for older in 1.12.2 1.16.5; do
+  for older in 1.12.2 1.13.2 1.16.5; do
     name="jump-${older//./-}"
     say "Paper $older to 1.20.4"
     must "create Paper $older" client make "$name" paper "$older" memory=3Gi || continue
     started "$name" "Paper $older" || continue
-    check "LabAnna becomes an operator" client run "$name" 'op LabAnna'
+    check "an existing account becomes an operator" client run "$name" 'op Notch'
     check "Paper $older stops" client down "$name"
-    check "the operator list names her" client operators "$name" LabAnna
+    check "the operator list names the account" client operators "$name" Notch
     check "the operator list is replaced by an empty file" client upload "$name" ops.json "$LAB/empty.json"
     becomes "$name" paper 1.20.4 || continue
     check "LabAnna enters at the first start after the change" client enter "$name" LabAnna 765

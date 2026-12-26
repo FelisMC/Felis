@@ -59,7 +59,7 @@ check "a wrong encryption key is refused" node_refuses "$(configure lab-secret-k
 check "configure the bucket with the old key" node_task "$(configure lab-secret-key "$key")"
 check "the rebuild ends well" node_task '{"action":"restore-host","params":{"takeOver":"true","force":"false"},"confirmMaintenance":true}' 1500
 cp "$OUT/last.txt" "$OUT/rebuild.txt"
-check "the rebuild says which server had no backup" grep 'never: no backup was recorded' "$OUT/rebuild.txt"
+check "the rebuild says which server had no backup" grep 'never: no backup of its present owner was recorded' "$OUT/rebuild.txt"
 check "the old Owner signs in" signed_in 300
 check "the server is there and stopped" felis wait alpha Stopped 60
 check "the server that never ran is there" felis api main GET /api/v1/servers/never/status
@@ -80,3 +80,15 @@ use_host new
 check "the new host's Owner" signed_in 60
 check "the new host copies to the bucket" synced
 check "doctor on the new host" within 420 doctor new
+
+say "the new host is rebuilt again"
+two_backups() { backups_of alpha | jq -e 'map(select(.status == "present")) | length >= 2'; }
+check "a world that only the new host has" felis put alpha marker.txt "from the new host"
+check "stop and back up every world there" node_task '{"action":"backup-now","params":{"all":"true","stop":"true"},"confirmMaintenance":true}' 600
+check "both backups are listed" within 120 two_backups
+check "the second rebuild ends well" node_task '{"action":"restore-host","params":{"takeOver":"false","force":"true"},"confirmMaintenance":true}' 1500
+check "the Owner signs in again" signed_in 300
+check "the world comes from the bucket's backup" felis expect alpha marker.txt "from the old host"
+check "the backup made on this host is still listed" within 120 two_backups
+check "the server runs again" awake alpha 600
+check "doctor after the second rebuild" within 420 doctor new

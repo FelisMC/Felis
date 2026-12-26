@@ -2274,7 +2274,7 @@
     "test": "TestScheduledRestartWaitsForABusyWorldWithTheServerRunning",
     "file": "internal/api/schedule_restart.go",
     "old": "case errors.Is(err, ErrMaintenanceInProgress):\n\t\treturn a.waitTurn(ctx, s, pos)",
-    "new": "case errors.Is(err, ErrMaintenanceInProgress):\n\t\treturn a.failRun(ctx, s, pos, prefix)"
+    "new": "case errors.Is(err, ErrMaintenanceInProgress):\n\t\treturn a.failRun(ctx, s, pos, \"the world is busy\")"
   },
   {
     "name": "TestASlowServerDoesNotHoldUpAnother in schedule_pass.go",
@@ -3985,6 +3985,24 @@
     "file": "cmd/felis/initforwarding.go",
     "old": "if err := yaml.Unmarshal(raw, &root, exactNumbers); err != nil {",
     "new": "if err := yaml.Unmarshal(raw, &root); err != nil {"
+  },
+  {
+    "name": "TestAnUpgradedPaperKnowsEveryBlockInTheAntiXrayLists in initforwarding.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradedPaperKnowsEveryBlockInTheAntiXrayLists",
+    "file": "cmd/felis/initforwarding.go",
+    "old": "\t\t\tblocks[i] = present\n",
+    "new": "\t\t\t_, _ = i, present\n"
+  },
+  {
+    "name": "TestAnUpgradedPaperKnowsEveryBlockInTheAntiXrayLists in initforwarding.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradedPaperKnowsEveryBlockInTheAntiXrayLists",
+    "file": "cmd/felis/initforwarding.go",
+    "old": "\tif err := renameOldBlocks(dataDir, spec); err != nil {",
+    "new": "\tif secret == \"\" {\n\t\treturn writeSoftwareForwarding(dataDir, spec, secret)\n\t}\n\tif err := renameOldBlocks(dataDir, spec); err != nil {"
   },
   {
     "name": "TestOnlyABackupWaitsForABackupThatHasCopiedTheWorld in schedulerunner.go",

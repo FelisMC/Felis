@@ -266,6 +266,10 @@ def upload(name, path, file):
         sys.exit("the server stored something else")
 
 
+def latest_log(name):
+    print(read(name, "logs/latest.log").decode(errors="replace"))
+
+
 def log_has(name, want):
     text = read(name, "logs/latest.log").decode(errors="replace")
     found = [line for line in text.splitlines() if re.search(want, line, re.I)]
@@ -1065,7 +1069,7 @@ def undo(name, player, kind, action, target, value="", world="", refusable=""):
 
 
 commands = {f.__name__: f for f in (
-    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, crashed_and_back, ended, folder, upload, log_has, log_lacks, operators,
+    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, crashed_and_back, ended, folder, upload, latest_log, log_has, log_lacks, operators,
     backup, restore, run, typed, mark, marked, answers, protocol, listed, enter, refused, chat_key, bungeecord, identity, change, ban_needs_stop, ban_in_game,
     grant, visible, undo, entries)}
 if __name__ == "__main__":
