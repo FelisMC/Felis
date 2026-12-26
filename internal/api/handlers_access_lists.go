@@ -40,7 +40,7 @@ var (
 	errPlayerNotJoined = newError(http.StatusNotFound, "joined_player_not_found",
 		"no player with this name has joined this server")
 	errBanNeedsStop = newError(http.StatusConflict, "ban_needs_stop",
-		"while the server runs it can only ban or pardon players it has seen recently; stop the server to change this player's ban")
+		"the running server has not seen this player recently, or it kept the player's temporary ban; stop the server to change this player's ban")
 	errAccessServerStarted = newError(http.StatusConflict, "server_transitioning",
 		"the server started while the change was prepared; try again")
 )
@@ -194,11 +194,18 @@ func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := changeContext(r)
 	defer cancel()
 	changed, applied, err := a.changeWhitelist(ctx, name, &edit)
+	detail := map[string]any{"mc_uuid": edit.target.UUID, "player": edit.target.Name}
 	if err != nil {
+		if changed {
+			detail["state"] = "unknown"
+			a.auditDetail(r, "access.whitelist."+string(edit.action), name, detail)
+		}
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditDetail(r, "access.whitelist."+string(edit.action), name, map[string]any{"mc_uuid": edit.target.UUID, "player": edit.target.Name})
+	if changed {
+		a.auditDetail(r, "access.whitelist."+string(edit.action), name, detail)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": name, "action": edit.action, "player": edit.target, "changed": changed, "applied": applied,
 	})
@@ -211,7 +218,7 @@ func (a *API) changeWhitelist(ctx context.Context, name string, edit *accessEdit
 	for range accessEditAttempts {
 		edited, err := a.editAccessList(ctx, name, whitelistFile, change)
 		if err != nil && applied == "" {
-			return false, "", err
+			return edited, "", err
 		}
 		if err != nil {
 			log.Printf("access: check the whitelist of %s after a change: %v", name, err)
@@ -280,11 +287,18 @@ func (a *API) handleAccessBan(w http.ResponseWriter, r *http.Request) {
 	changed, err := a.editAccessList(ctx, name, banListFile, func(l *accessList) (bool, error) {
 		return edit.apply(l, entry)
 	})
+	detail := map[string]any{"mc_uuid": edit.target.UUID, "player": edit.target.Name}
 	if err != nil {
+		if changed {
+			detail["state"] = "unknown"
+			a.auditDetail(r, "access.ban."+string(edit.action), name, detail)
+		}
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditDetail(r, "access.ban."+string(edit.action), name, map[string]any{"mc_uuid": edit.target.UUID, "player": edit.target.Name})
+	if changed {
+		a.auditDetail(r, "access.ban."+string(edit.action), name, detail)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": name, "action": edit.action, "player": edit.target, "changed": changed, "applied": appliedNextStart,
 	})
@@ -304,15 +318,43 @@ func (a *API) banLive(w http.ResponseWriter, r *http.Request, name string, edit 
 	}
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	out, ok := a.runAccessCommand(ctx, w, r, name, string(edit.action)+" "+player)
+	run := func(action accessAction) (string, bool) {
+		return a.runAccessCommand(ctx, w, r, name, string(action)+" "+player,
+			accessAudit{"access.ban." + string(action), map[string]any{"mc_uuid": edit.target.UUID, "player": player}})
+	}
+	out, ok := run(edit.action)
 	if !ok {
 		return
 	}
+	if edit.adding && commandChangedNothing(out) {
+		list, _, err := a.readAccessList(ctx, name, banListFile)
+		if err != nil {
+			writeFileEditError(w, r, err)
+			return
+		}
+		// The game refuses to ban a listed player again, even when that ban has an end.
+		if old, _ := list.find(edit.target.UUID); old.temporary() {
+			if out, ok = replaceBan(run); !ok {
+				return
+			}
+			if commandChangedNothing(out) {
+				writeError(w, r, errBanNeedsStop)
+				return
+			}
+		}
+	}
 	edit.target.Name = player
-	a.auditDetail(r, "access.ban."+string(edit.action), name, map[string]any{"mc_uuid": edit.target.UUID, "player": player})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "action": edit.action, "player": edit.target, "changed": true, "applied": appliedLive, "output": out,
+		"name": name, "action": edit.action, "player": edit.target, "changed": !commandChangedNothing(out), "applied": appliedLive, "output": out,
 	})
+}
+
+// replaceBan returns the reply to the ban, because the game may refuse the pardon of a ban that has just ended.
+func replaceBan(run func(accessAction) (string, bool)) (string, bool) {
+	if _, ok := run(accessPardon); !ok {
+		return "", false
+	}
+	return run(accessBan)
 }
 
 // authorizeAccessFiles keeps list changes at operate level and requires a running or fully stopped server.
@@ -364,7 +406,11 @@ func (a *API) resolveAccessPlayer(ctx context.Context, info *ServerInfo, body ac
 	if err != nil {
 		return accessPlayer{}, err
 	}
-	player := accessPlayer{UUID: profile.MCUUID, Name: a.thirdPartyName(ctx, sources, src, profile.MCUUID, profile.Name)}
+	name, err := a.thirdPartyName(ctx, sources, src, profile.MCUUID, profile.Name)
+	if err != nil {
+		return accessPlayer{}, err
+	}
+	player := accessPlayer{UUID: profile.MCUUID, Name: name}
 	derived, err := a.derivesUUIDs(ctx, info)
 	if err != nil {
 		return accessPlayer{}, err
@@ -420,7 +466,7 @@ func (a *API) readUserCache(ctx context.Context, server string) ([]cachedProfile
 	return parseUserCache(content), nil
 }
 
-// editAccessList rereads and reapplies change after a lost compare-and-swap so a concurrent edit is never overwritten.
+// editAccessList reapplies change after a lost compare-and-swap; it also reports true with an error that leaves the outcome of the write open.
 func (a *API) editAccessList(ctx context.Context, server string, file accessFile, change func(*accessList) (bool, error)) (bool, error) {
 	for attempt := 1; ; attempt++ {
 		list, sum, err := a.readAccessList(ctx, server, file)
@@ -441,7 +487,7 @@ func (a *API) editAccessList(ctx context.Context, server string, file accessFile
 		}
 		lost := errors.Is(err, fileedit.ErrConflict) || errors.Is(err, fileedit.ErrExists)
 		if !lost || attempt == accessEditAttempts {
-			return false, err
+			return fileOutcomeUnknown(err), err
 		}
 	}
 }

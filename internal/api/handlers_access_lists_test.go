@@ -262,6 +262,76 @@ func TestBanUsesTheUUIDTheGameGivesThePlayer(t *testing.T) {
 	}
 }
 
+func TestBanReplacesATemporaryBan(t *testing.T) {
+	api, _, files := mkStoppedAccess(t)
+	api.External = staticExternal{p: accessOwner}
+	files.files["banned-players.json"] = []byte(`[{"uuid":"` + steveUUID + `","name":"Steve","created":"2023-10-01 00:00:00 +0000",` +
+		`"source":"Server","expires":"2023-10-02 00:00:00 +0000","reason":"griefing"}]`)
+
+	w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/ban", `{"action":"ban","player":"Steve","joined":true}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d body %s", w.Code, w.Body.String())
+	}
+	if rows := listFile(t, files, "banned-players.json"); len(rows) != 1 || rows[0]["uuid"] != steveUUID || rows[0]["expires"] != "forever" {
+		t.Fatalf("banned-players.json = %v, want one ban of Steve without an end", rows)
+	}
+}
+
+// banConsole answers like a game that refuses to ban a listed player.
+type banConsole struct {
+	fakeConsole
+	files       map[string][]byte
+	keepsTheBan bool
+}
+
+func (c *banConsole) RunCommand(_ context.Context, _, command string) (string, error) {
+	_, listed := c.files["banned-players.json"]
+	switch {
+	case command == "ban Steve" && listed:
+		return "Nothing changed. The player is already banned", nil
+	case command == "ban Steve":
+		c.list("forever")
+		return "Banned Steve: Banned by an operator.", nil
+	case command == "pardon Steve" && listed && !c.keepsTheBan:
+		delete(c.files, "banned-players.json")
+		return "Unbanned Steve", nil
+	}
+	return "Nothing changed. The player isn't banned", nil
+}
+
+func (c *banConsole) list(expires string) {
+	c.files["banned-players.json"] = []byte(`[{"uuid":"` + steveUUID + `","name":"Steve","expires":"` + expires + `"}]`)
+}
+
+func TestRunningBanReplacesATemporaryBan(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		keepsTheBan bool
+		want        int
+		expires     string
+	}{
+		{"pardoned", false, http.StatusOK, "forever"},
+		{"pardon refused", true, http.StatusConflict, "2023-12-01 00:00:00 +0000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, _, files := mkStoppedAccess(t)
+			api.Cluster.(*fakeCluster).byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}
+			api.External = staticExternal{p: accessOwner}
+			console := &banConsole{files: files.files, keepsTheBan: tc.keepsTheBan}
+			console.list("2023-12-01 00:00:00 +0000")
+			api.Console = console
+
+			w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/ban", `{"action":"ban","player":"Steve","joined":true}`, nil)
+			if w.Code != tc.want || (tc.want == http.StatusOK && !strings.Contains(w.Body.String(), `"changed":true`)) {
+				t.Fatalf("code = %d body %s, want %d", w.Code, w.Body.String(), tc.want)
+			}
+			if rows := listFile(t, files, "banned-players.json"); len(rows) != 1 || rows[0]["expires"] != tc.expires {
+				t.Fatalf("banned-players.json = %v, want a ban until %s", rows, tc.expires)
+			}
+		})
+	}
+}
+
 func TestWhitelistEditReachesGameAfterClientLeaves(t *testing.T) {
 	api, _, cl, console := mkAccess(t)
 	cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}

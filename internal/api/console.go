@@ -144,12 +144,12 @@ func (k *K8sConsole) withRCON(ctx context.Context, ms *v1alpha1.MinecraftServer,
 			defer conn.Close()
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errConsoleUnsent
 		}
 		// Honor longer caller timeouts so large-world save-all flushes can finish.
 		if dl, ok := ctx.Deadline(); ok {
 			if err := conn.SetDeadline(dl); err != nil {
-				return err
+				return errConsoleUnsent
 			}
 		}
 		return fn(conn)

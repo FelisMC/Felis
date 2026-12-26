@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -25,40 +26,105 @@ var permissionCommands = map[string]bool{
 // inertCommands never run their arguments, so a permission command named in one is only a word or a player's name.
 var inertCommands = map[string]bool{
 	"say": true, "me": true, "tell": true, "msg": true, "w": true, "teammsg": true, "tm": true,
-	"tellraw": true, "title": true, "kick": true, "ban": true, "ban-ip": true, "pardon": true, "whitelist": true,
+	"kick": true, "ban": true, "ban-ip": true, "pardon": true, "whitelist": true,
 	"tp": true, "teleport": true, "spawnpoint": true, "gamemode": true, "kill": true, "clear": true,
-	"effect": true, "experience": true, "xp": true, "tag": true, "team": true, "scoreboard": true,
-	"advancement": true, "recipe": true,
+	"effect": true, "experience": true, "xp": true, "tag": true,
+	"advancement": true, "recipe": true, "enchant": true, "damage": true, "attribute": true, "ride": true,
 }
 
-// grantsPermissions matches a permission command anywhere in the line, because other commands run the ones passed to them.
+// textCommands show formatted text, which can run a command for the player who clicks it.
+var textCommands = map[string]bool{"tellraw": true, "title": true, "team": true, "scoreboard": true}
+
+// itemCommands can hand out an item that holds a command, but only through item data in brackets.
+var itemCommands = map[string]bool{"give": true, "item": true, "loot": true}
+
+var (
+	clickCommand = regexp.MustCompile(`(?i)run_command`)
+	// escapedText can hide a command from a search for its name.
+	escapedText = regexp.MustCompile(`(?i)\\(?:[ux]|n\{)`)
+	// unfinishedText is completed by the game, so a search for a command's name can miss it.
+	unfinishedText = regexp.MustCompile(`\\|\$\(`)
+	// assembledData can put a command together from pieces stored by earlier lines.
+	assembledData = regexp.MustCompile(`\bdata (?:(?:modify|merge) (?:block|storage)|modify entity .+ (?:set|merge|append|prepend|insert -?\d+) (?:from|string))\b`)
+)
+
+// inert reports whether the named command, given with its whole line, can neither run nor plant another command.
+func inert(name, line string) bool {
+	switch {
+	case textCommands[name]:
+		return !clickCommand.MatchString(line) && !escapedText.MatchString(line)
+	case itemCommands[name]:
+		return !strings.ContainsAny(line, "{[")
+	case name == "data":
+		return strings.HasPrefix(line[strings.IndexByte(line, ' ')+1:], "get ")
+	default:
+		return inertCommands[name]
+	}
+}
+
+// prefixCommands only run the command after their run.
+var prefixCommands = map[string]bool{"execute": true, "return": true}
+
+// executeSubcommands can follow execute since Minecraft 1.13.
+var executeSubcommands = map[string]bool{
+	"align": true, "anchored": true, "as": true, "at": true, "facing": true, "if": true, "in": true,
+	"on": true, "positioned": true, "rotated": true, "run": true, "store": true, "summon": true, "unless": true,
+}
+
+// oldExecute recognizes execute <entity> <x> <y> <z> <command> from before 1.13, also for a player named like a subcommand.
+func oldExecute(fields []string) bool {
+	if len(fields) < 2 || !executeSubcommands[fields[1]] {
+		return true
+	}
+	if len(fields) < 6 || slices.ContainsFunc(fields[2:5], notCoordinate) {
+		return false
+	}
+	return fields[5] == "summon" || !executeSubcommands[fields[5]]
+}
+
+func notCoordinate(field string) bool {
+	return !strings.ContainsAny(field[:1], "~+-.0123456789")
+}
+
+// grantsPermissions checks the command after every run, because an earlier run may be the name of an objective or a tag.
 func grantsPermissions(command string) bool {
 	fields := strings.Fields(strings.ToLower(command))
 	if len(fields) == 0 {
 		return false
 	}
 	first := bareCommand(fields[0])
-	if inertCommands[first] {
-		return false
+	if !prefixCommands[first] {
+		return namesPermissionCommand(fields)
 	}
-	if first == "execute" || first == "return" {
-		fields = beforeInertRun(fields)
+	if first == "execute" && oldExecute(fields) {
+		return holdsPermissionCommand(strings.Join(fields, " "))
 	}
-	return slices.ContainsFunc(fields, func(f string) bool { return permissionCommands[bareCommand(f)] })
+	for i, field := range fields {
+		if field == "run" && namesPermissionCommand(fields[i+1:]) {
+			return true
+		}
+	}
+	return false
 }
 
-// beforeInertRun drops an inert command after the last run; an earlier run may be the name of an objective or a tag.
-func beforeInertRun(fields []string) []string {
-	for i := len(fields) - 2; i > 0; i-- {
-		if fields[i] != "run" {
-			continue
-		}
-		if inertCommands[bareCommand(fields[i+1])] {
-			return fields[:i]
-		}
-		return fields
+func namesPermissionCommand(fields []string) bool {
+	if len(fields) == 0 {
+		return false
 	}
-	return fields
+	line := strings.Join(fields, " ")
+	if first := bareCommand(fields[0]); prefixCommands[first] || inert(first, line) {
+		return false
+	}
+	return holdsPermissionCommand(line)
+}
+
+// holdsPermissionCommand matches a permission command anywhere, because other commands run or store the ones passed to them.
+func holdsPermissionCommand(line string) bool {
+	if unfinishedText.MatchString(line) || assembledData.MatchString(line) {
+		return true
+	}
+	words := strings.FieldsFunc(line, func(c rune) bool { return strings.ContainsRune(" ,[]{}", c) })
+	return slices.ContainsFunc(words, func(word string) bool { return permissionCommands[bareCommand(word)] })
 }
 
 func bareCommand(token string) string {
@@ -101,7 +167,8 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		if !allowed {
 			writeError(w, r, newError(http.StatusForbidden, "permission_command_needs_manager",
-				"op, deop and LuckPerms commands need manage access to this server"))
+				"op, deop and LuckPerms commands need manage access to this server, and so do commands that can hide one: "+
+					"changes to block or storage data, copied entity data, and text with backslashes"))
 			return
 		}
 	}

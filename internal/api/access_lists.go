@@ -23,6 +23,9 @@ const (
 // mcDateLayout is the timestamp format of usercache.json and banned-players.json.
 const mcDateLayout = "2006-01-02 15:04:05 -0700"
 
+// neverExpires is the expiry text of a permanent ban.
+const neverExpires = "forever"
+
 var errAccessListInvalid = newError(http.StatusUnprocessableEntity, "access_list_invalid",
 	"the list file is not a JSON array of players; repair it in the file editor first")
 
@@ -32,6 +35,8 @@ type listedPlayer struct {
 	Reason  string `json:"reason,omitempty"`
 	Expires string `json:"expires,omitempty"`
 }
+
+func (p listedPlayer) temporary() bool { return p.Expires != "" && p.Expires != neverExpires }
 
 // accessList keeps every raw entry so a rewrite preserves fields and rows the panel does not show.
 type accessList struct {
@@ -81,15 +86,16 @@ func (l accessList) find(id string) (listedPlayer, bool) {
 	return listedPlayer{}, false
 }
 
-// add reports false when the UUID is already listed.
+// add reports false when the UUID is already listed; a ban with an end is replaced.
 func (l *accessList) add(entry any, p listedPlayer) (bool, error) {
-	if _, listed := l.find(p.UUID); listed {
+	if old, listed := l.find(p.UUID); listed && !old.temporary() {
 		return false, nil
 	}
 	raw, err := json.Marshal(entry)
 	if err != nil {
 		return false, err
 	}
+	l.remove(p.UUID)
 	l.raw = append(l.raw, raw)
 	l.players = append(l.players, p)
 	return true, nil
@@ -142,7 +148,7 @@ type banEntry struct {
 func newBanEntry(p accessPlayer, now time.Time) banEntry {
 	return banEntry{
 		UUID: p.UUID, Name: p.Name, Created: now.Format(mcDateLayout),
-		Source: "Felis", Expires: "forever", Reason: "Banned by an operator.",
+		Source: "Felis", Expires: neverExpires, Reason: "Banned by an operator.",
 	}
 }
 

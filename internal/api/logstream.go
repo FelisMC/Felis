@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -260,7 +262,7 @@ func (k *K8sLogStreamer) StreamLogs(ctx context.Context, name string) (io.ReadCl
 		LabelSelector: v1alpha1.LabelServer + "=" + name + "," + v1alpha1.LabelComponent + "=" + gamePodComponent,
 	})
 	if err != nil {
-		return nil, ErrConsoleUnavailable
+		return nil, streamUnavailable(ctx, "server "+name, err)
 	}
 
 	for i := range pods.Items {
@@ -271,11 +273,19 @@ func (k *K8sLogStreamer) StreamLogs(ctx context.Context, name string) (io.ReadCl
 		stream, err := k.clientset.CoreV1().Pods(k.namespace).GetLogs(pods.Items[i].Name,
 			podLogOptions(ctx, container, k.tailLines)).Stream(ctx)
 		if err != nil {
-			return nil, ErrConsoleUnavailable
+			return nil, streamUnavailable(ctx, "server "+name, err)
 		}
 		return stream, nil
 	}
 	return nil, ErrNotFound
+}
+
+// streamUnavailable logs the cause, which the answer to the client leaves out.
+func streamUnavailable(ctx context.Context, what string, err error) error {
+	if ctx.Err() == nil {
+		log.Printf("api: open the log of %s (request_id=%s): %v", what, requestIDFromContext(ctx), err)
+	}
+	return fmt.Errorf("%w: %w", ErrConsoleUnavailable, err)
 }
 
 // K8sBuildLogStreamer follows only the build container; an active init container may still have Pod phase Pending.
@@ -296,7 +306,7 @@ func (k *K8sBuildLogStreamer) StreamLogs(ctx context.Context, buildID string) (i
 		LabelSelector: build.LabelBuildID + "=" + buildID,
 	})
 	if err != nil {
-		return nil, ErrConsoleUnavailable
+		return nil, streamUnavailable(ctx, "build "+buildID, err)
 	}
 	if len(pods.Items) == 0 {
 		return nil, ErrNotFound
@@ -307,7 +317,7 @@ func (k *K8sBuildLogStreamer) StreamLogs(ctx context.Context, buildID string) (i
 	stream, err := k.clientset.CoreV1().Pods(k.namespace).GetLogs(pod.Name,
 		podLogOptions(ctx, buildLogContainer(pod), k.tailLines)).Stream(ctx)
 	if err != nil {
-		return nil, ErrConsoleUnavailable
+		return nil, streamUnavailable(ctx, "build "+buildID, err)
 	}
 	return stream, nil
 }

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
 )
 
 func (a *API) handleCheckBlacklist(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +73,7 @@ func (a *API) handleAddPlayerBlacklist(w http.ResponseWriter, r *http.Request) {
 	if added {
 		a.auditDetail(r, "player.blacklist.add", "", map[string]any{"mc_uuid": entry.MCUUID, "username": entry.Username, "reason": reason})
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, map[string]bool{"added": added})
 }
 
 func (a *API) handleRemovePlayerBlacklist(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +90,6 @@ func (a *API) handleRemovePlayerBlacklist(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// blacklistIdentity accepts a role UUID without its name when the source cannot answer a lookup.
 func (a *API) blacklistIdentity(ctx context.Context, source, player string) (BlacklistEntry, error) {
 	sources, err := a.currentAuthSources(ctx)
 	if err != nil {
@@ -102,15 +99,14 @@ func (a *API) blacklistIdentity(ctx context.Context, source, player string) (Bla
 	if !found {
 		return BlacklistEntry{}, errAuthSourceUnknown
 	}
-	profile, err := lookupSourceProfile(ctx, src, player)
-	if err == nil {
-		return BlacklistEntry{MCUUID: profile.MCUUID, Username: a.thirdPartyName(ctx, sources, src, profile.MCUUID, profile.Name)}, nil
-	}
-	id, notUUID := uuid.Parse(player)
-	var refused *apiError
-	if notUUID != nil || !errors.As(err, &refused) || refused.code == "minecraft_profile_not_found" {
+	profile, err := resolvePlayer(ctx, src, player)
+	if err != nil {
 		return BlacklistEntry{}, err
 	}
-	canonical, err := canonicalProfileUUID(src, strings.ReplaceAll(id.String(), "-", ""))
-	return BlacklistEntry{MCUUID: canonical.String()}, err
+	if profile.Name == "" {
+		return BlacklistEntry{MCUUID: profile.MCUUID}, nil
+	}
+	// The entry bars the UUID, also when the player can get no in-game name.
+	name, _ := a.thirdPartyName(ctx, sources, src, profile.MCUUID, profile.Name)
+	return BlacklistEntry{MCUUID: profile.MCUUID, Username: name}, nil
 }

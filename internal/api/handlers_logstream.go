@@ -34,6 +34,9 @@ func (a *API) handleServerConsole(w http.ResponseWriter, r *http.Request) {
 	since := logSinceFromRequest(r, a.now())
 	src, err := a.Logs.StreamLogs(withLogSince(r.Context(), since), name)
 	switch {
+	case platformUnavailable(err):
+		writeError(w, r, err)
+		return
 	case errors.Is(err, ErrConsoleUnavailable):
 		writeError(w, r, newError(http.StatusServiceUnavailable, "console_unavailable",
 			"server console is currently unreachable; wake the server and retry"))
@@ -43,8 +46,7 @@ func (a *API) handleServerConsole(w http.ResponseWriter, r *http.Request) {
 			"server is not running; wake it before attaching to the console"))
 		return
 	case err != nil:
-		writeError(w, r, newError(http.StatusInternalServerError, "internal",
-			"could not open server console"))
+		writeError(w, r, err)
 		return
 	}
 

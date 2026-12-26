@@ -35,7 +35,7 @@ const (
 var (
 	errLuckPermsMissing = newError(http.StatusConflict, "luckperms_missing",
 		"LuckPerms is not installed on this server, so permission and group changes have no effect; "+
-			"the lobby gets it back by re-running the installer, another server needs the LuckPerms plugin added")
+			"the lobby gets it back when it is restarted, another server needs the LuckPerms plugin added")
 	errLuckPermsPlayer = newError(http.StatusNotFound, "luckperms_player_unknown",
 		"LuckPerms has no record of this player; players are recorded when they join")
 	errLuckPermsGroup = newError(http.StatusNotFound, "luckperms_group_unknown",
