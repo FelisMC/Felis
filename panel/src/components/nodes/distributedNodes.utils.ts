@@ -62,14 +62,19 @@ export function buildEffectiveNodes(
   return nodesData ?? [];
 }
 
+/** The controller the workers' versions are compared with, preferably one that is online. */
+export function referenceController(nodes: ExecutionNode[]): ExecutionNode | undefined {
+  const controllers = nodes.filter((n) => n.role === "controller");
+  return controllers.find((n) => n.ready) ?? controllers[0];
+}
+
 export function countNodeHealth(
   sortedNodes: ExecutionNode[],
   controller: ExecutionNode | undefined,
-  buildVersion: string | undefined,
 ): Record<NodeHealthCategory, number> {
   const res: Record<NodeHealthCategory, number> = { online: 0, attention: 0, offline: 0, fenced: 0 };
   for (const n of sortedNodes) {
-    res[nodeHealthCategory(n, isNodeBehind(n, controller, buildVersion))] += 1;
+    res[nodeHealthCategory(n, isNodeBehind(n, controller))] += 1;
   }
   return res;
 }
@@ -100,7 +105,6 @@ export interface NodeFilterOptions {
   mode: NodeClusterMode;
   filter: NodeFilterValue;
   controller: ExecutionNode | undefined;
-  buildVersion: string | undefined;
   query: string;
   serversForNode: (nodeName: string) => FleetServer[];
   searchThreshold: number;
@@ -108,12 +112,12 @@ export interface NodeFilterOptions {
 
 export function filterDistributedNodes(
   nodes: ExecutionNode[],
-  { mode, filter, controller, buildVersion, query, serversForNode, searchThreshold }: NodeFilterOptions,
+  { mode, filter, controller, query, serversForNode, searchThreshold }: NodeFilterOptions,
 ): ExecutionNode[] {
   if (mode !== "distributed") return nodes;
   const searching = query !== "" && nodes.length > searchThreshold;
   return nodes.filter((n) => {
-    if (filter !== "all" && nodeHealthCategory(n, isNodeBehind(n, controller, buildVersion)) !== filter) return false;
+    if (filter !== "all" && nodeHealthCategory(n, isNodeBehind(n, controller)) !== filter) return false;
     if (!searching) return true;
     const hitNode = n.name.toLowerCase().includes(query) || n.addresses.some((a) => a.toLowerCase().includes(query));
     return (

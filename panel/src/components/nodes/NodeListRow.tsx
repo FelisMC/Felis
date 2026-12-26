@@ -1,8 +1,7 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FailoverDialog } from "@/components/FailoverDialog";
 import { shownPhase } from "@/components/phase.utils";
 import { formatRelative } from "@/lib/format";
 import { isNodeBehind, nodeHealthCategory } from "@/lib/nodes";
@@ -33,8 +32,6 @@ interface NodeListRowProps {
   mode: NodeClusterMode;
   effectiveHA: boolean;
   controller?: ExecutionNode;
-  controllers: string[];
-  buildVersion?: string;
   isOwner: boolean;
   isExpanded: boolean;
   nodeServers: FleetServer[];
@@ -43,6 +40,7 @@ interface NodeListRowProps {
   hostMemory?: HostOverview["memory"];
   onToggleExpand: (nodeName: string) => void;
   onReloadNodes: () => void;
+  onFailOver: (nodeName: string) => void;
   onSelectAction?: (action: NodeLifecycleAction, nodeName?: string) => void;
 }
 
@@ -51,8 +49,6 @@ export function NodeListRow({
   mode,
   effectiveHA,
   controller,
-  controllers,
-  buildVersion,
   isOwner,
   isExpanded,
   nodeServers,
@@ -61,10 +57,11 @@ export function NodeListRow({
   hostMemory,
   onToggleExpand,
   onReloadNodes,
+  onFailOver,
   onSelectAction,
 }: NodeListRowProps) {
   const { t, i18n } = useTranslation(["servers"]);
-  const nodeBehind = isNodeBehind(n, controller, buildVersion);
+  const nodeBehind = isNodeBehind(n, controller);
   const category = nodeHealthCategory(n, nodeBehind);
   const runningCount = nodeServers.filter((s) => shownPhase(s) === "Running").length;
   const addresses = n.addresses.join(", ");
@@ -167,8 +164,13 @@ export function NodeListRow({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-1.5">
-          {showFailover && <FailoverDialog node={n.name} controllers={controllers} onChanged={onReloadNodes} />}
+        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          {showFailover && (
+            <Button type="button" variant="destructive" size="sm" onClick={() => onFailOver(n.name)}>
+              <ShieldAlert />
+              {t("failover")}
+            </Button>
+          )}
           {showUnfence && <UnfenceController node={n.name} onChanged={onReloadNodes} />}
           {showApproveAction && (
             <Button

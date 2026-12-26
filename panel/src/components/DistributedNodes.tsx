@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FailoverDialog } from "@/components/FailoverDialog";
 import { InlineError } from "@/components/MessageLine";
 import { Pagination } from "@/components/Pagination";
 import { RefreshError } from "@/components/States";
@@ -36,6 +37,7 @@ import {
   filterDistributedNodes,
   NODE_MODE_BADGE,
   NODE_ROW_GRID,
+  referenceController,
   resolveNodeMode,
   type NodeClusterMode,
   type NodeFilterValue,
@@ -105,6 +107,7 @@ export function DistributedNodes({
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [failover, setFailover] = useState({ node: "", open: false });
 
   const allFleetServers = useMemo(() => servers ?? fetchedFleet.data ?? [], [servers, fetchedFleet.data]);
   const serversByNode = useMemo(() => groupServersByNode(allFleetServers), [allFleetServers]);
@@ -123,23 +126,22 @@ export function DistributedNodes({
   }, [fleetUsage.data]);
 
   const cluster = hostOverview?.host === "kubernetes";
-  const localControllerName = (!cluster && hostOverview?.host) || fleetUsage.data?.nodes?.[0]?.name || "localhost";
+  const usage = fleetUsage.data;
+  const localControllerName =
+    (!cluster && hostOverview?.host) || usage?.nodes?.[0]?.name || usage?.freeMemory?.[0]?.node || "localhost";
   const effectiveNodes = useMemo<ExecutionNode[]>(
     () => buildEffectiveNodes(mode, localControllerName, hostOverview?.version, buildVersion, nodes.data),
     [mode, localControllerName, hostOverview?.version, buildVersion, nodes.data],
   );
 
-  const controller = effectiveNodes.find((n) => n.role === "controller");
+  const controller = referenceController(effectiveNodes);
   const controllers = effectiveNodes.filter((n) => n.role === "controller").map((n) => n.name);
   const sortedNodes = useMemo(
-    () => [...effectiveNodes].sort((a, b) => compareNodesByHealth(a, b, controller, buildVersion)),
-    [effectiveNodes, controller, buildVersion],
+    () => [...effectiveNodes].sort((a, b) => compareNodesByHealth(a, b, controller)),
+    [effectiveNodes, controller],
   );
 
-  const counts = useMemo(
-    () => countNodeHealth(sortedNodes, controller, buildVersion),
-    [sortedNodes, controller, buildVersion],
-  );
+  const counts = useMemo(() => countNodeHealth(sortedNodes, controller), [sortedNodes, controller]);
   const effectiveFilter = filter !== "all" && counts[filter] === 0 ? "all" : filter;
 
   const { clusterFreeBytes, clusterCapBytes } = useMemo(
@@ -159,12 +161,11 @@ export function DistributedNodes({
         mode,
         filter: effectiveFilter,
         controller,
-        buildVersion,
         query: q,
         serversForNode,
         searchThreshold: NODE_SEARCH_THRESHOLD,
       }),
-    [sortedNodes, mode, effectiveFilter, controller, buildVersion, q, serversForNode],
+    [sortedNodes, mode, effectiveFilter, controller, q, serversForNode],
   );
 
   const totalPages = Math.max(1, Math.ceil(filteredNodes.length / NODE_PAGE_SIZE));
@@ -177,10 +178,11 @@ export function DistributedNodes({
   const toggleExpand = (nodeName: string) =>
     setExpanded((prev) => ({ ...prev, [nodeName]: !prev[nodeName] }));
 
-  const showTable = mode === "single" || (!nodes.error && sortedNodes.length > 0);
-  const showDistributedSummary = mode === "distributed" && !nodes.error && sortedNodes.length > 0;
+  const showTable = sortedNodes.length > 0;
+  const showDistributedSummary = mode === "distributed" && showTable;
   const showPager = mode === "distributed" && filteredNodes.length > NODE_PAGE_SIZE;
-  const partialError = nodes.error ? null : (fetchedFleet.error ?? fleetUsage.error);
+  const listError = showTable ? null : nodes.error;
+  const refreshError = listError ? null : (nodes.error ?? fetchedFleet.error ?? fleetUsage.error);
   const modeMeta = NODE_MODE_BADGE[mode];
   const haLabelKey = effectiveHA ? "admin:platform_distribution_ha_enabled" : "admin:platform_distribution_ha_disabled";
 
@@ -234,13 +236,13 @@ export function DistributedNodes({
           <p className="p-4 text-sm text-muted-foreground">{t("nodes_empty")}</p>
         )}
 
-        {mode === "distributed" && !!nodes.error && (
+        {listError != null && (
           <div className="p-4">
-            <InlineError message={humanizeError(nodes.error)} />
+            <InlineError message={humanizeError(listError)} />
           </div>
         )}
 
-        {partialError != null && <RefreshError error={partialError} className="m-4" />}
+        {refreshError != null && <RefreshError error={refreshError} className="m-4" />}
 
         {showDistributedSummary && (
           <NodesSummaryBar
@@ -287,8 +289,6 @@ export function DistributedNodes({
                     mode={mode}
                     effectiveHA={effectiveHA}
                     controller={controller}
-                    controllers={controllers}
-                    buildVersion={buildVersion}
                     isOwner={isOwner}
                     isExpanded={!!expanded[n.name]}
                     nodeServers={serversForNode(n.name)}
@@ -297,6 +297,7 @@ export function DistributedNodes({
                     hostMemory={mode === "single" ? hostOverview?.memory : undefined}
                     onToggleExpand={toggleExpand}
                     onReloadNodes={nodes.reload}
+                    onFailOver={(node) => setFailover({ node, open: true })}
                     onSelectAction={onSelectAction}
                   />
                 ))}
@@ -325,6 +326,15 @@ export function DistributedNodes({
             )}
           </>
         )}
+
+        <FailoverDialog
+          key={failover.node}
+          node={failover.node}
+          open={failover.open}
+          onOpenChange={(open) => setFailover((f) => ({ ...f, open }))}
+          controllers={controllers}
+          onChanged={nodes.reload}
+        />
       </CardContent>
     </Card>
   );

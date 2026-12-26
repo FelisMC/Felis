@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, humanizeError, isNotFound } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
 import type { NodeControlRequest, NodeControlTask } from "@/lib/types";
@@ -83,7 +83,8 @@ export function NodeControlPanel({
   }, [presetSeq, presetAction, presetName, inCluster]);
 
   const progress = useAsync(() => (id ? api.nodeTask(id) : Promise.resolve(null)), [id], { coalesce: true });
-  const task = progress.data;
+  const gone = isNotFound(progress.error);
+  const task = gone ? null : progress.data;
   const running =
     tasks.data?.tasks.some((entry) => entry.state === JobStatus.Running) || task?.state === JobStatus.Running;
   const busy = submitting || !!running;
@@ -105,9 +106,9 @@ export function NodeControlPanel({
   usePolling(
     () => {
       tasks.reload();
-      if (id) progress.reload();
+      if (id && !gone) progress.reload();
     },
-    running || progress.error || tasks.error ? 3000 : 10000,
+    running || (progress.error && !gone) || tasks.error ? 3000 : 10000,
   );
   useRefreshSignal(tasks.reload);
   useRefreshSignal(progress.reload);

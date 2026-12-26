@@ -21,7 +21,8 @@ function serverDotClass(server: FleetServer): string {
 function serverCellMeta(server: FleetServer, t: (key: string) => string): { text: string; className: string } {
   const phase = shownPhase(server);
   if (phase === "Running") {
-    return { text: `${server.playersOnline}/${server.playersMax}`, className: "tabular-nums text-muted-foreground" };
+    const text = server.playerCountUnknown ? "—" : `${server.playersOnline}/${server.playersMax}`;
+    return { text, className: "tabular-nums text-muted-foreground" };
   }
   const label = t(PHASE_KEY[phase] ?? "servers:phase_stopped");
   if (phase === "Failed") return { text: label, className: "text-destructive" };
@@ -188,13 +189,12 @@ export function NodeLoadCell({
   } else if (hostMemory?.total && hostMemory.total > 0) {
     capBytes = hostMemory.total;
   }
-  let inferredUsedBytes: number | undefined;
+  let usedBytes: number | undefined;
   if (capBytes !== undefined && freeMem) {
-    inferredUsedBytes = Math.max(0, capBytes - freeMem.bytes);
+    usedBytes = Math.max(0, capBytes - freeMem.bytes);
   } else if (capBytes !== undefined && hostMemory) {
-    inferredUsedBytes = Math.max(0, hostMemory.total - hostMemory.available);
+    usedBytes = Math.max(0, hostMemory.total - hostMemory.available);
   }
-  const usedBytes = usage?.memoryBytes ?? inferredUsedBytes;
 
   if (usage?.cpuMilli == null && (usedBytes == null || capBytes == null)) {
     return <span className="text-muted-foreground">—</span>;

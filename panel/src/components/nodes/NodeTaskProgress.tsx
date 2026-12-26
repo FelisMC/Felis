@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { taskBadgeVariant } from "@/components/hostTask.utils";
 import { MessageLine } from "@/components/MessageLine";
-import { humanizeError } from "@/lib/api";
+import { humanizeError, isNotFound } from "@/lib/api";
 import { isJobFailed, isJobSucceeded, JobStatus } from "@/lib/domain";
 import type { NodeControlTask } from "@/lib/types";
 
@@ -41,6 +41,7 @@ export function NodeTaskProgress({
   onRetry,
 }: NodeTaskProgressProps) {
   const { t } = useTranslation("admin");
+  const gone = isNotFound(progressError);
 
   return (
     <>
@@ -62,13 +63,14 @@ export function NodeTaskProgress({
           </Select>
         </div>
       )}
-      {progressError != null && (
+      {gone && <MessageLine kind="error" message={t("node_control_gone")} />}
+      {progressError != null && !gone && (
         <MessageLine kind="error" message={t("node_control_connection_lost", { error: humanizeError(progressError) })} />
       )}
-      {id && progressLoading && !task && (
+      {id && progressLoading && !task && !gone && (
         <p role="status" className="text-sm text-muted-foreground">{t("node_control_loading")}</p>
       )}
-      {task && (
+      {task && !gone && (
         <section aria-label={t("node_control_progress")} className="space-y-3 rounded-lg border border-border p-4">
           <div className="flex flex-wrap items-center gap-3">
             <Badge variant={taskBadgeVariant(task.state)}>

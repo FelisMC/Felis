@@ -7,17 +7,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { InlineError } from "@/components/MessageLine";
 import { api, humanizeError, isNotFound } from "@/lib/api";
+import { isJobFailed } from "@/lib/domain";
 import { useAsync, useAsyncAction, usePolling } from "@/lib/hooks";
 
 export function UnfenceController({ node, onChanged }: { node: string; onChanged: () => void }) {
   const { t } = useTranslation("servers");
   const [confirming, setConfirming] = useState(false);
-  const [started, setStarted] = useState(false);
+  const [taskID, setTaskID] = useState<string | null>(null);
+  const progress = useAsync(() => (taskID ? api.nodeTask(taskID) : Promise.resolve(null)), [taskID], { coalesce: true });
+  const failed = isJobFailed(progress.data?.state);
+  const started = !!taskID && !failed && !isNotFound(progress.error);
+  usePolling(progress.reload, started ? 3_000 : null);
   const { run, busy, message } = useAsyncAction();
   function unfence() {
     void run(async () => {
-      await api.startNodeTask({ action: "unfence", name: node, confirmMaintenance: true });
-      setStarted(true);
+      const task = await api.startNodeTask({ action: "unfence", name: node, confirmMaintenance: true });
+      setTaskID(task.id);
       setConfirming(false);
       onChanged();
     });
@@ -45,6 +50,7 @@ export function UnfenceController({ node, onChanged }: { node: string; onChanged
   }
   return <div className="basis-full space-y-2">
     {renderUnfenceStatus()}
+    {failed && !confirming && <InlineError message={t("node_unfence_failed", { error: progress.data?.error ?? "" })} />}
     <InlineError message={message?.text} />
   </div>;
 }
@@ -63,10 +69,11 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
     if (!open) return null;
     try { return await api.migration(name); }
     catch (e) { if (isNotFound(e)) return null; throw e; }
-  }, [open, name]);
+  }, [open, name], { coalesce: true });
   usePolling(() => { if (open) progress.reload(); }, 3_000);
   const op = progress.data;
   const failed = op?.state === "failed";
+  const abortKey = op?.kind === "failover" ? "failover_abort" : "migration_abort";
   const active = !!op && !failed && op.state !== "succeeded" && op.state !== "aborted";
   // A server without a node runs on the controller.
   const current = nodeName || controllerName;
@@ -113,18 +120,18 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
                 {t("common:try_again")}
               </Button>
               {!confirmAbort && (
-                <Button variant="outline" onClick={() => setConfirmAbort(true)} disabled={busy}>{t("migration_abort")}</Button>
+                <Button variant="outline" onClick={() => setConfirmAbort(true)} disabled={busy}>{t(abortKey)}</Button>
               )}
             </div>
             {confirmAbort && (
               <div className="space-y-2 rounded-md border p-3">
-                <p className="text-sm text-muted-foreground">{t("migration_abort_confirm")}</p>
+                <p className="text-sm text-muted-foreground">{t(`${abortKey}_confirm`)}</p>
                 <InlineConfirm
                   open
                   confirming={busy}
                   onConfirm={() => apply(() => api.abortMigration(name, op.id))}
                   onCancel={() => setConfirmAbort(false)}
-                  confirmLabel={t("migration_abort")}
+                  confirmLabel={t(abortKey)}
                   cancelLabel={t("common:cancel")}
                   className="flex justify-end gap-2"
                 />
@@ -134,7 +141,7 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
         ) : (
           <Button
             onClick={() => apply(() => api.migrateServer(name, target))}
-            disabled={!stopped || active || busy || progress.loading || !!progress.error || !workers.some((n) => n.name === target)}
+            disabled={!stopped || active || busy || !progress.updatedAt || !!progress.error || !workers.some((n) => n.name === target)}
           >
             {t("migration_start")}
           </Button>

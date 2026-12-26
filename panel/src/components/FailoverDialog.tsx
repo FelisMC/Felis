@@ -3,12 +3,12 @@ import { Loader2, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineError, MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, humanizeError, isNotFound } from "@/lib/api";
 import { backupReasonLabel } from "@/lib/backupReason";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { useAsync, usePolling } from "@/lib/hooks";
@@ -19,25 +19,34 @@ function failingOver(s: FailoverServer): boolean {
   return s.operation?.kind === "failover" && s.operation.state !== "failed" && s.operation.state !== "aborted";
 }
 
-export function FailoverDialog({ node, controllers = [], onChanged }: { node: string; controllers?: string[]; onChanged: () => void }) {
+interface FailoverDialogProps {
+  node: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  controllers: string[];
+  onChanged: () => void;
+}
+
+export function FailoverDialog({ node, open, onOpenChange, controllers, onChanged }: FailoverDialogProps) {
   const { t, i18n } = useTranslation("servers");
   const { t: tBackups } = useTranslation("backups");
-  const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FailoverResult | null>(null);
   const plan = useAsync(() => (open ? api.failoverPlan(node) : Promise.resolve(null)), [open, node], { coalesce: true });
-  usePolling(() => { if (open) plan.reload(); }, 5_000);
-  const p = plan.data;
+  /** A removed node is known only while a server is still placed on it. */
+  const gone = isNotFound(plan.error);
+  usePolling(() => { if (open && !gone) plan.reload(); }, 5_000);
+  const p = gone ? null : plan.data;
   const now = Date.now();
   const movable = p?.servers.filter((s) => s.backup && !failingOver(s)) ?? [];
   const confirmed = confirm.trim() === node;
   const canStart = !!p && p.lost && p.targets.includes(target) && confirmed && !busy;
 
   function reset(next: boolean) {
-    setOpen(next);
+    onOpenChange(next);
     if (!next) {
       setTarget("");
       setConfirm("");
@@ -64,14 +73,19 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
 
   function status(s: FailoverServer) {
     const op = s.operation;
-    if (op?.kind === "failover") {
-      return (
+    if (op?.kind !== "failover") return nextBackup(s);
+    return (
+      <>
         <div role="status" className="space-y-1">
           <p>{t(`failover_state_${op.state}`, { defaultValue: op.state, target: op.targetNode })}</p>
           {op.error && <InlineError message={op.error} />}
         </div>
-      );
-    }
+        {!failingOver(s) && nextBackup(s)}
+      </>
+    );
+  }
+
+  function nextBackup(s: FailoverServer) {
     if (s.backup) {
       return (
         <p className="text-muted-foreground">
@@ -83,25 +97,56 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
         </p>
       );
     }
-    return <p className="text-amber-700 dark:text-amber-300">{t("failover_no_backup")}</p>;
+    return (
+      <p className="text-amber-700 dark:text-amber-300">
+        {t(s.onlyOlder ? "failover_only_older_backups" : "failover_no_backup")}
+      </p>
+    );
+  }
+
+  function outcome() {
+    if (!result) return null;
+    return (
+      <div className="space-y-1 rounded-md border p-3 text-sm" role="status">
+        <p>{t("failover_started", { count: result.operations.length })}</p>
+        {result.skipped.map((s) => (
+          <p key={s.name} className="text-muted-foreground">
+            {t(`failover_skipped_${s.reason}`, { name: s.name, error: s.error ?? "" })}
+          </p>
+        ))}
+        {result.fenceError && (
+          <p className="text-amber-700 dark:text-amber-300">{t("failover_fence_pending", { error: result.fenceError })}</p>
+        )}
+      </div>
+    );
   }
 
   return (
     <Dialog open={open} onOpenChange={reset}>
-      <DialogTrigger asChild><Button size="sm" variant="destructive"><ShieldAlert />{t("failover")}</Button></DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t("failover_title", { node })}</DialogTitle>
           <DialogDescription>{t("failover_hint")}</DialogDescription>
         </DialogHeader>
-        {!p && plan.loading && (
+        {!p && !gone && plan.loading && (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t("failover_loading")}
           </p>
         )}
-        {!!plan.error && <InlineError message={humanizeError(plan.error)} />}
-        {p && !p.lost && <MessageLine kind="error" message={t("failover_online")} />}
+        {!!plan.error && !gone && <InlineError message={humanizeError(plan.error)} />}
+        {gone && (
+          <>
+            <p className="text-sm text-muted-foreground">{t("failover_no_servers")}</p>
+            {outcome()}
+          </>
+        )}
+        {p && !p.lost && (
+          <>
+            <MessageLine kind="error" message={t("failover_online")} />
+            {outcome()}
+          </>
+        )}
         {p && p.lost && (
           <div className="space-y-4">
             {p.servers.length === 0 ? (
@@ -160,13 +205,7 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
                 </div>
               </>
             )}
-            {result && (
-              <div className="space-y-1 rounded-md border p-3 text-sm" role="status">
-                <p>{t("failover_started", { count: result.operations.length })}</p>
-                {result.skipped.map((s) => <p key={s.name} className="text-muted-foreground">{t(`failover_skipped_${s.reason}`, { name: s.name, error: s.error ?? "" })}</p>)}
-                {result.fenceError && <p className="text-amber-700 dark:text-amber-300">{t("failover_fence_pending", { error: result.fenceError })}</p>}
-              </div>
-            )}
+            {outcome()}
             <InlineError message={error} />
             {movable.length > 0 && (
               <div className="flex justify-end">

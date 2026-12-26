@@ -9,14 +9,8 @@ export const NODE_SERVERS_INITIAL_LIMIT = 12;
 export type NodeHealthCategory = "offline" | "attention" | "fenced" | "online";
 export type NodeServerCategory = "running" | "failed" | "stopped";
 
-export function isNodeBehind(
-  node: ExecutionNode,
-  controller?: ExecutionNode,
-  buildVersion?: string,
-): boolean {
-  if (node.role !== "worker") return false;
-  if (controller?.k3sVersion && node.k3sVersion && node.k3sVersion !== controller.k3sVersion) return true;
-  return !!node.felisVersion && !!buildVersion && node.felisVersion !== buildVersion;
+export function isNodeBehind(node: ExecutionNode, controller?: ExecutionNode): boolean {
+  return node.role === "worker" && !!node.k3sVersion && !!controller?.k3sVersion && node.k3sVersion !== controller.k3sVersion;
 }
 
 export function nodeHealthCategory(node: ExecutionNode, behind: boolean): NodeHealthCategory {
@@ -26,24 +20,16 @@ export function nodeHealthCategory(node: ExecutionNode, behind: boolean): NodeHe
   return "online";
 }
 
-function nodeSortRank(node: ExecutionNode, controller?: ExecutionNode, buildVersion?: string): number {
-  const cat = nodeHealthCategory(node, isNodeBehind(node, controller, buildVersion));
+function nodeSortRank(node: ExecutionNode, controller?: ExecutionNode): number {
+  const cat = nodeHealthCategory(node, isNodeBehind(node, controller));
   if (cat === "offline") return 0;
   if (cat === "attention") return 1;
   if (cat === "fenced") return 2;
   return node.role === "controller" ? 3 : 4;
 }
 
-export function compareNodesByHealth(
-  a: ExecutionNode,
-  b: ExecutionNode,
-  controller?: ExecutionNode,
-  buildVersion?: string,
-): number {
-  return (
-    nodeSortRank(a, controller, buildVersion) - nodeSortRank(b, controller, buildVersion) ||
-    a.name.localeCompare(b.name)
-  );
+export function compareNodesByHealth(a: ExecutionNode, b: ExecutionNode, controller?: ExecutionNode): number {
+  return nodeSortRank(a, controller) - nodeSortRank(b, controller) || a.name.localeCompare(b.name);
 }
 
 const SERVER_SORT_RANK: Record<Phase, number> = {
