@@ -322,8 +322,17 @@ async function carefulUnsaved(desk) {
   const settings = "/servers/spare/settings";
   const name = () => desk.page.locator("#es-display");
   const back = () => desk.page.evaluate(() => history.back());
-  const stay = async (at) => {
-    await desk.confirm("common:unsaved_title", "common:unsaved_stay");
+  // answer wants the question to name this loss and no other.
+  const answer = async (loss, button) => {
+    const within = await desk.dialog("common:leave_title");
+    for (const kind of ["changes", "upload", "restore"]) {
+      const shown = await desk.text(`common:leave_loses_${kind}`, { within }).isVisible();
+      ok(shown === (kind === loss), `the question ${shown ? "mentions" : "does not mention"} the loss of ${kind}`);
+    }
+    await desk.confirm("common:leave_title", button);
+  };
+  const stay = async (at, loss) => {
+    await answer(loss, "common:unsaved_stay");
     ok(desk.here() === at, `the panel left for ${desk.here()}`);
   };
   const edit = async () => {
@@ -358,18 +367,18 @@ async function carefulUnsaved(desk) {
       await edit();
       for (const turn of ["first", "second"]) {
         await back();
-        await stay(settings);
+        await stay(settings, "changes");
         ok((await name().inputValue()) === "Not saved", `the typed name is gone after the ${turn} question`);
       }
     });
     await step(desk, "choosing to leave follows a menu entry and the back button, and nothing is saved", async () => {
       const saved = await edit();
       await desk.click("link", "servers:tab_players");
-      await desk.confirm("common:unsaved_title", "common:unsaved_leave");
+      await answer("changes", "common:unsaved_leave");
       await desk.arrive("/servers/spare/players");
       await edit();
       await back();
-      await desk.confirm("common:unsaved_title", "common:unsaved_leave");
+      await answer("changes", "common:unsaved_leave");
       await desk.arrive("/servers/spare");
       await desk.click("link", "servers:tab_settings");
       await name().waitFor();
@@ -379,7 +388,7 @@ async function carefulUnsaved(desk) {
       const wire = await upload("slow.bin");
       try {
         await desk.click("link", "servers:tab_players");
-        await stay("/servers/alpha/files");
+        await stay("/servers/alpha/files", "upload");
         await wire.faster();
         await until(async () => (await sizeOf(desk, "alpha", "slow.bin")) === 24 * MIB, 120, "slow.bin arriving whole", 2000);
         await desk.see("files:upload_done", { secs: 30 });
@@ -393,7 +402,7 @@ async function carefulUnsaved(desk) {
       const wire = await upload("dropped.bin");
       try {
         await desk.click("link", "servers:tab_players");
-        await desk.confirm("common:unsaved_title", "common:unsaved_leave");
+        await answer("upload", "common:unsaved_leave");
         await desk.arrive("/servers/alpha/players");
         await wire.faster();
         await sleep(10000);
@@ -649,7 +658,7 @@ async function carefulQuota(browser, desk) {
     await one.click("button", "admin:user_quota_save");
   };
   await section("quota in two tabs", async () => {
-    await step(second, "caps saved second are refused as a conflict and stay in their fields", async () => {
+    await step(second, "caps saved second are refused as a conflict, stay in their fields and can be saved again", async () => {
       await desk.go(page, "admin:users_quotas");
       await second.go(page, "admin:users_quotas");
       await second.find("radio", "admin:user_quota_mode_custom").waitFor();
@@ -657,12 +666,15 @@ async function carefulQuota(browser, desk) {
       await desk.see("admin:user_quota_saved");
       const mine = ["3", "6", "3", "30"];
       await enter(second, mine);
-      await second.see("errors:conflict");
+      await second.see("common:settings_rebased");
       await sleep(5000);
       const kept = await Promise.all(fields.map((field) => second.page.inputValue(`#user-quota-${field}`)));
       ok(kept.join() === mine.join(), `the fields show ${kept.join(", ")} instead of ${mine.join(", ")}`);
-      const { json } = await desk.api("GET", `/api/v1/users/${KIM}/quotas`);
-      ok(json.max_servers === 2, `the API reports ${json.max_servers} servers instead of 2`);
+      const stored = async () => (await desk.api("GET", `/api/v1/users/${KIM}/quotas`)).json.max_servers;
+      ok((await stored()) === 2, `the API reports ${await stored()} servers instead of 2`);
+      await second.click("button", "admin:user_quota_save");
+      await second.see("admin:user_quota_saved");
+      ok((await stored()) === 3, `after saving again the API reports ${await stored()} servers instead of 3`);
     });
   });
   await second.close();
@@ -774,8 +786,9 @@ async function carefulBottom(desk) {
     }
     await step(desk, `an alert with a long address stays inside a window of ${PHONE} px`, async () => {
       const source = "**/api/v1/platform/host";
-      const address = "https://docs.felismc.com/en/operations/troubleshooting#server-stuck-starting";
-      const alert = { key: "system-server/login", severity: "critical", summary: "lab alert", summary_en: "lab alert", hint: `see ${address}`, firstSeen: new Date().toISOString() };
+      const page = "operations/troubleshooting#server-stuck-starting";
+      const hint = `see https://docs.felismc.com/en/${page}`;
+      const alert = { key: "system-server/login", severity: "critical", summary: "lab alert", summary_en: "lab alert", hint, firstSeen: new Date().toISOString() };
       await desk.page.route(source, async (route) => {
         const response = await route.fetch();
         await route.fulfill({ response, json: { ...(await response.json()), alerts: [alert] } });
@@ -783,7 +796,7 @@ async function carefulBottom(desk) {
       try {
         await desk.page.setViewportSize({ width: PHONE, height: 900 });
         const { problems } = await look(desk, { path: "/admin/updates", see: "admin:updates_title" });
-        await desk.page.getByText(address).waitFor({ timeout: 15000 });
+        await desk.page.getByText(`https://docs.felismc.com/${page}`).waitFor({ timeout: 15000 });
         ok(!problems.length, problems.join("; "));
       } finally {
         await desk.page.unroute(source);

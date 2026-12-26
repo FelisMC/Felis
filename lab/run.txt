@@ -1,22 +1,20 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: deep-fix
-storm rocky9 community 31 90
-storm debian12 team 32 90
-storm ubuntu2404 community 33 90
-storm alma10 team 24 90
-crowd rocky9 community
-crowd ubuntu2404 team
-images ubuntu2404 storage
-panel ubuntu2404 flows
+multinode rocky10 ubuntu2404 rocky9
+multinode ubuntu2404 rocky10 debian13
 panel ubuntu2404 careful
 panel ubuntu2404 walk community
-panel rocky9 admin
 panel rocky9 walk team
-worlds ubuntu2404
-worlds rocky9
-software rocky9 vanilla
-software debian13 fabric
-software rocky9 forge
-software debian13 old
-software ubuntu2404 change
-upgrade ubuntu2404
+panel rocky9 admin
+ha ubuntu2404 ubuntu2404 debian13
+offsite rocky9 ubuntu2404
+chaos ubuntu2404 host
+chaos rocky9 services
+coverage ubuntu2404 community
+ops rocky9 credentials
+ops debian13 disk
+dirty rocky9 killed
+access ubuntu2404 caddy
+images rocky9 build
+nano ubuntu2404
+distro rocky10

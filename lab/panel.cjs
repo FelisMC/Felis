@@ -526,7 +526,7 @@ function tabText(server, tab, level) {
     case "schedules":
       return manage ? "schedules:notes_title" : "schedules:not_yours_title";
     case "luckperms":
-      if (!manage) return "servers:players_not_yours_title";
+      if (!manage) return "servers:luckperms_not_yours_title";
       return running ? "servers:luckperms_select_player_prompt" : "servers:players_not_running_title";
     default:
       return manage ? "servers:settings_section_general" : "servers:settings_none_title";
@@ -602,8 +602,8 @@ function routes(who) {
 // walkOffered opens the links no route covers; a page must not offer what the same visitor is refused.
 async function walkOffered(desk, offered, seen, list) {
   const refusals = [
-    "common:not_authorized_title", "common:not_found_title", "servers:console_not_yours_title", "servers:players_not_yours_title", "backups:not_yours_title",
-    "files:not_yours_title", "servers:extensions_not_yours_title", "schedules:not_yours_title", "servers:settings_none_title",
+    "common:not_authorized_title", "common:not_found_title", "servers:console_not_yours_title", "servers:players_not_yours_title", "servers:luckperms_not_yours_title",
+    "backups:not_yours_title", "files:not_yours_title", "servers:extensions_not_yours_title", "schedules:not_yours_title", "servers:settings_none_title",
   ];
   const problems = list.filter((route) => route.denied && offered.has(route.path)).map(({ path: to }) => `${offered.get(to)} offers ${to}, which this visitor may not use`);
   const fresh = [...offered].filter(([link]) => !seen.has(link) && !/^\/(api|login)\b/.test(link)).slice(0, 25);
@@ -1436,9 +1436,10 @@ async function adminUsers(browser, desk) {
       await paula.go("/servers");
       await paula.page.getByText(paula.words.part("servers:self_create_blocked_not_linked")).filter({ visible: true }).first().waitFor();
       ok(!(await create.isVisible()), "a user without a linked player is offered a new server");
-      const player = "7d1b6a52-3c4e-4f7a-9b21-0a1b2c3d4e5f";
+      // The UUID of jeb_, because the panel asks Mojang about it.
+      const player = "853c80ef-3c37-49fd-aa49-938b674adae6";
       await desk.click("button", "admin:users_link_add");
-      await desk.page.fill("#user-detail-uuid", player);
+      await desk.page.fill("#user-detail-player", player);
       await desk.click("button", "admin:users_link_confirm");
       await desk.see(new RegExp(`^${player}$`));
       await paula.go("/servers", "servers:my_servers_title");
