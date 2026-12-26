@@ -212,7 +212,7 @@ signed_in() { within "${1:-420}" felis owner; }
 awake() {
   local answer end=$((SECONDS + 120))
   until answer="$(felis api main POST "/api/v1/servers/$1/wake" 2>&1)"; do
-    grep -q maintenance_in_progress <<< "$answer" && ((SECONDS < end)) || break
+    grep -qE 'maintenance_in_progress|"cooldown"' <<< "$answer" && ((SECONDS < end)) || break
     sleep 5
   done
   printf '%s\n' "$answer"
