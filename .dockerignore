@@ -1,8 +1,8 @@
-# Keep internal/store/migrations, deploy/install.sh, deploy/crd and panel/ in the context: Go embeds the first three, and the image builds the panel.
+# Keep internal/store/migrations, deploy/game-stack.lock and panel/ in the context: Go embeds the first two, and the image builds the panel.
 .git
 .claude
 **/node_modules
-# The felis binary embeds these four plugin source trees (bootstrap_asset.go), so go build fails without them.
+# The proxy, login and lobby images compile these four plugin source trees.
 plugins/*
 !plugins/limbo
 !plugins/paper

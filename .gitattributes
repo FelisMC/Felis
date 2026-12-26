@@ -1,4 +1,4 @@
-# Everything here is consumed on Linux, and a CRLF checkout would break the embedded scripts.
+# Everything here is consumed on Linux, and a CRLF checkout would break the shell scripts.
 * text=auto eol=lf
 
 # The gradle wrappers' Windows launchers are the one thing that wants CRLF.

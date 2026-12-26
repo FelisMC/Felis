@@ -72,6 +72,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
       - name: Resolve image & chart metadata
         id: meta
         run: |
@@ -86,11 +90,17 @@ jobs:
             fi
             CHART_VER="${TAG#v}"
             NAMES="${TAG}"
-            [ -n "${BASH_REMATCH[4]}" ] || NAMES="${TAG} latest"
+            # Tags that this workflow refuses do not count as the newest.
+            NEWEST="$(git tag -l 'v*' --merged refs/remotes/origin/main | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -n1)"
+            [ "${TAG}" != "${NEWEST}" ] || NAMES="${TAG} latest"
             VERSION="${TAG}"
           elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
-            CHART_VER="0.0.0-main.$(date -u +%Y%m%d%H%M%S)"
-            NAMES="dev sha-${SHORT_SHA}"
+            # The newest commit time in the history never decreases along main, so a rerun of an older commit cannot outrank a newer one.
+            CHART_VER="0.0.0-main.$(TZ=UTC git log --format=%cd --date=format-local:%Y%m%d%H%M%S "${GITHUB_SHA}" | sort | tail -n1)"
+            NAMES="sha-${SHORT_SHA}"
+            # install.sh --dev deploys the newest chart of main, so dev stays on the images of that chart.
+            NEWEST="$(helm show chart "oci://ghcr.io/${OWNER}/charts/felis" --version '>=0.0.0-main.0 <0.0.0-n' | awk '$1 == "version:" { print $2 }')"
+            [[ "${CHART_VER}" < "${NEWEST}" ]] || NAMES="dev ${NAMES}"
             VERSION="dev-${SHORT_SHA}"
           else
             echo "error: unsupported ref '${GITHUB_REF}'" >&2
@@ -177,10 +187,6 @@ jobs:
           cache-from: type=gha,scope=lobby
           cache-to: type=gha,mode=max,scope=lobby
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v4.3.3
-
       - name: Package and push Helm Chart to GHCR OCI
         env:
           HELM_REGISTRY_CONFIG: /tmp/helm-registry.json
@@ -227,11 +233,16 @@ jobs:
             END { if (replaced != 3) exit 2 }
           ' /tmp/chart-stage/felis/values.yaml > /tmp/chart-stage/felis/values.yaml.tmp
           mv /tmp/chart-stage/felis/values.yaml.tmp /tmp/chart-stage/felis/values.yaml
+          printf '%s\n' "${LOGIN_DIGEST}" > /tmp/chart-stage/felis/files/login-image-digest
           helm lint /tmp/chart-stage/felis
           rendered="$(helm template felis /tmp/chart-stage/felis --namespace felis --set domain=example.com)"
           for d in "${IMAGE_DIGEST}" "${VELOCITY_DIGEST}" "${LOGIN_DIGEST}" "${LOBBY_DIGEST}"; do
             grep -Fq "@${d}" <<<"${rendered}"
           done
+          if grep -q 'name: FELIS_CUSTOM_LOGIN_IMAGE' <<<"${rendered}"; then
+            echo "error: the chart declares its own login image a custom one, which hides the client version from players" >&2
+            exit 1
+          fi
           printf '%s\n' "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           helm package /tmp/chart-stage/felis --version "${CHART_VERSION}" --app-version "${APP_VERSION}" -d /tmp
           helm push "/tmp/felis-${CHART_VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"

@@ -3,7 +3,7 @@ name: release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
 
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
       - name: Build the release assets
         run: deploy/build-release-artifacts.sh "${GITHUB_REF_NAME}" dist
 
-      # The SBOMs are written after the checksums, so bootstrap's asset list leaves them out.
+      # The SBOMs are written after SHA256SUMS, which lists only the installable files.
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           file: dist/felis-linux-amd64
@@ -78,6 +78,23 @@ jobs:
       # The artifact store sits between the two jobs, so check the handover too.
       - run: sha256sum -c SHA256SUMS
 
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      # The containers workflow pushes the chart after all images, and install.sh pulls it without signing in.
+      - name: Wait for the chart of this release
+        run: |
+          chart="oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/felis"
+          version="${GITHUB_REF_NAME#v}"
+          until helm pull "$chart" --version "$version" -d "$RUNNER_TEMP"; do
+            if [ "$SECONDS" -ge 5400 ]; then
+              echo "::error::${chart} ${version} cannot be pulled without signing in. Check the containers run of this tag and the visibility of the package, then rerun this job."
+              exit 1
+            fi
+            sleep 60
+          done
+
       # Publish verifiable workflow provenance where supported; private non-Enterprise repositories retain checksum verification.
       - name: Attest build provenance
         if: ${{ !github.event.repository.private }}
@@ -96,8 +113,13 @@ jobs:
         run: |
           # SHA256SUMS names only the installable files, so the SBOMs are added.
           assets="$(ls)"
-          flags=""
-          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
+          stable="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')"
+          newest="$(printf '%s\n' "$stable" "$GITHUB_REF_NAME" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+          case "$GITHUB_REF_NAME" in
+            *-*) flags="--prerelease" ;;
+            "$newest") flags="--latest" ;;
+            *) flags="--latest=false" ;;
+          esac
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # shellcheck disable=SC2086 # word-splitting the list is the point
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $flags $assets

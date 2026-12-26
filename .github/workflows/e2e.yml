@@ -15,6 +15,8 @@ on:
       - 'deploy/game-stack.lock'
       - 'deploy/nano/**'
       - 'deploy/e2e_nano_*.sh'
+      - 'scripts/**'
+      - 'game_version.go'
       - 'plugins/**'
       - 'cmd/**'
       - 'internal/**'
@@ -101,7 +103,7 @@ jobs:
 
   helm-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -502,7 +504,7 @@ jobs:
             set -euo pipefail
             log() { echo "$*"; }
             die() { echo "$*" >&2; exit 1; }
-            for f in quarantine_controller_registration wait_node_ready configure_registry_mirror; do
+            for f in quarantine_controller_registration k3s_fault die_k3s wait_node_ready configure_registry_mirror; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             quarantine_controller_registration
@@ -514,7 +516,7 @@ jobs:
             log() { echo "$*"; }
             die() { echo "$*" >&2; exit 1; }
             eval "$(grep -E "^(K3S_ETCD_DIR|NODE_NAME_FILE)=" deploy/install.sh)"
-            for f in pin_node_name wait_node_ready first_node_of_host reclaim_renamed_node; do
+            for f in k3s_fault die_k3s pin_node_name running_node_name wait_node_ready first_node_of_host reclaim_renamed_node; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             node="$(k3s kubectl get nodes -o jsonpath="{.items[0].metadata.name}")"
@@ -547,6 +549,36 @@ jobs:
             || { k3s kubectl -n minecraft logs pod/e2e-egress-gate; exit 1; }
           k3s kubectl -n minecraft delete pod e2e-egress-gate
 
+      - name: Revoke a join token once its worker is Ready
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          sudo bash -s <<'EOF'
+          set -euo pipefail
+          eval "$(sed -n '/^start_token_reaper() {/,/^}/p' deploy/install.sh)"
+          open_token() {
+            local tok
+            tok="$(k3s token create --ttl 10m --description felis-worker-join)"
+            tok="${tok##*::}"
+            printf '%s\n' "${tok%%.*}"
+          }
+          held() { k3s kubectl -n kube-system get secret "bootstrap-token-$1" >/dev/null 2>&1; }
+          nodes="|$(k3s kubectl get nodes -o jsonpath='{.items[*].metadata.name}' | tr ' ' '|')|"
+          deadline=$(( $(date +%s) + 600 ))
+          first="$(open_token)"
+          second="$(open_token)"
+          start_token_reaper "$first" "$deadline" "$nodes"
+          start_token_reaper "$second" "$deadline" "$nodes"
+          k3s kubectl create -f - <<< '{"apiVersion":"v1","kind":"Node","metadata":{"name":"join-e2e"},"spec":{"unschedulable":true}}'
+          k3s kubectl patch node join-e2e --subresource=status --type=merge -p '{"status":{"conditions":[{"type":"Ready","status":"True","reason":"E2E","message":"e2e"}]}}'
+          sleep 10
+          held "$first" && held "$second" || { echo "one worker joined while two tokens were open; both must stay"; exit 1; }
+          k3s token delete "$second"
+          for _ in $(seq 1 15); do held "$first" || break; sleep 2; done
+          k3s kubectl delete node join-e2e
+          ! held "$first" || { echo "the token of a joined worker must be revoked"; exit 1; }
+          EOF
+
       - name: Create, start and delete a server through the API
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
@@ -568,15 +600,30 @@ jobs:
           # Creating a server needs a staff account past setup, so the owner enrolls an authenticator first.
           call /api/v1/account/totp/enroll/begin
           python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["secret"])' > /tmp/e2e-totp.txt
-          code="$(python3 -c '
-          import base64, hashlib, hmac, json, struct, time
+          cat > /tmp/e2e-sign-in.sh <<'EOF'
+          totp() {
+            python3 -c '
+          import base64, hashlib, hmac, struct, time
           s = open("/tmp/e2e-totp.txt").read().strip()
           k = base64.b32decode(s + "=" * (-len(s) % 8))
           h = hmac.new(k, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
           o = h[-1] & 15
           print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000))
-          ')"
-          call /api/v1/account/totp/enroll/finish "{\"code\":\"${code}\"}"
+          '
+          }
+          sign_in() {
+            local step owner code
+            # Each authenticator code works once, including the earlier steps'.
+            step="$(( $(date +%s) / 30 ))"
+            while [ "$(( $(date +%s) / 30 ))" -le "$step" ]; do sleep 2; done
+            owner="$(sql "SELECT username FROM users WHERE role = 'owner' AND deleted_at IS NULL")"
+            code="$(curl -sk -c /tmp/e2e-cookies.txt -H 'Content-Type: application/json' --data "{\"email\":\"${owner}\",\"code\":\"$(totp)\"}" -o /tmp/e2e-body.json -w '%{http_code}' "${base}/api/v1/auth/totp/login")"
+            echo "POST /api/v1/auth/totp/login -> $code"
+            case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+          }
+          EOF
+          . /tmp/e2e-sign-in.sh
+          call /api/v1/account/totp/enroll/finish "{\"code\":\"$(totp)\"}"
           call /api/v1/servers "{\"name\":\"e2e\",\"subdomain\":\"e2e\",\"memory\":\"2Gi\",\"storage\":\"2Gi\",\"acceptEula\":true,\"software\":{\"type\":\"paper\",\"minecraftVersion\":\"${MC_VERSION}\"}}"
           call /api/v1/servers/e2e/wake
           k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true minecraftserver/e2e --timeout=8m \
@@ -699,7 +746,7 @@ jobs:
             k3s kubectl -n minecraft logs deploy/felis-archive --tail=40 || true
             exit 1
           fi
-          test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND status = 'present'")" -ge 1
+          test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND reason = 'released' AND status = 'present'")" -ge 1
 
       - name: Show a failed software installation in the panel
         env:
@@ -854,12 +901,14 @@ jobs:
           sql() {
             k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "$1"
           }
+          . /tmp/e2e-sign-in.sh
           run_task() {
             call /api/v1/settings/node-control/tasks "$1"
             task="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["id"])')"
             for _ in $(seq 1 300); do
-              # felis-api is away while a restore runs.
-              curl -sk --max-time 10 -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/settings/node-control/tasks/${task}" || true
+              # felis-api is away while a restore runs, and a restore ends every session.
+              code="$(curl -sk --max-time 10 -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json -w '%{http_code}' "${base}/api/v1/settings/node-control/tasks/${task}" || true)"
+              case "$1:$code" in *db-restore*:401|*restore-host*:401) sign_in; continue ;; esac
               state="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json")).get("state", ""))' 2>/dev/null || true)"
               case "$state" in
                 succeeded) echo "task ${task} succeeded"; return ;;
@@ -961,6 +1010,8 @@ jobs:
           done
           await_panel
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.db-verify'")" = 0
+          test "$(sql "SELECT count(*) FROM sessions WHERE revoked_at IS NULL")" = 1 \
+            || { echo "a restore must end the sessions of the bundle"; exit 1; }
 
           run_task "{\"action\":\"db-delete\",\"params\":{\"bundle\":\"${bundle}\"}}"
           get /api/v1/platform/host
@@ -1076,6 +1127,37 @@ jobs:
           FELIS_TEST_NAMESPACE: felis
         run: go test -tags k8sint -count=1 -run '^TestAdmission' ./cmd/felis/ ./internal/build/ ./internal/operator/
 
+      - name: Recover a damaged database
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          users() {
+            k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc 'SELECT count(*) FROM users'
+          }
+          sudo NAMESPACE=felis WORKER_INSTALL= bash -c '
+            set -euo pipefail
+            eval "$(sed -n "/^zone_towards() {/,/^}/p" deploy/install.sh)"
+            # The function holds whole scripts, so it ends at the comment of the next one.
+            eval "$(sed -n "/^install_controller_cli_wrapper() {/,/^# installed_cli_version/p" deploy/install.sh)"
+            install_controller_cli_wrapper
+          '
+          k3s kubectl -n felis create job e2e-recover-backup --from=cronjob/felis-db-backup
+          k3s kubectl -n felis wait --for=condition=complete job/e2e-recover-backup --timeout=5m \
+            || { k3s kubectl -n felis logs job/e2e-recover-backup --all-containers --tail=50; exit 1; }
+          bundle="$(k3s kubectl -n felis logs job/e2e-recover-backup | sed -n 's|.*/\(felis-db-[^/ ]*\.tar\).*|\1|p' | tail -1)"
+          test -n "$bundle"
+          before="$(users)"
+          test "$before" -ge 1
+          k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- sh -c 'dd if=/dev/zero of="$PGDATA/global/pg_control" bs=8192 count=1 conv=notrunc && kill -QUIT 1' || true
+          sudo /usr/local/bin/felis db recover | grep -F "$bundle"
+          sudo /usr/local/bin/felis db recover -yes "$bundle"
+          for d in felis-postgres felis-operator felis-api; do
+            k3s kubectl -n felis rollout status "deploy/$d" --timeout=5m
+            test "$(k3s kubectl -n felis get deploy "$d" -o jsonpath='{.status.readyReplicas}')" = 1
+          done
+          test "$(users)" = "$before"
+          k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- sh -c 'ls "$PGDATA"/../pgdata-damaged-*/PG_VERSION'
+
       - name: Rerun the installer after a failed upgrade
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
@@ -1102,7 +1184,7 @@ jobs:
           NAMESPACE=felis bash -c '
             set -euo pipefail
             log() { echo "$*"; }
-            for f in recover_stuck_helm_release apply_chart_crds helm_apply_flag run_helm; do
+            for f in controller_count helm_record remove_felis_programs recover_stuck_helm_release apply_chart_crds helm_apply_flag run_helm; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             run_helm ./charts/felis
@@ -1142,6 +1224,10 @@ jobs:
             echo "$(k3s kubectl get namespace minecraft -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get secret felis-db-password -o jsonpath='{.metadata.uid}')"
           }
           before="$(uids)"
+          policy() {
+            k3s kubectl get pv "$(k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}'
+          }
+          policy_before="$(policy)"
           # A purge must refuse a control namespace that holds another program, and must name nothing of Felis's own.
           k3s kubectl -n felis create deployment shared --image=registry.k8s.io/pause:3.10
           k3s kubectl -n felis create job shared --image=registry.k8s.io/pause:3.10
@@ -1156,6 +1242,32 @@ jobs:
           test "$(uids)" = "$before"
           helm status felis -n felis >/dev/null
           k3s kubectl -n felis delete deployment/shared job/shared pod/shared
+          # The upgrades, the uninstall and the reinstalls below must carry this relay password to the reaper's namespace and take it away again.
+          expect_relay_copy() {
+            local got
+            got="$(k3s kubectl -n minecraft get secret felis-smtp --ignore-not-found -o jsonpath='{.metadata.name}:{.data.password}')"
+            test "$got" = "${1:+felis-smtp:$(printf %s "$1" | base64)}" \
+              || { echo "the relay password copy is '${got}', expected the password '$1'"; exit 1; }
+          }
+          k3s kubectl -n felis create secret generic felis-smtp --from-literal=password=e2e-relay-1
+          # An uninstall that keeps the data must refuse a release whose namespaces and claims are not marked as kept.
+          cp -r charts/felis /tmp/unmarked-chart
+          sed -i '/helm\.sh\/resource-policy/d' /tmp/unmarked-chart/templates/{namespaces,postgres,cronjobs}.yaml
+          helm upgrade felis /tmp/unmarked-chart -n felis --reuse-values
+          expect_relay_copy e2e-relay-1
+          if refused="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --yes 2>&1)"; then
+            echo "$refused"
+            echo "an uninstall that keeps the data must refuse a release from which Helm would delete it"
+            exit 1
+          fi
+          echo "$refused"
+          grep -qF 'because Helm would delete' <<< "$refused"
+          test "$(uids)" = "$before"
+          helm status felis -n felis >/dev/null
+          k3s kubectl -n felis patch secret felis-smtp --type merge -p '{"stringData":{"password":"e2e-relay-2"}}'
+          helm upgrade felis ./charts/felis -n felis --reuse-values
+          expect_relay_copy e2e-relay-2
+          rm -r /tmp/unmarked-chart
           out="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --yes 2>&1)" || { echo "$out"; exit 1; }
           echo "$out"
           grep -qF 'database bundle written to the felis-backups volume' <<< "$out"
@@ -1164,19 +1276,32 @@ jobs:
             exit 1
           fi
           test -z "$(k3s kubectl -n minecraft get pods -l felis.lolicon.best/managed-by=felis-operator -o name)"
+          expect_relay_copy ""
+          k3s kubectl -n felis get secret felis-smtp >/dev/null
+          test "$(policy)" = Retain
           test "$(uids)" = "$before"
-          NAMESPACE=felis bash -c '
-            set -euo pipefail
-            log() { echo "$*"; }
-            for f in recover_stuck_helm_release apply_chart_crds helm_apply_flag run_helm; do
-              eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+          install_felis() {
+            NAMESPACE=felis bash -c '
+              set -euo pipefail
+              log() { echo "$*"; }
+              for f in controller_count helm_record remove_felis_programs recover_stuck_helm_release apply_chart_crds helm_apply_flag run_helm restore_reclaim_policies; do
+                eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+              done
+              run_helm ./charts/felis --set "image.tag=${{ steps.meta.outputs.tag }}" --set image.pullPolicy=Never --set velocity.lobbyEula=true
+              restore_reclaim_policies
+            '
+          }
+          platform_ready() {
+            for d in felis-postgres registry felis-operator felis-api; do
+              k3s kubectl -n felis rollout status "deploy/$d" --timeout=3m
             done
-            run_helm ./charts/felis --set "image.tag=${{ steps.meta.outputs.tag }}" --set image.pullPolicy=Never --set velocity.lobbyEula=true
-          '
-          for d in felis-postgres registry felis-operator felis-api; do
-            k3s kubectl -n felis rollout status "deploy/$d" --timeout=3m
-          done
+          }
+          install_felis
+          platform_ready
+          expect_relay_copy e2e-relay-2
           test "$(uids)" = "$before"
+          test "$(policy)" = "$policy_before" \
+            || { echo "a reinstall must give the volumes their reclaim policy back"; exit 1; }
           test "$(k3s kubectl -n felis get cronjob felis-db-backup -o jsonpath='{.spec.schedule}')" = "30 3 * * *" \
             || { echo "a reinstall must keep the backup time set in the panel"; exit 1; }
           k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link | grep -qF 'Owner account is already configured'
@@ -1189,13 +1314,31 @@ jobs:
             k3s kubectl -n minecraft get statefulsets,pods -o wide
             exit 1
           done
+          # Stands in for an uninstall that was killed once Helm had marked the release.
+          release="$(k3s kubectl -n felis get secret -l owner=helm,name=felis,status=deployed -o name)"
+          k3s kubectl -n felis get "$release" -o json | python3 -c '
+          import base64, gzip, json, sys
+          secret = json.load(sys.stdin)
+          release = json.loads(gzip.decompress(base64.b64decode(base64.b64decode(secret["data"]["release"]))))
+          release["info"]["status"] = "uninstalling"
+          secret["metadata"]["labels"]["status"] = "uninstalling"
+          secret["data"]["release"] = base64.b64encode(base64.b64encode(gzip.compress(json.dumps(release).encode()))).decode()
+          json.dump(secret, sys.stdout)
+          ' | k3s kubectl replace -f -
+          helm status felis -n felis -o json | grep -q '"status":"uninstalling"'
+          k3s kubectl -n felis delete secret felis-smtp
+          install_felis
+          expect_relay_copy ""
+          helm status felis -n felis -o json | grep -q '"status":"deployed"'
+          test "$(uids)" = "$before"
+          platform_ready
 
       - name: Run servers in multi-node mode
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
           MC_VERSION: ${{ steps.lock.outputs.MC_VERSION }}
         run: |
-          trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-totp.txt' EXIT
+          trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-totp.txt /tmp/e2e-sign-in.sh' EXIT
           felis() { k3s kubectl -n felis exec deploy/felis-api -c api -- /usr/local/bin/felis "$@"; }
           if out="$(felis server-migrate status -name lobby 2>&1)"; then
             echo "server-migrate ran without the distributed deployment: ${out}"
@@ -1253,21 +1396,8 @@ jobs:
             k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true "minecraftserver/$s" --timeout=6m
           done
 
-          # Each authenticator code works once, including the earlier steps'.
-          step="$(( $(date +%s) / 30 ))"
-          while [ "$(( $(date +%s) / 30 ))" -le "$step" ]; do sleep 2; done
-          otp="$(python3 -c '
-          import base64, hashlib, hmac, struct, time
-          s = open("/tmp/e2e-totp.txt").read().strip()
-          k = base64.b32decode(s + "=" * (-len(s) % 8))
-          h = hmac.new(k, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
-          o = h[-1] & 15
-          print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000))
-          ')"
-          owner="$(sql "SELECT username FROM users WHERE role = 'owner' AND deleted_at IS NULL")"
-          code="$(curl -sk -c /tmp/e2e-cookies.txt -H 'Content-Type: application/json' --data "{\"email\":\"${owner}\",\"code\":\"${otp}\"}" -o /tmp/e2e-body.json -w '%{http_code}' "${base}/api/v1/auth/totp/login")"
-          echo "POST /api/v1/auth/totp/login -> $code"
-          case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+          . /tmp/e2e-sign-in.sh
+          sign_in
 
           call /api/v1/servers "{\"name\":\"multi\",\"subdomain\":\"multi\",\"memory\":\"2Gi\",\"storage\":\"2Gi\",\"acceptEula\":true,\"nodeName\":\"${node}\",\"software\":{\"type\":\"paper\",\"minecraftVersion\":\"${MC_VERSION}\"}}"
           call /api/v1/servers/multi/wake
@@ -1507,7 +1637,7 @@ jobs:
               log() { echo "$*" >&2; }
               die() { echo "$*" >&2; exit 1; }
               eval "$(grep -E "^((K3S_ETCD_DIR|HA_CONFIG|LONGHORN_VERSION|LONGHORN_CHART_SHA256|WORK_DIR)=|trap )" deploy/install.sh)"
-              for f in download sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi helm_apply_flag install_longhorn host_cidrs list_set_args distributed_args; do
+              for f in download sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi helm_apply_flag controller_count helm_record recover_stuck_helm_release install_longhorn host_cidrs list_set_args distributed_args; do
                 eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
               done
               "$@"
@@ -1595,6 +1725,37 @@ jobs:
           grep -qF 'bare Longhorn replicas' <<< "$out"
           helm status felis -n felis >/dev/null
           k3s kubectl -n felis get pvc felis-postgres-data
+
+      - name: Refuse to leave etcd while another controller leaves
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          self="$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+          closed() { k3s kubectl get node "$self" -o jsonpath='{.spec.unschedulable}'; }
+          leave() {
+            sudo env "PATH=$PATH" FELIS_UNINSTALL_SOURCED=1 bash -c '
+              . deploy/uninstall.sh
+              K3S_MODE=remove CLUSTER=1 HA=1 SELF="$1" SERVERS="leave-b leave-c"
+              close_node
+            ' leave "$self"
+          }
+          # Two Node objects stand for the other controllers, and their taint keeps Pods away.
+          for n in leave-b leave-c; do
+            k3s kubectl create -f - <<< '{"apiVersion":"v1","kind":"Node","metadata":{"name":"'"$n"'","labels":{"node-role.kubernetes.io/etcd":"true"}},"spec":{"taints":[{"key":"e2e","effect":"NoSchedule"}]}}'
+            k3s kubectl patch node "$n" --subresource=status --type=merge -p '{"status":{"conditions":[{"type":"Ready","status":"True","reason":"E2E","message":"e2e"}]}}'
+          done
+          leave
+          test "$(closed)" = true || { echo "a controller that leaves must be visible as leaving to the others"; exit 1; }
+          k3s kubectl uncordon "$self"
+          k3s kubectl cordon leave-b
+          if out="$(leave 2>&1)"; then
+            echo "$out"
+            echo "a second controller must not leave while the first one leaves, because etcd would stop"
+            exit 1
+          fi
+          echo "$out"
+          grep -qF 'would leave 1 of 3 controllers running' <<< "$out"
+          test -z "$(closed)" || { echo "a refused uninstall must open the controller to Pods again"; exit 1; }
 
       - name: Dump cluster state on failure
         if: failure()
