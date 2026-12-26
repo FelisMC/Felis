@@ -49,7 +49,7 @@ func (s Schema) Newer() error {
 	if len(s.Unknown) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: it records migration %s, and this build knows %s. Run the Felis release that migrated it, or restore the pre-migrate snapshot it took (felis db restore)",
+	return fmt.Errorf("%w: it records migration %s, and this build knows %s. Run the Felis release that migrated it (https://docs.felismc.com/en/operations/upgrade#rollback)",
 		ErrSchemaNewer, versionList(s.Unknown), knownRange(s.Latest))
 }
 

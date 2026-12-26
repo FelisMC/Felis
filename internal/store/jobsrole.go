@@ -13,8 +13,8 @@ var jobsGrants = []string{
 	"GRANT USAGE ON SCHEMA public TO %s",
 	"GRANT SELECT (version) ON schema_migrations TO %s",
 	"GRANT SELECT, INSERT, UPDATE ON world_backups TO %s",
-	"GRANT SELECT (name, owner_id, protected, claimed_at, last_active_at, warned_3d_at, warned_1d_at, idle_notice_at," +
-		" restored_backup_id, restored_at, retire_requested_at, retire_delete, removal_started_at, deleted_at)," +
+	"GRANT SELECT (name, owner_id, protected, created_at, claimed_at, last_active_at, warned_3d_at, warned_1d_at, idle_notice_at," +
+		" restored_backup_id, restored_at, world_seq, retire_requested_at, retire_delete, removal_started_at, deleted_at)," +
 		" UPDATE (owner_id, last_active_at, warned_3d_at, warned_1d_at, idle_notice_at," +
 		" restored_backup_id, restored_at, tags, retire_requested_at, retire_delete, removal_started_at, deleted_at) ON servers TO %s",
 	"GRANT SELECT, INSERT, UPDATE ON reaper_state TO %s",
