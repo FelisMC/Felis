@@ -61,10 +61,11 @@ func stageWorld(from, to string) (stageStats, error) {
 	if err := backup.CheckRoom(to, from, backup.MinFreeAfter); err != nil {
 		return st, err
 	}
+	room := &backup.Reserve{Dir: to, MinFree: backup.MinFreeAfter}
 	var dirs []stagedDir
 	err = safeopen.Walk(src, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err == nil {
-			err = stageEntry(src, rel, filepath.Join(to, filepath.FromSlash(rel)), d, &st, &dirs)
+			err = stageEntry(src, rel, filepath.Join(to, filepath.FromSlash(rel)), d, room, &st, &dirs)
 		}
 		// A file gone since the listing is not part of the frozen world: the server only deletes while saving is on.
 		if errors.Is(err, fs.ErrNotExist) {
@@ -84,7 +85,7 @@ func stageWorld(from, to string) (stageStats, error) {
 	return st, nil
 }
 
-func stageEntry(src *os.Root, rel, dest string, d fs.DirEntry, st *stageStats, dirs *[]stagedDir) error {
+func stageEntry(src *os.Root, rel, dest string, d fs.DirEntry, room *backup.Reserve, st *stageStats, dirs *[]stagedDir) error {
 	info, err := d.Info()
 	if err != nil {
 		return err
@@ -104,13 +105,13 @@ func stageEntry(src *os.Root, rel, dest string, d fs.DirEntry, st *stageStats, d
 		}
 		return os.Symlink(target, dest)
 	case mode.IsRegular():
-		return stageFile(src, rel, dest, st)
+		return stageFile(src, rel, dest, room, st)
 	}
 	return nil
 }
 
 // stageFile copies as many bytes as the file held when it was opened, so one that keeps growing cannot fill the scratch space.
-func stageFile(src *os.Root, rel, dest string, st *stageStats) error {
+func stageFile(src *os.Root, rel, dest string, room *backup.Reserve, st *stageStats) error {
 	in, info, err := safeopen.Regular(src, rel)
 	if err != nil {
 		return err
@@ -124,7 +125,7 @@ func stageFile(src *os.Root, rel, dest string, st *stageStats) error {
 	if cloneFile(out, in) == nil {
 		st.cloned++
 	} else {
-		n, err = io.Copy(out, io.LimitReader(in, n))
+		n, err = io.Copy(room.Writer(out), io.LimitReader(in, n))
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr

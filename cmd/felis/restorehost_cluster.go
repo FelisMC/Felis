@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,10 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
+	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/platform"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -28,8 +31,14 @@ import (
 // clusterRestoreDir keeps the fetched bundle and the progress record on the database backup volume, where a later Job resumes them.
 const clusterRestoreDir = dbJobDir + "/restore-host"
 
+// offsiteIncompleteExit is the exit code of an off-site fetch that left out only copies missing or damaged in the bucket.
+const offsiteIncompleteExit = 6
+
+// fetchReportLimit bounds what the progress record keeps of an incomplete fetch.
+const fetchReportLimit = 2 << 10
+
 // restoreHostCluster is the rebuild Job the panel starts on a Helm install; it records the outcome in the panel's task and always starts the control plane again.
-func restoreHostCluster(cfgPath, taskID string, o restoreOptions, stdout, stderr io.Writer) int {
+func restoreHostCluster(cfgPath string, o restoreOptions, stdout, stderr io.Writer) int {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
@@ -48,20 +57,21 @@ func restoreHostCluster(cfgPath, taskID string, o restoreOptions, stdout, stderr
 	ns := platform.ControlNamespace()
 	ctx, cancel := signalTimeout(12 * time.Hour)
 	defer cancel()
-	return runClusterTask(ctx, cl, ns, taskID, "felis restore-host", func(ctx context.Context, out io.Writer) error {
-		r := &clusterRestoreRunner{exe: exe, cfg: cfg, cfgPath: cfgPath, cl: cl, ns: ns, stdout: out, stderr: out}
+	o.bucket = strings.Join([]string{cfg.Offsite.Endpoint, cfg.Offsite.Bucket, cfg.Offsite.Prefix}, " ")
+	return runClusterTask(ctx, cl, ns, o.task, "felis restore-host", func(ctx context.Context, out io.Writer) error {
+		r := &clusterRestoreRunner{exe: exe, cfg: cfg, cfgPath: cfgPath, cl: cl, ns: ns, stdout: out}
 		return r.run(ctx, o)
 	}, stdout, stderr)
 }
 
 // clusterRestoreRunner carries the rebuild out from a pod, through the cluster's API and services.
 type clusterRestoreRunner struct {
-	exe            string
-	cfg            *config.Config
-	cfgPath        string
-	cl             client.Client
-	ns             string
-	stdout, stderr io.Writer
+	exe     string
+	cfg     *config.Config
+	cfgPath string
+	cl      client.Client
+	ns      string
+	stdout  io.Writer
 }
 
 func (c *clusterRestoreRunner) run(ctx context.Context, o restoreOptions) error {
@@ -76,11 +86,37 @@ func (c *clusterRestoreRunner) run(ctx context.Context, o restoreOptions) error 
 		return err
 	}
 	err = runRestoreHost(ctx, c, o, st, c.stdout)
-	printRestoreSummary(c.stdout, st, c.cfg.Server.RootDomain, o.takeOver)
+	printRestoreSummary(c.stdout, st, c.cfg.Server.RootDomain)
 	return err
 }
 
-func (c *clusterRestoreRunner) felis(ctx context.Context, args ...string) error {
+// fetch runs an off-site fetch and returns its report when copies were missing or damaged in the bucket.
+func (c *clusterRestoreRunner) fetch(ctx context.Context, verb string, args ...string) (string, error) {
+	var report bytes.Buffer
+	err := c.felis(ctx, io.MultiWriter(c.stdout, &report), append([]string{"offsite", verb}, args...)...)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == offsiteIncompleteExit {
+		return tail(strings.TrimSpace(report.String()), fetchReportLimit), nil
+	}
+	return "", err
+}
+
+// newestBundle names the bundle a restore of the newest state takes from the bucket.
+func (c *clusterRestoreRunner) newestBundle(ctx context.Context) (string, error) {
+	_, env, err := loadOffsite(c.cfgPath, defaultOffsiteEnvFile)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	name, _, err := offsite.ChooseDB(ctx, env.bucket, env.key)
+	if err != nil {
+		return "", fmt.Errorf("%w%s", err, keyHint(ctx, env.bucket, env.key, err))
+	}
+	return name, nil
+}
+
+func (c *clusterRestoreRunner) felis(ctx context.Context, out io.Writer, args ...string) error {
 	if len(args) >= 2 && args[0] == "offsite" {
 		flags, skip := c.offsiteFlags(args[1])
 		if skip != "" {
@@ -90,7 +126,7 @@ func (c *clusterRestoreRunner) felis(ctx context.Context, args ...string) error 
 		args = slices.Concat(args[:2], flags, args[2:])
 	}
 	cmd := exec.CommandContext(ctx, c.exe, args...)
-	cmd.Stdout, cmd.Stderr = c.stdout, c.stderr
+	cmd.Stdout, cmd.Stderr = out, out
 	return cmd.Run()
 }
 
@@ -115,14 +151,18 @@ func (c *clusterRestoreRunner) offsiteFlags(verb string) (flags []string, skip s
 }
 
 func (c *clusterRestoreRunner) restoreDatabase(ctx context.Context, bundle string) error {
-	err := restoreClusterDatabase(ctx, c.cl, c.ns, c.cfgPath, bundle, filepath.Dir(bundle), true, c.stdout)
-	if err == nil {
-		err = c.restoreFactorKey(ctx, bundle)
+	return restoreClusterDatabase(ctx, c.cl, c.ns, c.cfgPath, bundle, filepath.Dir(bundle), dbbackup.ReconcileRebuild, c.stdout)
+}
+
+// startPlatform puts the TOTP key back while felis-api is stopped, since it reads the key only as it starts.
+func (c *clusterRestoreRunner) startPlatform(ctx context.Context, bundle string) error {
+	if err := scaleClusterControlPlane(ctx, c.cl, c.ns, 0, c.stdout); err != nil {
+		return err
 	}
-	if serr := scaleClusterControlPlane(ctx, c.cl, c.ns, 1, c.stdout); err == nil {
-		err = serr
+	if err := c.restoreFactorKey(ctx, bundle); err != nil {
+		return err
 	}
-	if err != nil {
+	if err := scaleClusterControlPlane(ctx, c.cl, c.ns, 1, c.stdout); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.stdout, "felis-api brings the schema up to date as it starts")

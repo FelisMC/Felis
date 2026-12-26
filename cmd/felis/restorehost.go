@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/store"
@@ -35,16 +37,26 @@ const (
 	stepImages        = "images"
 	stepUploads       = "uploads"
 	stepDatabase      = "database"
+	stepStart         = "start"
 	stepServers       = "servers"
 	stepWorlds        = "worlds"
 	stepRestoreWorlds = "restore_worlds"
 	stepTakeOver      = "take_over"
 )
 
+// restoredOlder stands for the backup of a server whose remaining backups are all older than its last restore.
+const restoredOlder = "older"
+
 // restoreState is the progress record.
 type restoreState struct {
+	Task   string          `json:"task,omitempty"` // the panel task that worked on the rebuild last
+	Bucket string          `json:"bucket,omitempty"`
 	Bundle string          `json:"bundle,omitempty"`
 	Done   map[string]bool `json:"done"`
+	// Replacing is the task that began to replace the database.
+	Replacing string `json:"replacing,omitempty"`
+	// Incomplete maps a done fetch to its report of the copies that are missing or damaged in the bucket.
+	Incomplete map[string]string `json:"incomplete,omitempty"`
 	// Restored maps each server to the backup it came back from ("none" without one), and Failed to why it did not.
 	Servers  []string          `json:"servers,omitempty"`
 	Restored map[string]string `json:"restored,omitempty"`
@@ -52,7 +64,7 @@ type restoreState struct {
 }
 
 func newRestoreState() *restoreState {
-	return &restoreState{Done: map[string]bool{}, Restored: map[string]string{}, Failed: map[string]string{}}
+	return &restoreState{Done: map[string]bool{}, Incomplete: map[string]string{}, Restored: map[string]string{}, Failed: map[string]string{}}
 }
 
 func loadRestoreState(dir string) (*restoreState, error) {
@@ -70,12 +82,17 @@ func loadRestoreState(dir string) (*restoreState, error) {
 	if st.Done == nil {
 		st.Done = map[string]bool{}
 	}
+	if st.Incomplete == nil {
+		st.Incomplete = map[string]string{}
+	}
 	if st.Restored == nil {
 		st.Restored = map[string]string{}
 	}
 	if st.Failed == nil {
 		st.Failed = map[string]string{}
 	}
+	// Servers are only brought back on a started platform, also where the record does not name the start.
+	st.Done[stepStart] = st.Done[stepStart] || st.Done[stepServers]
 	return st, nil
 }
 
@@ -93,22 +110,89 @@ func (st *restoreState) save(dir string) error {
 
 type restoreOptions struct {
 	dir      string
+	task     string
+	bucket   string // the bucket's endpoint, name and prefix
 	bundle   string // a bundle name, or "" for the newest
 	takeOver bool
 	force    bool
 }
 
-// startsOver reports whether o asks for a new rebuild: the recorded one is finished, or a forced run names another bundle.
+// startsOver reports whether o asks for a new rebuild; a retried pod of the recorded task never does.
 func (st *restoreState) startsOver(o restoreOptions) bool {
-	finished := st.Done[stepRestoreWorlds]
+	if st.Task == o.task {
+		return false
+	}
+	if st.Bucket != "" && st.Bucket != o.bucket {
+		return true
+	}
+	worldsBack := st.Done[stepRestoreWorlds]
+	finished := len(st.Incomplete) == 0 && (st.Done[stepTakeOver] || worldsBack && !o.takeOver)
 	otherBundle := o.bundle != "" && o.bundle != st.Bundle
-	return finished && !o.takeOver || o.force && (finished || otherBundle)
+	return finished || o.force && (worldsBack || otherBundle)
+}
+
+// admitRebuild settles whether the recorded rebuild goes on or a new one starts, and refuses to replace servers unless o forces it.
+func admitRebuild(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState) error {
+	over := st.startsOver(o)
+	if !over && st.Task != o.task && st.Done[stepDatabase] {
+		var err error
+		if over, err = replacesRestoredBundle(ctx, r, o, st); err != nil {
+			return err
+		}
+	}
+	if over {
+		*st = *newRestoreState()
+	}
+	// A retried pod may find the servers its predecessor restored.
+	if !st.Done[stepDatabase] && !o.force && st.Replacing != o.task {
+		n, err := r.serverCount(ctx)
+		if err != nil {
+			return fmt.Errorf("read this install's database: %w", err)
+		}
+		if n > 0 {
+			return fmt.Errorf("this install already holds %d servers, which a rebuild replaces; turn on \"Overwrite existing servers\" to replace them", n)
+		}
+	}
+	if st.Task == o.task {
+		return nil
+	}
+	for name := range st.Incomplete {
+		delete(st.Done, name)
+	}
+	clear(st.Incomplete)
+	if !st.Done[stepDatabase] {
+		delete(st.Done, stepFetchDB)
+	}
+	st.Task, st.Bucket = o.task, o.bucket
+	return st.save(o.dir)
+}
+
+// replacesRestoredBundle reports whether a new task drops the bundle the database was restored from for a newer one, which takes o.force.
+func replacesRestoredBundle(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState) (bool, error) {
+	if o.bundle == st.Bundle {
+		return false, nil
+	}
+	if o.bundle != "" {
+		return false, fmt.Errorf("the database was already restored from %s; turn on \"Overwrite existing servers\" to start over from %s", st.Bundle, o.bundle)
+	}
+	newest, err := r.newestBundle(ctx)
+	if err != nil {
+		fmt.Fprintf(r.stdout, "felis restore-host: the bucket's newest database backup is unknown, so the rebuild goes on from %s: %v\n", st.Bundle, err)
+		return false, nil
+	}
+	newestAt, _, _ := dbbackup.ParseBundleName(newest)
+	restoredAt, _, _ := dbbackup.ParseBundleName(st.Bundle)
+	if !newestAt.After(restoredAt) || o.force {
+		return newestAt.After(restoredAt), nil
+	}
+	return false, fmt.Errorf("the database was already restored from %s, and the bucket now holds the newer %s; "+
+		"enter %s as the database backup to go on from it, or turn on \"Overwrite existing servers\" to start over from the newest", st.Bundle, newest, st.Bundle)
 }
 
 // runRestoreHost runs every step not yet done, recording each.
 func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState, stdout io.Writer) error {
-	if st.startsOver(o) {
-		*st = *newRestoreState()
+	if err := admitRebuild(ctx, r, o, st); err != nil {
+		return err
 	}
 	step := func(name, title string, do func() error) error {
 		if st.Done[name] {
@@ -122,43 +206,36 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 		st.Done[name] = true
 		return st.save(o.dir)
 	}
-	if !st.Done[stepDatabase] && !o.force {
-		n, err := r.serverCount(ctx)
-		if err != nil {
-			return fmt.Errorf("read this install's database: %w", err)
-		}
-		if n > 0 {
-			return fmt.Errorf("this install already holds %d servers; restore-host rebuilds onto a fresh install and would replace them (pass -force to replace them anyway)", n)
-		}
+	fetch := func(name, title, verb string, args ...string) error {
+		return step(name, title, func() error {
+			missing, err := r.fetch(ctx, verb, args...)
+			if missing != "" {
+				st.Incomplete[name] = missing
+			}
+			return err
+		})
 	}
-	// A rerun may name another bundle until the database is restored; after that the rebuild stays on its bundle.
-	if o.bundle != "" && st.Done[stepFetchDB] && o.bundle != st.Bundle {
-		if st.Done[stepDatabase] {
-			return fmt.Errorf("the database was already restored from %s, so -bundle %s cannot replace it now (pass -force to start over from it)", st.Bundle, o.bundle)
-		}
-		st.Done[stepFetchDB] = false
-	}
-	if err := step(stepFetchDB, "fetching the newest database bundle from the bucket", func() error {
-		return restoreFetchDBBundle(ctx, r, o, st)
-	}); err != nil {
+	if err := fetchRebuildBundle(ctx, r, o, st); err != nil {
 		return err
 	}
 	bundle := filepath.Join(o.dir, st.Bundle)
-	if _, err := os.Stat(bundle); err != nil {
-		return fmt.Errorf("the fetched bundle %s is gone: %w (delete %s to start over)", bundle, err, filepath.Join(o.dir, restoreStateFile))
-	}
-	if err := step(stepImages, "pushing the user images back into the registry", func() error {
-		return r.felis(ctx, "offsite", "fetch-images")
-	}); err != nil {
+	if err := fetch(stepImages, "pushing the user images back into the registry", "fetch-images", "-bundle", st.Bundle); err != nil {
 		return err
 	}
-	if err := step(stepUploads, "putting the submission uploads back", func() error {
-		return r.felis(ctx, "offsite", "fetch-uploads")
-	}); err != nil {
+	if err := fetch(stepUploads, "putting the submission uploads back", "fetch-uploads", "-bundle", st.Bundle); err != nil {
 		return err
 	}
 	if err := step(stepDatabase, "restoring the database", func() error {
+		st.Replacing = o.task
+		if err := st.save(o.dir); err != nil {
+			return err
+		}
 		return r.restoreDatabase(ctx, bundle)
+	}); err != nil {
+		return err
+	}
+	if err := step(stepStart, "starting the platform on the restored database", func() error {
+		return r.startPlatform(ctx, bundle)
 	}); err != nil {
 		return err
 	}
@@ -167,9 +244,7 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 	}); err != nil {
 		return err
 	}
-	if err := step(stepWorlds, "fetching the world archives from the bucket", func() error {
-		return r.felis(ctx, "offsite", "fetch-worlds")
-	}); err != nil {
+	if err := fetch(stepWorlds, "fetching the world archives from the bucket", "fetch-worlds"); err != nil {
 		return err
 	}
 	if err := step(stepRestoreWorlds, "restoring each server's newest backup", func() error {
@@ -179,42 +254,84 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 	}
 	if o.takeOver {
 		if err := step(stepTakeOver, "making this host the one that writes the bucket", func() error {
-			return r.felis(ctx, "offsite", "take-over", "-yes")
+			return r.felis(ctx, stdout, "offsite", "take-over", "-yes")
 		}); err != nil {
 			return err
 		}
 	}
+	if len(st.Incomplete) > 0 {
+		return fmt.Errorf("everything was brought back except copies that are missing or damaged in the bucket; the log lists them. "+
+			"To fetch them again, start the rebuild with %s as the database backup", st.Bundle)
+	}
 	return nil
 }
 
-func restoreFetchDBBundle(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState) error {
-	name := o.bundle
-	if name == "" {
-		name = "latest"
-	}
-	if err := r.felis(ctx, "offsite", "fetch-db", "-dir", o.dir, name); err != nil {
-		return err
-	}
-	// The directory may hold a bundle fetched before, so a named bundle is taken by its name.
-	if o.bundle != "" {
-		if _, err := os.Stat(filepath.Join(o.dir, o.bundle)); err != nil {
-			return err
-		}
-		st.Bundle = o.bundle
+// fetchRebuildBundle brings the wanted bundle into o.dir and checks it while nothing is replaced yet.
+func fetchRebuildBundle(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState) error {
+	if st.Done[stepServers] {
 		return nil
 	}
-	found, err := newestBundle(o.dir)
+	name, err := wantedBundle(ctx, r, o, st)
+	if err != nil {
+		return fmt.Errorf("choosing the newest database bundle: %w", err)
+	}
+	bundle := filepath.Join(o.dir, name)
+	if _, err := os.Stat(bundle); err != nil || !st.Done[stepFetchDB] {
+		fmt.Fprintf(r.stdout, "felis restore-host: fetching the database bundle %s from the bucket\n", name)
+		if err := r.felis(ctx, r.stdout, "offsite", "fetch-db", "-dir", o.dir, name); err != nil {
+			return fmt.Errorf("fetching the database bundle %s: %w", name, err)
+		}
+	}
+	if !st.Done[stepDatabase] {
+		if err := checkRebuildBundle(bundle, name == o.bundle); err != nil {
+			return err
+		}
+	}
+	if name != st.Bundle {
+		delete(st.Done, stepImages)
+		delete(st.Done, stepUploads)
+	}
+	st.Bundle, st.Done[stepFetchDB] = name, true
+	return st.save(o.dir)
+}
+
+func wantedBundle(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState) (string, error) {
+	if st.Done[stepFetchDB] {
+		return st.Bundle, nil
+	}
+	if o.bundle != "" {
+		return o.bundle, nil
+	}
+	return r.newestBundle(ctx)
+}
+
+// checkRebuildBundle refuses a bundle this Felis cannot start with, and one without its servers' definitions unless it was named.
+func checkRebuildBundle(bundle string, named bool) error {
+	f, err := os.Open(bundle)
 	if err != nil {
 		return err
 	}
-	st.Bundle = found
-	return nil
+	defer f.Close()
+	m, err := dbbackup.ReadManifest(f)
+	if err != nil {
+		return err
+	}
+	if err := dbbackup.CheckSchema(m); err != nil {
+		return err
+	}
+	if named || m.HasServers() || m.Counts != nil && m.Counts.Servers == 0 {
+		return nil
+	}
+	return fmt.Errorf("the newest bundle %[1]s holds no server definitions, so a rebuild from it brings no server back; nothing was replaced. "+
+		"Enter a database backup that holds them (List bucket contents on the off-site copy card marks those without), "+
+		"or enter %[1]s to restore its database alone and create each server again under its old name", filepath.Base(bundle))
 }
 
 func restoreMinecraftServers(ctx context.Context, r *clusterRestoreRunner, bundle string, st *restoreState) error {
-	raw, err := bundleEntry(bundle, "k8s/minecraftservers.json")
+	raw, err := bundleEntry(bundle, dbbackup.ServersEntry)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w; the servers come from the newest bundle `felis offsite list` shows without that gap (felis restore-host -bundle <name>)", err)
+		fmt.Fprintln(r.stdout, "the bundle holds no server definitions; create each server again under its old name in the Web panel and restore its backup there")
+		return nil
 	}
 	if err != nil {
 		return err
@@ -249,28 +366,26 @@ func restoreAllServerWorlds(ctx context.Context, r *clusterRestoreRunner, dir st
 				id = "none"
 			}
 			st.Restored[name] = id
-			fmt.Fprintf(stdout, "  %s: restored backup %s\n", name, id)
+			fmt.Fprintf(stdout, "  %s: %s\n", name, worldOutcome(id))
 		}
 		if err := st.save(dir); err != nil {
 			return err
 		}
 	}
 	if len(st.Failed) > 0 {
-		return fmt.Errorf("%d servers could not be restored; run felis restore-host again to retry them", len(st.Failed))
+		return fmt.Errorf("%d servers could not be restored; start the rebuild again on the off-site copy card to retry them, and restore an older backup on the page of a server that keeps failing", len(st.Failed))
 	}
 	return nil
 }
 
-func newestBundle(dir string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, "felis-db-*.tar"))
-	if err != nil {
-		return "", err
+func worldOutcome(id string) string {
+	switch id {
+	case "none":
+		return "no backup of its present owner was recorded, so its world starts empty; the platform Owner can restore any backup of an earlier owner in the Web panel"
+	case restoredOlder:
+		return "the backup its world was restored from is gone, so its world starts empty; restore one of its older backups in the Web panel"
 	}
-	if len(matches) == 0 {
-		return "", fmt.Errorf("no bundle was written to %s", dir)
-	}
-	sort.Strings(matches) // the names start with their UTC stamp
-	return filepath.Base(matches[len(matches)-1]), nil
+	return "world restored from backup " + id
 }
 
 func bundleEntry(bundle, name string) ([]byte, error) {
@@ -294,7 +409,7 @@ func bundleEntry(bundle, name string) ([]byte, error) {
 	}
 }
 
-// Restore user servers stopped, without old node placement, claims, or locks.
+// Restore user servers stopped, without old node placement, claims, locks, or mail marks.
 func restorableServers(raw []byte) ([]byte, []string, error) {
 	var list struct {
 		Items []map[string]any `json:"items"`
@@ -313,7 +428,7 @@ func restorableServers(raw []byte) ([]byte, []string, error) {
 			continue
 		}
 		if ann, _ := md["annotations"].(map[string]any); ann != nil {
-			for _, k := range []string{maintenance.Annotation, distributed.MigrationAnnotation, v1alpha1.AnnotationLiveBackup, v1alpha1.AnnotationRestart, v1alpha1.AnnotationStartRetry} {
+			for _, k := range []string{maintenance.Annotation, distributed.MigrationAnnotation, v1alpha1.AnnotationLiveBackup, v1alpha1.AnnotationRestart, v1alpha1.AnnotationStartRetry, api.AnnotationEventsMailed} {
 				delete(ann, k)
 			}
 		}
@@ -345,7 +460,7 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore-host", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	yes := fs.Bool("yes", false, "rebuild; without it the steps are printed and nothing changes")
-	bundle := fs.String("bundle", "", "a bundle name from `felis offsite list` instead of the newest")
+	bundle := fs.String("bundle", "", "a bundle `name` instead of the newest (List bucket contents on the off-site copy card shows them)")
 	takeOver := fs.Bool("take-over", false, "make this host the one that writes the bucket once the rebuild is done (skip it on a rehearsal machine)")
 	force := fs.Bool("force", false, "restore over an install that already holds servers")
 	dir := fs.String("dir", clusterRestoreDir, "where the bundle and the progress record are kept")
@@ -370,26 +485,31 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 		} {
 			fmt.Fprintf(stdout, "  - %s\n", s)
 		}
-		fmt.Fprintln(stdout, "Run it again with -yes to do it. The bucket and its key come from this install's [offsite] settings.")
+		fmt.Fprintln(stdout, "Start it on the off-site copy card of the Web panel, which also holds the bucket and its key.")
 		return 0
 	}
 	if !*cluster || *taskID == "" {
 		fmt.Fprintln(stderr, "felis restore-host: a rebuild runs as the panel's task (-cluster -task <id>); start it on the Web panel's off-site copy card")
 		return 2
 	}
-	return restoreHostCluster(*cfgPath, *taskID, restoreOptions{dir: *dir, bundle: *bundle, takeOver: *takeOver, force: *force}, stdout, stderr)
+	return restoreHostCluster(*cfgPath, restoreOptions{dir: *dir, task: *taskID, bundle: *bundle, takeOver: *takeOver, force: *force}, stdout, stderr)
 }
 
 // printRestoreSummary says what came back and what is left to the operator, in the panel's terms.
-func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookOver bool) {
+func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string) {
 	fmt.Fprintf(w, "\nfelis restore-host: bundle %s\n", orUnknown(st.Bundle))
+	for _, part := range []struct{ step, title string }{
+		{stepImages, "user images"}, {stepUploads, "submission uploads"}, {stepWorlds, "world archives"},
+	} {
+		if missing := st.Incomplete[part.step]; missing != "" {
+			fmt.Fprintf(w, "  %s: copies are missing or damaged in the bucket\n    %s\n", part.title, strings.ReplaceAll(missing, "\n", "\n    "))
+		}
+	}
 	fmt.Fprintf(w, "  servers brought back: %d\n", len(st.Servers))
 	for _, name := range st.Servers {
 		switch {
-		case st.Restored[name] == "none":
-			fmt.Fprintf(w, "    %s: no backup was recorded, so its world starts empty\n", name)
 		case st.Restored[name] != "":
-			fmt.Fprintf(w, "    %s: world restored from backup %s\n", name, st.Restored[name])
+			fmt.Fprintf(w, "    %s: %s\n", name, worldOutcome(st.Restored[name]))
 		case st.Failed[name] != "":
 			fmt.Fprintf(w, "    %s: not restored: %s\n", name, st.Failed[name])
 		default:
@@ -399,7 +519,8 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookO
 	fmt.Fprintln(w, "  Left to do by hand (https://docs.felismc.com/en/operations/offsite#rebuild-checks):")
 	fmt.Fprintf(w, "    - the install answers at %s; point your own domain here and change the domain in the Web panel (Platform settings), or keep this address (passkeys registered on the old address stop working; users sign in with an email code and add a new one)\n", rootDomain)
 	fmt.Fprintln(w, "    - reconnect Cloudflare Tunnel in the Web panel (Platform settings → Access & security) if the old host served the panel through one")
-	if !tookOver {
+	fmt.Fprintln(w, "    - the lobby server is the one this installation created; put back the files and settings the old host's lobby had")
+	if !st.Done[stepTakeOver] {
 		fmt.Fprintln(w, "    - when this install is to replace the old one for good: take the bucket over on the Web panel's off-site copy card")
 	}
 }
@@ -419,31 +540,31 @@ func countServers(ctx context.Context, url string) (int, error) {
 
 var errServerNotStopped = errors.New("felis-operator has not stopped the server yet")
 
-// restoreServerWorld restores server's newest backup and returns its id, or "" when there is none; the server has until stoppedBy to stop.
+// restoreServerWorld returns the id of the backup the world comes from, restoredOlder, or "" when the server has none, and gives it until stoppedBy to stop.
 func restoreServerWorld(ctx context.Context, cl client.Client, base, token, namespace, server string, stoppedBy time.Time) (string, error) {
-	id, err := requestWorldRestore(ctx, base, token, server)
+	id, started, err := requestWorldRestore(ctx, base, token, server)
 	for errors.Is(err, errServerNotStopped) && time.Now().Before(stoppedBy) {
 		if err := waitCtx(ctx, 3*time.Second); err != nil {
 			return "", err
 		}
-		id, err = requestWorldRestore(ctx, base, token, server)
+		id, started, err = requestWorldRestore(ctx, base, token, server)
 	}
-	if err != nil || id == "" {
-		return "", err
+	if err != nil || !started {
+		return id, err
 	}
 	return id, waitRestoreJob(ctx, cl, namespace, server)
 }
 
-// requestWorldRestore returns the id of the backup being restored, or "" when the server has none.
-func requestWorldRestore(ctx context.Context, base, token, server string) (string, error) {
+// requestWorldRestore returns the id of the backup the world comes from, restoredOlder, or "" when the server has none, and whether a restore Job was started.
+func requestWorldRestore(ctx context.Context, base, token, server string) (id string, started bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/internal/servers/"+server+"/restore", nil)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer resp.Body.Close()
 	var body struct {
@@ -456,22 +577,29 @@ func requestWorldRestore(ctx context.Context, base, token, server string) (strin
 	decErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
 	switch {
 	case resp.StatusCode == http.StatusNotFound && decErr == nil && body.Error.Code == "no_backup":
-		return "", nil
+		return "", false, nil
 	case resp.StatusCode == http.StatusConflict && decErr == nil && body.Error.Code == "not_stopped":
-		return "", errServerNotStopped
-	case resp.StatusCode != http.StatusAccepted:
-		return "", fmt.Errorf("the API refused the restore (%d %s: %s)", resp.StatusCode, body.Error.Code, body.Error.Message)
+		return "", false, errServerNotStopped
+	case resp.StatusCode == http.StatusConflict && decErr == nil && body.Error.Code == "only_older_backups":
+		return restoredOlder, false, nil
+	case resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK:
+		return "", false, fmt.Errorf("the API refused the restore (%d %s: %s)", resp.StatusCode, body.Error.Code, body.Error.Message)
 	case decErr != nil:
-		return "", fmt.Errorf("decode restore response: %w", decErr)
+		return "", false, fmt.Errorf("decode restore response: %w", decErr)
 	}
-	return body.BackupID, nil
+	return body.BackupID, resp.StatusCode == http.StatusAccepted, nil
 }
 
 func waitRestoreJob(ctx context.Context, cl client.Client, namespace, server string) error {
-	deadline := time.Now().Add(2 * time.Hour)
+	deadline := time.Now().Add(backup.MaxJobDeadline + 10*time.Minute)
+	answered := time.Now()
 	for {
 		var jobs batchv1.JobList
-		if err := cl.List(ctx, &jobs, client.InNamespace(namespace), client.MatchingLabels{maintenance.LabelServer: server, maintenance.LabelManagedBy: "felis-restore"}); err != nil {
+		err := cl.List(ctx, &jobs, client.InNamespace(namespace), client.MatchingLabels{maintenance.LabelServer: server, maintenance.LabelManagedBy: "felis-restore"})
+		switch {
+		case err == nil:
+			answered = time.Now()
+		case time.Since(answered) >= kubeOutage:
 			return err
 		}
 		running := false
@@ -482,7 +610,7 @@ func waitRestoreJob(ctx context.Context, cl client.Client, namespace, server str
 				continue
 			}
 			for _, c := range j.Status.Conditions {
-				if c.Type == batchv1.JobFailed && c.Status == corev1.ConditionTrue {
+				if (c.Type == batchv1.JobFailed || c.Type == batchv1.JobFailureTarget) && c.Status == corev1.ConditionTrue {
 					return fmt.Errorf("the restore Job %s failed: %s", j.Name, strings.TrimSpace(c.Message))
 				}
 			}
@@ -491,7 +619,7 @@ func waitRestoreJob(ctx context.Context, cl client.Client, namespace, server str
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errors.New("the restore did not finish within two hours")
+			return errors.New("the restore Job did not finish in time")
 		}
 		if err := waitCtx(ctx, 5*time.Second); err != nil {
 			return err

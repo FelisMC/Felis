@@ -1,14 +1,20 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
 	"io"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/maintenance"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -16,12 +22,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestRebuildStartsOverOnlyWhenNothingIsLeftToResume(t *testing.T) {
 	interrupted := &restoreState{Bundle: "a.tar", Done: map[string]bool{stepFetchDB: true, stepDatabase: true}}
 	finished := &restoreState{Bundle: "a.tar", Done: map[string]bool{stepFetchDB: true, stepDatabase: true, stepRestoreWorlds: true}}
+	takenOver := &restoreState{Bundle: "a.tar", Done: map[string]bool{stepRestoreWorlds: true, stepTakeOver: true}}
+	lacking := &restoreState{Bundle: "a.tar", Done: takenOver.Done, Incomplete: map[string]string{stepUploads: "1 upload is missing"}}
+	const task = "second"
 	for _, tc := range []struct {
 		name string
 		st   *restoreState
@@ -34,11 +44,63 @@ func TestRebuildStartsOverOnlyWhenNothingIsLeftToResume(t *testing.T) {
 		{"a retry that names the same bundle", interrupted, restoreOptions{force: true, bundle: "a.tar"}, false},
 		{"another bundle without force", interrupted, restoreOptions{bundle: "b.tar"}, false},
 		{"taking the bucket over after a rehearsal", finished, restoreOptions{takeOver: true}, false},
+		{"a rebuild after the bucket was taken over", takenOver, restoreOptions{takeOver: true}, true},
+		{"a retry of copies the bucket lacked, after it was taken over", lacking, restoreOptions{takeOver: true}, false},
+		{"a forced rebuild although the bucket lacks copies", lacking, restoreOptions{takeOver: true, force: true}, true},
+		{"a rebuild from another bucket", &restoreState{Bucket: "old", Done: interrupted.Done}, restoreOptions{bucket: "new"}, true},
+		{"a second pod of the task that restored the worlds", &restoreState{Task: task, Done: finished.Done}, restoreOptions{force: true}, false},
 	} {
+		tc.o.task = task
 		if got := tc.st.startsOver(tc.o); got != tc.want {
 			t.Errorf("%s: startsOver = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+}
+
+func TestRebuildRefusesABundleItCannotUse(t *testing.T) {
+	servers := []dbbackup.ManifestEntry{{Name: dbbackup.ServersEntry}}
+	for _, tc := range []struct {
+		name  string
+		m     dbbackup.Manifest
+		named bool
+		ok    bool
+	}{
+		{"the newest one holds the servers", dbbackup.Manifest{Files: servers}, false, true},
+		{"the newest one lacks the servers", dbbackup.Manifest{Counts: &dbbackup.Counts{Servers: 2}}, false, false},
+		{"one without servers was entered by name", dbbackup.Manifest{Counts: &dbbackup.Counts{Servers: 2}}, true, true},
+		{"the old host had no server", dbbackup.Manifest{Counts: &dbbackup.Counts{}}, false, true},
+		{"one of a newer Felis was entered by name", dbbackup.Manifest{Files: servers, SchemaVersion: math.MaxInt32}, true, false},
+	} {
+		tc.m.Format = 1
+		if err := checkRebuildBundle(bundleWith(t, tc.m), tc.named); (err == nil) != tc.ok {
+			t.Errorf("%s: %v, want it accepted: %v", tc.name, err, tc.ok)
+		}
+	}
+}
+
+// bundleWith writes a bundle that holds only its manifest.
+func bundleWith(t *testing.T, m dbbackup.Manifest) string {
+	t.Helper()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: "MANIFEST.json", Mode: 0o600, Size: int64(len(raw))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "felis-db-20260924T033000Z-daily.tar")
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // refusingAPI answers the first refusals restore requests with 409 code and accepts the next.
@@ -57,18 +119,31 @@ func (a *refusingAPI) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
-func TestRebuildRestoresAWorldOnceItsServerStops(t *testing.T) {
+// restoreJob is a client on a cluster whose restore Job of survival has condition.
+func restoreJob(t *testing.T, condition batchv1.JobConditionType) client.Client {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	restored := &batchv1.Job{
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(&batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "minecraft", Name: "restore", Labels: map[string]string{
 			maintenance.LabelServer: "survival", maintenance.LabelManagedBy: "felis-restore",
 		}},
-		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: condition, Status: corev1.ConditionTrue}}},
+	}).Build()
+}
+
+func TestRebuildReportsAWorldWhoseRestoreFailed(t *testing.T) {
+	for _, condition := range []batchv1.JobConditionType{batchv1.JobFailed, batchv1.JobFailureTarget} {
+		if err := waitRestoreJob(t.Context(), restoreJob(t, condition), "minecraft", "survival"); err == nil {
+			t.Errorf("a restore Job with the condition %s counts as a restored world", condition)
+		}
 	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(restored).Build()
+}
+
+func TestRebuildRestoresAWorldOnceItsServerStops(t *testing.T) {
+	cl := restoreJob(t, batchv1.JobComplete)
 	transport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = transport })
 	for _, tc := range []struct {
@@ -80,6 +155,7 @@ func TestRebuildRestoresAWorldOnceItsServerStops(t *testing.T) {
 		{"it stops within a minute", "not_stopped", 20, "bk-1"},
 		{"it never stops", "not_stopped", math.MaxInt, ""},
 		{"another operation holds its world", "maintenance_in_progress", 1, ""},
+		{"its last restore came from a backup that is gone", "only_older_backups", 1, restoredOlder},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
