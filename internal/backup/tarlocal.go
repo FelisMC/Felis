@@ -44,6 +44,8 @@ type TarLocal struct {
 	Resolve         PVCResolver
 	Now             func() time.Time
 	MaxRestoreBytes int64
+	// MinFree is the share of the disk that Archive leaves free.
+	MinFree float64
 	// Own, when set, receives every file and directory a restore writes, by its path inside the target root.
 	Own func(root *os.Root, name string) error
 }
@@ -87,7 +89,8 @@ func (t *TarLocal) Archive(ctx context.Context, server, pvc string) (Archived, e
 		return Archived{}, fmt.Errorf("backup: create archive: %w", err)
 	}
 	h := sha256.New()
-	st, err := writeTarGz(ctx, io.MultiWriter(f, h), srcDir, nil)
+	room := &Reserve{Dir: t.BackupRoot, MinFree: t.MinFree}
+	st, err := writeTarGz(ctx, io.MultiWriter(room.Writer(f), h), srcDir, nil)
 	if err == nil {
 		if err = f.Sync(); err != nil {
 			err = fmt.Errorf("backup: sync archive: %w", err)
@@ -122,7 +125,7 @@ func (t *TarLocal) Archive(ctx context.Context, server, pvc string) (Archived, e
 	if err != nil {
 		return Archived{}, fmt.Errorf("backup: stat archive: %w", err)
 	}
-	return Archived{Ref: ArchiveRef(dest), Size: info.Size(), SHA256: sum, Skipped: st.skipped}, nil
+	return Archived{Ref: ArchiveRef(dest), Size: info.Size(), SHA256: sum, Skipped: st.skipped, Software: WorldSoftware(srcDir)}, nil
 }
 
 func (t *TarLocal) Verify(ctx context.Context, ref ArchiveRef, want string) (string, error) {
@@ -189,7 +192,7 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64, visit fu
 			return corrupt(err)
 		}
 		if entries >= maxArchiveEntries {
-			return corrupt(ErrTooManyEntries)
+			return 0, "", ErrTooManyEntries
 		}
 		rel, err := cleanTarRel(hdr.Name)
 		if err != nil {
@@ -471,6 +474,10 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 		}
 		if rel == "." {
 			return nil
+		}
+		// An archive without a filter is a backup, and a restore stops at this number.
+		if filter == nil && st.entries >= maxArchiveEntries {
+			return ErrTooManyEntries
 		}
 		info, err := d.Info()
 		if err != nil {

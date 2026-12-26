@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,6 +32,15 @@ const TokenEnv = "FELIS_ARCHIVE_TOKEN"
 const KeyEnv = "FELIS_ARCHIVE_KEY"
 const Annotation = "felis.lolicon.best/archive-transfer"
 const DefaultLimit = backup.MaxArchiveBytes
+
+// SkippedTrailer carries how many world entries the sender left out of the archive.
+const SkippedTrailer = "X-Felis-Skipped-Entries"
+
+// SoftwareTrailer carries the server software of the archived world, as encoded by EncodeSoftware.
+const SoftwareTrailer = "X-Felis-World-Software"
+
+// maxSoftwareBytes keeps the software within what a trailer and a receipt can hold.
+const maxSoftwareBytes = 1024
 
 var idRE = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
@@ -58,6 +68,10 @@ type Receipt struct {
 	Ref    string `json:"ref"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	// SkippedEntries counts the world entries an archive cannot hold.
+	SkippedEntries int `json:"skippedEntries,omitempty"`
+	// Software is nil when the sender named none.
+	Software *backup.Software `json:"software,omitempty"`
 	// Declined means the sender ended the transfer without an archive.
 	Declined bool `json:"declined,omitempty"`
 }
@@ -104,7 +118,8 @@ func validate(t Ticket, root string, limit int64) error {
 	if !filepath.IsAbs(root) || filepath.Dir(t.Ref) != filepath.Clean(root) || !strings.HasSuffix(t.Ref, ".tar.gz") {
 		return errors.New("archive must be directly inside the archive root")
 	}
-	if !strings.HasPrefix(filepath.Base(t.Ref), t.Server+"-") {
+	// A world may be restored from an archive made under another server name.
+	if t.Method == http.MethodPut && !strings.HasPrefix(filepath.Base(t.Ref), t.Server+"-") {
 		return errors.New("archive belongs to another server")
 	}
 	if t.SHA256 != "" {
@@ -230,6 +245,7 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 		s.download(w, r, t)
 		return
 	}
+	r.Body = &stallBody{r.Body, http.NewResponseController(w)}
 	if err := s.upload(r, t); err != nil {
 		http.Error(w, "archive upload failed: "+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -296,6 +312,40 @@ func syncAndClose(f *os.File, err error) error {
 		err = cerr
 	}
 	return err
+}
+
+// stallLimit is how long a transfer may stand still, which covers an off-site copy that sends or retries one part of its object.
+const stallLimit = time.Hour
+
+// sendBlock is how much of an archive goes out under one write deadline.
+const sendBlock = 8 << 20
+
+// sendArchive replaces the server's limit on the whole answer with one for each block.
+func sendArchive(w http.ResponseWriter, f io.Reader) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	for {
+		_ = rc.SetWriteDeadline(time.Now().Add(stallLimit))
+		if _, err := io.CopyN(w, f, sendBlock); err != nil {
+			return
+		}
+	}
+}
+
+// stallBody replaces the server's limit on the whole request with one for each read, and lifts it for the check after the last byte.
+type stallBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+}
+
+func (b *stallBody) Read(p []byte) (int, error) {
+	_ = b.rc.SetReadDeadline(time.Now().Add(stallLimit))
+	n, err := b.ReadCloser.Read(p)
+	if err != nil {
+		_ = b.rc.SetReadDeadline(time.Time{})
+		_ = b.rc.SetWriteDeadline(time.Time{})
+	}
+	return n, err
 }
 
 // reserveCheckEvery is how much a transfer writes before it looks at the free space again.
@@ -378,7 +428,37 @@ func (s *Server) upload(r *http.Request, t Ticket) error {
 	if err = syncDir(s.Root); err != nil {
 		return err
 	}
-	return s.commitReceipt(t, Receipt{Ref: t.Ref, Size: n, SHA256: sum})
+	return s.commitReceipt(t, Receipt{Ref: t.Ref, Size: n, SHA256: sum, SkippedEntries: skippedEntries(r), Software: worldSoftware(r)})
+}
+
+// skippedEntries reads 0 from a sender that reports no count.
+func skippedEntries(r *http.Request) int {
+	n, err := strconv.Atoi(r.Trailer.Get(SkippedTrailer))
+	if err != nil {
+		return 0
+	}
+	return max(n, 0)
+}
+
+// EncodeSoftware returns an empty value for software that is unknown or longer than maxSoftwareBytes.
+func EncodeSoftware(s *backup.Software) string {
+	raw, err := json.Marshal(s)
+	if s == nil || err != nil || len(raw) > maxSoftwareBytes {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
+func worldSoftware(r *http.Request) *backup.Software {
+	raw, err := base64.StdEncoding.DecodeString(r.Trailer.Get(SoftwareTrailer))
+	if err != nil {
+		return nil
+	}
+	var s backup.Software
+	if json.Unmarshal(raw, &s) != nil || s.Type == "" || EncodeSoftware(&s) == "" {
+		return nil
+	}
+	return &s
 }
 
 func (s *Server) commitReceipt(t Ticket, rec Receipt) error {
@@ -409,7 +489,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, t Ticket) {
 	}
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Length", fmt.Sprint(st.Size()))
-	io.Copy(w, f)
+	sendArchive(w, f)
 }
 
 func (c Client) Receipt(ctx context.Context, id string) (Receipt, error) {
@@ -432,7 +512,7 @@ func (c Client) Receipt(ctx context.Context, id string) (Receipt, error) {
 	return rec, err
 }
 
-// Fetch stages only the authorized archive and verifies its hash before extraction.
+// Fetch stages only the authorized archive and returns backup.ErrCorrupt when a complete download does not hash to want.
 func Fetch(ctx context.Context, url, token, dest, want string, limit int64) error {
 	if want == "" {
 		return errors.New("download requires recorded SHA-256")
@@ -460,8 +540,13 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 	}
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(resp.Body, limit+1))
-	if err == nil && (n > limit || hex.EncodeToString(hash.Sum(nil)) != want) {
-		err = errors.New("archive size or SHA-256 mismatch")
+	sum := hex.EncodeToString(hash.Sum(nil))
+	switch {
+	case err != nil:
+	case n > limit:
+		err = errors.New("archive exceeds the size limit")
+	case sum != want:
+		err = fmt.Errorf("%w: sha256 %s, recorded %s", backup.ErrCorrupt, sum, want)
 	}
 	if err = syncAndClose(f, err); err != nil {
 		os.Remove(dest)

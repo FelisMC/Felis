@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"felis.lolicon.best/internal/archivetransfer"
 	batchv1 "k8s.io/api/batch/v1"
@@ -37,6 +38,31 @@ func testParams() JobParams {
 		Namespace: "minecraft",
 		Image:     "felis:test",
 		BackupRef: "/backups/x.tar.gz",
+	}
+}
+
+func TestRestoreOfALargeArchiveHasTimeToFinish(t *testing.T) {
+	const gib = 1 << 30
+	for size, atLeast := range map[int64]time.Duration{
+		0:         6 * time.Hour,
+		gib:       2 * time.Hour,
+		100 * gib: 6 * time.Hour,
+	} {
+		c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+		r := &Restorer{Jobs: NewK8sJobs(c), Config: Config{
+			Image: "felis:test", BackupPVC: "felis-backups",
+			ArchiveBytes: func(context.Context, string) int64 { return size },
+		}}
+		if err := r.Restore(context.Background(), "survival", "/backups/x.tar.gz", ""); err != nil {
+			t.Fatalf("Restore: %v", err)
+		}
+		var job batchv1.Job
+		if err := c.Get(context.Background(), types.NamespacedName{Namespace: "minecraft", Name: "restore-survival"}, &job); err != nil {
+			t.Fatal(err)
+		}
+		if got := time.Duration(*job.Spec.ActiveDeadlineSeconds) * time.Second; got < atLeast {
+			t.Errorf("a restore of %d bytes ends after %s, want at least %s", size, got, atLeast)
+		}
 	}
 }
 

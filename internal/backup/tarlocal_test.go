@@ -254,6 +254,18 @@ func TestTarLocalFailedArchiveLeavesNothing(t *testing.T) {
 	}
 }
 
+func TestTarLocalArchiveStopsAtTheReserve(t *testing.T) {
+	src, backupRoot := t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{"level.dat": "seed"})
+	archiver := &backup.TarLocal{BackupRoot: backupRoot, Resolve: staticResolver(map[string]string{"src": src}), MinFree: 1}
+	if _, err := archiver.Archive(context.Background(), "survival", "src"); !errors.Is(err, backup.ErrNoRoom) {
+		t.Fatalf("Archive on a disk without room = %v, want ErrNoRoom", err)
+	}
+	if ents, _ := os.ReadDir(backupRoot); len(ents) != 0 {
+		t.Errorf("the stopped archive left %v on the full disk", ents)
+	}
+}
+
 // damage rewrites the archive at ref with f applied to its bytes.
 func damage(t *testing.T, ref backup.ArchiveRef, f func([]byte) []byte) {
 	t.Helper()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/randid"
@@ -33,7 +34,8 @@ type Config struct {
 	// BackupRoot must equal archive.local_path because stored archive references are absolute.
 	BackupRoot string
 	WorldsRoot string
-	Deadline   time.Duration
+	// WorldBytes is the last measured size of a server's world, zero when unknown.
+	WorldBytes func(ctx context.Context, server string) int64
 	CPULimit   string
 	MemLimit   string
 	// Root with DAC_OVERRIDE reads private game-owned files; omit zero FSGroup to avoid changing volume ownership.
@@ -50,7 +52,6 @@ const (
 	defaultConfigMount    = "/etc/felis"
 	defaultBackupRoot     = "/backups"
 	defaultWorldsRoot     = "/world"
-	defaultDeadline       = 30 * time.Minute
 	defaultCPULimit       = "1"
 	defaultMemLimit       = "1Gi"
 	defaultTTL            = 10 * time.Minute
@@ -74,9 +75,6 @@ func (c Config) withDefaults() Config {
 	}
 	if c.WorldsRoot == "" {
 		c.WorldsRoot = defaultWorldsRoot
-	}
-	if c.Deadline <= 0 {
-		c.Deadline = defaultDeadline
 	}
 	if c.CPULimit == "" {
 		c.CPULimit = defaultCPULimit
@@ -164,6 +162,10 @@ func (b *Backuper) jobParams(ctx context.Context, serverName, formerOwner string
 		}
 		worldPVC = w.Claim
 	}
+	var size int64
+	if cfg.WorldBytes != nil {
+		size = cfg.WorldBytes(ctx, serverName)
+	}
 	return JobParams{
 		Server:           serverName,
 		JobName:          BackupJobName(serverName) + "-" + randid.Hex(4),
@@ -178,7 +180,7 @@ func (b *Backuper) jobParams(ctx context.Context, serverName, formerOwner string
 		ConfigMount:      cfg.ConfigMount,
 		BackupRoot:       cfg.BackupRoot,
 		WorldsRoot:       cfg.WorldsRoot,
-		Deadline:         cfg.Deadline,
+		Deadline:         backup.JobDeadline(size),
 		CPULimit:         cfg.CPULimit,
 		MemLimit:         cfg.MemLimit,
 		RunAsUser:        cfg.RunAsUser,

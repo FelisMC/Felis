@@ -3,6 +3,7 @@ package backup
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -34,7 +35,7 @@ func CheckRoom(archiveDir, srcDir string, minFree float64) error {
 	if total == 0 {
 		return nil
 	}
-	need, err := treeBytes(srcDir)
+	need, err := archivableSize(srcDir)
 	if err != nil {
 		return err
 	}
@@ -43,6 +44,66 @@ func CheckRoom(archiveDir, srcDir string, minFree float64) error {
 		return fmt.Errorf("%w: the world is %s and %s is free of %s, which would leave less than %.0f%% free",
 			ErrNoRoom, byteSize(need), byteSize(avail), byteSize(total), minFree*100)
 	}
+	return nil
+}
+
+// CheckEntries refuses a world with more entries than a restore accepts.
+func CheckEntries(srcDir string) error {
+	_, err := archivableSize(srcDir)
+	return err
+}
+
+func archivableSize(srcDir string) (uint64, error) {
+	size, entries, err := treeSize(srcDir)
+	if err != nil {
+		return 0, err
+	}
+	if entries > maxArchiveEntries {
+		return 0, ErrTooManyEntries
+	}
+	return size, nil
+}
+
+// reserveCheckEvery is how much is written before the free space is measured again.
+const reserveCheckEvery = 64 << 20
+
+// Reserve stops its writers with ErrNoRoom once the disk of Dir has no more than the share MinFree left, however many processes fill it.
+type Reserve struct {
+	Dir       string
+	MinFree   float64
+	unchecked int64
+}
+
+func (r *Reserve) Writer(w io.Writer) io.Writer { return reservedWriter{r, w} }
+
+type reservedWriter struct {
+	reserve *Reserve
+	w       io.Writer
+}
+
+func (w reservedWriter) Write(p []byte) (int, error) {
+	if err := w.reserve.take(int64(len(p))); err != nil {
+		return 0, err
+	}
+	return w.w.Write(p)
+}
+
+func (r *Reserve) take(n int64) error {
+	if r.unchecked < n {
+		avail, total, err := diskSpace(r.Dir)
+		if err != nil {
+			return err
+		}
+		if total == 0 {
+			return nil
+		}
+		room := int64(avail) - int64(float64(total)*r.MinFree)
+		if room < n {
+			return fmt.Errorf("%w: only %s is still free of %s", ErrNoRoom, byteSize(avail), byteSize(total))
+		}
+		r.unchecked = min(room, max(n, reserveCheckEvery))
+	}
+	r.unchecked -= n
 	return nil
 }
 
@@ -110,15 +171,20 @@ func CheckDownloadRoom(dir string, size int64) error {
 	return nil
 }
 
-// treeBytes leaves out files that disappear during the walk.
-func treeBytes(dir string) (uint64, error) {
-	var n uint64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+// treeSize leaves out files that disappear during the walk and stops counting above maxArchiveEntries.
+func treeSize(dir string) (n uint64, entries int, err error) {
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if p != dir && (d.IsDir() || d.Type().IsRegular()) {
+			entries++
+		}
+		if entries > maxArchiveEntries {
+			return fs.SkipAll
 		}
 		if !d.Type().IsRegular() {
 			return nil
@@ -134,9 +200,9 @@ func treeBytes(dir string) (uint64, error) {
 		return nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("backup: measure the world: %w", err)
+		return 0, 0, fmt.Errorf("backup: measure the world: %w", err)
 	}
-	return n, nil
+	return n, entries, nil
 }
 
 func byteSize(b uint64) string {

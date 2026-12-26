@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/archivetransfer"
+	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/jobpod"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
@@ -139,7 +140,7 @@ func RestoreJob(p JobParams) (*batchv1.Job, error) {
 	}
 	deadline := int64(p.Deadline / time.Second)
 	if deadline <= 0 {
-		deadline = int64(defaultDeadline / time.Second)
+		deadline = int64(backup.MaxJobDeadline / time.Second)
 	}
 	ttl := int32(p.TTLAfterFinished / time.Second)
 	if ttl <= 0 {

@@ -72,8 +72,12 @@ func FromConfig(rc reaper.Config, audit time.Duration) Policy {
 	}
 }
 
+// roundTo keeps a positive span at one unit or more, because 0 turns some limits off.
 func roundTo(d, unit time.Duration) int {
-	return int((d + unit/2) / unit)
+	if d <= 0 {
+		return 0
+	}
+	return max(1, int(d.Round(unit)/unit))
 }
 
 func (p Policy) Apply(rc *reaper.Config) {

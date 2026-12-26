@@ -51,6 +51,9 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 		*ref = filepath.Join(dir, "world.tar.gz")
 		if err := archivetransfer.Fetch(ctx, *source, os.Getenv(archivetransfer.TokenEnv), *ref, *sum, *limit); err != nil {
 			fmt.Fprintln(stderr, err)
+			if errors.Is(err, backup.ErrCorrupt) {
+				return api.ExitCorruptArchive
+			}
 			return 1
 		}
 	}

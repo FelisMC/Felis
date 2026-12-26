@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 )
@@ -43,9 +44,10 @@ type Config struct {
 	// BackupRoot must equal archive.local_path so stored absolute archive references resolve inside the Job.
 	BackupRoot string
 	WorldsRoot string
-	Deadline   time.Duration
-	CPULimit   string
-	MemLimit   string
+	// ArchiveBytes is the recorded size of an archive, zero when unknown.
+	ArchiveBytes func(ctx context.Context, backupRef string) int64
+	CPULimit     string
+	MemLimit     string
 	// Root with DAC_OVERRIDE replaces private game files; prepare-data restores game ownership before the next start.
 	RunAsUser        int64
 	RunAsGroup       int64
@@ -59,7 +61,6 @@ const (
 	defaultArchiveStore   = "tarLocal"
 	defaultBackupRoot     = "/backups"
 	defaultWorldsRoot     = "/world"
-	defaultDeadline       = 30 * time.Minute
 	defaultCPULimit       = "1"
 	defaultMemLimit       = "1Gi"
 	defaultTTL            = time.Hour // felis-api records a finished restore from its Job
@@ -81,9 +82,6 @@ func (c Config) withDefaults() Config {
 	if c.WorldsRoot == "" {
 		c.WorldsRoot = defaultWorldsRoot
 	}
-	if c.Deadline <= 0 {
-		c.Deadline = defaultDeadline
-	}
 	if c.CPULimit == "" {
 		c.CPULimit = defaultCPULimit
 	}
@@ -102,7 +100,11 @@ type Restorer struct {
 }
 
 func (r *Restorer) Restore(ctx context.Context, serverName, backupRef, sha256 string) error {
-	p := r.jobParams(serverName, backupRef, sha256)
+	var size int64
+	if r.Config.ArchiveBytes != nil {
+		size = r.Config.ArchiveBytes(ctx, backupRef)
+	}
+	p := r.jobParams(serverName, backupRef, sha256, size)
 	if r.Config.ResolveWorld != nil {
 		w, err := r.Config.ResolveWorld(ctx, serverName)
 		if err != nil {
@@ -119,7 +121,7 @@ func (r *Restorer) Restore(ctx context.Context, serverName, backupRef, sha256 st
 	return nil
 }
 
-func (r *Restorer) jobParams(serverName, backupRef, sha256 string) JobParams {
+func (r *Restorer) jobParams(serverName, backupRef, sha256 string, size int64) JobParams {
 	cfg := r.Config.withDefaults()
 	return JobParams{
 		Server:           serverName,
@@ -133,7 +135,7 @@ func (r *Restorer) jobParams(serverName, backupRef, sha256 string) JobParams {
 		Image:            cfg.Image,
 		BackupRoot:       cfg.BackupRoot,
 		WorldsRoot:       cfg.WorldsRoot,
-		Deadline:         cfg.Deadline,
+		Deadline:         backup.JobDeadline(size),
 		CPULimit:         cfg.CPULimit,
 		MemLimit:         cfg.MemLimit,
 		RunAsUser:        cfg.RunAsUser,

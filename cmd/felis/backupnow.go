@@ -67,6 +67,9 @@ func backupErrorFromResponse(resp *http.Response) error {
 
 	switch resp.StatusCode {
 	case http.StatusConflict:
+		if e.Error.Code == "node_operation_busy" {
+			return fmt.Errorf("felis-api: %w", errNodeTaskRunning)
+		}
 		// Several refusals share 409, told apart by the API's text; one without text is the stopped gate.
 		if e.Error.Code == "" || (e.Error.Code == "not_stopped" && e.Error.Message == "") {
 			return fmt.Errorf("the server is starting or stopping — back it up once it is running or stopped")
@@ -203,12 +206,19 @@ func backupNowStopped(ctx context.Context, cl client.Client, ms *v1alpha1.Minecr
 // errBackupAPIUnreachable ends the whole run, since every later world would fail the same way after being stopped for nothing.
 var errBackupAPIUnreachable = errors.New("felis-api unreachable (a backup needs it alive)")
 
-// The backup Job's own 30-minute deadline (backupjob) ends a hung Job, so polling needs no cap of its own.
+// errNodeTaskRunning is felis-api's refusal while a node task such as a fence runs.
+var errNodeTaskRunning = errors.New("node maintenance is in progress")
+
+// The backup Job's own deadline ends a hung Job, so polling needs no cap of its own.
 const (
 	backupNowPoll      = 2 * time.Second
 	backupNowStopWait  = 10 * time.Minute
 	backupNowJobAppear = time.Minute
+	backupNowNodeTask  = 2 * time.Minute // how long a node task such as a fence may hold a backup back
 )
+
+// kubeOutage is how long a backup or a restore waits for a Kubernetes API that does not answer.
+const kubeOutage = 5 * time.Minute
 
 // backupNowRun backs up the user servers of ns one at a time.
 type backupNowRun struct {
@@ -221,16 +231,15 @@ type backupNowRun struct {
 	jobs      func(ctx context.Context, name string) ([]api.AsyncJob, error)
 }
 
-// pickBackupNowWorlds keeps the order of names; an empty names keeps every world.
-func pickBackupNowWorlds(worlds []backupNowWorld, names []string) ([]backupNowWorld, error) {
+// pickBackupNowWorlds keeps the order of names; an empty names keeps every world, and gone lists the names without a server.
+func pickBackupNowWorlds(worlds []backupNowWorld, names []string) (picked []backupNowWorld, gone []string, err error) {
 	if len(names) == 0 {
-		return worlds, nil
+		return worlds, nil, nil
 	}
 	byName := make(map[string]backupNowWorld, len(worlds))
 	for _, w := range worlds {
 		byName[w.name] = w
 	}
-	var out []backupNowWorld
 	seen := map[string]bool{}
 	for _, n := range names {
 		if seen[n] {
@@ -240,14 +249,14 @@ func pickBackupNowWorlds(worlds []backupNowWorld, names []string) ([]backupNowWo
 		w, ok := byName[n]
 		switch {
 		case ok:
-			out = append(out, w)
+			picked = append(picked, w)
 		case isSystemServer(n):
-			return nil, fmt.Errorf("%s is a system server: its world is rebuilt by felis setup and has no backups", n)
+			return nil, nil, fmt.Errorf("%s is a system server: its world is rebuilt by felis setup and has no backups", n)
 		default:
-			return nil, fmt.Errorf("no server named %q", n)
+			gone = append(gone, n)
 		}
 	}
-	return out, nil
+	return picked, gone, nil
 }
 
 // backupNowAction is what the plan does with a world.
@@ -272,12 +281,12 @@ func (r *backupNowRun) run(ctx context.Context, names []string, stop bool) int {
 		fmt.Fprintf(r.errw, "list the servers: %v\n", err)
 		return 1
 	}
-	worlds, err := pickBackupNowWorlds(all, names)
+	worlds, gone, err := pickBackupNowWorlds(all, names)
 	if err != nil {
 		fmt.Fprintln(r.errw, err)
 		return 2
 	}
-	if len(worlds) == 0 {
+	if len(worlds) == 0 && len(gone) == 0 {
 		fmt.Fprintln(r.out, "There are no user servers.")
 		return 0
 	}
@@ -285,7 +294,12 @@ func (r *backupNowRun) run(ctx context.Context, names []string, stop bool) int {
 	// Stopped worlds go first so an unreachable felis-api shows before any server is stopped.
 	sort.SliceStable(worlds, func(i, j int) bool { return worlds[i].stopped && !worlds[j].stopped })
 	r.printPlan(worlds, stop)
-	return r.executeWorlds(ctx, worlds, stop)
+	code := r.executeWorlds(ctx, worlds, stop)
+	if len(gone) == 0 {
+		return code
+	}
+	fmt.Fprintf(r.out, "No longer on the platform, so not backed up: %s.\n", strings.Join(gone, ", "))
+	return 1
 }
 
 func (r *backupNowRun) printPlan(worlds []backupNowWorld, stop bool) {
@@ -386,7 +400,7 @@ func (r *backupNowRun) stopWorld(ctx context.Context, name string) (halted bool,
 	start := time.Now()
 	for {
 		ok, err := r.stopped(ctx, name)
-		if err != nil {
+		if apierrors.IsNotFound(err) || err != nil && time.Since(start) >= backupNowStopWait {
 			return true, err
 		}
 		if ok {
@@ -402,9 +416,37 @@ func (r *backupNowRun) stopWorld(ctx context.Context, name string) (halted bool,
 	}
 }
 
+// listJobs repeats a failed reading for up to kubeOutage, since the Kubernetes API may be restarting.
+func (r *backupNowRun) listJobs(ctx context.Context, name string) ([]api.AsyncJob, error) {
+	start := time.Now()
+	for {
+		jobs, err := r.jobs(ctx, name)
+		if err == nil || time.Since(start) >= kubeOutage {
+			return jobs, err
+		}
+		if err := waitCtx(ctx, backupNowPoll); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// requestWhenFree repeats a request that felis-api refused because a node task was running.
+func (r *backupNowRun) requestWhenFree(ctx context.Context, name string) error {
+	start := time.Now()
+	for {
+		err := r.request(ctx, name)
+		if !errors.Is(err, errNodeTaskRunning) || time.Since(start) >= backupNowNodeTask {
+			return err
+		}
+		if err := waitCtx(ctx, backupNowPoll); err != nil {
+			return err
+		}
+	}
+}
+
 // backUp follows the server's Job that did not exist before the request.
 func (r *backupNowRun) backUp(ctx context.Context, name string) error {
-	before, err := r.jobs(ctx, name)
+	before, err := r.listJobs(ctx, name)
 	if err != nil {
 		return fmt.Errorf("list its backup Jobs: %w", err)
 	}
@@ -412,14 +454,14 @@ func (r *backupNowRun) backUp(ctx context.Context, name string) error {
 	for _, j := range before {
 		known[j.Name] = true
 	}
-	if err := r.request(ctx, name); err != nil {
+	if err := r.requestWhenFree(ctx, name); err != nil {
 		return err
 	}
 	fmt.Fprintf(r.out, "  %s: backing up\n", name)
 	start := time.Now()
 	seen := ""
 	for {
-		jobs, err := r.jobs(ctx, name)
+		jobs, err := r.listJobs(ctx, name)
 		if err != nil {
 			return fmt.Errorf("list its backup Jobs: %w", err)
 		}

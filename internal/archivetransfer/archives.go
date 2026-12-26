@@ -41,11 +41,14 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet, http.MethodHead:
 		s.serveArchive(w, r, name)
 	case http.MethodPut:
+		r.Body = &stallBody{r.Body, http.NewResponseController(w)}
 		switch err := s.putArchive(r, name); {
 		case errors.Is(err, os.ErrExist):
 			http.Error(w, "archive exists", http.StatusConflict)
-		case err != nil:
+		case errors.Is(err, backup.ErrCorrupt), errors.Is(err, backup.ErrTooManyEntries):
 			http.Error(w, "archive put failed: "+err.Error(), http.StatusUnprocessableEntity)
+		case err != nil:
+			http.Error(w, "archive put failed: "+err.Error(), http.StatusInternalServerError)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -63,13 +66,21 @@ func (s *Server) serveArchive(w http.ResponseWriter, r *http.Request, name strin
 	}
 	defer root.Close()
 	f, err := root.Open(name)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "archive unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil {
+		http.Error(w, "archive unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !st.Mode().IsRegular() {
 		http.NotFound(w, r)
 		return
 	}
@@ -78,7 +89,7 @@ func (s *Server) serveArchive(w http.ResponseWriter, r *http.Request, name strin
 	if r.Method == http.MethodHead {
 		return
 	}
-	io.Copy(w, f)
+	sendArchive(w, f)
 }
 
 // putArchive keeps the free-space reserve of an upload and never replaces a committed archive.
@@ -101,7 +112,7 @@ func (s *Server) putArchive(r *http.Request, name string) error {
 	defer os.Remove(tmp)
 	sum := hex.EncodeToString(hash)
 	if want != "" && want != sum {
-		return fmt.Errorf("archive hashes to %s, not %s", sum, want)
+		return fmt.Errorf("%w: sha256 %s, recorded %s", backup.ErrCorrupt, sum, want)
 	}
 	if _, err := (&backup.TarLocal{BackupRoot: s.Root}).Verify(r.Context(), backup.ArchiveRef(tmp), sum); err != nil {
 		return err
@@ -137,7 +148,11 @@ func archiveStatusError(name string, resp *http.Response) error {
 		return fmt.Errorf("archive %s: %w", name, os.ErrExist)
 	}
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return fmt.Errorf("archive %s: %s: %s", name, resp.Status, strings.TrimSpace(string(msg)))
+	detail := strings.TrimSpace(string(msg))
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		return fmt.Errorf("archive %s: %w: %s", name, backup.ErrCorrupt, detail)
+	}
+	return fmt.Errorf("archive %s: %s: %s", name, resp.Status, detail)
 }
 
 // Size fails with os.ErrNotExist when the archive volume holds no archive by that name.

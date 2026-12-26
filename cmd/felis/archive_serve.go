@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/archivetransfer"
+	"felis.lolicon.best/internal/backup"
 )
 
 func cmdArchiveServe(args []string, stdout, stderr io.Writer) int {
@@ -51,7 +52,8 @@ func cmdArchiveServe(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}()
-	srv := &http.Server{Addr: *addr, Handler: transport, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Hour, WriteTimeout: 2 * time.Hour, MaxHeaderBytes: 16 << 10}
+	srv := &http.Server{Addr: *addr, Handler: transport, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: backup.MaxJobDeadline, WriteTimeout: backup.MaxJobDeadline, MaxHeaderBytes: 16 << 10}
 	fmt.Fprintln(stdout, "archive transport listening", *addr)
 	if err := serveUntilSignal(srv, 10*time.Second); err != nil {
 		fmt.Fprintln(stderr, err)

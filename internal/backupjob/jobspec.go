@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/jobpod"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
@@ -84,6 +85,9 @@ type JobParams struct {
 
 func BackupJobName(server string) string { return "backup-" + server }
 
+// BackupID is the id under which the archive of a live backup Job or of an upload ticket is recorded.
+func BackupID(source string) string { return "bk-" + source }
+
 func PodSelector() map[string]string {
 	return map[string]string{
 		LabelManagedBy: managedByValue,
@@ -124,6 +128,9 @@ func buildBackupArgs(p JobParams) []string {
 	}
 	if !p.TakenAt.IsZero() {
 		args = append(args, "--taken-at", p.TakenAt.UTC().Format(time.RFC3339Nano))
+	}
+	if p.Live && p.JobName != "" {
+		args = append(args, "--id", BackupID(p.JobName), "--await-confirmation")
 	}
 	if p.FormerOwner != "" {
 		args = append(args, "--former-owner", p.FormerOwner)
@@ -231,7 +238,7 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 	}
 	deadline := int64(p.Deadline / time.Second)
 	if deadline <= 0 {
-		deadline = int64(defaultDeadline / time.Second)
+		deadline = int64(backup.MaxJobDeadline / time.Second)
 	}
 	ttl := int32(p.TTLAfterFinished / time.Second)
 	if ttl <= 0 {
@@ -257,6 +264,10 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 				Spec:       podSpec,
 			},
 		},
+	}
+	if p.RestoreRef != "" {
+		// SettleRestoreChain sets the lifetime once the restore behind the snapshot is settled.
+		job.Spec.TTLSecondsAfterFinished = nil
 	}
 	if p.Live {
 		if err := MakeLive(job, worldVolume, p.WorldsRoot, p.Image); err != nil {

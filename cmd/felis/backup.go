@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -31,6 +32,8 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	worldsRoot := fs.String("worlds-root", "/world", "mount path of the world PVC being archived")
 	reason := fs.String("reason", reasonManual, "world_backups reason: manual, pre_restore for the safety snapshot in front of a restore, migration for the copy taken when a server moves to another node, scheduled for felis-api's daily restore point, or replica for the frequent copy of a world on a worker")
 	protect := fs.String("protect", "", "backup id the prune must keep (the one a chained restore extracts)")
+	id := fs.String("id", "", "backup id to record (default: a random one)")
+	awaitConfirmed := fs.Bool("await-confirmation", false, "record the backup only once felis-api has confirmed that --id is an intact copy of a running server's world")
 	var takenAt time.Time
 	fs.Func("taken-at", "RFC 3339 time of the world state being archived (default: when the backup is recorded)", func(v string) (err error) {
 		takenAt, err = time.Parse(time.RFC3339, v)
@@ -74,6 +77,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		Resolve: func(string) (string, error) {
 			return *worldsRoot, nil
 		},
+		MinFree: backup.MinFreeAfter,
 	}
 
 	ctx := ctrl.SetupSignalHandler()
@@ -82,14 +86,14 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis backup: open database: %v\n", err)
 		return 1
 	}
-	defer drv.Close()
+	// A database restore waits for every other client, so no connection stays open while the world is packed.
+	drv.Close()
 
 	// The archive store shares the node's disk, so a backup must not push it into eviction.
 	if err := backup.CheckRoom(cfg.Archive.LocalPath, *worldsRoot, backup.MinFreeAfter); err != nil {
 		fmt.Fprintf(stderr, "felis backup: %v\n", err)
 		return 1
 	}
-	id := "bk-" + randid.Hex(16)
 
 	a, err := archiver.Archive(ctx, *server, naming.WorldPVCName(*server))
 	if err != nil {
@@ -102,13 +106,22 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 			len(a.Skipped), strings.Join(a.Skipped[:min(len(a.Skipped), 10)], ", "))
 	}
 
-	if err := archivepolicy.ApplyFrom(ctx, drv.DB(), &rcfg); err != nil {
-		fmt.Fprintf(stderr, "felis backup: the panel's retention policy is unreadable, [archive] stands: %v\n", err)
+	if *awaitConfirmed {
+		err := awaitConfirmation(ctx, func() (bool, error) { return copyConfirmed(ctx, cfg.Database.URL, *id, stderr) })
+		if err != nil {
+			return dropUnrecorded(ctx, archiver, ref, err, stderr)
+		}
 	}
+	drv, err = openPodStore(ctx, cfg.Database.URL, "backup", stderr)
+	if err != nil {
+		return dropUnrecorded(ctx, archiver, ref, err, stderr)
+	}
+	defer drv.Close()
+	policyErr := archivepolicy.ApplyFrom(ctx, drv.DB(), &rcfg)
 	keep, retention, _ := backupPolicy(*reason, rcfg)
 
 	rec := reaper.BackupRecord{
-		ID:          id,
+		ID:          cmp.Or(*id, "bk-"+randid.Hex(16)),
 		ServerName:  *server,
 		FormerOwner: *formerOwner,
 		BackupRef:   string(ref),
@@ -128,18 +141,61 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	}
 	st := reaper.NewPGStore(drv.DB())
 	if err := st.InsertBackup(ctx, rec); err != nil {
-		// An unrecorded archive would never be expired by retention, so remove it.
-		if delErr := archiver.Delete(ctx, ref); delErr != nil {
-			fmt.Fprintf(stderr, "felis backup: record failed (%v) AND orphan archive %s could not be removed: %v\n", err, ref, delErr)
-			return 1
-		}
-		fmt.Fprintf(stderr, "felis backup: record failed, orphan archive removed: %v\n", err)
-		return 1
+		return dropUnrecorded(ctx, archiver, ref, err, stderr)
 	}
 
 	fmt.Fprintf(stdout, "felis backup: server=%s archived %d bytes to %s (backup %s)\n", *server, size, ref, rec.ID)
+	if policyErr != nil {
+		fmt.Fprintf(stderr, "felis backup: the panel's retention policy is unreadable, so no older backup is removed and this one expires by [archive]: %v\n", policyErr)
+		return 0
+	}
 	pruneBackups(ctx, st, archiver, *server, *formerOwner, *reason, keep, *protect, stdout, stderr)
 	return 0
+}
+
+const (
+	// confirmWait leaves felis-api time to restart and the game time to answer.
+	confirmWait = 10 * time.Minute
+	confirmPoll = 3 * time.Second
+)
+
+var errCopyUnconfirmed = fmt.Errorf("it was not confirmed within %d minutes that saving stayed off while the world was being copied", confirmWait/time.Minute)
+
+// awaitConfirmation returns nil only once confirmed has reported true.
+func awaitConfirmation(ctx context.Context, confirmed func() (bool, error)) error {
+	deadline := time.Now().Add(confirmWait)
+	for {
+		ok, err := confirmed()
+		if ok && err == nil {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return cmp.Or(err, errCopyUnconfirmed)
+		}
+		if err := waitCtx(ctx, confirmPoll); err != nil {
+			return err
+		}
+	}
+}
+
+// copyConfirmed keeps no connection open, because a database restore waits for every other client.
+func copyConfirmed(ctx context.Context, url, id string, stderr io.Writer) (bool, error) {
+	drv, err := openPodStore(ctx, url, "backup", stderr)
+	if err != nil {
+		return false, err
+	}
+	defer drv.Close()
+	return backupjob.Confirmed(ctx, drv.DB(), id)
+}
+
+// dropUnrecorded removes an archive that has no row, because retention would never expire it.
+func dropUnrecorded(ctx context.Context, archiver *backup.TarLocal, ref backup.ArchiveRef, cause error, stderr io.Writer) int {
+	if err := archiver.Delete(ctx, ref); err != nil {
+		fmt.Fprintf(stderr, "felis backup: the backup failed (%v), and its archive %s could not be removed: %v\n", cause, ref, err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "felis backup: the backup failed and its archive was removed: %v\n", cause)
+	return 1
 }
 
 // refuseHalfRestored lets a restore go ahead without a safety snapshot: the one taken before the world broke is worth more than a copy of the broken world.

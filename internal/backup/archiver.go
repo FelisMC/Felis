@@ -23,6 +23,10 @@ type Archived struct {
 	SHA256 string
 	// Skipped names unsupported entries relative to the world root.
 	Skipped []string
+	// SkippedCount replaces len(Skipped) when only the number of left-out entries is known.
+	SkippedCount int
+	// Software is nil when the world does not tell which software it ran with.
+	Software *Software
 }
 
 // ErrCorrupt alone condemns archive contents; unreadable mounts and cancelled operations do not establish corruption.
