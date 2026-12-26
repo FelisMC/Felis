@@ -151,7 +151,7 @@ jobs:
     needs: [pick, build]
     if: ${{ !cancelled() && needs.pick.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 345
     strategy:
       fail-fast: false
       matrix:
@@ -185,7 +185,7 @@ jobs:
       - name: Run the scenario
         env:
           SCENARIO: ${{ matrix.scenario }}
-        run: timeout --kill-after=5m 86m bash lab/run.sh "$SCENARIO"
+        run: timeout --kill-after=5m 320m bash lab/run.sh "$SCENARIO"
 
       - name: Collect logs
         id: logs

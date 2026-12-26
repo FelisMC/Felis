@@ -3,6 +3,7 @@
 import base64
 import collections
 import datetime
+import functools
 import hashlib
 import hmac
 import http.client
@@ -432,14 +433,33 @@ class Storm:
         self.dropped = saved.get("dropped", [])
         self.gone = saved.get("gone", [])
         self.peaks = saved.get("peaks", {})
+        self.made = saved.get("made", [])
+        self.troubles = saved.get("troubles", [])
         self.reads, self.uncertain, self.downs, self.taken = [], [], collections.defaultdict(list), collections.Counter()
-        self.log = None
+        self.log, self.scale = None, 1.0
 
     def saved(self):
-        return {k: getattr(self, k) for k in ("began", "end", "cells", "chains", "files", "findings", "stats", "expected", "backups", "dropped", "gone", "peaks")}
+        return {k: getattr(self, k) for k in ("began", "end", "cells", "chains", "files", "findings", "stats", "expected", "backups", "dropped", "gone", "peaks",
+                                              "made", "troubles")}
 
     def left(self):
         return self.end - time.time()
+
+    def shaken(self, start, end=None, grace=10, part="platform"):
+        """The trouble that touches the given time and part, which excuses a lost answer or a dead pod but never a wrong one."""
+        end = end or time.time()
+        for t in self.troubles:
+            if part in t["parts"] and t["start"] - 2 <= end and start <= (t["end"] or time.time()) + grace:
+                return t["what"]
+        return None
+
+    def deadline(self, since, secs):
+        """The moment something must have happened, counted anew after each trouble."""
+        with self.lock:
+            felt = [t for t in self.troubles if "platform" in t["parts"]]
+        if any(t["end"] is None for t in felt):
+            return time.time() + 5
+        return max([since] + [t["end"] for t in felt]) + secs
 
     def find(self, topic, what):
         with self.lock:
@@ -480,21 +500,22 @@ class Storm:
                 shown = re.sub(r"/exports/[^/?]+", "/exports/TICKET", a.path)
                 self.log.write(json.dumps([round(a.start, 2), me.name, op, server, a.method, shown, a.status, a.code, round(a.secs, 2), a.rid]) + "\n")
             line = f"{me.name}: {a}"
+            trouble = self.shaken(a.start, a.end)
             if a.status == 0:
-                self.findings["errors"].append(line)
+                self.findings["lost in trouble" if trouble else "errors"].append(line)
             elif a.status >= 500 and a.code in ELSEWHERE:
                 self.findings["elsewhere"].append(line)
             elif a.code == "command_outcome_unknown":
                 self.uncertain.append((server, a.start, a.end, line))
             elif a.status >= 500 and not (a.status == 503 and (a.wait or WAIT_HINT.search(a.message))):
-                self.findings["errors"].append(line)
+                self.findings["rough in trouble" if trouble else "errors"].append(f"{line} [{trouble}]" if trouble else line)
             elif a.status == 401 and not me.may_lose:
                 self.findings["sessions"].append(line)
             elif a.status == 403 and a.code in ("forbidden", "team_mode_staff_only", "quota_exceeded") and right:
                 self.findings["rights"].append(line)
             elif a.status in (400, 404, 405, 411, 413, 415, 422) and a.code not in may and right:
                 self.findings["wellformed"].append(line)
-            if a.secs > limit:
+            if a.secs > limit and not trouble:
                 self.findings["slow"].append(line)
 
 
@@ -618,6 +639,12 @@ def snapshot(me):
             out[f"{server} role pia"] = (roles.get(PEOPLE["pia"].uid, "-"), a)
     if a := ask(f"/users/{PEOPLE['uwe'].uid}/quotas"):
         out["quota uwe"] = (str(a.data.get("max_memory_mb")), a)
+    if a := ask("/settings/branding"):
+        out["branding"] = (a.data["name"], a)
+    if a := ask("/users?limit=200"):
+        rows = {u["id"]: u for u in a.data.get("users") or []}
+        for uid in known_people():
+            out.update({k: (v, a) for k, v in user_cells(uid, rows.get(uid)).items()})
     if MODE == "community":
         for name in ("una", "uwe"):
             a = patiently(PEOPLE[name], "/me/servers")
@@ -736,7 +763,7 @@ def present_backups(me, server):
 
 
 def do_backup(me, server, rnd):
-    if server not in BACKED or not S.take("backup", 12):
+    if server not in BACKED or not S.take("backup", 12 * S.scale):
         return read_status(me, server)
     a = act(me, "backup", server, "POST", f"/servers/{server}/backup", audit="backup.create", limit=180, timeout=300)
     if a.ok:
@@ -860,15 +887,16 @@ def finished(me, server, a, secs=150):
     """Waits for a file operation that answered 202."""
     if not a.ok:
         return False
-    wanted, until = a.data["op"]["id"], time.time() + secs
-    while time.time() < until:
+    wanted = a.data["op"]["id"]
+    while time.time() < S.deadline(a.end, secs):
         time.sleep(1.5)
         seen = act(me, "file jobs", server, "GET", f"/servers/{server}/files/ops")
         op = next((o for o in seen.data.get("ops") or [] if o["id"] == wanted), None) if seen.ok else None
         if op and op["state"] == "succeeded":
             return True
         if op and op["state"] == "failed":
-            S.find("jobs", f"{me.name}: accepted file operation failed: {json.dumps(op)[:400]}")
+            topic = "failed in trouble" if S.shaken(a.start, grace=60) else "jobs"
+            S.find(topic, f"{me.name}: accepted file operation failed: {json.dumps(op)[:400]}")
             return False
     S.find("jobs", f"{me.name}: accepted file operation {wanted} on {server} was not over after {secs} s")
     return False
@@ -929,7 +957,7 @@ def do_schedule(me, server, rnd):
 
 def do_export(me, server, rnd):
     stored = present_backups(me, server)
-    if not stored or not S.take("export", 8):
+    if not stored or not S.take("export", 8 * S.scale):
         return
     chosen = rnd.choice(stored)["id"]
     if server not in RUNNING and rnd.random() < 0.5:
@@ -940,8 +968,8 @@ def do_export(me, server, rnd):
         with S.lock:
             S.taken["export"] -= 1
         return
-    ticket, state, until = a.data["ticket"], {}, time.time() + 240
-    while time.time() < until and state.get("state") not in ("ready", "failed"):
+    ticket, state = a.data["ticket"], {}
+    while time.time() < S.deadline(a.end, 240) and state.get("state") not in ("ready", "failed"):
         time.sleep(2)
         seen = act(me, "export state", server, "GET", f"/exports/{ticket}")
         state = seen.data
@@ -949,7 +977,8 @@ def do_export(me, server, rnd):
             break
     if state.get("state") != "ready":
         if chosen not in S.dropped:
-            S.find("jobs", f"{me.name}: an export of {server} ended as {json.dumps(state)[:300]}")
+            topic = "failed in trouble" if S.shaken(a.start, grace=60) else "jobs"
+            S.find(topic, f"{me.name}: an export of {server} ended as {json.dumps(state)[:300]}")
         return
     if rnd.random() < 0.35:
         return S.count("export left behind")
@@ -963,7 +992,7 @@ def do_export(me, server, rnd):
     except zlib.error:
         pass
     if not unpack.eof:
-        S.find("jobs", f"{me.name}: the downloaded export of {server} ({len(a.raw)} bytes) is no complete archive")
+        S.find("failed in trouble" if S.shaken(a.start, a.end) else "jobs", f"{me.name}: the downloaded export of {server} ({len(a.raw)} bytes) is no complete archive")
 
 
 def do_role(me, server, rnd):
@@ -995,7 +1024,7 @@ def do_restore(me, server, rnd):
     stored = present_backups(me, "ash")
     if not stored:
         return do_backup(me, "ash", rnd)
-    if S.take("restore", 4) and not act(me, "restore", "ash", "POST", "/servers/ash/restore-backup",
+    if S.take("restore", 4 * S.scale) and not act(me, "restore", "ash", "POST", "/servers/ash/restore-backup",
                                         {"backup_id": rnd.choice(stored)["id"], "safety_snapshot": rnd.random() < 0.4}, audit="backup.restore",
                                         may=("no_backup", "not_found")).ok:
         with S.lock:
@@ -1013,7 +1042,7 @@ def do_quota(me, server, rnd):
 
 def do_drop(me, server, rnd):
     stored = present_backups(me, "hub")
-    if len(stored) < 3 or not S.take("drop", 2):
+    if len(stored) < 3 or not S.take("drop", 2 * S.scale):
         return
     chosen = min(stored, key=lambda b: b["created_at"])["id"]
     with S.lock:
@@ -1021,6 +1050,97 @@ def do_drop(me, server, rnd):
     if not act(me, "backup delete", "hub", "DELETE", f"/backups/{chosen}", audit="backup.delete").ok:
         with S.lock:
             S.dropped.remove(chosen)
+
+
+def user_cells(uid, u):
+    if u is None:
+        return {f"user {uid} {k}": "-" for k in ("name", "role", "state")}
+    return {f"user {uid} name": u["username"], f"user {uid} role": u["role"], f"user {uid} state": "off" if u["disabled"] else "on"}
+
+
+def known_people():
+    with S.lock:
+        return {k.split(" ")[1] for k in S.cells if k.startswith("user ")}
+
+
+def do_people(me, server, rnd):
+    """Two Owners create, rename, promote, disable and delete the same accounts."""
+    known = known_people()
+    a = act(me, "people", "platform", "GET", "/users?limit=200")
+    if not a.ok:
+        return
+    rows = {u["id"]: u for u in a.data.get("users") or [] if u["username"].startswith("temp")}
+    for uid in known:
+        for key, value in user_cells(uid, rows.get(uid)).items():
+            S.read(key, value, a, me.name)
+    what, name = rnd.random(), f"temp{next(NUMBERS)}"
+    if len(rows) < 4 or what < 0.2:
+        role = rnd.choice(["user", "admin"])
+        b = act(me, "person new", "platform", "POST", "/users", {"username": name, "role": role}, audit="user.create")
+        if b.ok:
+            for key, value in user_cells(b.data["id"], {"username": name, "role": role, "disabled": False}).items():
+                with S.lock:
+                    S.cells[key].append({"value": "-", "start": 0, "end": 0, "ok": True, "who": "before", "soft": False})
+                S.write(key, value, b, me.name)
+        return
+    uid = rnd.choice(sorted(rows))
+    path, key, gone = f"/users/{uid}", f"user {uid} ", ("not_found",)
+    if what < 0.4:
+        act(me, "person rename", "platform", "PATCH", path, {"username": name}, audit="user.patch", cells={key + "name": name}, may=gone)
+    elif what < 0.6:
+        role = rnd.choice(["user", "admin"])
+        act(me, "person role", "platform", "PATCH", path, {"role": role}, audit="user.patch", cells={key + "role": role}, may=gone)
+    elif what < 0.8:
+        off = not rows[uid]["disabled"]
+        act(me, "person off" if off else "person on", "platform", "POST", path + "/disable", {"disabled": off},
+            audit="user.disable" if off else "user.enable", cells={key + "state": "off" if off else "on"}, may=gone)
+    else:
+        act(me, "person delete", "platform", "DELETE", path, audit="user.delete", cells=user_cells(uid, None), may=gone)
+
+
+def do_brand(me, server, rnd):
+    a = act(me, "brand read", "platform", "GET", "/settings/branding")
+    if not a.ok:
+        return
+    name = f"crowd {next(NUMBERS)}"
+    time.sleep(rnd.uniform(0, 0.6))
+    b = act(me, "brand", "platform", "PUT", "/settings/branding", {"name": name, "notice": me.name, "show_powered_by": True, "revision": a.data["revision"]},
+            audit="platform.branding")
+    S.edit("branding", a.data["name"], name, b, me.name)
+
+
+def new_server(me, name, rnd):
+    body = {"name": name, "subdomain": name, "memory": "1Gi", "storage": "1Gi", "acceptEula": True, "software": {"type": "paper", "minecraftVersion": "26.3"}}
+    if MODE == "community" and rnd.random() < 0.5:
+        body["ownerId"] = PEOPLE["pia"].uid
+    return act(me, "server new", name, "POST", "/servers", body, audit="server.create", limit=60)
+
+
+def do_new_server(me, server, rnd):
+    """Servers come and go; a lost answer is followed by the same request again, the way a person would do it."""
+    with S.lock:
+        made = [m for m in S.made if m["state"] == "made"]
+    if len(made) > 1 and rnd.random() < 0.6:
+        chosen = rnd.choice(made)
+        a = act(me, "server delete", chosen["name"], "PUT", f"/servers/{chosen['name']}/retirement", {"confirm": chosen["name"], "delete": True}, audit="server.delete",
+                may=("not_found",))
+        if a.ok is not False:
+            chosen["state"] = "deleted" if a.ok else "open"
+        return
+    if not S.take("server new", 5 * S.scale):
+        return
+    name = f"tmp{next(NUMBERS)}"
+    a = new_server(me, name, rnd)
+    if a.ok is None:
+        while S.shaken(time.time(), grace=5):
+            time.sleep(2)
+        again = new_server(me, name, rnd)
+        if again.ok is False and again.code != "already_exists" and again.code not in ELSEWHERE:
+            S.find("half made", f"{me.name}: after a lost answer the server cannot be created again: {a}, then {again}")
+        a = again
+    if a.ok or a.code == "already_exists":
+        with S.lock:
+            S.made.append({"name": name, "state": "made"})
 
 
 def forbidden(me):
@@ -1088,6 +1208,15 @@ OPS = (
     (do_software, 6, MANAGE, ("bay",)), (do_role, 3, STAFF, ANY), (do_restore, 2, STAFF, ANY), (do_restore, 3, MANAGE, ("ash",)),
 )
 OWNER_OPS = ((do_quota, 3, STAFF, ANY), (do_drop, 1, STAFF, ANY))
+WIDE_OWNER_OPS = OWNER_OPS + ((do_people, 14, STAFF, ANY), (do_brand, 6, STAFF, ANY))
+WIDE_STAFF_OPS = ((do_new_server, 4, STAFF, ANY),)
+
+
+def offered(me):
+    """The calm storm keeps its set of operations; the one with trouble adds accounts, branding and new servers."""
+    wide = S.scale > 1
+    out = OPS + (WIDE_STAFF_OPS if wide and me.role in ("owner", "admin") else ())
+    return out + ((WIDE_OWNER_OPS if wide else OWNER_OPS) if me.role == "owner" else ())
 
 
 def step(me, rnd):
@@ -1100,7 +1229,7 @@ def step(me, rnd):
         server = rnd.choice([s for s in reach if s != "hub"])
     if server in GATES and gate_open(server) and rnd.random() < 0.7:
         return do_power(me, server, rnd)
-    fits = [op for op in OPS + (OWNER_OPS if me.role == "owner" else ()) if level(me, server) >= op[2] and server in op[3]]
+    fits = [op for op in offered(me) if level(me, server) >= op[2] and server in op[3]]
     op = rnd.choices(fits, [w for _, w, _, _ in fits])[0]
     op[0](me, server, rnd)
 
@@ -1110,7 +1239,7 @@ def step(me, rnd):
 def expect_refused(what, ask, since):
     """Asks until the refusal comes, for 20 seconds at most."""
     late, a = 0.0, ask()
-    while a.status not in (401, 403, 404) and time.time() < since + 20:
+    while a.status not in (401, 403, 404) and time.time() < S.deadline(since, 20):
         if a.ok:
             late = a.start - since
         time.sleep(0.4)
@@ -1124,7 +1253,7 @@ def expect_refused(what, ask, since):
 
 def watch_end(stream, since, what):
     """A console that was open when the access went must be closed within 75 seconds."""
-    while stream.closed is None and time.time() < since + 75:
+    while stream.closed is None and time.time() < S.deadline(since, 75):
         time.sleep(1)
     if stream.closed is None:
         S.count("streams kept")
@@ -1189,7 +1318,9 @@ def comings_and_goings(rnd):
 
 
 def sign_in_again(me):
-    for _ in range(4):
+    began, tries = time.time(), 0
+    while tries < 4 or time.time() < S.deadline(began, 120):
+        tries += 1
         time.sleep(31 - time.time() % 30)
         a = act(me, "sign in", "platform", "POST", "/auth/totp/login", {"email": me.name, "code": totp(me.secret)}, right=False)
         if a.ok:
@@ -1220,8 +1351,8 @@ def signed_out(rnd):
             b = act(old, "sam tries", "platform", "GET", "/servers/oak/jobs", right=False)
             if b.ok:
                 S.find("leaks", f"a session ended at {clock(a.end)} works again: {b}")
-            if not sign_in_again(sam):
-                return stream.leave()
+        if a.ok is not False and not sign_in_again(sam):
+            return stream.leave()
         sam.may_lose = False
         stream.leave()
 
@@ -1267,15 +1398,20 @@ def retirement(owner, rnd):
         return
     a = act(owner, "retire", "fir", "PUT", "/servers/fir/retirement", {"confirm": "fir", "delete": True}, audit="server.delete",
             cells={"fir retiring": "yes", "fir desired": "Stopped"})
-    if not a.ok:
+    if a.ok is False:
         return
-    read_status(owner, "fir")
-    b = act(owner, "start", "fir", "POST", "/servers/fir/wake", cells={"fir desired": "Running"})
-    if b.ok:
-        S.find("updates", f"a server waiting for its deletion was started: {b}")
+    if a.ok:
+        read_status(owner, "fir")
+        b = act(owner, "start", "fir", "POST", "/servers/fir/wake", cells={"fir desired": "Running"})
+        if b.ok:
+            S.find("updates", f"a server waiting for its deletion was started: {b}")
     time.sleep(rnd.uniform(1, 6))
-    b = act(owner, "retire cancel", "fir", "DELETE", "/servers/fir/retirement", audit="server.retire_cancel", cells={"fir retiring": "no"})
-    if b.code == "removal_started":
+    b, tries = None, 0
+    while b is None or b.ok is None or (b.ok is False and b.status == 503 and tries < 200):
+        b, tries = act(owner, "retire cancel", "fir", "DELETE", "/servers/fir/retirement", audit="server.retire_cancel" if a.ok and not tries else (),
+                       cells={"fir retiring": "no"}, may=("not_found",)), tries + 1
+        time.sleep(0 if b.ok else 3)
+    if b.code in ("removal_started", "not_found"):
         S.gone.append("fir")
 
 
@@ -1322,20 +1458,38 @@ def pods(namespace):
     return out if seen else None
 
 
+def watch_games(before, games, since):
+    """A running game ends only because somebody asked for it or because it was hit itself."""
+    for uid, was in before.items():
+        now, server = games.get(uid), was["name"].rsplit("-", 1)[0]
+        if now and now["restarts"] == was["restarts"]:
+            continue
+        with S.lock:
+            asked = any(down[1] > since - 240 for down in S.downs[server])
+        if not asked and server in SERVERS and not S.shaken(since - 60, grace=240, part=server):
+            how = f"restarted ({', '.join(map(str, now['why']))})" if now else "went away"
+            S.find("games", f"{clock()} {was['name']} {how} between {clock(since)} and now although nobody stopped it; trouble at that time: {S.shaken(since - 60, grace=60)}")
+
+
 def observe(rnd):
     """Memory and restarts of the platform every quarter of a minute."""
-    first, blind, told = None, 0, set()
+    first, before, blind, told, seen_at = None, {}, 0, set(), time.time()
     while S.left() > 0 or first is None:
+        asked = time.time()
         now = pods("felis")
         games = pods("minecraft") if now else None
         usage = ssh("k3s kubectl -n felis top pods --no-headers; free -m | awk 'NR == 2 { print \"node-available - \" $7 \"Mi\" }'", 40)
         if not now or games is None:
-            blind += 1
+            blind = 0 if S.shaken(seen_at) else blind + 1
             if blind == 8:
                 S.find("pods", f"{clock()} the cluster did not list its pods for two minutes")
             time.sleep(5)
             continue
         blind, first = 0, first or now
+        if S.shaken(seen_at, grace=90, part="pods"):
+            first = now
+        watch_games(before, games, seen_at)
+        before, seen_at = games, asked
         S.count("samples")
         with open(os.path.join(OUT, "crowd-platform.jsonl"), "a") as f:
             f.write(json.dumps({"at": clock(), "restarts": {p["name"]: p["restarts"] for p in now.values()}, "memory": (usage or "").splitlines()}) + "\n")
@@ -1375,15 +1529,218 @@ def ping_proxy(rnd):
         try:
             at_proxy(lambda g: g.listing(rnd.choice(SERVERS), 25565, 767))
             S.count("pings")
-            if start - good > 15:
-                S.find("proxy", f"no answer from the game proxy between {clock(good)} and {clock(start)}")
+            if start - good > 15 and not S.shaken(good, start, part="proxy"):
+                S.find("proxy", f"no answer from the game proxy between {clock(good)} and {clock(start)}; trouble at that time: {S.shaken(good, start)}")
             good, worst = time.time(), max(worst, time.time() - start)
         except (OSError, EOFError, ValueError, IndexError) as err:
             S.count(f"ping failed: {type(err).__name__}")
         time.sleep(2)
-    if time.time() - good > 15:
+    if time.time() - good > 15 and not S.shaken(good, part="proxy"):
         S.find("proxy", f"no answer from the game proxy since {clock(good)}")
     S.peaks["slowest ping in ms"] = int(worst * 1000)
+
+
+# ---------------------------------------------------------------- trouble
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MACHINE = "host1"
+INSTALLER = os.environ.get("CROWD_RAW", "https://raw.githubusercontent.com/FelisMC/Felis/main/deploy") + "/install.sh"
+EVERYTHING = ("platform", "pods", "proxy") + SERVERS
+
+
+def at_runner(*command):
+    done = subprocess.run(["sudo", *command], capture_output=True, text=True)
+    if done.returncode:
+        raise RuntimeError(f"{' '.join(command)}: {done.stderr}")
+
+
+def pod_dies(app, rnd, space="felis"):
+    """The pod is removed without notice, or its processes are killed where they stand."""
+    mine = f"k3s kubectl -n {space} get pods -o name | grep '^pod/{app}-'"
+    if rnd.random() < 0.5:
+        ssh(f"{mine} | xargs -r k3s kubectl -n {space} delete --grace-period=0 --force --wait=false")
+    else:
+        kill_processes(mine, space)
+    time.sleep(5)
+
+
+def kill_processes(pod_names, space, only=""):
+    chosen = f'[ "$(cat "$p/comm")" = {only} ]' if only else '[ "$(cat "$p/comm")" != pause ]'
+    ssh(f"""for pod in $({pod_names}); do
+        uid="$(k3s kubectl -n {space} get "$pod" -o jsonpath='{{.metadata.uid}}')"
+        for f in $(grep -lsE "$uid|$(tr - _ <<< "$uid")" /proc/[0-9]*/cgroup); do p="${{f%/cgroup}}"; {chosen} && kill -9 "${{p#/proc/}}"; done
+      done; true""")
+
+
+def database_away(rnd):
+    ssh("k3s kubectl -n felis scale deploy/felis-postgres --replicas=0")
+    time.sleep(rnd.uniform(30, 90))
+    ssh("k3s kubectl -n felis scale deploy/felis-postgres --replicas=1")
+
+
+def cluster_restarts(rnd):
+    ssh("systemctl restart k3s", 120)
+
+
+def cluster_away(rnd):
+    ssh("systemctl stop k3s", 120)
+    time.sleep(rnd.uniform(20, 60))
+    ssh("systemctl start k3s", 120)
+
+
+def game_dies(rnd):
+    """Kills the game process of one running server and waits until it runs again or somebody stopped it."""
+    names = sorted({p["name"].rsplit("-", 1)[0] for p in (pods("minecraft") or {}).values()} & set(SERVERS))
+    if not names:
+        return None
+    server = rnd.choice(names)
+    with S.lock:
+        S.troubles[-1]["parts"] = (server,)
+        S.troubles[-1]["what"] += " on " + server
+        S.downs[server].append((time.time(), time.time() + 60))
+    kill_processes(f"echo pod/{server}-0", "minecraft", "java")
+    time.sleep(10)
+
+    def back():
+        view = PEOPLE["owner"].call("GET", f"/servers/{server}/status").data
+        return view.get("desiredState") == "Stopped" or view.get("phase") == "Running" and view.get("ready")
+    return back
+
+
+def machine_restarts(rnd):
+    ssh("systemctl reboot", 20)
+    time.sleep(20)
+
+
+def power_fails(rnd):
+    """What the game wrote in the last minute may be gone; what the platform answered for may not."""
+    at_runner("bash", os.path.join(HERE, "vm.sh"), "off", MACHINE)
+    with S.lock:
+        for key, writes in S.cells.items():
+            for w in writes:
+                if (" whitelist " in key or " ban " in key) and w["ok"] and w["end"] > time.time() - 60:
+                    w["ok"] = None
+    time.sleep(rnd.uniform(3, 20))
+    at_runner("bash", os.path.join(HERE, "vm.sh"), "start", MACHINE)
+    time.sleep(15)
+
+
+def disk_full(rnd):
+    ssh('fallocate -l "$(($(df --output=avail -B1 / | tail -1) - 200000000))" /var/lib/filler')
+    time.sleep(rnd.uniform(60, 150))
+    while ssh("rm -f /var/lib/filler; df -h / | tail -1") is None:
+        time.sleep(3)
+
+
+def processor_busy(rnd):
+    ssh("for i in 1 2 3 4 5 6 7 8 9 10 11 12; do timeout 75 sh -c 'while :; do :; done' & done; wait", 150)
+
+
+def cable_out(rnd):
+    at_runner("bash", os.path.join(HERE, "vm.sh"), "unplug", MACHINE)
+    time.sleep(rnd.uniform(10, 40))
+    at_runner("bash", os.path.join(HERE, "vm.sh"), "plug", MACHINE)
+
+
+def internet_away(rnd):
+    rules = [["FORWARD", "-i", "br-lab", "!", "-o", "br-lab"]] + [["INPUT", "-i", "br-lab", "-p", kind, "--dport", port]
+                                                                    for kind, port in (("tcp", "443"), ("tcp", "53"), ("udp", "53"))]
+    for rule in rules:
+        at_runner("iptables", "-I", *rule, "-j", "DROP")
+    time.sleep(rnd.uniform(60, 120))
+    for rule in rules:
+        at_runner("iptables", "-D", *rule, "-j", "DROP")
+
+
+def installed_again(rnd):
+    """The documented command runs once more while everybody works."""
+    done = subprocess.run(SSH + ["root@" + HOST, f"set -o pipefail; curl -fsSL {INSTALLER} | bash -s -- --dev"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    with open(os.path.join(OUT, f"install-during-{int(time.time())}.log"), "w") as f:
+        f.write(done.stdout + done.stderr)
+    if done.returncode:
+        S.find("recovery", f"{clock()} the installer, run again during work, ended with {done.returncode}: {(done.stdout + done.stderr)[-700:]}")
+
+
+def every_job_now(rnd):
+    ssh("""for space in felis minecraft; do
+        k3s kubectl -n $space get cronjobs -o jsonpath='{range .items[?(@.spec.suspend!=true)]}{.metadata.name}{"\\n"}{end}' |
+          while read -r name; do k3s kubectl -n $space create job "$name-now-$(date +%s)" --from="cronjob/$name" < /dev/null; done
+      done""")
+
+
+TROUBLES = {f"{app} dies": (functools.partial(pod_dies, app), parts, 180) for app, parts in (
+    ("felis-api", ("platform", "pods")), ("felis-operator", ("pods",)), ("felis-postgres", ("platform", "pods")), ("felis-velocity", ("pods", "proxy")),
+    ("registry", ("pods",)), ("felis-artifacts", ("pods",)))} | {
+    "coredns dies": (functools.partial(pod_dies, "coredns", space="kube-system"), ("platform",), 180),
+    "the database is away": (database_away, ("platform", "pods"), 240),
+    "k3s restarts": (cluster_restarts, ("platform", "pods"), 240),
+    "k3s is away": (cluster_away, ("platform", "pods"), 300),
+    "a game process dies": (game_dies, (), 420),
+    "the machine restarts": (machine_restarts, EVERYTHING, 480),
+    "the power fails": (power_fails, EVERYTHING, 480),
+    "the disk is full": (disk_full, EVERYTHING, 720),
+    "the processor is busy": (processor_busy, ("platform", "pods"), 120),
+    "the cable is out": (cable_out, ("platform", "proxy"), 60),
+    "the internet is away": (internet_away, (), 60),
+    "the installer runs again": (installed_again, ("platform", "pods"), 300),
+    "every scheduled job runs now": (every_job_now, (), 60),
+}
+
+
+def well():
+    """The Owner is served from the database and the cluster, players get an answer, and every platform pod is ready."""
+    owner = PEOPLE["owner"]
+    if not all(owner.call("GET", path, timeout=10).ok for path in ("/me", "/fleet", "/servers/hub/status")):
+        return False
+    try:
+        at_proxy(lambda g: g.listing("hub", 25565, 767))
+    except (OSError, EOFError, ValueError, IndexError):
+        return False
+    short = ssh("k3s kubectl -n felis get deploy -o jsonpath='{range .items[*]}{.spec.replicas} {.status.readyReplicas}{\"\\n\"}{end}'", 30)
+    return short is not None and all(line.split()[0] == "0" or line.split()[0] == line.split()[-1] and len(line.split()) == 2 for line in short.splitlines())
+
+
+def recovered(back, secs):
+    """Waits for three good looks in a row; reports it when they take longer than allowed, and gives up after another quarter of an hour."""
+    start, good, late = time.time(), 0, False
+    while good < 3 and time.time() < start + secs + 900:
+        good = good + 1 if back() else 0
+        time.sleep(1 if good else 3)
+        if not late and good < 3 and time.time() > start + secs:
+            late = True
+            S.find("recovery", f"{clock()} not well {secs} s after: {S.troubles[-1]['what']}")
+            dump_machine()
+    if good < 3:
+        S.find("recovery", f"{clock()} never well again after: {S.troubles[-1]['what']}")
+
+
+def dump_machine():
+    with open(os.path.join(HERE, "dump.sh")) as script, open(os.path.join(OUT, f"dump-trouble-{int(time.time())}.txt"), "w") as out:
+        try:
+            subprocess.run(SSH + ["root@" + HOST, "bash -s"], stdin=script, stdout=out, stderr=out, timeout=150)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def trouble(rnd):
+    """One thing after the other goes wrong in random order; everything happens once before anything happens twice."""
+    deck = []
+    while S.left() > 120:
+        time.sleep(rnd.uniform(25, 75))
+        deck = deck or rnd.sample(sorted(TROUBLES), len(TROUBLES))
+        what = deck.pop()
+        work, parts, secs = TROUBLES[what]
+        now = {"what": what, "parts": parts, "start": time.time(), "end": None}
+        with S.lock:
+            S.troubles.append(now)
+        S.count("trouble: " + what)
+        try:
+            back = work(rnd)
+            recovered(back or well, secs)
+        finally:
+            now["end"] = time.time()
+            with open(os.path.join(OUT, "crowd-trouble.txt"), "a") as f:
+                f.write(f"{clock(now['start'])} {now['what']}: well again after {now['end'] - now['start']:.0f} s\n")
 
 
 # ---------------------------------------------------------------- phases
@@ -1560,17 +1917,17 @@ def evaluate():
         if key in S.cells and (why := explain(S.cells[key], value, start, end)):
             S.find("updates", f"{clock(start)} {who} read {key} = {value}: {why}")
     for server, start, end, line in S.uncertain:
-        if not any(down[0] - 5 <= end and start <= down[1] + 120 for down in S.downs[server]):
+        if not S.shaken(start - 5, end) and not any(down[0] - 5 <= end and start <= down[1] + 120 for down in S.downs[server]):
             S.find("uncertain", line)
     S.stats["values read"] = len(S.reads)
 
 
-def storm(minutes):
+def storm(minutes, weather="calm"):
     load()
     before, missing = snapshot(PEOPLE["owner"])
     stop_or_exit(missing)
     for key, (value, _) in before.items():
-        if key.endswith((" notes", " env")):
+        if key.endswith((" notes", " env")) or key == "branding":
             S.chains[key] = {"first": value, "edits": []}
         else:
             S.cells[key].append({"value": value, "start": 0, "end": 0, "ok": True, "who": "before the storm", "soft": False})
@@ -1581,12 +1938,16 @@ def storm(minutes):
         crews = [loop(n, lambda rnd, me=PEOPLE[n]: step(me, rnd), random.Random(f"{SEED}:{n}"))
                  for n in ("owner", "owner2", "ada", "abe", "mia", "max", "oli", "ona", "una", "uwe")]
         crews += [loop(f.__name__, f, random.Random(f"{SEED}:{f.__name__}")) for f in (comings_and_goings, signed_out, keys, owner_rounds, observe, ping_proxy)]
+        patience = 420
+        if weather == "trouble":
+            S.scale, patience = max(1.01, float(minutes) / 20), 1500
+            crews += [loop("trouble", trouble, random.Random(f"{SEED}:trouble"))]
         for t in crews:
             t.start()
         for t in crews:
-            t.join(max(1, S.end + 420 - time.time()))
+            t.join(max(1, S.end + patience - time.time()))
             if t.is_alive():
-                S.find("slow", f"{t.name} still waited for an answer 7 minutes after the storm")
+                S.find("slow", f"{t.name} still waited for an answer {patience // 60} minutes after the storm")
         with S.lock:
             log, S.log = S.log, None
             log.flush()
@@ -1606,6 +1967,11 @@ def enough():
               "new file", "move", "delete", "pack", "unpack", "schedule new", "schedule change", "schedule run", "schedule delete", "backup", "restore",
               "export", "download", "stream", "role", "quota", "software", "protect", "retire", "retire cancel", "key new", "key revoke", "sessions", "mode"]
     wanted += ["assign"] if MODE == "community" else []
+    if S.scale > 1:
+        wanted += ["person new", "person rename", "person role", "person off", "person on", "person delete", "brand", "server new", "server delete"]
+        for what in TROUBLES:
+            if not S.stats["trouble: " + what]:
+                S.find("real", f"it never happened: {what}")
     for op in wanted:
         if not S.stats[op + ": accepted"]:
             S.find("real", f"no '{op}' was accepted; refused {S.stats[op + ': refused']} times, open {S.stats[op + ': open']} times")
@@ -1620,7 +1986,7 @@ def enough():
     for name in ("felis-api", "felis-operator", "felis-postgres", "felis-velocity", "node-available"):
         if name not in S.peaks:
             S.find("real", f"the memory use of {name} was never recorded")
-    if not 0.35 <= share <= 0.65:
+    if not 0.35 <= share <= 0.65 and S.scale == 1:
         S.find("real", f"{share:.0%} of the requests went to hub, about half were planned")
 
 
@@ -1646,6 +2012,30 @@ def report():
     print(summary())
     for line in S.findings.get("elsewhere", [])[:5]:
         print("answer of an outside service:", line)
+    for topic in ("rough in trouble", "failed in trouble", "lost in trouble"):
+        lines = S.findings.get(topic, [])
+        print(f"{topic}: {len(lines)}")
+        for line in lines[:8]:
+            print("   ", line[:400])
+
+
+def came_and_went():
+    """Every server deleted during the storm is gone with its volume and its claim, and every other new one starts."""
+    load()
+    owner = PEOPLE["owner"]
+    ssh("k3s kubectl -n minecraft create job storm-reaper --from=cronjob/felis-reaper")
+    gone, kept = [m["name"] for m in S.made if m["state"] == "deleted"], [m["name"] for m in S.made if m["state"] == "made"]
+    until, left = time.time() + 1500, gone
+    while left and time.time() < until:
+        time.sleep(10)
+        left = [s for s in gone if owner.call("GET", f"/servers/{s}/status").status != 404]
+    volumes = (ssh("k3s kubectl -n minecraft get pvc -o name") or "no answer").split()
+    problems = [f"{s} was deleted and is still there" for s in left]
+    problems += [f"{s} was deleted and its volume {v} is still there" for s in gone for v in volumes if re.search(rf"[/-]{s}(-|$)", v)]
+    for at in range(0, len(kept), 3):
+        problems += together(lambda s: start_server(owner, s) or stop_server(owner, s), kept[at:at + 3])
+    print(f"{len(gone)} servers were deleted, {len(kept)} new ones kept")
+    stop_or_exit(problems)
 
 
 def unsettled(owner):
@@ -1914,5 +2304,5 @@ def restores():
 
 
 if __name__ == "__main__":
-    phases = {f.__name__: f for f in (setup, ready, storm, verdict, report, settle, silent_failures, locks, readback, audit_log, cycle, restores)}
+    phases = {f.__name__: f for f in (setup, ready, storm, verdict, report, settle, silent_failures, locks, readback, audit_log, came_and_went, cycle, restores)}
     phases[sys.argv[1]](*sys.argv[2:])
