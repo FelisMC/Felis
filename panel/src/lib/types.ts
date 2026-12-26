@@ -469,6 +469,8 @@ export interface PlayersResult {
 export interface KickResult {
   name: string;
   player: string;
+  /** False when the player had already left. */
+  changed: boolean;
   output: string;
 }
 
@@ -502,6 +504,8 @@ export interface QuotaExcess {
   resource: "servers" | "cpu_milli" | "memory_mb" | "storage_mb";
   limit: number;
   after: number;
+  /** The server has no CPU limit, so `after` counts only the owner's other servers. */
+  unlimited?: boolean;
 }
 
 /** `owner_id` is the current owner in a preview (empty when unclaimed) and the new owner after an assignment. */
@@ -575,7 +579,7 @@ export interface ServerJob {
   kind: string; // "backup" | "restore" | "export_world" | "export_backup" | "export_files"
   state: string; // "running" | "succeeded" | "failed"
   message?: string;
-  dropped?: "server_stopped" | "copy_timeout";
+  dropped?: "server_stopped" | "copy_timeout" | "saving_resumed";
   started_at?: string;
   finished_at?: string;
   // Safety snapshots hold pending until the chained restore starts or is abandoned.
@@ -618,6 +622,9 @@ export type ScheduleRunState =
   | "claimed"
   | "queued"
   | "delaying"
+  | "taking_down"
+  | "restart_notice"
+  | "restarting"
   | "stopping"
   | "backup_stopping"
   | "backup_waiting"
@@ -921,7 +928,7 @@ export interface PaperGlobalPatch {
 // done/total are progress bytes; files/bytes report extracted output; a receiving download blocks no other file operation.
 export interface FileOp {
   id: string;
-  op: "upload" | "unzip" | "copy" | "move" | "zip";
+  op: "upload" | "unzip" | "copy" | "move" | "zip" | "delete";
   path: string;
   state: "running" | "succeeded" | "failed";
   receiving?: boolean;
@@ -931,6 +938,10 @@ export interface FileOp {
   total: number;
   files?: number;
   bytes?: number;
+  /** Entries a finished zip left out: links, devices, sockets and files that disappeared meanwhile. */
+  skipped?: number;
+  /** Protected files a finished zip left out. */
+  withheld?: number;
   error?: FileOpError;
 }
 
@@ -1038,11 +1049,12 @@ export interface Submission {
   reviewed_sha256?: string;
 }
 
-// received is the next offset; part_max_bytes and max_context_bytes bound uploads.
+// received is the next offset; part_max_bytes and max_context_bytes bound uploads; stored means the submission has its archive.
 export interface ContextUploadProgress {
   received: number;
   part_max_bytes: number;
   max_context_bytes: number;
+  stored: boolean;
 }
 
 export interface SubmissionListParams {
@@ -1062,6 +1074,8 @@ export interface SubmissionPage {
 export interface UpdateWindow {
   start: string | null;
   end: string | null;
+  /** Always present in an answer; a save that carries an outdated one is refused. */
+  revision?: string;
 }
 
 export type DBBackupLabel = "daily" | "pre-migrate" | "pre-restore" | "offsite" | "manual";
@@ -1236,7 +1250,7 @@ export interface ExecutionNode {
   addresses: string[];
   architecture: string;
   k3sVersion: string;
-  /** The felis build the node last installed; absent for a node enrolled before it was recorded. */
+  /** Set by the panel itself, for the only node of a single-node installation. */
   felisVersion?: string;
   /** A lost worker taken out of service for a failover: cordoned, unapproved, and tainted out of service. */
   fenced: boolean;
@@ -1390,6 +1404,8 @@ export interface FailoverServer {
   name: string;
   desiredState: string;
   backup: FailoverBackup | null;
+  /** No backup can be used because only ones older than the last restore are left. */
+  onlyOlder: boolean;
   operation: WorldMigration | null;
 }
 
@@ -1405,7 +1421,7 @@ export interface FailoverPlan {
 
 export interface FailoverSkip {
   name: string;
-  reason: "no_backup" | "unknown_server" | "failed";
+  reason: "no_backup" | "only_older_backups" | "unknown_server" | "failed";
   error?: string;
 }
 
@@ -1438,6 +1454,8 @@ export interface NodeControlRequest {
 export interface NodeControlTask {
   id: string;
   request: NodeControlRequest;
+  /** Names of the credentials the task was started with; their values are not kept, so it cannot be retried. */
+  secretNames?: string[];
   actor: string;
   state: "running" | "succeeded" | "failed";
   stage: string;
@@ -1457,6 +1475,7 @@ export interface HostAlert {
   summary: string;
   summary_en: string;
   hint?: string;
+  hint_zh?: string;
   firstSeen: string;
   notified?: string;
   /** The Owner ignores this check: it is not mailed or counted as open. */
@@ -1469,6 +1488,8 @@ export interface HostOverview {
   version: string;
   disks: { path: string; total: number; available: number }[];
   memory?: { total: number; available: number };
+  /** When the watchdog measured the disks and the memory. */
+  measuredAt?: string;
   /** The platform's scheduled tasks. */
   units: { name: string; active: "active" | "activating" | "failed" | "inactive"; last?: string }[];
   proxy: { address?: string; reachable?: boolean };
@@ -1496,6 +1517,8 @@ export interface HostOverview {
     mode: "local" | "reverse-proxy" | "cloudflare";
     panelHost: string;
     adminHost: string;
+    /** The domain existing passkeys belong to. */
+    passkeyDomain?: string;
     accessAud: string;
     accessTeamDomain: string;
     panelPort: number;
@@ -1523,13 +1546,15 @@ export interface DoctorFinding {
   summary: string;
   summary_en: string;
   hint?: string;
+  hint_zh?: string;
 }
 export interface DoctorView {
   host: string;
   at: string;
   source: string;
-  areas: { key: string; title: string; state: "ok" | "problem" | "skipped"; skipped?: string; findings?: DoctorFinding[] }[];
+  areas: { key: string; title: string; state: "ok" | "problem" | "skipped"; skipped?: string; skipped_zh?: string; findings?: DoctorFinding[] }[];
   notes?: string[];
+  notes_zh?: string[];
   critical: number;
   warning: number;
 }
@@ -1557,6 +1582,8 @@ export interface PlatformFeaturesSettings {
   customImages: boolean;
   allowSubmissions: boolean;
   requireAccountLink: boolean;
+  /** Set when a save enabled custom images and the copy of the build tools did not start. */
+  buildToolsDelayed?: boolean;
   revision: string;
 }
 

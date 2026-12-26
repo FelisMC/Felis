@@ -7,25 +7,22 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { loadConfig, type RuntimeConfig } from "./config";
+import i18next from "i18next";
+import { errorCode } from "./api";
+import { currentConfig, loadConfig, subscribeConfig, type RuntimeConfig } from "./config";
 import { humanizeError } from "./errorMessages";
+import { rebase } from "./rebase";
 
 /** useConfig returns null until the config is loaded; loadConfig never rejects. */
 export function useConfig(): RuntimeConfig | null {
-  const [cfg, setCfg] = useState<RuntimeConfig | null>(null);
   useEffect(() => {
-    let alive = true;
-    loadConfig().then((c) => {
-      if (alive) setCfg(c);
-    });
-    return () => {
-      alive = false;
-    };
+    void loadConfig();
   }, []);
-  return cfg;
+  return useSyncExternalStore(subscribeConfig, currentConfig);
 }
 
 export interface AsyncState<T> {
@@ -113,14 +110,37 @@ export function useAsync<T>(
   };
 }
 
-const unsavedGuards = new Set<string>();
+export type LeaveLoss = "changes" | "upload" | "restore" | "save";
+
+const unsavedGuards = new Map<string, LeaveLoss>();
 
 export function hasUnsavedChanges(): boolean {
   return unsavedGuards.size > 0;
 }
 
-/** useUnsavedGuard asks before the tab closes or, through UnsavedPrompt, before another page opens while dirty. */
-export function useUnsavedGuard(dirty: boolean): void {
+/** leaveLosses names what leaving the page affects right now. */
+export function leaveLosses(): LeaveLoss[] {
+  return [...new Set(unsavedGuards.values())];
+}
+
+let askToLeave: (() => Promise<boolean>) | null = null;
+
+/** onLeaveQuestion sets the dialog behind confirmLeave and returns how to remove it. */
+export function onLeaveQuestion(ask: () => Promise<boolean>): () => void {
+  askToLeave = ask;
+  return () => {
+    if (askToLeave === ask) askToLeave = null;
+  };
+}
+
+/** confirmLeave resolves to whether the page may go: at once while nothing is unsaved, otherwise after UnsavedPrompt was answered. */
+export async function confirmLeave(): Promise<boolean> {
+  if (!hasUnsavedChanges() || !askToLeave) return true;
+  return askToLeave();
+}
+
+/** useUnsavedGuard asks before the tab closes or, through UnsavedPrompt, before another page opens while dirty; the prompt names the loss. */
+export function useUnsavedGuard(dirty: boolean, loss: LeaveLoss = "changes"): void {
   const id = useId();
   useEffect(() => {
     if (!dirty) return;
@@ -129,13 +149,13 @@ export function useUnsavedGuard(dirty: boolean): void {
       // Older Chromium and Safari need returnValue set to show the prompt.
       e.returnValue = "";
     };
-    unsavedGuards.add(id);
+    unsavedGuards.set(id, loss);
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
       unsavedGuards.delete(id);
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
-  }, [dirty, id]);
+  }, [dirty, id, loss]);
 }
 
 /** How often a server page rereads its status: fast while it waits on the server, slow otherwise. */
@@ -144,10 +164,14 @@ export const STATUS_POLL_SLOW_MS = 15_000;
 
 // Poll only while visible and refresh on return; null pauses polling.
 export function usePolling(reload: () => void, ms: number | null): void {
+  const latest = useRef(reload);
+  useEffect(() => {
+    latest.current = reload;
+  });
   useEffect(() => {
     if (ms === null) return;
     const tick = () => {
-      if (!document.hidden) reload();
+      if (!document.hidden) latest.current();
     };
     const id = window.setInterval(tick, ms);
     document.addEventListener("visibilitychange", tick);
@@ -155,7 +179,31 @@ export function usePolling(reload: () => void, ms: number | null): void {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [reload, ms]);
+  }, [ms]);
+}
+
+const RETURN_REREAD_MS = 60_000;
+
+/** useReturnToTab reads again when the person comes back to the tab, at most once a minute. */
+export function useReturnToTab(reread: () => void): void {
+  const latest = useRef(reread);
+  useEffect(() => {
+    latest.current = reread;
+  });
+  useEffect(() => {
+    let last = Date.now();
+    const onReturn = () => {
+      if (document.hidden || Date.now() - last < RETURN_REREAD_MS) return;
+      last = Date.now();
+      latest.current();
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, []);
 }
 
 export interface RefreshScope {
@@ -269,15 +317,43 @@ export function useSettingsDraft<S, D extends object>(load: () => Promise<S>, to
     setMessage({ kind: "success", text: successText });
   }
 
-  /** Resolves to the stored document, or undefined when the request failed. */
+  /** Resolves to the stored document, or undefined when the request failed; after a conflict the edits stay on top of the stored values. */
   async function save(request: (draft: D, saved: S) => Promise<S>, successText: string): Promise<S | undefined> {
     if (!saved || !draft) return undefined;
-    const next = await run(() => request(draft, saved), successText);
+    const next = await run(async () => {
+      try {
+        return await request(draft, saved);
+      } catch (error) {
+        if (errorCode(error) !== "conflict") throw error;
+        const stored = await load().catch(() => {
+          throw error;
+        });
+        setSaved(stored);
+        setDraft(rebase(draft, toDraft(saved), toDraft(stored)));
+        throw new Error(i18next.t("common:settings_rebased"));
+      }
+    }, successText);
     if (next) adopt(next);
     return next;
   }
 
-  return { query, saved, setSaved, draft, dirty, busy, message, disabled: saved === null || busy, edit, discard, replace, save };
+  return { query, saved, setSaved, draft, dirty, busy, message, disabled: saved === null || busy || query.loading, edit, discard, replace, save };
+}
+
+const CONFIRM_ARM_MS = 400;
+
+/** useConfirmArmed turns true shortly after an in-place question opens, so the second click of a double click cannot answer it. */
+export function useConfirmArmed(open: boolean): boolean {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => setArmed(true), CONFIRM_ARM_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setArmed(false);
+    };
+  }, [open]);
+  return open && armed;
 }
 
 const COPY_FEEDBACK_MS = 2000;

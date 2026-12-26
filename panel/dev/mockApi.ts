@@ -89,6 +89,7 @@ import type {
   CollaboratorRole,
   CollaboratorCandidate,
   ServerCollaborator,
+  UpdateWindow,
 } from "../src/lib/types";
 
 type AccountID = string;
@@ -1442,6 +1443,7 @@ function createServer(
     image,
     software,
     memory: req.memory,
+    cpu: req.resources?.cpu,
     storageSize: req.storage,
   });
   state.servers.unshift(created);
@@ -2867,14 +2869,22 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         sendError(ctx.res, 403, "forbidden", "owner account required");
         return true;
       }
-      sendJSON(ctx.res, 200, ctx.state.updateWindow);
+      sendJSON(ctx.res, 200, updateWindowView(ctx.state));
       return true;
     case "PUT updates/window": {
       if (ctx.account.role !== "owner") {
         sendError(ctx.res, 403, "forbidden", "owner account required");
         return true;
       }
-      const body = await readJSON<{ start: string | null; end: string | null }>(ctx.req);
+      const body = await readJSON<{ start?: string | null; end?: string | null; revision?: string }>(ctx.req);
+      if (body.start === undefined || body.end === undefined) {
+        sendError(ctx.res, 400, "bad_request", "start and end are required; null clears the window");
+        return true;
+      }
+      if (body.revision && body.revision !== updateWindowView(ctx.state).revision) {
+        sendError(ctx.res, 409, "conflict", "the maintenance window changed; reload before saving");
+        return true;
+      }
       if (body.start === null && body.end === null) {
         ctx.state.updateWindow = { start: null, end: null };
       } else if (body.start === null || body.end === null) {
@@ -2893,7 +2903,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         }
         ctx.state.updateWindow = { start: body.start, end: body.end };
       }
-      sendJSON(ctx.res, 200, ctx.state.updateWindow);
+      sendJSON(ctx.res, 200, updateWindowView(ctx.state));
       return true;
     }
     case "GET me/servers":
@@ -3269,6 +3279,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
                 name: s.name,
                 desiredState: s.desiredState ?? "Stopped",
                 backup: bk ? { id: bk.id, createdAt: bk.created_at, sizeBytes: bk.size_bytes } : null,
+                onlyOlder: false,
                 operation: null,
               };
             }),
@@ -3599,6 +3610,11 @@ async function handleUserRoute(ctx: SessionContext): Promise<boolean> {
     }
 
     if (is("DELETE", ctx) && subAction === "quotas") {
+      const revision = new URL(ctx.req.url ?? "/", "http://localhost").searchParams.get("revision");
+      if (revision && revision !== userQuotaView(acc).revision) {
+        sendError(ctx.res, 409, "conflict", "the user's quota changed; reload before saving");
+        return true;
+      }
       acc.quota = undefined;
       acc.updated_at = new Date().toISOString();
       sendJSON(ctx.res, 200, userQuotaView(acc));
@@ -5748,6 +5764,10 @@ async function handleRetirementMock(ctx: SessionContext, serverInfo: MockServer)
     delete: (serverInfo.retiring?.delete ?? false) || del,
   };
   sendJSON(ctx.res, 202, { name: serverInfo.name, retiring: serverInfo.retiring });
+}
+
+function updateWindowView({ updateWindow }: MockState): UpdateWindow {
+  return { ...updateWindow, revision: createHash("sha256").update(JSON.stringify(updateWindow)).digest("hex") };
 }
 
 function userQuotaView(acc: MockAccount): QuotaView {

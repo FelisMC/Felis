@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router";
-import { ChevronDown, Globe, LogOut, Menu, Moon, Monitor, Sun, WifiOff, X } from "lucide-react";
+import { ChevronDown, Globe, LogOut, Menu, Moon, Monitor, Sun, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -11,9 +11,7 @@ import { type NavSection } from "@/lib/nav";
 import { Select, SelectContent, SelectItem } from "@/components/ui/select";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import { useBranding } from "@/lib/branding";
-import { CONNECTION_EVENT, isConnectionLost } from "@/lib/api";
 import { chooseLanguage } from "@/i18n/language";
-import { Button } from "@/components/ui/button";
 import { VersionBadge } from "@/components/RuntimeStatus";
 import { ROLE_LABEL_KEY } from "@/components/RoleBadge";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -22,6 +20,8 @@ import { PoweredBy } from "@/components/PoweredBy";
 import { phaseColor } from "@/components/phase.utils";
 import { type ActiveServerMeta } from "@/components/ShellContext";
 import { accountLabel } from "./identity.utils";
+
+export { ConnectionBanner } from "./ConnectionBanner";
 
 const TOP_BTN = cn(
   "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground",
@@ -239,34 +239,6 @@ export function ThemeToggle() {
         <SelectItem value="system">{t("theme_system")}</SelectItem>
       </SelectContent>
     </Select>
-  );
-}
-
-export function ConnectionBanner() {
-  const { t } = useTranslation("common");
-  const [lost, setLost] = useState(isConnectionLost);
-  useEffect(() => {
-    const onChange = (e: Event) => setLost(!(e as CustomEvent<{ ok: boolean }>).detail.ok);
-    window.addEventListener(CONNECTION_EVENT, onChange);
-    return () => window.removeEventListener(CONNECTION_EVENT, onChange);
-  }, []);
-  if (!lost) return null;
-  return (
-    <div
-      role="alert"
-      className={cn(
-        "flex animate-slide-down flex-wrap items-center justify-between gap-2 border-b border-amber-500/30",
-        "bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200",
-      )}
-    >
-      <span className="flex min-w-0 items-center gap-2">
-        <WifiOff className="h-3.5 w-3.5 shrink-0" />
-        {t("connection_lost")}
-      </span>
-      <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
-        {t("reload_page")}
-      </Button>
-    </div>
   );
 }
 

@@ -183,12 +183,18 @@ function networkError(e: unknown): ApiError {
 const REQUEST_TIMEOUT_MS = 30_000;
 // The longest server budget is three minutes: a change made through a file pod and the world flush of a live backup.
 const LONG_REQUEST_TIMEOUT_MS = 200_000;
+const UPLOAD_STALL_MS = 60_000;
 
-// The server may still carry out a write whose answer did not arrive in time.
-function timeoutError(init: RequestInit): ApiError | null {
+// The server may still carry out a write whose answer did not arrive.
+function unansweredError(init: RequestInit, e: unknown): unknown {
+  const reads = (init.method ?? "GET") === "GET";
   const reason: unknown = init.signal?.reason;
-  if (!(reason instanceof DOMException) || reason.name !== "TimeoutError") return null;
-  return clientError((init.method ?? "GET") === "GET" ? "request_timeout" : "request_outcome_unknown");
+  if (reason instanceof DOMException && reason.name === "TimeoutError") {
+    return clientError(reads ? "request_timeout" : "request_outcome_unknown");
+  }
+  if (e instanceof DOMException && e.name === "AbortError") return e;
+  reportConnection(false);
+  return reads ? networkError(e) : clientError("request_outcome_unknown");
 }
 
 // Encode individual path segments and reject empty, dot, and parent segments before authenticated fetches.
@@ -216,11 +222,7 @@ async function fetchOK(path: string, init: RequestInit): Promise<Response> {
   try {
     res = await fetch(`${apiBase}${path}`, { ...init, credentials: "include" });
   } catch (e) {
-    const timedOut = timeoutError(init);
-    if (timedOut) throw timedOut;
-    if (e instanceof DOMException && e.name === "AbortError") throw e;
-    reportConnection(false);
-    throw networkError(e);
+    throw unansweredError(init, e);
   }
   reportConnection(true);
   noteServerDate(res.headers?.get("Date") ?? null);
@@ -280,10 +282,7 @@ async function send<T>(path: string, init: RequestInit): Promise<T> {
   try {
     text = await res.text();
   } catch (e) {
-    const timedOut = timeoutError(init);
-    if (timedOut) throw timedOut;
-    reportConnection(false);
-    throw networkError(e);
+    throw unansweredError(init, e);
   }
   try {
     return JSON.parse(text) as T;
@@ -297,11 +296,22 @@ async function send<T>(path: string, init: RequestInit): Promise<T> {
   }
 }
 
+// fetchBlob reads a whole download; one that breaks off is reported like a request without an answer.
+async function fetchBlob(path: string): Promise<{ blob: Blob; headers: Headers }> {
+  const init = { method: "GET" };
+  const res = await fetchOK(path, init);
+  try {
+    return { blob: await res.blob(), headers: res.headers };
+  } catch (e) {
+    throw unansweredError(init, e);
+  }
+}
+
 async function downloadBlob(path: string): Promise<{ blob: Blob; filename: string }> {
-  const res = await fetchOK(path, { method: "GET" });
-  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const { blob, headers } = await fetchBlob(path);
+  const disposition = headers.get("Content-Disposition") ?? "";
   const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "felis-download";
-  return { blob: await res.blob(), filename };
+  return { blob, filename };
 }
 
 function request<T>(method: string, path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
@@ -330,21 +340,46 @@ async function sendWithProgress<T>(
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const onAbort = () => xhr.abort();
-    const settle = () => signal?.removeEventListener("abort", onAbort);
+    let limit = 0;
+    let stalled = false;
+    let sent = false;
+    const settle = () => {
+      window.clearTimeout(limit);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const expectWithin = (ms: number) => {
+      window.clearTimeout(limit);
+      limit = window.setTimeout(() => {
+        stalled = true;
+        xhr.abort();
+      }, ms);
+    };
+    const unanswered = () => {
+      settle();
+      reportConnection(false);
+      reject(sent ? clientError("request_outcome_unknown") : networkError(new Error("the upload did not reach the API")));
+    };
     xhr.open(method, `${apiBase}${path}`);
     xhr.withCredentials = true;
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     for (const [k, v] of Object.entries(headers ?? {})) xhr.setRequestHeader(k, v);
-    if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.upload.onprogress = (e) => {
+      expectWithin(UPLOAD_STALL_MS);
+      onProgress?.(e.loaded);
+    };
+    xhr.upload.onload = () => {
+      sent = true;
+      expectWithin(LONG_REQUEST_TIMEOUT_MS);
+    };
     xhr.onabort = () => {
+      if (stalled) {
+        unanswered();
+        return;
+      }
       settle();
       reject(new DOMException("The upload was cancelled", "AbortError"));
     };
-    xhr.onerror = () => {
-      settle();
-      reportConnection(false);
-      reject(networkError(new Error("the upload did not reach the API")));
-    };
+    xhr.onerror = unanswered;
     xhr.onload = () => {
       settle();
       reportConnection(true);
@@ -368,6 +403,7 @@ async function sendWithProgress<T>(
       return;
     }
     signal?.addEventListener("abort", onAbort);
+    expectWithin(UPLOAD_STALL_MS);
     xhr.send(body);
   });
 }
@@ -448,8 +484,8 @@ export const api = rejectingSync({
     }
   },
 
-  bind: (code: string) =>
-    request<BindResult>("POST", "/auth/bind", { code }),
+  bind: (code: string, notStaff = false) =>
+    request<BindResult>("POST", "/auth/bind", notStaff ? { code, not_staff: true } : { code }),
 
   // Whether `felis setup` has bound an Owner; until then every sign-in route answers 403 local_auth_disabled.
   authOwnerStatus: () =>
@@ -891,7 +927,7 @@ export const api = rejectingSync({
   updateSchedule: (name: string, id: number, input: ScheduleInput) =>
     request<Schedule>("PUT", urlPath`/servers/${name}/schedules/${String(id)}`, input),
 
-  // deleteSchedule answers 204; 409 schedule_running while it runs, except in a queued run that has not stopped the server.
+  // deleteSchedule answers 204; 409 schedule_running while it runs, except while the run waits and has not stopped the server.
   deleteSchedule: (name: string, id: number) =>
     request<null>("DELETE", urlPath`/servers/${name}/schedules/${String(id)}`),
 
@@ -1069,7 +1105,7 @@ export const api = rejectingSync({
 
   getPlayerBlacklist: () => request<{ entries: PlayerBlacklistEntry[] }>("GET", "/settings/player-blacklist"),
   addPlayerBlacklist: (body: { source: string; player: string; reason: string }) =>
-    request<void>("POST", "/settings/player-blacklist", body),
+    request<{ added: boolean }>("POST", "/settings/player-blacklist", body),
   removePlayerBlacklist: (uuid: string) => request<void>("DELETE", urlPath`/settings/player-blacklist/${uuid}`),
 
   getEntryPolicy: () => request<EntryPolicySettings>("GET", "/settings/entry-policy"),
@@ -1208,9 +1244,8 @@ export const api = rejectingSync({
 
   // Contexts are attacker-controlled, so callers only save them; digest is the sha256 of what was read, which the approval names.
   downloadSubmissionContext: async (id: string): Promise<{ blob: Blob; digest: string | null }> => {
-    const res = await fetchOK(urlPath`/submissions/${id}/context`, { method: "GET" });
-    const digest = res.headers.get("X-Felis-Context-Sha256")?.trim().toLowerCase() || null;
-    return { blob: await res.blob(), digest };
+    const { blob, headers } = await fetchBlob(urlPath`/submissions/${id}/context`);
+    return { blob, digest: headers.get("X-Felis-Context-Sha256")?.trim().toLowerCase() || null };
   },
 
   listMySubmissions: (params?: SubmissionListParams) => submissionPage("/me/submissions", params),
@@ -1290,7 +1325,8 @@ export const api = rejectingSync({
   setUserQuotas: (id: string, quotas: QuotaInput, revision: string) =>
     request<QuotaView>("PUT", urlPath`/users/${id}/quotas`, { ...quotas, revision }),
   // clearUserQuotas removes the user's own quota, returning them to the default.
-  clearUserQuotas: (id: string) => request<QuotaView>("DELETE", urlPath`/users/${id}/quotas`),
+  clearUserQuotas: (id: string, revision: string) =>
+    request<QuotaView>("DELETE", urlPath`/users/${id}/quotas` + `?${new URLSearchParams({ revision })}`),
 
   listUserSessions: (id: string) =>
     request<{ sessions: SessionView[] }>("GET", urlPath`/users/${id}/sessions`).then((r) => r.sessions ?? []),
@@ -1312,12 +1348,8 @@ export const api = rejectingSync({
   createUserSetupLink: (id: string) =>
     request<{ token: string; url: string; expires_at: string }>("POST", urlPath`/users/${id}/setup-link`),
 
-  linkAccount: (id: string, mcUuid: string, authSource?: string) =>
-    request<{ ok: boolean; mc_uuid: string; auth_source: string }>(
-      "POST",
-      urlPath`/users/${id}/links`,
-      { mc_uuid: mcUuid, auth_source: authSource ?? "mojang" },
-    ),
+  linkAccount: (id: string, source: string, player: string) =>
+    request<{ ok: boolean; mc_uuid: string; auth_source: string }>("POST", urlPath`/users/${id}/links`, { source, player }),
 
   unlinkAccount: (id: string, mcUuid: string) =>
     request<{ ok: boolean; mc_uuid: string }>(
@@ -1339,10 +1371,12 @@ export function buildLogsStreamURL(apiBase: string, id: string): string {
 export async function streamRefusal(url: string): Promise<null> {
   const { apiBase } = await loadConfig();
   const abort = new AbortController();
+  const limit = window.setTimeout(() => abort.abort(new DOMException("", "TimeoutError")), REQUEST_TIMEOUT_MS);
   try {
     await fetchOK(url.slice(apiBase.length), { signal: abort.signal });
     return null;
   } finally {
+    window.clearTimeout(limit);
     abort.abort();
   }
 }

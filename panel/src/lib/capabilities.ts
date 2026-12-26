@@ -93,7 +93,7 @@ export function isSystemServer(name: string): name is SystemSpace {
 }
 
 export function isDisabledLobbyServer(name: string, caps: PlatformCapabilities): boolean {
-  return name === SystemSpace.Lobby && !caps.lobbyEnabled;
+  return name === SystemSpace.Lobby && caps.loaded && !caps.lobbyEnabled;
 }
 
 export function resolveLobbySpace(requested: string | null, caps: PlatformCapabilities): SystemSpace {

@@ -1,5 +1,6 @@
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useConfirmArmed } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -25,6 +26,7 @@ export function InlineConfirm({
   size = "sm",
   className,
 }: Props) {
+  const armed = useConfirmArmed(open);
   if (!open) return null;
   return (
     <div className={cn("animate-pop-in", className)}>
@@ -40,7 +42,7 @@ export function InlineConfirm({
         variant={confirmVariant}
         size={size}
         onClick={onConfirm}
-        disabled={confirming}
+        disabled={confirming || !armed}
       >
         {confirming ? (
           <Loader2 className="h-4 w-4 animate-spin" />

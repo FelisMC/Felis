@@ -5,6 +5,7 @@ import type { ApiError } from "./types";
 
 const DOM_ERROR_KEYS: Readonly<Record<string, string>> = {
   NotAllowedError: "passkey_not_allowed",
+  SecurityError: "passkey_not_allowed",
   AbortError: "passkey_aborted",
   InvalidStateError: "passkey_already_registered",
 };
@@ -29,7 +30,11 @@ const NON_CODE_KEYS: ReadonlySet<string> = new Set([
   "rate_limited_wait",
   "mail_rate_limited_wait",
   "backup_cooldown_wait",
+  "node_withheld",
 ]);
+
+// The text felis-api gives an online node that takes no servers; see nodeWithheldDetail in k8scluster.go.
+const NODE_WITHHELD = "execution node is waiting for an administrator to approve it or return it to service";
 
 type ErrorFormatter = (err: Partial<ApiError>, t: TFunction) => string;
 
@@ -51,11 +56,13 @@ const CUSTOM_ERROR_FORMATTERS: Readonly<Record<string, ErrorFormatter>> = {
   bad_request: formatWithDetail("bad_request"),
   bad_schedule: formatWithDetail("bad_schedule"),
   bad_build_context: formatWithDetail("bad_build_context"),
+  bad_path: formatWithDetail("bad_path"),
   internal: formatInternalError,
   rate_limited: formatWithWait("rate_limited"),
   mail_rate_limited: formatWithWait("mail_rate_limited"),
   backup_cooldown: formatWithWait("backup_cooldown"),
   disk_full: (err, t) => diskRefusalText(err.message ?? "", t) ?? t("disk_full"),
+  node_unavailable: (err, t) => t(err.message === NODE_WITHHELD ? "node_withheld" : "node_unavailable"),
 };
 
 function resolveDomErrorKey(e: unknown): string | null {
@@ -69,9 +76,10 @@ function resolveStatusFallback(err: Partial<ApiError>, t: TFunction): string {
   if (err.status !== undefined) {
     const statusKey = HTTP_STATUS_ERROR_KEYS[err.status];
     if (statusKey) return t(statusKey);
+    if (err.status === 429) return formatWithWait("rate_limited")(err, t);
     if (err.status >= 500) return t("upstream_unavailable");
   }
-  return err.message ?? t("generic");
+  return err.message || t("generic");
 }
 
 export function humanizeError(e: unknown): string {
