@@ -1,17 +1,18 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
@@ -21,6 +22,7 @@ import (
 // LiveFreeze persists in AnnotationLiveBackup so the API can restore saving after a restart.
 type LiveFreeze struct {
 	Server string `json:"-"`
+	Node   string `json:"-"`
 	// Job is empty until creation.
 	Job     string    `json:"job,omitempty"`
 	Started time.Time `json:"started"`
@@ -33,9 +35,19 @@ type LiveFreeze struct {
 
 type LiveProgress struct {
 	// PodUID is empty when the game pod is gone.
-	PodUID                              string
-	Restarts                            int32
+	PodUID   string
+	Restarts int32
+	// Job is the observed Job, also when the freeze does not name it.
+	Job                                 string
 	JobExists, StagingDone, JobFinished bool
+	// Released means the copy was confirmed.
+	Released bool
+	// Dropped is the cause of an abandoned copy.
+	Dropped string
+	// Recording means the archive may still be recorded, by a running pod or from a finished upload.
+	Recording bool
+	// UploadID names the record of an uploaded archive.
+	UploadID string
 }
 
 type LiveBackupCluster interface {
@@ -50,7 +62,7 @@ type LiveBackupCluster interface {
 	DeleteLiveBackupJob(ctx context.Context, name, job string) error
 	// DropLiveBackupJob ends an unfinished copy and keeps its Job as failed with the cause.
 	DropLiveBackupJob(ctx context.Context, job, cause string) error
-	// ReleaseLiveBackupWorld stops a Job that has finished copying from holding the world while it archives.
+	// ReleaseLiveBackupWorld confirms the copy and stops its Job from holding the world while it archives.
 	ReleaseLiveBackupWorld(ctx context.Context, job string) error
 }
 
@@ -168,7 +180,7 @@ func (k *K8sCluster) ListLiveBackups(ctx context.Context) ([]LiveFreeze, error) 
 			// Treat unreadable state as a freeze without a recorded Job so recovery thaws it.
 			f = LiveFreeze{}
 		}
-		f.Server = ms.Name
+		f.Server, f.Node = ms.Name, cmp.Or(ms.Spec.NodeName, ms.Status.NodeName)
 		out = append(out, f)
 	}
 	return out, nil
@@ -183,23 +195,27 @@ func (k *K8sCluster) LiveBackupProgress(ctx context.Context, f LiveFreeze) (Live
 	if pod != nil && pod.DeletionTimestamp == nil {
 		p.PodUID, p.Restarts = string(pod.UID), podRestarts(pod)
 	}
-	if f.Job == "" {
-		return p, nil
-	}
-	var job batchv1.Job
-	switch err := k.c.Get(ctx, client.ObjectKey{Namespace: k.namespace, Name: f.Job}, &job); {
-	case apierrors.IsNotFound(err):
-		return p, nil
-	case err != nil:
+	job, err := k.liveBackupJob(ctx, f)
+	if err != nil || job == nil {
 		return p, err
 	}
-	p.JobExists = true
-	p.JobFinished = maintenance.JobFinished(&job)
+	p.Job, p.JobExists = job.Name, true
+	p.JobFinished = maintenance.JobFinished(job)
+	p.Dropped = job.Annotations[maintenance.AnnotationBackupDropped]
+	p.Released = p.Dropped == "" && job.Labels[maintenance.LabelWorldCopied] == "true"
+	p.Recording = job.Labels[maintenance.LabelArchivePending] == "true"
+	var upload struct{ Ticket archivetransfer.Ticket }
+	if json.Unmarshal([]byte(job.Annotations[archivetransfer.Annotation]), &upload) == nil {
+		p.UploadID = upload.Ticket.ID
+	}
 	var pods corev1.PodList
-	if err := k.c.List(ctx, &pods, client.InNamespace(k.namespace), client.MatchingLabels{"job-name": f.Job}); err != nil {
+	if err := k.c.List(ctx, &pods, client.InNamespace(k.namespace), client.MatchingLabels{"job-name": job.Name}); err != nil {
 		return p, err
 	}
 	for _, jp := range pods.Items {
+		if jp.Status.Phase != corev1.PodSucceeded && jp.Status.Phase != corev1.PodFailed {
+			p.Recording = true
+		}
 		for _, s := range jp.Status.InitContainerStatuses {
 			if s.Name == backupjob.StageContainer && s.State.Terminated != nil {
 				p.StagingDone = true
@@ -207,6 +223,33 @@ func (k *K8sCluster) LiveBackupProgress(ctx context.Context, f LiveFreeze) (Live
 		}
 	}
 	return p, nil
+}
+
+// liveBackupJob finds the Job of a freeze that does not name one by its creation time; it returns nil when there is none.
+func (k *K8sCluster) liveBackupJob(ctx context.Context, f LiveFreeze) (*batchv1.Job, error) {
+	if f.Job != "" {
+		var job batchv1.Job
+		if err := k.c.Get(ctx, client.ObjectKey{Namespace: k.namespace, Name: f.Job}, &job); err != nil {
+			return nil, client.IgnoreNotFound(err)
+		}
+		return &job, nil
+	}
+	var jobs batchv1.JobList
+	if err := k.c.List(ctx, &jobs, client.InNamespace(k.namespace), client.MatchingLabels{
+		backupjob.LabelServer: f.Server, backupjob.LabelLive: "true",
+	}); err != nil {
+		return nil, err
+	}
+	// Creation times have whole seconds.
+	since := f.Started.Truncate(time.Second)
+	var newest *batchv1.Job
+	for i := range jobs.Items {
+		created := jobs.Items[i].CreationTimestamp
+		if !created.Time.Before(since) && (newest == nil || newest.CreationTimestamp.Before(&created)) {
+			newest = &jobs.Items[i]
+		}
+	}
+	return newest, nil
 }
 
 func (k *K8sCluster) DeleteLiveBackupJob(ctx context.Context, name, job string) error {

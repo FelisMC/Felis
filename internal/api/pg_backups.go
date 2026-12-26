@@ -31,6 +31,7 @@ func (p *PGRepo) BackupsForUser(ctx context.Context, userID string, opts BackupL
 			JOIN servers s ON s.name = sc.server_name
 			WHERE sc.server_name = world_backups.server_name AND sc.user_id = $2 AND s.deleted_at IS NULL
 			  AND COALESCE(world_backups.former_owner, '') = COALESCE(s.owner_id, '')
+			  AND world_backups.created_at >= COALESCE(s.claimed_at, s.created_at)
 		)
 	)`, opts, userID)
 }
@@ -83,11 +84,14 @@ func scanBackupViews(rows *sql.Rows) ([]BackupView, error) {
 	return out, rows.Err()
 }
 
+// newestFirst sorts world_backups b by the state they hold; a date after now comes from a wrong clock and ranks last.
+const newestFirst = `b.created_at > now(), b.created_at DESC, b.seq DESC`
+
 func (p *PGRepo) LatestBackup(ctx context.Context, serverName string) (*BackupRecord, error) {
-	const q = `SELECT id, server_name, COALESCE(former_owner, ''), backup_ref, COALESCE(size_bytes, 0),
-		COALESCE(sha256, ''), created_at
-		FROM world_backups WHERE server_name = $1 AND status = 'present' AND corrupt_at IS NULL
-		ORDER BY created_at DESC LIMIT 1`
+	const q = `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
+		COALESCE(b.sha256, ''), b.created_at
+		FROM world_backups b WHERE b.server_name = $1 AND b.status = 'present' AND b.corrupt_at IS NULL
+		ORDER BY ` + newestFirst + ` LIMIT 1`
 	var b BackupRecord
 	switch err := p.db.QueryRowContext(ctx, q, serverName).Scan(
 		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt); {
@@ -114,23 +118,66 @@ func (p *PGRepo) HoldBackup(ctx context.Context, id string, until time.Time) err
 }
 
 func (p *PGRepo) LatestWorldCopy(ctx context.Context, serverName string) (*BackupRecord, error) {
-	const q = `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
+	return latestWorldCopy(ctx, p.db, serverName)
+}
+
+// errOnlyReplacedCopies means that the backup a world was restored from is gone and the remaining ones show the world it replaced.
+var errOnlyReplacedCopies = fmt.Errorf("only backups of the replaced world are left: %w", ErrNotFound)
+
+func latestWorldCopy(ctx context.Context, q rowQuerier, serverName string) (*BackupRecord, error) {
+	// A live backup is recorded minutes after the state it holds, so its seq alone does not place it behind a restore.
+	const newest = `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
 		COALESCE(b.sha256, ''), b.created_at, b.reason
 		FROM servers s JOIN world_backups b
-		  ON (b.server_name = s.name AND b.former_owner IS NOT DISTINCT FROM s.owner_id)
-		    OR (b.id = s.restored_backup_id AND s.restored_at >= COALESCE(s.claimed_at, '-infinity'))
+		  ON (b.server_name = s.name AND b.former_owner IS NOT DISTINCT FROM s.owner_id AND b.seq > s.world_seq
+		      AND (s.restored_at IS NULL OR s.restored_at > now() OR b.created_at >= s.restored_at))
+		    OR (b.id = s.restored_backup_id AND (s.claimed_at > now() OR s.restored_at >= COALESCE(s.claimed_at, '-infinity')))
 		WHERE s.name = $1 AND s.deleted_at IS NULL AND b.status = 'present' AND b.corrupt_at IS NULL
-		  AND (s.restored_at IS NULL OR b.id = s.restored_backup_id OR b.created_at >= s.restored_at)
-		ORDER BY COALESCE(b.id = s.restored_backup_id, false), b.created_at DESC LIMIT 1`
+		ORDER BY COALESCE(b.id = s.restored_backup_id, false), ` + newestFirst + ` LIMIT 1`
 	var b BackupRecord
-	switch err := p.db.QueryRowContext(ctx, q, serverName).Scan(
-		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt, &b.Reason); {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, ErrNotFound
-	case err != nil:
+	err := q.QueryRowContext(ctx, newest, serverName).Scan(
+		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt, &b.Reason)
+	if err == nil {
+		return &b, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	return &b, nil
+	const replacedLeft = `SELECT EXISTS (SELECT 1 FROM servers s JOIN world_backups b
+		  ON b.server_name = s.name AND b.former_owner IS NOT DISTINCT FROM s.owner_id
+		    AND b.created_at >= COALESCE(s.claimed_at, s.created_at)
+		WHERE s.name = $1 AND s.deleted_at IS NULL AND s.restored_backup_id IS NOT NULL
+		  AND b.status = 'present' AND b.corrupt_at IS NULL)`
+	var left bool
+	if err := q.QueryRowContext(ctx, replacedLeft, serverName).Scan(&left); err != nil {
+		return nil, err
+	}
+	if left {
+		return nil, errOnlyReplacedCopies
+	}
+	return nil, ErrNotFound
+}
+
+// newestSeq is the newest backup recorded for server s.
+const newestSeq = `COALESCE((SELECT max(n.seq) FROM world_backups n WHERE n.server_name = s.name), 0)`
+
+// carryWorldTx hands the newest copy of the world to the server's next owner, unless an unowned world was archived and emptied since.
+func carryWorldTx(ctx context.Context, tx *sql.Tx, serverName string) error {
+	var copyID string
+	switch b, err := latestWorldCopy(ctx, tx, serverName); {
+	case err == nil:
+		copyID = b.ID
+	case !errors.Is(err, ErrNotFound):
+		return err
+	}
+	_, err := tx.ExecContext(ctx,
+		`UPDATE servers s SET world_seq = `+newestSeq+`, restored_at = now(), restored_backup_id = (
+		   SELECT b.id FROM world_backups b
+		   WHERE b.id = $2 AND (s.owner_id IS NOT NULL OR s.restored_backup_id = b.id OR NOT EXISTS (
+		     SELECT 1 FROM world_backups w
+		     WHERE w.server_name = s.name AND w.reason IN ('inactive_15d', 'released') AND w.seq >= b.seq)))
+		 WHERE s.name = $1`, serverName, copyID)
+	return err
 }
 
 func (p *PGRepo) WorldChangedAt(ctx context.Context, serverName string) (time.Time, error) {
@@ -139,17 +186,35 @@ func (p *PGRepo) WorldChangedAt(ctx context.Context, serverName string) (time.Ti
 		`SELECT max(t.at) FROM servers s
 		 CROSS JOIN LATERAL (SELECT s.last_active_at AS at
 		   UNION ALL SELECT w.changed_at FROM world_changes w WHERE w.server_name = s.name) t
-		 WHERE s.name = $1 AND s.deleted_at IS NULL AND t.at > COALESCE(s.claimed_at, s.created_at)`, serverName).Scan(&at)
+		 WHERE s.name = $1 AND s.deleted_at IS NULL AND (t.at > COALESCE(s.claimed_at, s.created_at)
+		   OR COALESCE(s.claimed_at, s.created_at) > now()
+		   OR (s.restored_backup_id IS NOT NULL AND s.restored_at = s.claimed_at))`, serverName).Scan(&at)
 	return at.Time, err
 }
 
+// RecordRestore also accepts a restore that ended by now when the stored date lies in the future because a clock was wrong.
 func (p *PGRepo) RecordRestore(ctx context.Context, serverName, backupRef string, at time.Time) error {
 	_, err := p.db.ExecContext(ctx,
-		`UPDATE servers s SET restored_backup_id = b.id, restored_at = $3 FROM world_backups b
+		`UPDATE servers s SET restored_backup_id = b.id, restored_at = $3, world_seq = `+newestSeq+` FROM world_backups b
 		 WHERE s.name = $1 AND s.deleted_at IS NULL AND b.backup_ref = $2
-		   AND $3 > COALESCE(s.restored_at, s.claimed_at, s.created_at)`,
+		   AND ($3 > COALESCE(s.restored_at, s.claimed_at, s.created_at)
+		     OR ($3 <= now() AND COALESCE(s.restored_at, s.claimed_at, s.created_at) > now()))
+		   AND NOT EXISTS (SELECT 1 FROM platform_settings p WHERE p.key = 'host_rebuilt' AND p.updated_at BETWEEN $3 AND now())`,
 		serverName, backupRef, at)
 	return err
+}
+
+func (p *PGRepo) RestoredSinceRebuild(ctx context.Context, serverName string) (string, error) {
+	// A change of owner sets both dates without touching the world.
+	const q = `SELECT s.restored_backup_id FROM servers s JOIN platform_settings p ON p.key = 'host_rebuilt'
+		WHERE s.name = $1 AND s.deleted_at IS NULL AND s.restored_backup_id IS NOT NULL
+		  AND s.restored_at BETWEEN p.updated_at AND now() AND s.restored_at IS DISTINCT FROM s.claimed_at`
+	var id string
+	err := p.db.QueryRowContext(ctx, q, serverName).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 func (p *PGRepo) BackupByID(ctx context.Context, id string) (*BackupRecord, error) {
@@ -182,23 +247,11 @@ func (p *PGRepo) ExpireBackup(ctx context.Context, id string, at time.Time) erro
 	return nil
 }
 
-func (p *PGRepo) ExtendBackupRetention(ctx context.Context, byReason map[string]time.Duration) error {
-	for reason, keep := range byReason {
-		if _, err := p.db.ExecContext(ctx,
-			`UPDATE world_backups SET expires_at = created_at + make_interval(secs => $2)
-			 WHERE status = 'present' AND reason = $1 AND expires_at < created_at + make_interval(secs => $2)`,
-			reason, keep.Seconds()); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (p *PGRepo) LastBackupRequest(ctx context.Context, serverName string, since time.Time) (time.Time, error) {
 	var at sql.NullTime
 	err := p.db.QueryRowContext(ctx,
 		`SELECT max(created_at) FROM audit_logs
-		 WHERE created_at >= $2 AND action IN ('backup.create', 'backup.restore') AND server_name = $1`,
+		 WHERE created_at BETWEEN $2 AND now() AND action = 'backup.create' AND server_name = $1`,
 		serverName, since).Scan(&at)
 	if err != nil {
 		return time.Time{}, err
@@ -210,7 +263,7 @@ func (p *PGRepo) BackupRecordedSince(ctx context.Context, serverName string, sin
 	var recorded bool
 	err := p.db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM world_backups
-		 WHERE server_name = $1 AND reason IN ('manual', 'pre_restore') AND created_at >= $2)`,
+		 WHERE server_name = $1 AND reason = 'manual' AND created_at >= $2)`,
 		serverName, since).Scan(&recorded)
 	return recorded, err
 }
@@ -237,16 +290,21 @@ func (p *PGRepo) OwnerBackupStoreBytes(ctx context.Context, ownerID string) (int
 
 func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time, unowned bool) ([]ScheduledCandidate, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT s.name, COALESCE(s.owner_id, '') FROM servers s
-		 LEFT JOIN LATERAL (
-		   SELECT max(b.created_at) AS at FROM world_backups b
+		`SELECT s.name, COALESCE(s.owner_id, ''), pt.stored FROM servers s
+		 CROSS JOIN LATERAL (
+		   SELECT CASE WHEN t.at <= now() THEN t.at ELSE '-infinity' END AS since
+		   FROM (SELECT COALESCE(s.claimed_at, s.created_at) AS at) t
+		 ) held
+		 CROSS JOIN LATERAL (
+		   SELECT count(*) AS stored, (array_agg(b.created_at ORDER BY b.seq DESC) FILTER (
+		     WHERE b.corrupt_at IS NULL AND b.created_at BETWEEN held.since AND now()))[1] AS at
+		   FROM world_backups b
 		   WHERE b.server_name = s.name AND b.reason = 'scheduled' AND b.status = 'present'
-		     AND b.corrupt_at IS NULL AND b.former_owner IS NOT DISTINCT FROM s.owner_id
-		     AND b.created_at >= COALESCE(s.claimed_at, '-infinity')
-		 ) pt ON true
+		     AND b.former_owner IS NOT DISTINCT FROM s.owner_id
+		 ) pt
 		 WHERE s.deleted_at IS NULL AND (s.owner_id IS NOT NULL OR $2)
 		   AND s.retire_requested_at IS NULL
-		   AND s.last_active_at > COALESCE(s.claimed_at, s.created_at)
+		   AND s.last_active_at > held.since
 		   AND s.last_active_at > COALESCE(pt.at, '-infinity')
 		   AND COALESCE(pt.at, '-infinity') < $1
 		 ORDER BY pt.at NULLS FIRST, s.name`, before, unowned)
@@ -257,7 +315,7 @@ func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time
 	var out []ScheduledCandidate
 	for rows.Next() {
 		var c ScheduledCandidate
-		if err := rows.Scan(&c.Name, &c.OwnerID); err != nil {
+		if err := rows.Scan(&c.Name, &c.OwnerID, &c.Stored); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

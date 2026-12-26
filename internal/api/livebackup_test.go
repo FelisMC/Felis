@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,13 +19,14 @@ import (
 // liveCluster records persistent freezes and the progress observed by recovery.
 type liveCluster struct {
 	*fakeCluster
-	freezes             map[string]*LiveFreeze
-	progress            map[string]LiveProgress
-	acquireErr, saveErr error
-	deleted, dropped    []string
-	deleteHasDeadline   []bool
-	released            []string
-	podUID              string
+	freezes                        map[string]*LiveFreeze
+	progress                       map[string]LiveProgress
+	acquireErr, saveErr, deleteErr error
+	deleted, dropped               []string
+	deleteHasDeadline              []bool
+	releaseErr                     error
+	released                       []string
+	podUID                         string
 }
 
 func newLiveCluster() *liveCluster {
@@ -67,13 +69,16 @@ func (c *liveCluster) DeleteLiveBackupJob(ctx context.Context, name, job string)
 	c.deleted = append(c.deleted, name+"/"+job)
 	_, ok := ctx.Deadline()
 	c.deleteHasDeadline = append(c.deleteHasDeadline, ok)
-	return nil
+	return c.deleteErr
 }
 func (c *liveCluster) DropLiveBackupJob(_ context.Context, job, cause string) error {
 	c.dropped = append(c.dropped, job+"/"+cause)
 	return nil
 }
 func (c *liveCluster) ReleaseLiveBackupWorld(_ context.Context, job string) error {
+	if c.releaseErr != nil {
+		return c.releaseErr
+	}
 	c.released = append(c.released, job)
 	return nil
 }
@@ -119,17 +124,17 @@ func (b *liveBackuper) BackupScheduled(ctx context.Context, name, formerOwner st
 
 type liveFixture struct {
 	a       *API
+	repo    *fakeRepo
 	cl      *liveCluster
 	console *scriptedConsole
 	backup  *liveBackuper
 }
 
 func newLiveFixture() *liveFixture {
-	f := &liveFixture{cl: newLiveCluster(), console: &scriptedConsole{replies: map[string]string{"save-off": "Automatic saving is now disabled"}, fail: map[string]bool{}}, backup: &liveBackuper{}}
-	repo := newFakeRepo()
-	repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
+	f := &liveFixture{repo: newFakeRepo(), cl: newLiveCluster(), console: &scriptedConsole{replies: map[string]string{"save-off": "Automatic saving is now disabled"}, fail: map[string]bool{}}, backup: &liveBackuper{}}
+	f.repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
 	f.cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", Ready: true, DesiredState: string(v1alpha1.DesiredRunning)}
-	f.a = newTestAPI(repo, f.cl)
+	f.a = newTestAPI(f.repo, f.cl)
 	f.a.Console = f.console
 	f.a.Backuper = f.backup
 	f.a.External = staticExternal{p: &Principal{UserID: "owner1", Role: "user"}}
@@ -193,10 +198,32 @@ func TestLiveBackupUndoesAFailedStart(t *testing.T) {
 			if !f.console.unsent && f.console.got[len(f.console.got)-1] != "save-on" {
 				t.Errorf("saving was left off: %v", f.console.got)
 			}
-			if name == "freeze not written" && len(f.cl.deleted) != 1 {
+			if (name == "freeze not written" || name == "job not created") && len(f.cl.deleted) != 1 {
 				t.Errorf("an unrecorded Job was left copying: %v", f.cl.deleted)
 			}
 		})
+	}
+}
+
+func TestLiveBackupKeepsSavingOffUntilItsJobIsGone(t *testing.T) {
+	f := newLiveFixture()
+	f.backup.err, f.cl.deleteErr = errors.New("answer lost"), errors.New("cluster down")
+	if err := f.a.startLiveBackup(context.Background(), "survival", "owner1", ""); err == nil {
+		t.Fatal("a failed start reported success")
+	}
+	frozen := f.cl.freezes["survival"]
+	if frozen == nil || slices.Contains(f.console.got, "save-on") || strings.Join(f.cl.deleted, ",") != "survival/" {
+		t.Fatalf("a Job may still copy the world: freeze %+v, console %v, deleted %v", frozen, f.console.got, f.cl.deleted)
+	}
+
+	f.cl.deleteErr = nil
+	frozen.Started = f.a.now().Add(-liveUnrecordedGrace - time.Second)
+	f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1"}
+	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.cl.freezes["survival"] != nil || f.console.got[len(f.console.got)-1] != "save-on" || len(f.cl.deleted) != 2 {
+		t.Fatalf("after the retry: freeze %+v, console %v, deleted %v", f.cl.freezes["survival"], f.console.got, f.cl.deleted)
 	}
 }
 
@@ -223,17 +250,39 @@ func TestLiveBackupThatCannotRestoreSavingIsRetried(t *testing.T) {
 }
 
 func TestSettleLiveBackupDropsATornCopy(t *testing.T) {
-	f := newLiveFixture()
-	f.cl.freezes["survival"] = &LiveFreeze{Server: "survival", Job: "j1", Started: f.a.now(), PodUID: "pod-1"}
-	f.cl.progress["survival"] = LiveProgress{PodUID: "pod-2", JobExists: true}
-	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(f.cl.dropped, ",") != "j1/server_stopped" || f.cl.freezes["survival"] != nil || len(f.console.got) != 0 {
-		t.Fatalf("restarted game: dropped %v, freeze %+v, console %v", f.cl.dropped, f.cl.freezes["survival"], f.console.got)
+	for name, progress := range map[string]LiveProgress{
+		"restarted while copying":         {PodUID: "pod-2", JobExists: true},
+		"restarted after the copy":        {PodUID: "pod-2", JobExists: true, StagingDone: true},
+		"restarted, archive recorded":     {PodUID: "pod-2", JobExists: true, StagingDone: true, JobFinished: true},
+		"stopped before the confirmation": {JobExists: true, StagingDone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLiveFixture()
+			torn := backupjob.BackupID("j1")
+			f.repo.backups = []fakeBackup{
+				{view: BackupView{ID: "bk-old", ServerName: "survival", Status: "present"}},
+				{view: BackupView{ID: torn, ServerName: "survival", Status: "present"}},
+			}
+			f.cl.freezes["survival"] = &LiveFreeze{Server: "survival", Job: "j1", Started: f.a.now(), PodUID: "pod-1"}
+			f.cl.progress["survival"] = progress
+			if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			progress.Dropped, progress.JobFinished = maintenance.BackupDroppedServerStopped, true
+			f.cl.progress["survival"] = progress
+			if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(f.cl.dropped, ",") != "j1/server_stopped" || len(f.cl.released) != 0 || f.cl.freezes["survival"] != nil || len(f.console.got) != 0 {
+				t.Errorf("dropped %v, released %v, freeze %+v, console %v", f.cl.dropped, f.cl.released, f.cl.freezes["survival"], f.console.got)
+			}
+			if old, got := f.repo.backups[0].view.Status, f.repo.backups[1].view.Status; old != "present" || got == "present" {
+				t.Errorf("older backup is %s, torn backup is %s; want only the torn one withdrawn", old, got)
+			}
+		})
 	}
 
-	f = newLiveFixture()
+	f := newLiveFixture()
 	f.cl.freezes["survival"] = &LiveFreeze{Server: "survival", Job: "j2", Started: f.a.now().Add(-liveFreezeCap - time.Second), PodUID: "pod-1"}
 	f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1", JobExists: true}
 	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
@@ -285,6 +334,102 @@ func TestSettleLiveBackupKeepsTryingSaveOn(t *testing.T) {
 	f.console.fail["save-on"] = false
 	if err := f.a.SettleLiveBackups(context.Background()); err != nil || f.cl.freezes["survival"] != nil {
 		t.Fatalf("the retry = %v, freeze %+v", err, f.cl.freezes["survival"])
+	}
+}
+
+func TestSettleLiveBackupNeedsAnAnswerAfterTheCopy(t *testing.T) {
+	for command, wasOff := range map[string]bool{"save-on": false, "list": true} {
+		t.Run(command, func(t *testing.T) {
+			f := newLiveFixture()
+			f.cl.freezes["survival"] = &LiveFreeze{Server: "survival", Job: "j1", Started: f.a.now(), PodUID: "pod-1", WasOff: wasOff}
+			f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1", JobExists: true, StagingDone: true}
+			f.console.fail[command] = true
+			if err := f.a.SettleLiveBackups(context.Background()); err == nil || len(f.cl.released) != 0 || f.cl.freezes["survival"] == nil {
+				t.Fatalf("a silent game confirmed the copy: err %v, released %v", err, f.cl.released)
+			}
+
+			f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1", Restarts: 1, JobExists: true, StagingDone: true}
+			if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(f.cl.dropped, ",") != "j1/server_stopped" || len(f.cl.released) != 0 {
+				t.Fatalf("after the restart: dropped %v, released %v", f.cl.dropped, f.cl.released)
+			}
+		})
+	}
+}
+
+func TestSettleLiveBackupDropsACopyMadeWhileTheGameSaved(t *testing.T) {
+	f := newLiveFixture()
+	f.repo.backups = []fakeBackup{{view: BackupView{ID: backupjob.BackupID("j1"), ServerName: "survival", Status: "present"}}}
+	f.cl.freezes["survival"] = &LiveFreeze{Server: "survival", Job: "j1", Started: f.a.now(), PodUID: "pod-1"}
+	f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1", JobExists: true, StagingDone: true, Recording: true}
+	// A game that shuts down turns saving on before its last save and still answers its console.
+	f.console.replies["save-on"] = "Saving is already turned on"
+	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.cl.dropped, ",") != "j1/saving_resumed" || len(f.cl.released) != 0 || f.cl.freezes["survival"] == nil {
+		t.Fatalf("dropped %v, released %v, freeze %+v; want the copy dropped and still watched", f.cl.dropped, f.cl.released, f.cl.freezes["survival"])
+	}
+
+	f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1", JobExists: true, StagingDone: true, JobFinished: true, Dropped: maintenance.BackupDroppedSavingResumed}
+	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.repo.backups[0].view.Status == "present" || f.cl.freezes["survival"] != nil || len(f.repo.settings) != 0 {
+		t.Errorf("backup is %s, freeze %+v, settings %v; want no trace of the torn copy", f.repo.backups[0].view.Status, f.cl.freezes["survival"], f.repo.settings)
+	}
+}
+
+// The game answers that saving was still off only once, so the answer must outlast a failed write behind it.
+func TestConfirmedCopyOutlastsAFailedWrite(t *testing.T) {
+	copied := LiveProgress{PodUID: "pod-1", JobExists: true, StagingDone: true}
+	released := copied
+	released.Released = true
+	for name, tc := range map[string]struct {
+		fail, repair func(*liveFixture)
+		next         LiveProgress
+	}{
+		"Job not labelled": {
+			func(f *liveFixture) { f.cl.releaseErr = errors.New("cluster down") },
+			func(f *liveFixture) { f.cl.releaseErr = nil }, copied,
+		},
+		"confirmation not stored": {
+			func(f *liveFixture) { f.repo.failGetSetting = errors.New("database down") },
+			func(f *liveFixture) { f.repo.failGetSetting = nil }, released,
+		},
+		"API replaced before the confirmation was stored": {
+			func(f *liveFixture) { f.repo.failGetSetting = errors.New("database down") },
+			func(f *liveFixture) {
+				f.repo.failGetSetting = nil
+				f.a = newTestAPI(f.repo, f.cl)
+				f.a.Console = f.console
+			}, released,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLiveFixture()
+			f.cl.freezes["survival"] = &LiveFreeze{Server: "survival", Job: "j1", Started: f.a.now(), PodUID: "pod-1"}
+			f.cl.progress["survival"] = copied
+			tc.fail(f)
+			if err := f.a.SettleLiveBackups(context.Background()); err == nil || f.cl.freezes["survival"] == nil || len(f.repo.settings) != 0 {
+				t.Fatalf("err %v, freeze %+v, settings %v; want the failed write reported and still pending", err, f.cl.freezes["survival"], f.repo.settings)
+			}
+
+			tc.repair(f)
+			f.console.replies["save-on"] = "Saving is already turned on"
+			f.cl.progress["survival"] = tc.next
+			if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.cl.dropped) != 0 || f.cl.freezes["survival"] != nil || strings.Join(f.cl.released, ",") != "j1" {
+				t.Errorf("dropped %v, freeze %+v, released %v; want the good copy kept", f.cl.dropped, f.cl.freezes["survival"], f.cl.released)
+			}
+			if !strings.Contains(string(f.repo.settings[backupjob.ConfirmedKey]), backupjob.BackupID("j1")) {
+				t.Errorf("settings = %v; want the waiting Job told that it may record the backup", f.repo.settings)
+			}
+		})
 	}
 }
 

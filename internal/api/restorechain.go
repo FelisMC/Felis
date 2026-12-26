@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/maintenance"
@@ -34,7 +35,11 @@ const (
 	ChainAbandonServerStarted  = "server_started"
 	ChainAbandonRestoreBusy    = "restore_busy"
 	ChainAbandonBackupCorrupt  = "backup_corrupt"
+	ChainAbandonNotStarted     = "restore_not_started"
 )
+
+// chainPatience is how long a restore may keep failing to start before its server is released.
+const chainPatience = 10 * time.Minute
 
 var chainAbandonText = map[string]string{
 	ChainAbandonSnapshotFailed: "the safety backup failed, so the world was left as it was",
@@ -43,6 +48,7 @@ var chainAbandonText = map[string]string{
 	ChainAbandonServerStarted:  "the server was started before the restore could run",
 	ChainAbandonRestoreBusy:    "another restore is running on this world",
 	ChainAbandonBackupCorrupt:  "the backup to restore is damaged",
+	ChainAbandonNotStarted:     "the restore could not be started for 10 minutes",
 }
 
 // chainAbandonMessage preserves unknown reason codes written by newer API versions.
@@ -87,7 +93,7 @@ func (a *API) RecordRestores(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// SettleRestoreChains retries restore creation failures and abandons chains only after snapshot failure or invalid state.
+// SettleRestoreChains retries a restore that cannot be created for up to chainPatience, and abandons a chain at once after a failed snapshot or in an invalid state.
 func (a *API) SettleRestoreChains(ctx context.Context) error {
 	if a.RestoreChains == nil {
 		return nil
@@ -101,7 +107,11 @@ func (a *API) SettleRestoreChains(ctx context.Context) error {
 		state, reason, err := a.settleRestoreChain(ctx, c)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Job, err))
-			continue
+			since, _ := a.failingChains.LoadOrStore(c.Job, a.now())
+			if a.now().Sub(since.(time.Time)) < chainPatience {
+				continue
+			}
+			state, reason = maintenance.ThenRestoreAbandoned, ChainAbandonNotStarted
 		}
 		if state == "" {
 			continue
@@ -110,10 +120,15 @@ func (a *API) SettleRestoreChains(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("%s: settle as %s: %w", c.Job, state, err))
 			continue
 		}
+		a.failingChains.Delete(c.Job)
 		if state == maintenance.ThenRestoreStarted {
 			log.Printf("api: safety snapshot %s done; restoring %s from backup %s", c.Job, c.Server, c.BackupID)
 		} else {
 			log.Printf("api: restore of %s from backup %s abandoned: %s", c.Server, c.BackupID, chainAbandonMessage(reason))
+			a.writeAudit(ctx, AuditEntry{
+				Actor: "restore", Source: "restore", Action: "backup.restore.abandoned", ServerName: c.Server,
+				Payload: auditPayload(map[string]any{"backup_id": c.BackupID, "reason": reason}),
+			})
 		}
 	}
 	return errors.Join(errs...)

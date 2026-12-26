@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/archivetransfer"
+	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -49,6 +52,77 @@ func TestAcquireLiveBackupTellsASilentConsoleFromABackupInProgress(t *testing.T)
 		if _, err := k.AcquireLiveBackup(context.Background(), "survival"); !errors.Is(err, c.want) {
 			t.Errorf("held %s: %v, want %v", raw, err, c.want)
 		}
+	}
+}
+
+func TestTornUploadIsWithdrawnOnceItIsRecorded(t *testing.T) {
+	ctx := context.Background()
+	ms := stoppedServer()
+	ms.Annotations = map[string]string{v1alpha1.AnnotationLiveBackup: `{"job":"backup-survival-1","started":"2026-09-24T11:59:00Z","podUID":"pod-1","restarts":0}`}
+	upload := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "backup-survival-1", Namespace: "minecraft",
+			Labels:      map[string]string{maintenance.LabelServer: "survival", maintenance.LabelManagedBy: "felis-backup", maintenance.LabelArchivePending: "true"},
+			Annotations: map[string]string{archivetransfer.Annotation: `{"Ticket":{"id":"0123456789abcdef"},"Owner":"owner1","Reason":"manual"}`}},
+		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}},
+	}
+	k, c := lockCluster(t, ms, upload)
+	repo := newFakeRepo()
+	a := newTestAPI(repo, k)
+	a.Console = &scriptedConsole{}
+	if err := a.SettleLiveBackups(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ann, _ := annotations(t, c); ann[v1alpha1.AnnotationLiveBackup] == "" {
+		t.Fatal("the freeze ended while the torn upload still waited for its record")
+	}
+
+	repo.backups = []fakeBackup{{view: BackupView{ID: "bk-0123456789abcdef", ServerName: "survival", Status: "present"}}}
+	recorded := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"`+maintenance.LabelArchivePending+`":null}}}`))
+	if err := c.Patch(ctx, upload, recorded); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SettleLiveBackups(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ann, _ := annotations(t, c); ann[v1alpha1.AnnotationLiveBackup] != "" || repo.backups[0].view.Status == "present" {
+		t.Errorf("freeze %q, torn backup is %s; want both gone", ann[v1alpha1.AnnotationLiveBackup], repo.backups[0].view.Status)
+	}
+}
+
+func TestTornBackupOfAnUnrecordedJobIsWithdrawn(t *testing.T) {
+	started := lockNow.Add(-10 * time.Minute)
+	raw, err := json.Marshal(LiveFreeze{Started: started, PodUID: "pod-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := runningServer()
+	ms.Annotations = map[string]string{v1alpha1.AnnotationLiveBackup: string(raw)}
+	finished := func(name string, created time.Time) *batchv1.Job {
+		return &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "minecraft", CreationTimestamp: metav1.NewTime(created),
+				Labels: map[string]string{backupjob.LabelServer: "survival", backupjob.LabelLive: "true"}},
+			Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}},
+		}
+	}
+	k, c := lockCluster(t, ms, gamePodOf("pod-2", 0), finished("backup-survival-1", started.Add(-time.Hour)), finished("backup-survival-2", started.Add(time.Second)))
+	repo := newFakeRepo()
+	repo.backups = []fakeBackup{
+		{view: BackupView{ID: backupjob.BackupID("backup-survival-1"), ServerName: "survival", Status: "present"}},
+		{view: BackupView{ID: backupjob.BackupID("backup-survival-2"), ServerName: "survival", Status: "present"}},
+	}
+	a := newTestAPI(repo, k)
+	a.Now = func() time.Time { return lockNow }
+	a.Console = &scriptedConsole{}
+	for range 2 {
+		if err := a.SettleLiveBackups(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if old, torn := repo.backups[0].view.Status, repo.backups[1].view.Status; old != "present" || torn == "present" {
+		t.Errorf("earlier backup is %s, backup of the restarted game is %s; want only the second withdrawn", old, torn)
+	}
+	if ann, _ := annotations(t, c); ann[v1alpha1.AnnotationLiveBackup] != "" {
+		t.Error("the freeze outlived the settled Job")
 	}
 }
 

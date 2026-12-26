@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
 )
@@ -20,6 +21,7 @@ type ScheduledBackuper interface {
 type ScheduledCandidate struct {
 	Name    string
 	OwnerID string
+	Stored  int // the owner's scheduled backups of this server
 }
 
 // ScheduleStore prioritizes worlds with no scheduled backup, then the longest waiting, and only includes worlds played since both the claim and the last intact backup.
@@ -38,7 +40,7 @@ const (
 	scheduledBackupAction = "backup.scheduled"
 )
 
-// BackupScheduler starts at most one backup per tick and waits for all running backup or restore Jobs.
+// BackupScheduler starts at most one backup per tick and waits for running scheduled and replica backups.
 type BackupScheduler struct {
 	API   *API
 	Store ScheduleStore
@@ -48,7 +50,9 @@ type BackupScheduler struct {
 
 	// tried delays failed or missing-volume worlds by Every/4 instead of retrying each tick.
 	tried map[string]time.Time
-	full  bool
+	// failed is when a server that failed to start was last logged.
+	failed map[string]time.Time
+	full   bool
 }
 
 func (s *BackupScheduler) storeIsFull(ctx context.Context) (bool, error) {
@@ -63,9 +67,9 @@ func (s *BackupScheduler) storeIsFull(ctx context.Context) (bool, error) {
 	full := used >= limit
 	if full != s.full {
 		if full {
-			log.Printf("api: scheduled backups paused: the backup store holds %d of its %d bytes ([archive] max_local_bytes)", used, limit)
+			log.Printf("api: the backup store holds %d of its %d bytes ([archive] max_local_bytes); scheduled backups only replace older ones until it has room", used, limit)
 		} else {
-			log.Printf("api: scheduled backups resumed: the backup store is below [archive] max_local_bytes")
+			log.Printf("api: the backup store is below [archive] max_local_bytes; every server gets scheduled backups again")
 		}
 		s.full = full
 	}
@@ -111,9 +115,10 @@ func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper,
 
 func (s *BackupScheduler) Tick(ctx context.Context) error {
 	b, ok := s.API.Backuper.(ScheduledBackuper)
-	every := s.Every
+	every, keep := s.Every, 0
 	if s.API.ArchivePolicy != nil {
-		every = s.API.ArchivePolicy.Reaper(ctx).ScheduledEvery
+		policy := s.API.ArchivePolicy.Reaper(ctx)
+		every, keep = policy.ScheduledEvery, policy.ScheduledKeep
 	}
 	if !ok || every <= 0 {
 		return nil
@@ -122,13 +127,13 @@ func (s *BackupScheduler) Tick(ctx context.Context) error {
 
 	running, err := s.Jobs.RunningWorldJobs(ctx)
 	if err != nil {
-		return fmt.Errorf("count running backup and restore jobs: %w", err)
+		return fmt.Errorf("count running scheduled and replica backups: %w", err)
 	}
 	if running > 0 {
 		return nil
 	}
-	// Let the reaper evict from a full store instead of displacing another owner's backup with a scheduled one.
-	if full, err := s.storeIsFull(ctx); err != nil || full {
+	full, err := s.storeIsFull(ctx)
+	if err != nil {
 		return err
 	}
 
@@ -141,7 +146,7 @@ func (s *BackupScheduler) Tick(ctx context.Context) error {
 		return fmt.Errorf("list the worlds due a scheduled backup: %w", err)
 	}
 	if s.tried == nil {
-		s.tried = map[string]time.Time{}
+		s.tried, s.failed = map[string]time.Time{}, map[string]time.Time{}
 	}
 	for name, at := range s.tried {
 		if now.Sub(at) >= every {
@@ -149,6 +154,10 @@ func (s *BackupScheduler) Tick(ctx context.Context) error {
 		}
 	}
 	for _, c := range due {
+		// A full store only takes a backup that pushes out an older one of the same server.
+		if full && (keep <= 0 || c.Stored < keep) {
+			continue
+		}
 		if at, ok := s.tried[c.Name]; ok && now.Sub(at) < every/4 {
 			continue
 		}
@@ -159,12 +168,30 @@ func (s *BackupScheduler) Tick(ctx context.Context) error {
 	return nil
 }
 
+// noteFailedServer reports a server whose failed start keeps its world from being backed up until somebody stops it.
+func (s *BackupScheduler) noteFailedServer(ctx context.Context, name string, now time.Time) error {
+	info, err := s.API.Cluster.GetServer(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the state of %s: %w", name, err)
+	}
+	if info.Phase == string(v1alpha1.PhaseFailed) && now.Sub(s.failed[name]) >= 24*time.Hour {
+		s.failed[name] = now
+		log.Printf("api: no scheduled backup of %s: it failed to start and is backed up once it is stopped", name)
+	}
+	return nil
+}
+
 // startLive retries console failures after a quarter interval; transitional, unsupported or busy servers wait for later ticks.
 func (s *BackupScheduler) startLive(ctx context.Context, c ScheduledCandidate, now time.Time) (bool, error) {
 	var busy *MaintenanceBusyError
 	switch err := s.API.startLiveBackup(ctx, c.Name, c.OwnerID, backupjob.ReasonScheduled); {
 	case err == nil:
-	case errors.Is(err, ErrNotRunning), errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress), errors.Is(err, errLiveBackupUnavailable):
+	case errors.Is(err, ErrNotRunning):
+		return false, s.noteFailedServer(ctx, c.Name, now)
+	case errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress), errors.Is(err, errLiveBackupUnavailable):
 		return false, nil
 	case errors.Is(err, errLiveBackupConsole), errors.Is(err, ErrNotFound):
 		s.tried[c.Name] = now

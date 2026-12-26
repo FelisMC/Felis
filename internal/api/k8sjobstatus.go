@@ -3,7 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -145,7 +146,7 @@ func jobToAsyncJob(j *batchv1.Job) (AsyncJob, bool) {
 	}
 	aj.Scheduled = aj.Kind == "backup" && j.Labels[jobBackupReasonLabel] == jobBackupReasonScheduled
 	aj.Replica = aj.Kind == "backup" && j.Labels[jobBackupReasonLabel] == jobBackupReasonReplica
-	if cause := j.Annotations[maintenance.AnnotationBackupDropped]; cause != "" && aj.State != string(JobStateSucceeded) {
+	if cause := j.Annotations[maintenance.AnnotationBackupDropped]; cause != "" {
 		aj.State, aj.Dropped = string(JobStateFailed), cause
 		aj.Message = cmp.Or(backupDroppedText[cause], cause)
 	}
@@ -190,6 +191,44 @@ func (k *K8sJobStatus) RunningWorldJobs(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// jobStartLimit bounds how long a Job may hold a server before one of its containers runs.
+const jobStartLimit = 30 * time.Minute
+
+// EndUnstartedJobs lets the Job controller fail every world Job whose Pod never ran a container.
+func (k *K8sJobStatus) EndUnstartedJobs(ctx context.Context, now time.Time) error {
+	var list batchv1.JobList
+	if err := k.c.List(ctx, &list, client.InNamespace(k.namespace), client.HasLabels{jobManagedByLabel}); err != nil {
+		return err
+	}
+	var errs []error
+	for i := range list.Items {
+		j := &list.Items[i]
+		if _, ok := jobOutcome(j); !ok || maintenance.JobFinished(j) || j.Status.StartTime == nil || now.Sub(j.Status.StartTime.Time) < jobStartLimit {
+			continue
+		}
+		ran, err := k.jobRan(ctx, j.Name)
+		if err == nil && !ran {
+			patch := client.RawPatch(types.MergePatchType, []byte(`{"spec":{"activeDeadlineSeconds":1}}`))
+			err = client.IgnoreNotFound(k.c.Patch(ctx, j, patch))
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (k *K8sJobStatus) jobRan(ctx context.Context, job string) (bool, error) {
+	var pods corev1.PodList
+	if err := k.c.List(ctx, &pods, client.InNamespace(k.namespace), client.MatchingLabels{"job-name": job}); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
+		containers := slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses)
+		return slices.ContainsFunc(containers, func(cs corev1.ContainerStatus) bool {
+			return cs.State.Running != nil || cs.State.Terminated != nil
+		})
+	}), nil
+}
+
 func (k *K8sJobStatus) PendingRestoreChains(ctx context.Context) ([]RestoreChain, error) {
 	var list batchv1.JobList
 	if err := k.c.List(ctx, &list, client.InNamespace(k.namespace), client.MatchingLabels{
@@ -228,17 +267,23 @@ func (k *K8sJobStatus) PendingRestoreChains(ctx context.Context) ([]RestoreChain
 	return out, nil
 }
 
+// SettleRestoreChain also starts the lifetime of the snapshot Job, unless SettleBackups still has to settle its upload.
 func (k *K8sJobStatus) SettleRestoreChain(ctx context.Context, job, state, reason string) error {
-	meta := map[string]any{"labels": map[string]string{maintenance.LabelThenRestore: state}}
-	if reason != "" {
-		meta["annotations"] = map[string]string{maintenance.AnnotationThenRestoreReason: reason}
-	}
-	patch, err := json.Marshal(map[string]any{"metadata": meta})
-	if err != nil {
-		return err
-	}
-	obj := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: k.namespace, Name: job}}
-	return k.c.Patch(ctx, obj, client.RawPatch(types.MergePatchType, patch))
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var j batchv1.Job
+		if err := k.c.Get(ctx, types.NamespacedName{Namespace: k.namespace, Name: job}, &j); err != nil {
+			return err
+		}
+		before := j.DeepCopy()
+		metav1.SetMetaDataLabel(&j.ObjectMeta, maintenance.LabelThenRestore, state)
+		if reason != "" {
+			metav1.SetMetaDataAnnotation(&j.ObjectMeta, maintenance.AnnotationThenRestoreReason, reason)
+		}
+		if _, uploading := j.Labels[maintenance.LabelArchivePending]; !uploading {
+			j.Spec.TTLSecondsAfterFinished = new(maintenance.TTLAfter(&j, time.Now(), 10*time.Minute))
+		}
+		return k.c.Patch(ctx, &j, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	})
 }
 
 func jobOutcome(j *batchv1.Job) (AsyncJob, bool) {
@@ -267,6 +312,8 @@ func jobOutcome(j *batchv1.Job) (AsyncJob, bool) {
 	}
 	for _, c := range j.Status.Conditions {
 		switch {
+		case c.Type == batchv1.JobComplete && j.Labels[maintenance.LabelArchivePending] == "true":
+			// The backup exists only once its uploaded archive is recorded.
 		case c.Type == batchv1.JobComplete && c.Status == corev1.ConditionTrue:
 			aj.State = string(JobStateSucceeded)
 			aj.FinishedAt = c.LastTransitionTime.Time

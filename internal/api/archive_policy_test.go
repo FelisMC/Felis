@@ -1,10 +1,12 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"felis.lolicon.best/internal/archivepolicy"
 	"felis.lolicon.best/internal/reaper"
 )
 
@@ -19,6 +21,36 @@ func archiveAPI() (*API, *fakeRepo) {
 }
 
 const archivePath = "/api/v1/settings/archive-policy"
+
+func TestAnUnreadablePolicyRemovesNothing(t *testing.T) {
+	for name, spoil := range map[string]func(*fakeRepo){
+		"failed read": func(r *fakeRepo) { r.failGetSetting = errors.New("connection reset") },
+		"invalid row": func(r *fakeRepo) { r.settings[archivepolicy.Key] = []byte(`{"manualKeep":-1}`) },
+	} {
+		a, repo := archiveAPI()
+		spoil(repo)
+		if rc, err := a.ArchivePolicy.Limits(t.Context()); err == nil {
+			t.Errorf("%s: backups are pruned to %d", name, rc.ManualKeep)
+		}
+		if kept := a.ArchivePolicy.Audit(t.Context()); kept != 0 {
+			t.Errorf("%s: audit rows older than %v are removed", name, kept)
+		}
+	}
+}
+
+func TestResettingAnUnreadablePolicyRestoresTheHostLimits(t *testing.T) {
+	a, repo := archiveAPI()
+	repo.settings[archivepolicy.Key] = []byte(`{"manualKeep":-1}`)
+	if w := do(a.ExternalHandler(), "GET", archivePath, "", nil); w.Code != http.StatusInternalServerError || decodeErr(t, w) != "archive_policy_unreadable" {
+		t.Fatalf("GET = %d %s, want 500 archive_policy_unreadable", w.Code, w.Body.String())
+	}
+	if w := do(a.ExternalHandler(), "DELETE", archivePath, "", jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("DELETE = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if rc, err := a.ArchivePolicy.Limits(t.Context()); err != nil || rc.ManualKeep != a.ArchivePolicy.Host.ManualKeep {
+		t.Fatalf("limits after the reset = %d (%v), want felis.toml's %d", rc.ManualKeep, err, a.ArchivePolicy.Host.ManualKeep)
+	}
+}
 
 func TestArchivePolicyRoutesAreOwnerOnly(t *testing.T) {
 	for _, role := range []string{"user", "admin"} {

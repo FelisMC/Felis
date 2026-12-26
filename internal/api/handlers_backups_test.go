@@ -169,6 +169,17 @@ func TestRestoreBackup(t *testing.T) {
 		}
 	})
 
+	t.Run("admin without a chosen backup, only one from before the present ownership -> 404, no restore", func(t *testing.T) {
+		api, repo, _, restorer := mk()
+		repo.byName["survival"].OwnerID = "newowner"
+		repo.byName["survival"].HeldSince = repo.backups[0].view.CreatedAt.Add(time.Hour)
+		api.External = staticExternal{p: &Principal{UserID: "admin1", Role: "admin", ViaAdminAccess: true}}
+		w := do(api.ExternalHandler(), "POST", path, "", nil)
+		if w.Code != http.StatusNotFound || decodeErr(t, w) != "no_backup" || restorer.calls != 0 {
+			t.Fatalf("code = %d body %s, restores %d; want 404 no_backup and none", w.Code, w.Body.String(), restorer.calls)
+		}
+	})
+
 	t.Run("non-owner -> 403, no restore", func(t *testing.T) {
 		api, _, _, restorer := mk()
 		api.External = staticExternal{p: &Principal{UserID: "stranger", Role: "user"}}
@@ -660,6 +671,37 @@ func TestDeleteBackup(t *testing.T) {
 			t.Fatalf("bk1 = %s audits %d, want present and none", status(repo, "bk1"), len(repo.audits))
 		}
 	})
+}
+
+func TestManagerIsRefusedBackupsFromBeforeThePresentOwnership(t *testing.T) {
+	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
+	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-mgr", CollabRoleManager, "u-srv-owner"); err != nil {
+		t.Fatal(err)
+	}
+	held := repo.backups[0].view.CreatedAt.Add(time.Hour)
+	repo.byName["survival"].HeldSince = held
+	repo.backups = append(repo.backups, fakeBackup{
+		view: BackupView{ID: "bk2", ServerName: "survival", FormerOwner: "u-srv-owner", Status: "present", CreatedAt: held.Add(time.Hour)},
+		ref:  "/archives/survival-bk2.tar.gz",
+	})
+	ext.set(&Principal{UserID: "u-mgr", Role: "user"}, nil)
+	h := a.ExternalHandler()
+	for _, c := range []struct {
+		path, method, body string
+		want               int
+	}{
+		{"/api/v1/backups/bk1", "DELETE", "", http.StatusNotFound},
+		{"/api/v1/servers/survival/backups/bk1/export", "POST", "", http.StatusNotFound},
+		{"/api/v1/servers/survival/restore-backup", "POST", `{"backup_id":"bk1"}`, http.StatusForbidden},
+		{"/api/v1/backups/bk2", "DELETE", "", http.StatusOK},
+	} {
+		if w := do(h, c.method, c.path, c.body, jsonHeader); w.Code != c.want {
+			t.Errorf("%s %s = %d %s, want %d", c.method, c.path, w.Code, w.Body.String(), c.want)
+		}
+	}
+	if repo.backups[0].view.Status != "present" {
+		t.Errorf("the backup is %s after refused calls, want present", repo.backups[0].view.Status)
+	}
 }
 
 // expireFails answers ExpireBackup with err after the lookup found the backup; ErrNotFound is a concurrent delete winning.

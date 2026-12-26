@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/distributed"
+	"felis.lolicon.best/internal/maintenance"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,8 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// ExitCorruptArchive is the exit code of a restore or export process whose archive is damaged.
-const ExitCorruptArchive = 3
+const ExitCorruptArchive = maintenance.ExitCorruptArchive
 
 // CorruptBackupRefs lists the archives that the restore and export Jobs still in the cluster found damaged.
 func (k *K8sJobStatus) CorruptBackupRefs(ctx context.Context) ([]string, error) {
@@ -79,6 +80,8 @@ func (a *API) writeRestoreError(w http.ResponseWriter, r *http.Request, ref stri
 	case a.condemnArchive(r.Context(), ref, err):
 		writeError(w, r, newError(http.StatusConflict, "backup_corrupt",
 			"this backup did not read back intact and cannot be restored; pick another"))
+	case errors.Is(err, distributed.ErrWorldReleased):
+		writeError(w, r, newError(http.StatusConflict, "not_stopped", "%v; stop the server and restore the backup again", err))
 	default:
 		writeLookupError(w, r, err)
 	}

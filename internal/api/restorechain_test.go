@@ -168,7 +168,7 @@ func TestRestoreStartsWithSafetySnapshot(t *testing.T) {
 		srv := a.Cluster.(*fakeCluster).byName["survival"]
 		srv.Phase, srv.Ready, srv.DesiredState = "Running", true, string(v1alpha1.DesiredRunning)
 		w := do(a.ExternalHandler(), "POST", path, `{"backup_id":"bk1"}`, jsonHeader)
-		if w.Code != http.StatusInsufficientStorage || errCode(w.Body.Bytes()) != "backup_store_full" {
+		if w.Code != http.StatusInsufficientStorage || errCode(w.Body.Bytes()) != "backup_share_full" {
 			t.Fatalf("safety snapshot over share: code = %d (%s)", w.Code, w.Body.String())
 		}
 		if len(snap.chained) != 0 || restorer.calls != 0 {
@@ -273,6 +273,29 @@ func TestSettleRestoreChains(t *testing.T) {
 		restorer.err = nil
 		if err := a.SettleRestoreChains(ctx); err != nil || len(fc.settled) != 1 || fc.settled[0].state != maintenance.ThenRestoreStarted {
 			t.Fatalf("retry: err %v, settled %+v", err, fc.settled)
+		}
+	})
+
+	t.Run("restore error for 10 minutes -> abandoned with its reason", func(t *testing.T) {
+		a, fc, restorer, _ := mk(chain(ChainSnapshotSucceeded))
+		restorer.err = errors.New("archive service down")
+		now := a.Now()
+		a.Now = func() time.Time { return now }
+		for range 2 {
+			if err := a.SettleRestoreChains(ctx); err == nil || len(fc.settled) != 0 {
+				t.Fatalf("err %v, settled %+v; want the chain pending", err, fc.settled)
+			}
+			now = now.Add(9 * time.Minute)
+		}
+		if err := a.SettleRestoreChains(ctx); err == nil {
+			t.Fatal("the failure was swallowed")
+		}
+		if want := []settled{{"backup-survival-1", maintenance.ThenRestoreAbandoned, "restore_not_started"}}; !slices.Equal(fc.settled, want) {
+			t.Fatalf("settled = %+v, want %+v", fc.settled, want)
+		}
+		audits := a.Repo.(*fakeRepo).audits
+		if len(audits) != 1 || audits[0].Action != "backup.restore.abandoned" || audits[0].ServerName != "survival" {
+			t.Fatalf("audit entries = %+v, want the abandoned restore of survival", audits)
 		}
 	})
 }

@@ -68,7 +68,8 @@ func backupAccessible(p *Principal, rec *ServerRecord, collabRole string, backup
 	if p.UserID != "" && backup.FormerOwner == p.UserID {
 		return true
 	}
-	return collabRole == CollabRoleManager && rec != nil && backup.FormerOwner == rec.OwnerID
+	return collabRole == CollabRoleManager && rec != nil && backup.FormerOwner == rec.OwnerID &&
+		!backup.CreatedAt.Before(rec.HeldSince)
 }
 
 // handleDeleteBackup expires the row immediately; running restores block deletion, and retention later removes the archive.
@@ -185,18 +186,17 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 		}
 	} else {
 		backup, err = a.Repo.LatestWorldCopy(r.Context(), rec.Name)
-		if errors.Is(err, ErrNotFound) && p.IsAdmin() {
+		if errors.Is(err, ErrNotFound) && !errors.Is(err, errOnlyReplacedCopies) && p.IsAdmin() {
 			backup, err = a.Repo.LatestBackup(r.Context(), rec.Name)
+			if err == nil && backup.CreatedAt.Before(rec.HeldSince) {
+				err = ErrNotFound
+			}
 		}
 		if err == nil && !backupAccessible(p, rec, collabRole, backup) {
 			err = ErrNotFound
 		}
-		if errors.Is(err, ErrNotFound) {
-			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no restorable backup exists for this server"))
-			return nil, false
-		}
 		if err != nil {
-			writeError(w, r, err)
+			writeError(w, r, noWorldCopyError(err))
 			return nil, false
 		}
 	}
@@ -206,6 +206,18 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 		return nil, false
 	}
 	return backup, true
+}
+
+// noWorldCopyError tells a server without any backup from one whose remaining backups show an older world.
+func noWorldCopyError(err error) error {
+	switch {
+	case errors.Is(err, errOnlyReplacedCopies):
+		return newError(http.StatusConflict, "only_older_backups",
+			"the backup this world was restored from is gone; choose one of the server's older backups in the panel")
+	case errors.Is(err, ErrNotFound):
+		return newError(http.StatusNotFound, "no_backup", "no restorable backup exists for this server")
+	}
+	return err
 }
 
 // archiveMovable lets an archive leave its server only once the ownership it was made under has ended, and only into a server that owner holds.
@@ -425,7 +437,9 @@ func (a *API) manualBackupFailed(ctx context.Context, name string, requested, si
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(jobs, func(j AsyncJob) bool { return j.Kind == "backup" && !j.Scheduled && !j.Replica })
+	i := slices.IndexFunc(jobs, func(j AsyncJob) bool {
+		return j.Kind == "backup" && !j.Scheduled && !j.Replica && j.ThenRestore == ""
+	})
 	if i < 0 {
 		// Kubernetes removes a finished Job before a long cooldown ends.
 		recorded, err := a.Repo.BackupRecordedSince(ctx, name, since.Add(-backupJobSkew))
@@ -447,8 +461,8 @@ func (a *API) backupStoreAllowance(ctx context.Context, ownerID string) error {
 		}
 		share := max(limit/int64(max(owners, 1)), 1)
 		if ownerUsed >= share {
-			return newError(http.StatusInsufficientStorage, "backup_store_full",
-				"your share of the backup store is full; delete an old backup or ask an administrator to free space")
+			return newError(http.StatusInsufficientStorage, "backup_share_full",
+				"the server owner's share of the backup store is full; delete one of the owner's older backups or ask an administrator for more space")
 		}
 	}
 	used, err := a.Repo.BackupStoreBytes(ctx)
@@ -565,7 +579,7 @@ func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string,
 	writeJSON(w, http.StatusAccepted, map[string]any{"name": name, "status": "backing_up"})
 }
 
-// handleInternalRestore creates the PVC and restores without a safety snapshot on a rebuilt host; the server must be stopped.
+// handleInternalRestore creates the PVC and restores without a safety snapshot on a rebuilt host; the server must be stopped, unless its world was restored there already.
 func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := naming.ValidateServerName(name); err != nil {
@@ -576,13 +590,22 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	backup, err := a.Repo.LatestWorldCopy(r.Context(), name)
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, r, newError(http.StatusNotFound, "no_backup", "no restorable backup exists for this server"))
+	if err := a.RecordRestores(r.Context()); err != nil {
+		writeError(w, r, err)
 		return
 	}
+	restored, err := a.Repo.RestoredSinceRebuild(r.Context(), name)
 	if err != nil {
 		writeError(w, r, err)
+		return
+	}
+	if restored != "" {
+		writeJSON(w, http.StatusOK, map[string]any{"name": name, "backup_id": restored})
+		return
+	}
+	backup, err := a.Repo.LatestWorldCopy(r.Context(), name)
+	if err != nil {
+		writeError(w, r, noWorldCopyError(err))
 		return
 	}
 	info, err := a.Cluster.GetServer(r.Context(), name)
