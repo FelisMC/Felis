@@ -1,13 +1,22 @@
 package api
 
 import (
+	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 var (
@@ -86,6 +95,8 @@ var (
 	errUnauthorized    = newError(http.StatusUnauthorized, "unauthorized", "authentication required")
 	errAuthUnavailable = newError(http.StatusServiceUnavailable, "auth_unavailable",
 		"authentication is temporarily unavailable; retry shortly")
+	errPlatformUnavailable = newError(http.StatusServiceUnavailable, "platform_unavailable",
+		"a part of the platform is not responding, usually because it is restarting; retry in a few seconds, and check first whether a change you sent was already made").retryAfter(5 * time.Second)
 	errForbidden   = newError(http.StatusForbidden, "forbidden", "not permitted")
 	errWrongCaller = newError(http.StatusForbidden, "wrong_caller", "this token's caller may not use this route")
 	errBadRequest  = newError(http.StatusBadRequest, "bad_request", "invalid request")
@@ -102,10 +113,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
-// asAPIError logs non-apiError diagnostics under request_id and returns an opaque 500 for them.
+// asAPIError logs the cause of other errors under request_id and answers them without it.
 func asAPIError(r *http.Request, err error) *apiError {
 	var ae *apiError
 	if errors.As(err, &ae) {
+		return ae
+	}
+	if ae := worldNodeError(err); ae != nil {
 		return ae
 	}
 	if isInvalidText(err) {
@@ -114,9 +128,46 @@ func asAPIError(r *http.Request, err error) *apiError {
 	if errors.Is(err, ErrConflict) {
 		return newError(http.StatusConflict, "conflict", "conflict")
 	}
-	log.Printf("api: %s %s: unmapped error (request_id=%s): %v",
-		r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
-	return newError(http.StatusInternalServerError, "internal", "internal error")
+	kind, answer := "unmapped error", newError(http.StatusInternalServerError, "internal", "internal error")
+	switch {
+	case platformUnavailable(err):
+		kind, answer = "platform unavailable", errPlatformUnavailable
+	case errors.Is(err, context.Canceled):
+		kind = "request cancelled"
+	}
+	log.Printf("api: %s %s: %s (request_id=%s): %v",
+		r.Method, loggedPath(r), kind, requestIDFromContext(r.Context()), err)
+	return answer
+}
+
+// platformUnavailable reports that the Kubernetes API or the database did not answer, which can end by itself.
+func platformUnavailable(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		s := status.Status()
+		// A Kubernetes API that has just started refuses felis-api's own account until it has read the accounts and roles.
+		starting := s.Code == http.StatusUnauthorized ||
+			s.Code == http.StatusForbidden && strings.Contains(s.Message, `is forbidden: User "system:serviceaccount:`)
+		return starting || s.Code >= http.StatusInternalServerError || s.Code == http.StatusTooManyRequests
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		// Connection failures, exhausted resources and a server that starts or stops.
+		return strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "53") || strings.HasPrefix(pgErr.Code, "57P")
+	}
+	return connectionFailed(err)
+}
+
+// connectionFailed names its types because net.Error also matches the errors of local files.
+func connectionFailed(err error) bool {
+	var request *url.Error
+	var connection *net.OpError
+	var lookup *net.DNSError
+	return errors.As(err, &request) || errors.As(err, &connection) || errors.As(err, &lookup) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {

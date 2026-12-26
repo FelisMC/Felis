@@ -31,6 +31,7 @@ type K8sCluster struct {
 	NodeMaintenanceGuard func(context.Context) error
 	DiskWorldResolver    placement.Resolver
 	ExtraPortsPublicIP   string
+	ControllerHA         bool
 	distributed          bool
 	controller           string
 	c                    client.Client
@@ -414,7 +415,17 @@ func (k *K8sCluster) KillServer(ctx context.Context, name string) error {
 	})
 }
 
+// The panel reads these texts in errorMessages.ts and scheduleDetail.utils.ts.
+const (
+	nodeOfflineDetail  = "execution node is offline"
+	nodeWithheldDetail = "execution node is waiting for an administrator to approve it or return it to service"
+)
+
 func (k *K8sCluster) checkTargetNodeReady(ctx context.Context, ms *v1alpha1.MinecraftServer) error {
+	// Under controller HA the operator places a system server on any controller that is available.
+	if k.ControllerHA && ms.Labels[v1alpha1.LabelSystemRole] != "" && ms.Spec.NodeName == "" {
+		return nil
+	}
 	node := ms.Spec.NodeName
 	if node == "" {
 		node = ms.Status.NodeName
@@ -426,11 +437,14 @@ func (k *K8sCluster) checkTargetNodeReady(ctx context.Context, ms *v1alpha1.Mine
 		return nil
 	}
 	var n corev1.Node
-	if err := k.c.Get(ctx, types.NamespacedName{Name: node}, &n); err != nil {
+	if err := k.c.Get(ctx, types.NamespacedName{Name: node}, &n); client.IgnoreNotFound(err) != nil {
 		return err
 	}
+	if !placement.Online(&n) {
+		return newError(http.StatusServiceUnavailable, "node_unavailable", nodeOfflineDetail)
+	}
 	if !placement.Admitted(&n, k.controller) || n.Spec.Unschedulable {
-		return newError(503, "node_unavailable", "execution node is offline")
+		return newError(http.StatusServiceUnavailable, "node_unavailable", nodeWithheldDetail)
 	}
 	return nil
 }
@@ -474,6 +488,11 @@ func (k *K8sCluster) startAttempt(ctx context.Context, name, annotation string) 
 	}
 	if err := k.checkNodeMaintenance(ctx); err != nil {
 		return err
+	}
+	if ms.Spec.Storage.ClaimName != "" {
+		if err := k.EnsureWorldVolume(ctx, name); err != nil {
+			return err
+		}
 	}
 	return k.c.Patch(ctx, &ms, patch)
 }
@@ -705,7 +724,8 @@ func applyServerSpecPatch(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 
 func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerSpecPatch) error {
 	sized := p.Resources != nil || p.StorageSize != nil
-	checked := p.setsStartupSettings() || p.ExtraPorts != nil || sized
+	swapped := p.Image != nil || p.Software != nil || p.ClearSoftware
+	checked := p.setsStartupSettings() || p.ExtraPorts != nil || sized || swapped
 	apply := func() error {
 		var ms v1alpha1.MinecraftServer
 		if err := k.getServer(ctx, name, &ms); err != nil {
@@ -715,7 +735,11 @@ func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerS
 		if sized && p.SizeBase != nil && !p.SizeBase.equal(stored) {
 			return ErrConflict
 		}
-		if !p.Base.matches(&ms.Spec) {
+		running := softwareBase{image: ms.Spec.Image, software: serverSoftware(ms.Spec.Software)}
+		if swapped && p.SoftwareBase != nil && !p.SoftwareBase.equal(running) {
+			return ErrConflict
+		}
+		if !p.Base.matches(&ms.Spec, p) {
 			return ErrConflict
 		}
 		original := ms.DeepCopy()
@@ -837,7 +861,7 @@ func serverNotify(n v1alpha1.NotifySpec) ServerNotify {
 }
 
 func recentCrashes(s *v1alpha1.MinecraftServerStatus) int32 {
-	if s.LastCrash == nil || time.Since(s.LastCrash.At.Time) > v1alpha1.CrashWindow {
+	if s.LastCrash == nil || time.Since(s.LastCrash.At.Time).Abs() > v1alpha1.CrashWindow {
 		return 0
 	}
 	return s.Crashes

@@ -68,7 +68,8 @@ type API struct {
 	// RestoreChains requires both a snapshot-capable Backuper and a Restorer.
 	RestoreChains RestoreChains
 
-	Files FileEditor
+	Files      FileEditor
+	FileOpJobs FileOpJobs
 	// FileStage holds uploads until the landing Job fetches them from InternalBaseURL; uploads answer 503 unless both are set.
 	FileStage          *fileedit.Stage
 	FileBrowser        *fileedit.Browser
@@ -133,7 +134,7 @@ type API struct {
 	// MailSettings=nil retains the static Mailer; otherwise it resolves the effective relay per send.
 	MailSettings *MailSettings
 
-	// MailLimit bounds authenticated OTP/notice traffic; UnauthMailLimit falls back to MailLimit when unset.
+	// MailLimit bounds all mail; UnauthMailLimit is the part open to anonymous sign-in codes and falls back to MailLimit when unset.
 	AuthDoorLimit   RateLimit
 	MailLimit       RateLimit
 	UnauthMailLimit RateLimit
@@ -147,10 +148,21 @@ type API struct {
 	AccessLog *slog.Logger
 
 	Now func() time.Time
+	// ClockUnsynced reports a system clock without NTP synchronization; nil counts as synchronized.
+	ClockUnsynced func() bool
 
 	fileCommits   sync.Map
+	fileChanges   sync.Map // server → when a deletion or a small upload last ended, or ends at the latest
 	fileDownloads fileDownloads
 	liveFailing   sync.Map // scheduleRun → when its live backup first failed
+	liveConfirmed sync.Map // server → start of the freeze whose copy the game last confirmed
+	liveConfirmMu sync.Mutex
+	ticks         scheduleTicks
+	failingChains sync.Map // snapshot Job → when its restore first failed to start
+
+	auditMu      sync.Mutex
+	auditKept    []AuditEntry // entries the database has not taken yet, oldest first
+	auditFlushMu sync.Mutex
 
 	cooldownOnce sync.Once
 	cooldown     *cooldownLimiter
@@ -317,6 +329,7 @@ type apiRoute struct {
 func (a *API) internalAPIRoutes() []apiRoute {
 	proxy := []Caller{CallerVelocity}
 	gate := []Caller{CallerVelocity, CallerLimbo}
+	linkers := []Caller{CallerVelocity, CallerLimbo, CallerMod}
 	build := []Caller{CallerBuild}
 	ops := []Caller{CallerOps}
 	return []apiRoute{
@@ -333,7 +346,7 @@ func (a *API) internalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/internal/servers/{name}/claim", Callers: proxy, h: a.handleInternalClaim},
 		{Method: "GET", Pattern: "/api/v1/internal/servers/{name}/menu", Callers: proxy, h: a.handleInternalMenuStatus},
 		{Method: "GET", Pattern: "/api/v1/internal/player/menu-access/{mc_uuid}", Callers: proxy, h: a.handleInternalMenuAccess},
-		{Method: "POST", Pattern: "/api/v1/internal/account/link/code", Callers: gate, h: a.handleCreateLinkCode},
+		{Method: "POST", Pattern: "/api/v1/internal/account/link/code", Callers: linkers, h: a.handleCreateLinkCode},
 		{Method: "GET", Pattern: "/api/v1/internal/account/link/status/{mc_uuid}", Callers: gate, h: a.handleLinkStatus},
 		{Method: "GET", Pattern: "/api/v1/internal/settings/entry-policy", Callers: gate, h: a.handleInternalEntryPolicy},
 		{Method: "GET", Pattern: "/api/v1/internal/console-urls", Callers: proxy, h: a.handleConsoleURLs},
@@ -458,7 +471,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/files/uploads/{id}/commit", h: a.handleCommitFileUpload},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/files/unzip", h: a.handleUnzipFile},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/files/ops", h: a.handleListFileOps},
-		{Method: "DELETE", Pattern: "/api/v1/servers/{name}/files/ops/{id}", h: a.handleCancelFileDownload},
+		{Method: "DELETE", Pattern: "/api/v1/servers/{name}/files/ops/{id}", h: a.handleCancelFileOp},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/files/download", h: a.handleDownloadFile},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/schedules", h: a.handleListSchedules},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/schedules", h: a.handleCreateSchedule},
@@ -786,7 +799,7 @@ func (a *API) requireOnboarded(h http.HandlerFunc) http.HandlerFunc {
 		if err != nil {
 			// Store outages are retryable.
 			log.Printf("api: %s %s: onboarding check (request_id=%s): %v",
-				r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
+				r.Method, loggedPath(r), requestIDFromContext(r.Context()), err)
 			writeError(w, r, errAuthUnavailable)
 			return
 		}
@@ -919,6 +932,14 @@ func (c *cooldownLimiter) release(name string, reservedAt time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if last, ok := c.last[name]; ok && last.Equal(reservedAt) {
+		delete(c.last, name)
+	}
+}
+
+func (c *cooldownLimiter) forget(names ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, name := range names {
 		delete(c.last, name)
 	}
 }

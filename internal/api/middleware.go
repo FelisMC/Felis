@@ -58,7 +58,7 @@ func withRecover(next http.Handler) http.Handler {
 				panic(rec)
 			}
 			log.Printf("api: %s %s: panic (request_id=%s): %v\n%s",
-				r.Method, r.URL.Path, requestIDFromContext(r.Context()), rec, debug.Stack())
+				r.Method, loggedPath(r), requestIDFromContext(r.Context()), rec, debug.Stack())
 			writeError(w, r, newError(http.StatusInternalServerError, "panic", "internal error"))
 		}()
 		next.ServeHTTP(w, r)

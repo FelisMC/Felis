@@ -52,6 +52,20 @@ func noteRoute(r *http.Request, pattern string) {
 	}
 }
 
+// loggedPath gives the route in place of a path that names a player.
+func loggedPath(r *http.Request) string {
+	info := reqInfoFrom(r.Context())
+	if info == nil {
+		return r.URL.Path
+	}
+	for _, param := range []string{"{mc_uuid}", "{uuid}", "{player}"} {
+		if strings.Contains(info.route, param) {
+			return info.route
+		}
+	}
+	return r.URL.Path
+}
+
 func tagRoute(pattern string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		noteRoute(r, pattern)
@@ -94,7 +108,8 @@ func (a *API) observe(f apiFace, next http.Handler) http.Handler {
 		start := time.Now()
 		info := &reqInfo{}
 		rec := &statusRecorder{ResponseWriter: w}
-		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), ctxKeyReqInfo, info)))
+		req := r.WithContext(context.WithValue(r.Context(), ctxKeyReqInfo, info))
+		next.ServeHTTP(rec, req)
 
 		status := rec.status
 		if status == 0 {
@@ -116,7 +131,7 @@ func (a *API) observe(f apiFace, next http.Handler) http.Handler {
 			slog.String("face", face),
 			slog.String("method", r.Method),
 			slog.String("route", route),
-			slog.String("path", r.URL.Path),
+			slog.String("path", loggedPath(req)),
 			slog.Int("status", status),
 			slog.Int64("duration_ms", elapsed.Milliseconds()),
 			slog.Int64("bytes", rec.bytes),

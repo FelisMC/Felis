@@ -17,12 +17,19 @@ type ServerRecord struct {
 	Tags        []string     // set by ServerByName only
 	HeldSince   time.Time    // when the current ownership began; set by ServerByName only
 	Idle        *IdleNotice  // nil when no idle removal is announced; set by ServerByName only
+	// RemovalStarted means the reaper has begun to archive and delete the world; set by ServerByName only.
+	RemovalStarted bool
 }
 
 // IdleNotice is the reaper's announcement that an idle server will be removed.
 type IdleNotice struct {
 	LastActiveAt time.Time
 	NoticeAt     time.Time
+}
+
+// leaving reports a server that must not start because its world is being removed.
+func (r *ServerRecord) leaving() bool {
+	return r != nil && (r.Retire != nil || r.RemovalStarted)
 }
 
 type CollaboratorRecord struct {
@@ -89,10 +96,13 @@ type ServerOwnership struct {
 	// OwnerID is "" while unclaimed; compare it, not Owner, to decide whose server it is.
 	OwnerID   string
 	Owner     string // display identity: email, or username without one; "" while unclaimed
+	Username  string // the owner's username; "" while unclaimed
 	Protected bool
 	// Retire=nil means no request; pending deletion prevents claims.
 	Retire *RetireState
 	Idle   *IdleNotice
+	// RemovalStarted means the reaper has begun to archive and delete the world.
+	RemovalStarted bool
 }
 
 // Actor is display text; ActorUserID is the binding attribution.
@@ -105,7 +115,8 @@ type AuditEntry struct {
 	RequestID   string
 	ClientIP    string // empty for internal callers
 	UserAgent   string
-	Payload     []byte // valid JSON or nil (stored as NULL)
+	Payload     []byte    // valid JSON or nil (stored as NULL)
+	At          time.Time // zero for an entry written right after its action
 }
 
 // AuditRecord is one stored audit_logs row; columns without a value serialize as null.
@@ -245,6 +256,21 @@ type NewSession struct {
 	ExpiresAt time.Time
 	UserAgent string
 	ClientIP  string
+	Checked   SignInCredential
+}
+
+// SignInCredential names the stored credential a sign-in was checked against; it stays zero for a bind code.
+type SignInCredential struct {
+	OwnerPasswordHash string
+	TOTPSecretEnc     []byte
+	PasskeyID         string // base64url credential id
+	Email             string // address the mail code was sent to
+}
+
+// KeptAccess names the caller's session and remembered device, which stay when all other access ends.
+type KeptAccess struct {
+	SessionHash string
+	DeviceID    string
 }
 
 type OpLoginRequest struct {
@@ -279,6 +305,21 @@ type MigrationView struct {
 	CreatedAt      time.Time
 }
 
+// RedeemedMigration names the retired source; SourceEmail is empty when its address was unverified.
+type RedeemedMigration struct {
+	SourceUserID string
+	SourceEmail  string
+	Servers      []string
+}
+
+// BindRedemption names in ReplacedStaffID the staff account that lost its unconfirmed link, if any.
+type BindRedemption struct {
+	UserID          string
+	MCUUID          string
+	AuthSource      string
+	ReplacedStaffID string
+}
+
 type ResizePolicy uint8
 
 const (
@@ -293,10 +334,12 @@ type Repo interface {
 	ServerByName(ctx context.Context, name string) (*ServerRecord, error)
 	IsLinked(ctx context.Context, userID string) (bool, error)
 	CreateLinkCode(ctx context.Context, code, mcUUID, authSource string, expiresAt time.Time) error
-	// VerifyLinkCode binds atomically and idempotently; invalid codes remain unconsumed on ownership conflicts.
+	// CreateLinkOnlyCode stores a code that RedeemPlayerBindCode refuses for an existing player account with ErrCodeLinkOnly.
+	CreateLinkOnlyCode(ctx context.Context, code, mcUUID, authSource string, expiresAt time.Time) error
+	// VerifyLinkCode consumes the code, takes over a deleted account's link or an unconfirmed staff link, and returns ErrConflict for any other owner.
 	VerifyLinkCode(ctx context.Context, userID, code string, now time.Time) (mcUUID, authSource string, err error)
-	// RedeemPlayerBindCode creates no account for an empty newUserID; a refused redeem leaves the code unconsumed.
-	RedeemPlayerBindCode(ctx context.Context, newUserID, code string, now time.Time) (userID, mcUUID, authSource string, err error)
+	// RedeemPlayerBindCode creates no account for an empty newUserID, replaces an unconfirmed staff link only for notStaff, and changes nothing when it refuses.
+	RedeemPlayerBindCode(ctx context.Context, newUserID, code string, notStaff bool, now time.Time) (BindRedemption, error)
 	// QuotaCheck is advisory, excludes excludeName from existing usage and treats unset caps as unlimited.
 	QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) (bool, error)
 	// ClaimServer atomically checks owner and quota and resets activity; false means already claimed.
@@ -307,8 +350,8 @@ type Repo interface {
 	ServerAllowlist(ctx context.Context, name string) ([]AllowlistEntry, error)
 	// SetAllowlistWake retains revoked entries until ownership changes so rejoining cannot restore access.
 	SetAllowlistWake(ctx context.Context, name, mcUUID string, canWake bool) error
-	// RequestRetire preserves the first request time, never downgrades deletion to release, and returns ErrConflict unless the server's protection is as given.
-	RequestRetire(ctx context.Context, name string, deleteServer, protected bool) (RetireState, error)
+	// RequestRetire keeps the first request time and a pending deletion, refuses to delete an entry server, and returns ErrConflict unless owner and protection match.
+	RequestRetire(ctx context.Context, name, owner string, deleteServer, protected bool) (RetireState, error)
 	// CancelRetire requires mayCancelDelete for a pending deletion, otherwise ErrConflict; ErrRemovalStarted means the world is already going.
 	CancelRetire(ctx context.Context, name string, mayCancelDelete bool) error
 	// UserByMCUUID returns ErrNotFound for missing, disabled or deleted accounts.
@@ -331,37 +374,40 @@ type Repo interface {
 	AllBackups(ctx context.Context, opts BackupListOpts) ([]BackupView, int, error)
 	// BackupsForAdmin hides backups belonging to protected servers where adminUserID lacks collaborator access.
 	BackupsForAdmin(ctx context.Context, adminUserID string, opts BackupListOpts) ([]BackupView, int, error)
-	// BackupsForUser scopes to former ownership recorded at archive time and active collaborator assignments.
+	// BackupsForUser lists the backups userID owned when they were made and, for collaborators, those made since the present owner received the server.
 	BackupsForUser(ctx context.Context, userID string, opts BackupListOpts) ([]BackupView, int, error)
 	// SetServerProtected, when it turns protection on, withdraws a pending removal and makes actorID the author of other admins' schedules.
 	SetServerProtected(ctx context.Context, name string, protected bool, actorID string) (withdrawn bool, err error)
 	ServerCollaborators(ctx context.Context, name string) ([]CollaboratorRecord, error)
-	// CollaboratorCandidates lists active non-Owner accounts not yet on server whose username or email contains query.
+	// CollaboratorCandidates finds active accounts other than platform Owners, the server's owner and its collaborators by part of the username or the whole email.
 	CollaboratorCandidates(ctx context.Context, server, query string, limit int) ([]CollaboratorCandidate, error)
 	UserCollaboratorRole(ctx context.Context, name, userID string) (string, error)
 	UserCollaboratorRoles(ctx context.Context, userID string) (map[string]string, error)
 	HasAnyCollaboratorAccess(ctx context.Context, userID string) (bool, error)
-	UpsertServerCollaborator(ctx context.Context, name, userID, role, grantedBy string) (*CollaboratorRecord, error)
+	// UpsertServerCollaborator returns ErrConflict when ownerID no longer owns the server.
+	UpsertServerCollaborator(ctx context.Context, name, ownerID, userID, role, grantedBy string) (*CollaboratorRecord, error)
 	DeleteServerCollaborator(ctx context.Context, name, userID string) error
 	LatestBackup(ctx context.Context, serverName string) (*BackupRecord, error)
 	// HoldBackup keeps retention from removing the backup before until; ErrNotFound means it is already gone.
 	HoldBackup(ctx context.Context, id string, until time.Time) error
-	// LatestWorldCopy is the newest intact copy of the world as it is now: after a restore, the restored backup until a newer one exists.
+	// LatestWorldCopy is the newest intact copy of the world as it is now: after a restore or a change of owner, the restored or inherited backup until a newer one exists.
 	LatestWorldCopy(ctx context.Context, serverName string) (*BackupRecord, error)
-	// WorldChangedAt is when the current owner's world was last played or edited, zero when it never was.
+	// WorldChangedAt is when the current owner's world was last played, edited or received with a backup, zero when it never was.
 	WorldChangedAt(ctx context.Context, serverName string) (time.Time, error)
 	// RecordRestore notes the archive that replaced the world at the given time; an older restore changes nothing.
 	RecordRestore(ctx context.Context, serverName, backupRef string, at time.Time) error
+	// RestoredSinceRebuild is the id of the backup restored into the server's world after a rebuild replaced the database, "" when there is none.
+	RestoredSinceRebuild(ctx context.Context, serverName string) (string, error)
 	// MarkBackupsCorrupt takes the backups with these archive references out of every list of restorable copies.
 	MarkBackupsCorrupt(ctx context.Context, refs []string) error
 	BackupByID(ctx context.Context, id string) (*BackupRecord, error)
 	// ExpireBackup removes restore and budget eligibility immediately; retention and offsite sync clean up archive bytes later.
 	ExpireBackup(ctx context.Context, id string, at time.Time) error
-	// ExtendBackupRetention moves kept backups' expiry out to the given retention by reason; it never brings one closer.
-	ExtendBackupRetention(ctx context.Context, byReason map[string]time.Duration) error
-	// LastBackupRequest returns zero when no manual backup was accepted at or after since.
+	// SetArchivePolicy applies the change like CompareAndSetSetting and moves kept backups' expiry out to the given retention by reason, never closer.
+	SetArchivePolicy(ctx context.Context, change SettingChange, byReason map[string]time.Duration) error
+	// LastBackupRequest returns zero when no manual backup was accepted between since and now.
 	LastBackupRequest(ctx context.Context, serverName string, since time.Time) (time.Time, error)
-	// BackupRecordedSince reports a manual backup or safety snapshot taken at or after since, even one deleted by now.
+	// BackupRecordedSince reports a manual backup taken at or after since, even one deleted by now.
 	BackupRecordedSince(ctx context.Context, serverName string, since time.Time) (bool, error)
 	BackupStoreBytes(ctx context.Context) (int64, error)
 	OwnerBackupStoreBytes(ctx context.Context, ownerID string) (used int64, owners int, err error)
@@ -378,6 +424,8 @@ type Repo interface {
 	// PatchServerPorts locks the server row and checks a nonempty ownerID before apply.
 	PatchServerPorts(ctx context.Context, name, ownerID string, apply func() error) error
 	Audit(ctx context.Context, e AuditEntry) error
+	// AuditOnce repeats an insert whose answer was lost: e, whose At is set, is stored unless its row is there already.
+	AuditOnce(ctx context.Context, e AuditEntry) error
 	// ListAudit returns rows matching q, newest id first.
 	ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, error)
 	CountAuthFailures(ctx context.Context, since time.Time) (int, error)
@@ -386,10 +434,10 @@ type Repo interface {
 	CreateEmailOTP(ctx context.Context, id, userID, email, codeHash, purpose string, expiresAt time.Time) error
 	// AddLoginEmailOTP keeps recent codes live so unauthenticated starts cannot invalidate existing sign-in proof.
 	AddLoginEmailOTP(ctx context.Context, id, userID, email, codeHash, purpose string, now, expiresAt time.Time) error
-	// VerifyEmailOTP consumes a match and verifies its address; wrong hashes count attempts, while email conflicts leave the code live.
-	VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time) (email string, err error)
-	// ChangeOwnEmail stores the address unverified and returns ErrLastLoginMethod when the verified one was the last sign-in method.
-	ChangeOwnEmail(ctx context.Context, userID, email string, on SignInSupport) error
+	// VerifyEmailOTP consumes a match but leaves the code live on an email conflict; replacing a verified address ends access like RevokeOtherUserSessions.
+	VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time, keep KeptAccess) (email string, ended int, err error)
+	// ChangeOwnEmail returns ErrLastLoginMethod when the verified address is the last sign-in method; replacing it ends access like RevokeOtherUserSessions.
+	ChangeOwnEmail(ctx context.Context, userID, email string, on SignInSupport, keep KeptAccess) (ended int, err error)
 	// ConsumeLoginEmailOTP consumes all live codes on a match, applies OTP lockout rules and never changes account identity.
 	// deviceID names a browser that has signed in to the account, or is empty; each such browser has its own failure budget.
 	ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, deviceID, codeHash string, now time.Time) error
@@ -414,46 +462,54 @@ type Repo interface {
 	ConsumeDiscoverableChallenge(ctx context.Context, id string, now time.Time) (sessionData []byte, err error)
 	CreatePasskeyCredential(ctx context.Context, c PasskeyCredential) error
 	PasskeyCredentialsForUser(ctx context.Context, userID string) ([]PasskeyCredential, error)
-	// DeletePasskeyCredential returns ErrLastPasskey for the only passkey of this domain when no email, authenticator or owner password signs in.
-	DeletePasskeyCredential(ctx context.Context, userID, id string, on SignInSupport) error
+	// DeletePasskeyCredential returns ErrLastPasskey when no other sign-in method is left, and otherwise ends access like RevokeOtherUserSessions.
+	DeletePasskeyCredential(ctx context.Context, userID, id string, on SignInSupport, keep KeptAccess) (ended int, err error)
 	// DeleteAllPasskeyCredentialsForUser must be paired with a session revoke; zero rows is success.
 	DeleteAllPasskeyCredentialsForUser(ctx context.Context, userID string) error
 
 	// StageTOTP leaves an enabled secret in use until ConfirmTOTP replaces it.
 	StageTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error
 	GetTOTP(ctx context.Context, userID string) (TOTPRecord, error)
-	// ConfirmTOTP enables the staged secretEnc and returns ErrNotFound when another one was staged since.
-	ConfirmTOTP(ctx context.Context, userID string, secretEnc []byte, step int64, now time.Time) error
+	// ConfirmTOTP enables the staged secretEnc and returns ErrNotFound when another one was staged since; a non-nil keep ends access like RevokeOtherUserSessions.
+	ConfirmTOTP(ctx context.Context, userID string, secretEnc []byte, step int64, now time.Time, keep *KeptAccess) (ended int, err error)
 	// ConsumeTOTPStep reports false when the step was used before or secretEnc is no longer the enabled secret.
 	ConsumeTOTPStep(ctx context.Context, userID string, secretEnc []byte, step int64) (bool, error)
 	DeleteTOTP(ctx context.Context, userID string) error
-	// RemoveOwnTOTP returns ErrLastLoginMethod when no other sign-in method would be left.
-	RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport) error
+	// RemoveOwnTOTP returns ErrLastLoginMethod when no other sign-in method would be left, and otherwise ends access like RevokeOtherUserSessions.
+	RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport, keep KeptAccess) (ended int, err error)
 	ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error)
 	UpdateTOTPSecretEnc(ctx context.Context, userID string, secretEnc []byte) error
 	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
-	SetOwnerPasswordFallback(ctx context.Context, userID, hash string) error
-	// DisableOwnerPassword returns ErrLastLoginMethod when no other sign-in method would be left.
-	DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport) error
+	// SetOwnerPasswordFallback ends access like RevokeOtherUserSessions when it replaces or clears an earlier password.
+	SetOwnerPasswordFallback(ctx context.Context, userID, hash string, keep KeptAccess) (ended int, err error)
+	// DisableOwnerPassword returns ErrLastLoginMethod when no other sign-in method would be left, and otherwise ends access like RevokeOtherUserSessions.
+	DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport, keep KeptAccess) (ended int, err error)
 	ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error)
+	// FactorAttemptWait returns how long ReserveFactorAttempt would refuse, or zero, without spending an attempt.
+	FactorAttemptWait(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (time.Duration, error)
 	RefundFactorAttempt(ctx context.Context, bucketKey string) error
 	ClearFactorAttempt(ctx context.Context, bucketKey string) error
 	// ClearFactorAttempts drops every bucket whose key starts with bucketPrefix and returns the dropped keys.
 	ClearFactorAttempts(ctx context.Context, bucketPrefix string) ([]string, error)
-	UpsertTrustedDevice(ctx context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error
+	// ClearOTPFailures reopens the mail-code budgets of userID on every browser.
+	ClearOTPFailures(ctx context.Context, userID string) error
+	// UpsertTrustedDevice returns ErrNotFound when the session was revoked in the meantime.
+	UpsertTrustedDevice(ctx context.Context, userID, deviceID, sessionHash string, now, expiresAt time.Time, maxActive int) error
 	IsTrustedDeviceActive(ctx context.Context, userID, deviceID string, now time.Time) (bool, error)
-	RevokeTrustedDevices(ctx context.Context, userID, keepDeviceID string, now time.Time) error
 	// AdvanceCredentialSignCount requires accepted clone policy; missing credentials are a no-op and counters cannot regress.
 	AdvanceCredentialSignCount(ctx context.Context, credentialID string, newSignCount uint32, usedAt time.Time) error
 
 	IsUsernameBlacklisted(ctx context.Context, mcUUID string) (bool, error)
 	ListPlayerBlacklist(ctx context.Context) ([]BlacklistEntry, error)
-	// AddPlayerBlacklist reports whether the entry is new and returns ErrConflict for an identity linked to an admin or Owner.
+	// AddPlayerBlacklist reports whether the entry is new and returns ErrConflict for a confirmed identity of an admin or Owner.
 	AddPlayerBlacklist(ctx context.Context, e BlacklistEntry) (bool, error)
 	RemovePlayerBlacklist(ctx context.Context, mcUUID string) error
 
 	// ThirdPartyName returns the in-game name last given to mcUUID under profileName and the same sources, or ErrNotFound.
 	ThirdPartyName(ctx context.Context, mcUUID, profileName, sourcesRevision string) (string, error)
+	// HoldsThirdPartyName reports whether gameName, ignoring case, was ever given to mcUUID.
+	HoldsThirdPartyName(ctx context.Context, mcUUID, gameName string) (bool, error)
+	// SaveThirdPartyName returns ErrConflict when gameName, ignoring case, was ever given to another player.
 	SaveThirdPartyName(ctx context.Context, mcUUID, profileName, gameName, sourcesRevision string) error
 
 	UserByUsername(ctx context.Context, username string) (*StaffUser, error)
@@ -462,26 +518,26 @@ type Repo interface {
 	UserByEmail(ctx context.Context, email string) (*StaffUser, error)
 	UpsertOwner(ctx context.Context, id, username, email string) error
 	AdminExists(ctx context.Context) (bool, error)
+	// CreateSession returns ErrNotFound when the account is closed or disabled, or no longer holds s.Checked.
 	CreateSession(ctx context.Context, s NewSession) error
 	// SessionUser requires an unrevoked, unexpired session on a live account.
 	SessionUser(ctx context.Context, tokenHash string, now time.Time) (*SessionedUser, error)
 	// TouchSession records activity at now and extends a live session to expiresAt; it never moves either backwards, and an absent session is not an error.
 	TouchSession(ctx context.Context, tokenHash string, now, expiresAt time.Time) error
 
-	// CreateAPIToken fills CreatedAt, or returns ErrAPITokenLimit when the user already has limit live keys.
-	CreateAPIToken(ctx context.Context, t *APIToken, hash string, limit int, now time.Time) error
+	// CreateAPIToken fills CreatedAt, or returns ErrAPITokenLimit when the user already has limit live keys and ErrNotFound when the session that asked has ended.
+	CreateAPIToken(ctx context.Context, t *APIToken, hash, sessionHash string, limit int, now time.Time) error
 	// ListAPITokens lists the user's live keys, newest first.
 	ListAPITokens(ctx context.Context, userID string, now time.Time) ([]APIToken, error)
 	// RevokeAPIToken returns ErrNotFound for another user's or an already revoked key.
 	RevokeAPIToken(ctx context.Context, userID, id string, now time.Time) error
-	RevokeAllUserAPITokens(ctx context.Context, userID string, now time.Time) error
 	// APITokenUser resolves a live key of an active account.
 	APITokenUser(ctx context.Context, hash string, now time.Time) (*StaffUser, *APIToken, error)
 	TouchAPIToken(ctx context.Context, id string, now time.Time) error
 	RevokeSession(ctx context.Context, tokenHash string) error
 	RevokeUserSession(ctx context.Context, userID, tokenHash string) error
-	// RevokeOtherUserSessions revokes every live session of userID except keepTokenHash (all when empty), deletes the user's sign-in links and returns the session count.
-	RevokeOtherUserSessions(ctx context.Context, userID, keepTokenHash string) (int, error)
+	// RevokeOtherUserSessions ends every session and remembered device of userID except keep, all API keys and all sign-in links, and returns the number of ended sessions.
+	RevokeOtherUserSessions(ctx context.Context, userID string, keep KeptAccess) (ended int, err error)
 
 	// CreateSetupToken replaces userID's earlier one-time sign-in links with the one stored by tokenHash.
 	CreateSetupToken(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error
@@ -503,8 +559,8 @@ type Repo interface {
 	UserDetail(ctx context.Context, userID string) (*UserDetail, error)
 	CreateUser(ctx context.Context, input CreateUserInput, createdBy string) (*UserView, error)
 	UpdateUser(ctx context.Context, userID string, patch UpdateUserInput, updatedBy string) (*UserView, error)
-	// DeleteUser soft-deletes and revokes sessions, retires servers and removes credentials while retaining the audit identity.
-	DeleteUser(ctx context.Context, userID, deletedBy string, clearPorts func(context.Context, string) error) error
+	// DeleteUser removes access and credentials, keeps the audit identity and retires the servers, then runs takeDown for each of them and only logs its errors.
+	DeleteUser(ctx context.Context, userID, deletedBy string, takeDown func(context.Context, string) error) error
 	// SetUserDisabled flips the disabled flag of a live user, revoking all existing access when disabling; ErrNotFound if unknown or deleted.
 	SetUserDisabled(ctx context.Context, userID string, disabled bool) error
 
@@ -512,17 +568,21 @@ type Repo interface {
 	GetQuotas(ctx context.Context, userID string) (*QuotaView, error)
 	// SetQuotas replaces the quotas row: a nil field is NULL (unlimited), any other value is the cap, 0 included; ErrConflict when q.Revision is outdated.
 	SetQuotas(ctx context.Context, userID string, q QuotaInput, setBy string) (*QuotaView, error)
-	ClearQuotas(ctx context.Context, userID string) (*QuotaView, error)
+	// ClearQuotas returns the user to the default quota; ErrConflict when a non-empty revision is outdated.
+	ClearQuotas(ctx context.Context, userID, revision string) (*QuotaView, error)
 
 	ListUserSessions(ctx context.Context, userID string, now time.Time) ([]SessionView, error)
 	// RevokeAllUserSessions revokes every session, API key, remembered device and unused sign-in link of userID; having none is not an error.
 	RevokeAllUserSessions(ctx context.Context, userID string) error
 
 	ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error)
-	// UnlinkOwnAccount returns ErrLastLoginMethod for the only link when no other sign-in method would be left.
-	UnlinkOwnAccount(ctx context.Context, userID, mcUUID string, on SignInSupport) error
+	// UnlinkOwnAccount returns ErrLastLoginMethod for the only link when no other sign-in method would be left, and otherwise ends access like RevokeOtherUserSessions.
+	UnlinkOwnAccount(ctx context.Context, userID, mcUUID string, on SignInSupport, keep KeptAccess) (ended int, err error)
 	UnlinkAccount(ctx context.Context, userID, mcUUID string) error
+	// LinkAccount stores an unconfirmed link; ErrNotFound for a retired account, ErrConflict for another account's identity.
 	LinkAccount(ctx context.Context, userID, mcUUID, authSource string) error
+	// LinkStaffAccount is LinkAccount for an active admin or Owner, and returns ErrNotFound for everyone else.
+	LinkStaffAccount(ctx context.Context, userID, mcUUID, authSource string) error
 
 	// StartMigration puts a live source account into migrate mode, superseding any unfinished migration; ErrNotFound for a retired account.
 	StartMigration(ctx context.Context, id, sourceUserID string, now time.Time) error
@@ -532,7 +592,7 @@ type Repo interface {
 	// IssueMigrationCode requires fresh same-session confirmation; callers must validate a live target distinct from the source.
 	IssueMigrationCode(ctx context.Context, sourceUserID, targetUserID, session, codeHash string, now, expiresAt time.Time) error
 	// RedeemMigration atomically transfers ownership and retires the source; quota refusals preserve the code and credentials never move.
-	RedeemMigration(ctx context.Context, targetUserID, codeHash string, now time.Time) (sourceUserID string, movedServers []string, err error)
+	RedeemMigration(ctx context.Context, targetUserID, codeHash string, now time.Time) (*RedeemedMigration, error)
 }
 
 type SettingChange struct {

@@ -14,11 +14,12 @@ import (
 	"felis.lolicon.best/internal/metrics"
 )
 
-// Audit-write failures are logged and counted without failing actions that have already completed.
+// Completed actions never fail for their audit entry: it is kept while the database is away, and logged and counted once lost.
 
 const (
 	// auditWriteTimeout bounds inserts that outlive the request, preventing disconnects from cancelling audit records.
 	auditWriteTimeout = 5 * time.Second
+	auditKeptMax      = 5000
 	auditUserAgentMax = 256
 	anonymousActor    = "anonymous"
 )
@@ -53,10 +54,6 @@ func (a *API) auditDetail(r *http.Request, action, target string, payload map[st
 		e.Payload = auditPayload(payload)
 	}
 	a.auditEntry(r, e)
-}
-
-func (a *API) auditImageChange(r *http.Request, server, from, to string) {
-	a.auditDetail(r, "server.patch", server, map[string]any{"image_from": from, "image_to": to})
 }
 
 // accountAuditEntry builds an audit record from request metadata for deferred async writes.
@@ -101,13 +98,91 @@ func (a *API) auditRecord(r *http.Request, e AuditEntry) AuditEntry {
 }
 
 func (a *API) writeAudit(ctx context.Context, e AuditEntry) {
+	at := a.now()
+	err := insertAudit(ctx, a.Repo.Audit, e)
+	switch {
+	case err == nil:
+	case platformUnavailable(err) && a.keepAudit(e, at):
+		log.Printf("audit: kept %s until the database answers (user %q, request_id=%s): %v",
+			e.Action, e.ActorUserID, e.RequestID, err)
+	default:
+		auditLost(e, err)
+	}
+}
+
+func insertAudit(ctx context.Context, insert func(context.Context, AuditEntry) error, e AuditEntry) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditWriteTimeout)
 	defer cancel()
-	if err := a.Repo.Audit(ctx, e); err != nil {
-		metrics.AuditWriteFailuresTotal.Inc()
-		log.Printf("audit: lost %s by %s (user %q, request_id=%s): %v",
-			e.Action, e.Actor, e.ActorUserID, e.RequestID, err)
+	return insert(ctx, e)
+}
+
+func auditLost(e AuditEntry, err error) {
+	metrics.AuditWriteFailuresTotal.Inc()
+	log.Printf("audit: lost %s (user %q, request_id=%s): %v", e.Action, e.ActorUserID, e.RequestID, err)
+}
+
+// keepAudit stores an entry for FlushAudit; false means there is no room for it.
+func (a *API) keepAudit(e AuditEntry, at time.Time) bool {
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
+	if len(a.auditKept) >= auditKeptMax {
+		return false
 	}
+	e.At = at
+	a.auditKept = append(a.auditKept, e)
+	return true
+}
+
+func (a *API) oldestKeptAudit() (AuditEntry, bool) {
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
+	if len(a.auditKept) == 0 {
+		return AuditEntry{}, false
+	}
+	return a.auditKept[0], true
+}
+
+func (a *API) dropOldestKeptAudit() {
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
+	a.auditKept = a.auditKept[1:]
+}
+
+// FlushAudit writes the kept entries, oldest first, until the database stops answering.
+func (a *API) FlushAudit() {
+	a.auditFlushMu.Lock()
+	defer a.auditFlushMu.Unlock()
+	a.flushAuditLocked()
+}
+
+func (a *API) flushAuditLocked() {
+	for {
+		e, ok := a.oldestKeptAudit()
+		if !ok {
+			return
+		}
+		err := insertAudit(context.Background(), a.Repo.AuditOnce, e)
+		if platformUnavailable(err) {
+			return
+		}
+		if err != nil {
+			auditLost(e, err)
+		}
+		a.dropOldestKeptAudit()
+	}
+}
+
+// CloseAudit flushes a last time and reports every entry the process takes with it.
+func (a *API) CloseAudit() {
+	a.auditFlushMu.Lock()
+	defer a.auditFlushMu.Unlock()
+	a.flushAuditLocked()
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
+	for _, e := range a.auditKept {
+		auditLost(e, errors.New("the process stopped before the database answered"))
+	}
+	a.auditKept = nil
 }
 
 // authFailure records detailed reasons for operators while login responses remain uniform.

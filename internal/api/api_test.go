@@ -50,6 +50,7 @@ type fakeRepo struct {
 	// claimQuotaRefuse refuses a name whose advisory pre-check already passed.
 	claimQuotaRefuse       map[string]bool
 	migrateQuotaRefuse     map[string]bool
+	restoredSinceRebuild   map[string]string
 	serverResources        map[string]ResourceSpec
 	resourceUpdates        map[string]ResourceSpec
 	resizeErr              error // ResizeServer fails with it (a store outage)
@@ -147,7 +148,7 @@ func (f *fakeRepo) chargeOTP(open []*fakeEmailOTP, userID, budget string, now ti
 	}
 	key := userID + "|" + budget
 	b := f.otpBudget[key]
-	if b == nil || !b.windowStart.Add(otpFailureWindow).After(now) {
+	if b == nil || !b.windowStart.Add(otpFailureWindow).After(now) || b.windowStart.After(now.Add(factorClockTolerance)) {
 		b = &fakeOTPBudget{windowStart: now}
 		f.otpBudget[key] = b
 	}
@@ -192,6 +193,7 @@ type fakeLinkCode struct {
 	mcUUID     string
 	authSource string
 	expiresAt  time.Time
+	linkOnly   bool
 }
 
 type fakeOpLogin struct {
@@ -356,14 +358,19 @@ func (f *fakeRepo) CreateLinkCode(_ context.Context, code, mcUUID, authSource st
 	return nil
 }
 
+func (f *fakeRepo) CreateLinkOnlyCode(_ context.Context, code, mcUUID, authSource string, expiresAt time.Time) error {
+	f.linkCodes[code] = fakeLinkCode{mcUUID: mcUUID, authSource: authSource, expiresAt: expiresAt, linkOnly: true}
+	return nil
+}
+
 func (f *fakeRepo) VerifyLinkCode(_ context.Context, userID, code string, now time.Time) (string, string, error) {
 	rec, ok := f.linkCodes[code]
 	if !ok || !rec.expiresAt.After(now) {
 		return "", "", ErrLinkCodeInvalid
 	}
 	if existing, ok := f.links[rec.mcUUID]; ok && existing != userID {
-		// A soft-deleted link can be taken over; a disabled one stays a conflict (takeover would bypass the lockout).
-		if !f.seededDeleted(existing) {
+		// A disabled account keeps its link, so a lockout cannot be bypassed.
+		if !f.seededDeleted(existing) && !f.unprovenStaffLink(rec.mcUUID) {
 			delete(f.linkCodes, code)
 			return "", "", ErrConflict
 		}
@@ -376,39 +383,61 @@ func (f *fakeRepo) VerifyLinkCode(_ context.Context, userID, code string, now ti
 	return rec.mcUUID, rec.authSource, nil
 }
 
+func (f *fakeRepo) unprovenStaffLink(mcUUID string) bool {
+	userID, linked := f.links[mcUUID]
+	if !linked || !f.linkUnconfirmed[mcUUID] || f.seededDead(userID) {
+		return false
+	}
+	u, err := f.UserByID(context.Background(), userID)
+	return err == nil && staffRole(u.Role)
+}
+
 // RedeemPlayerBindCode diverges from PG on an orphan link (its users row gone), which the FK makes unreachable in production.
-func (f *fakeRepo) RedeemPlayerBindCode(_ context.Context, newUserID, code string, now time.Time) (string, string, string, error) {
+func (f *fakeRepo) RedeemPlayerBindCode(_ context.Context, newUserID, code string, notStaff bool, now time.Time) (BindRedemption, error) {
 	rec, ok := f.linkCodes[code]
 	if !ok || !rec.expiresAt.After(now) {
-		return "", "", "", ErrLinkCodeInvalid
+		return BindRedemption{}, ErrLinkCodeInvalid
 	}
-	if existing, ok := f.links[rec.mcUUID]; ok {
+	unproven := f.unprovenStaffLink(rec.mcUUID)
+	if unproven && !notStaff {
+		return BindRedemption{}, ErrStaffLinkUnproven
+	}
+	b := BindRedemption{MCUUID: rec.mcUUID, AuthSource: rec.authSource}
+	existing, linked := f.links[rec.mcUUID]
+	if linked && !unproven {
 		for _, u := range f.staff { // resolve the linked identity to check its role
 			if u.ID == existing && u.Role != "user" {
-				return "", "", "", ErrPlayerBindForbidden
+				return BindRedemption{}, ErrPlayerBindForbidden
 			}
 		}
 		if f.seededDead(existing) {
-			return "", "", "", ErrPlayerAccountRetired
+			return BindRedemption{}, ErrPlayerAccountRetired
 		}
+		if rec.linkOnly {
+			return BindRedemption{}, ErrCodeLinkOnly
+		}
+		delete(f.linkUnconfirmed, rec.mcUUID)
 		delete(f.linkCodes, code)
-		return existing, rec.mcUUID, rec.authSource, nil
+		b.UserID = existing
+		return b, nil
 	}
 	if newUserID == "" {
-		return "", "", "", ErrPlayerNotLinked
+		return BindRedemption{}, ErrPlayerNotLinked
 	}
 	if u, exists := f.staff[rec.mcUUID]; exists {
 		if u.Role != "user" {
-			return "", "", "", ErrPlayerBindForbidden
+			return BindRedemption{}, ErrPlayerBindForbidden
 		}
-		return "", "", "", ErrPlayerAccountRetired
+		return BindRedemption{}, ErrPlayerAccountRetired
 	}
 	f.staff[rec.mcUUID] = &StaffUser{ID: newUserID, Username: rec.mcUUID, Role: "user"}
 	f.links[rec.mcUUID] = newUserID
 	f.linkAuthSource[rec.mcUUID] = rec.authSource
+	delete(f.linkUnconfirmed, rec.mcUUID)
 	f.linked[newUserID] = true
 	delete(f.linkCodes, code)
-	return newUserID, rec.mcUUID, rec.authSource, nil
+	b.UserID, b.ReplacedStaffID = newUserID, existing
+	return b, nil
 }
 
 func (f *fakeRepo) CreateEmailOTP(_ context.Context, id, userID, email, codeHash, purpose string, expiresAt time.Time) error {
@@ -450,7 +479,7 @@ func (f *fakeRepo) AddLoginEmailOTP(_ context.Context, id, userID, email, codeHa
 	return nil
 }
 
-func (f *fakeRepo) VerifyEmailOTP(_ context.Context, userID, purpose, codeHash string, now time.Time) (string, error) {
+func (f *fakeRepo) VerifyEmailOTP(_ context.Context, userID, purpose, codeHash string, now time.Time, keep KeptAccess) (string, int, error) {
 	var live *fakeEmailOTP
 	for _, o := range f.otps { // newest live (user, purpose)
 		if o.userID != userID || o.purpose != purpose || o.consumed {
@@ -461,34 +490,38 @@ func (f *fakeRepo) VerifyEmailOTP(_ context.Context, userID, purpose, codeHash s
 		}
 	}
 	if live == nil {
-		return "", ErrOTPInvalid
+		return "", 0, ErrOTPInvalid
 	}
 	if !live.expiresAt.After(now) {
-		return "", ErrOTPInvalid
+		return "", 0, ErrOTPInvalid
 	}
 	if until, _ := f.OTPLockedUntil(context.Background(), userID, purpose, "", now); !until.IsZero() {
-		return "", &OTPAccountLockedError{Until: until}
+		return "", 0, &OTPAccountLockedError{Until: until}
 	}
 	if live.attempts >= otpMaxAttempts {
-		return "", ErrOTPLocked
+		return "", 0, ErrOTPLocked
 	}
 	if live.codeHash != codeHash {
-		return "", f.chargeOTP([]*fakeEmailOTP{live}, userID, purpose, now)
+		return "", 0, f.chargeOTP([]*fakeEmailOTP{live}, userID, purpose, now)
 	}
 	// Another verified holder of the address yields ErrEmailTaken and leaves the code live.
 	for _, u := range f.staff {
 		if u.ID != userID && u.EmailVerified && strings.EqualFold(u.Email, live.email) {
-			return "", ErrEmailTaken
+			return "", 0, ErrEmailTaken
 		}
 	}
 	live.consumed = true
+	ended := 0
 	for _, u := range f.staff { // flip the user row verified (UPDATE users ...)
 		if u.ID == userID {
+			if u.EmailVerified && !strings.EqualFold(u.Email, live.email) {
+				ended = f.revokeOtherAccess(userID, keep)
+			}
 			u.Email = live.email
 			u.EmailVerified = true
 		}
 	}
-	return live.email, nil
+	return live.email, ended, nil
 }
 
 func (f *fakeRepo) signInMethods(userID string, on SignInSupport) signInMethods {
@@ -514,19 +547,23 @@ func (f *fakeRepo) signInMethods(userID string, on SignInSupport) signInMethods 
 	return m
 }
 
-func (f *fakeRepo) ChangeOwnEmail(_ context.Context, userID, email string, on SignInSupport) error {
+func (f *fakeRepo) ChangeOwnEmail(_ context.Context, userID, email string, on SignInSupport, keep KeptAccess) (int, error) {
 	left := f.signInMethods(userID, on)
 	left.email = false
 	if left.emailVerified && !left.signsIn() {
-		return ErrLastLoginMethod
+		return 0, ErrLastLoginMethod
 	}
 	for _, u := range f.staff {
-		if u.ID == userID {
-			u.Email, u.EmailVerified = email, false
-			return nil
+		if u.ID != userID {
+			continue
 		}
+		u.Email, u.EmailVerified = email, false
+		if !left.emailVerified {
+			return 0, nil
+		}
+		return f.revokeOtherAccess(userID, keep), nil
 	}
-	return ErrNotFound
+	return 0, ErrNotFound
 }
 
 func (f *fakeRepo) CreatePasskeyChallenge(_ context.Context, id, userID, purpose string, sessionData []byte, expiresAt time.Time) error {
@@ -651,10 +688,10 @@ func (f *fakeRepo) PasskeyCredentialsForUser(_ context.Context, userID string) (
 	return out, nil
 }
 
-func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id string, on SignInSupport) error {
+func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id string, on SignInSupport, keep KeptAccess) (int, error) {
 	c, ok := f.passkeyCreds[id]
 	if !ok || c.UserID != userID {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	usable := 0
 	for _, other := range f.passkeyCreds {
@@ -664,10 +701,10 @@ func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id string,
 	}
 	m := f.signInMethods(userID, on)
 	if c.Domain == on.PasskeyDomain && usable == 1 && !m.email && !m.totp && !m.password {
-		return ErrLastPasskey
+		return 0, ErrLastPasskey
 	}
 	delete(f.passkeyCreds, id)
-	return nil
+	return f.revokeOtherAccess(userID, keep), nil
 }
 
 func (f *fakeRepo) DeleteAllPasskeyCredentialsForUser(_ context.Context, userID string) error {
@@ -700,10 +737,10 @@ func (f *fakeRepo) GetTOTP(_ context.Context, userID string) (TOTPRecord, error)
 	return rec, nil
 }
 
-func (f *fakeRepo) ConfirmTOTP(_ context.Context, userID string, secretEnc []byte, step int64, now time.Time) error {
+func (f *fakeRepo) ConfirmTOTP(_ context.Context, userID string, secretEnc []byte, step int64, now time.Time, keep *KeptAccess) (int, error) {
 	rec := f.totps[userID]
 	if staged, _, ok := rec.enrolling(); !ok || !bytes.Equal(staged, secretEnc) {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	rec.SecretEnc, rec.NextSecretEnc = bytes.Clone(secretEnc), nil
 	rec.Pending = false
@@ -711,7 +748,10 @@ func (f *fakeRepo) ConfirmTOTP(_ context.Context, userID string, secretEnc []byt
 	t := now
 	rec.ConfirmedAt = &t
 	f.totps[userID] = rec
-	return nil
+	if keep == nil {
+		return 0, nil
+	}
+	return f.revokeOtherAccess(userID, *keep), nil
 }
 
 func (f *fakeRepo) ConsumeTOTPStep(_ context.Context, userID string, secretEnc []byte, step int64) (bool, error) {
@@ -729,13 +769,14 @@ func (f *fakeRepo) DeleteTOTP(_ context.Context, userID string) error {
 	return nil
 }
 
-func (f *fakeRepo) RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport) error {
+func (f *fakeRepo) RemoveOwnTOTP(_ context.Context, userID string, on SignInSupport, keep KeptAccess) (int, error) {
 	left := f.signInMethods(userID, on)
 	left.totp = false
 	if !left.signsIn() {
-		return ErrLastLoginMethod
+		return 0, ErrLastLoginMethod
 	}
-	return f.DeleteTOTP(ctx, userID)
+	delete(f.totps, userID)
+	return f.revokeOtherAccess(userID, keep), nil
 }
 
 func (f *fakeRepo) ListAllTOTPRecords(_ context.Context) ([]TOTPRecord, error) {
@@ -772,7 +813,7 @@ type fakeFactorAttempt struct {
 	attempts    int
 }
 
-func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash string) error {
+func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash string, keep KeptAccess) (int, error) {
 	role := ""
 	for _, u := range f.staff {
 		if u.ID == userID {
@@ -781,7 +822,7 @@ func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash stri
 		}
 	}
 	if !isOwnerRole(role) || f.deletedIDs[userID] {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	if f.ownerPasswords == nil {
 		f.ownerPasswords = make(map[string]string)
@@ -789,6 +830,7 @@ func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash stri
 	if f.settings == nil {
 		f.settings = make(map[string][]byte)
 	}
+	replaces := f.ownerPasswords[userID] != ""
 	flagEnabled := hash != ""
 	if flagEnabled {
 		f.ownerPasswords[userID] = hash
@@ -803,16 +845,19 @@ func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash stri
 		}
 	}
 	f.settings[ownerPasswordFallbackSettingKey] = encodeOwnerPasswordFallbackSetting(flagEnabled)
-	return nil
+	if !replaces {
+		return 0, nil
+	}
+	return f.revokeOtherAccess(userID, keep), nil
 }
 
-func (f *fakeRepo) DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport) error {
+func (f *fakeRepo) DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport, keep KeptAccess) (int, error) {
 	left := f.signInMethods(userID, on)
 	left.password = false
 	if !left.signsIn() {
-		return ErrLastLoginMethod
+		return 0, ErrLastLoginMethod
 	}
-	return f.SetOwnerPasswordFallback(ctx, userID, "")
+	return f.SetOwnerPasswordFallback(ctx, userID, "", keep)
 }
 
 func (f *fakeRepo) ReserveFactorAttempt(_ context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error) {
@@ -823,7 +868,7 @@ func (f *fakeRepo) ReserveFactorAttempt(_ context.Context, bucketKey string, now
 	}
 	cutoff := now.Add(-window)
 	rec, ok := f.factorAttempts[bucketKey]
-	if !ok || !rec.windowStart.After(cutoff) {
+	if !ok || !rec.windowStart.After(cutoff) || rec.windowStart.After(now.Add(factorClockTolerance)) {
 		f.factorAttempts[bucketKey] = fakeFactorAttempt{windowStart: now, attempts: 1}
 		return true, 0, nil
 	}
@@ -839,6 +884,25 @@ func (f *fakeRepo) ReserveFactorAttempt(_ context.Context, bucketKey string, now
 		wait = time.Second
 	}
 	return false, wait, nil
+}
+
+func (f *fakeRepo) FactorAttemptWait(_ context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (time.Duration, error) {
+	f.factorMu.Lock()
+	defer f.factorMu.Unlock()
+	rec := f.factorAttempts[bucketKey]
+	if rec.attempts < maxAttempts || !rec.windowStart.After(now.Add(-window)) || rec.windowStart.After(now.Add(factorClockTolerance)) {
+		return 0, nil
+	}
+	return max(rec.windowStart.Add(window).Sub(now), time.Second), nil
+}
+
+func (f *fakeRepo) ClearOTPFailures(_ context.Context, userID string) error {
+	for key := range f.otpBudget {
+		if strings.HasPrefix(key, userID+"|") {
+			delete(f.otpBudget, key)
+		}
+	}
+	return nil
 }
 
 func (f *fakeRepo) RefundFactorAttempt(_ context.Context, bucketKey string) error {
@@ -871,9 +935,12 @@ func (f *fakeRepo) ClearFactorAttempts(_ context.Context, bucketPrefix string) (
 	return cleared, nil
 }
 
-func (f *fakeRepo) UpsertTrustedDevice(_ context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error {
+func (f *fakeRepo) UpsertTrustedDevice(_ context.Context, userID, deviceID, sessionHash string, now, expiresAt time.Time, maxActive int) error {
 	if maxActive <= 0 {
 		return errors.New("maxActive must be positive")
+	}
+	if s := f.sessions[sessionHash]; s == nil || s.userID != userID || s.revoked {
+		return ErrNotFound
 	}
 	f.deviceMu.Lock()
 	defer f.deviceMu.Unlock()
@@ -935,13 +1002,6 @@ func (f *fakeRepo) revokeTrustedDevicesLocked(userID, keepDeviceID string) {
 			d.revoked = true
 		}
 	}
-}
-
-func (f *fakeRepo) RevokeTrustedDevices(_ context.Context, userID, keepDeviceID string, _ time.Time) error {
-	f.deviceMu.Lock()
-	defer f.deviceMu.Unlock()
-	f.revokeTrustedDevicesLocked(userID, keepDeviceID)
-	return nil
 }
 
 func (f *fakeRepo) AdvanceCredentialSignCount(_ context.Context, credentialID string, newSignCount uint32, usedAt time.Time) error {
@@ -1066,9 +1126,9 @@ func (f *fakeRepo) SetAllowlistWake(_ context.Context, n, uuid string, canWake b
 	return ErrNotFound
 }
 
-func (f *fakeRepo) RequestRetire(_ context.Context, n string, del, protected bool) (RetireState, error) {
+func (f *fakeRepo) RequestRetire(_ context.Context, n, owner string, del, protected bool) (RetireState, error) {
 	rec, ok := f.byName[n]
-	if !ok || rec.Protected != protected {
+	if !ok || rec.OwnerID != owner || rec.Protected != protected {
 		return RetireState{}, ErrConflict
 	}
 	if rec.Retire == nil {
@@ -1132,7 +1192,17 @@ func (f *fakeRepo) ThirdPartyName(_ context.Context, mcUUID, profileName, source
 	return "", ErrNotFound
 }
 
+func (f *fakeRepo) HoldsThirdPartyName(_ context.Context, mcUUID, gameName string) (bool, error) {
+	n, ok := f.thirdPartyNames[mcUUID]
+	return ok && strings.EqualFold(n[1], gameName), nil
+}
+
 func (f *fakeRepo) SaveThirdPartyName(_ context.Context, mcUUID, profileName, gameName, sourcesRevision string) error {
+	for id, n := range f.thirdPartyNames {
+		if id != mcUUID && strings.EqualFold(n[1], gameName) {
+			return ErrConflict
+		}
+	}
 	f.thirdPartyNames[mcUUID] = [3]string{profileName, gameName, sourcesRevision}
 	return nil
 }
@@ -1255,7 +1325,7 @@ func (f *fakeRepo) Audit(_ context.Context, e AuditEntry) error {
 	f.auditMu.Lock()
 	defer f.auditMu.Unlock()
 	f.audits = append(f.audits, e)
-	if e.Action == "backup.create" || e.Action == "backup.restore" {
+	if e.Action == "backup.create" {
 		if f.backupRequested == nil {
 			f.backupRequested = map[string]time.Time{}
 		}
@@ -1263,6 +1333,8 @@ func (f *fakeRepo) Audit(_ context.Context, e AuditEntry) error {
 	}
 	return nil
 }
+
+func (f *fakeRepo) AuditOnce(ctx context.Context, e AuditEntry) error { return f.Audit(ctx, e) }
 
 func (f *fakeRepo) ListAudit(_ context.Context, q AuditQuery) ([]AuditRecord, error) {
 	f.auditQuery = q
@@ -1282,7 +1354,7 @@ func (f *fakeRepo) ListAudit(_ context.Context, q AuditQuery) ([]AuditRecord, er
 func (f *fakeRepo) CountAuthFailures(_ context.Context, _ time.Time) (int, error) {
 	n := 0
 	for _, e := range f.audits {
-		if strings.HasPrefix(e.Action, "auth.") && strings.HasSuffix(e.Action, ".failed") {
+		if strings.HasPrefix(e.Action, "auth.") && strings.HasSuffix(e.Action, ".failed") || e.Action == "auth.passkey_clone_rejected" || e.Action == "auth.passkey_uv_rejected" {
 			n++
 		}
 	}
@@ -1298,7 +1370,7 @@ func (f *fakeRepo) LastBackupRequest(_ context.Context, serverName string, since
 
 func (f *fakeRepo) BackupRecordedSince(_ context.Context, serverName string, since time.Time) (bool, error) {
 	return slices.ContainsFunc(f.backups, func(b fakeBackup) bool {
-		return b.view.ServerName == serverName && (b.view.Reason == "manual" || b.view.Reason == "pre_restore") && !b.view.CreatedAt.Before(since)
+		return b.view.ServerName == serverName && b.view.Reason == "manual" && !b.view.CreatedAt.Before(since)
 	}), nil
 }
 
@@ -1353,7 +1425,7 @@ func (f *fakeRepo) BackupsForUser(_ context.Context, userID string, opts BackupL
 		rec := f.byName[b.view.ServerName]
 		collab := f.collaborators[b.view.ServerName][userID] != ""
 		if collab && rec != nil {
-			return rec.OwnerID != "" && b.view.FormerOwner == rec.OwnerID
+			return rec.OwnerID != "" && b.view.FormerOwner == rec.OwnerID && !b.view.CreatedAt.Before(rec.HeldSince)
 		}
 		if b.view.FormerOwner != userID {
 			return false
@@ -1438,6 +1510,9 @@ func (f *fakeRepo) CollaboratorCandidates(_ context.Context, server, query strin
 	for uid := range f.collaborators[server] {
 		seen[uid] = true
 	}
+	if rec := f.byName[server]; rec != nil {
+		seen[rec.OwnerID] = true
+	}
 	f.collabMu.RUnlock()
 	var out []CollaboratorCandidate
 	for _, su := range f.seededUsers {
@@ -1507,11 +1582,15 @@ func (f *fakeRepo) HasAnyCollaboratorAccess(_ context.Context, userID string) (b
 	return false, nil
 }
 
-func (f *fakeRepo) UpsertServerCollaborator(_ context.Context, name, userID, role, grantedBy string) (*CollaboratorRecord, error) {
+func (f *fakeRepo) UpsertServerCollaborator(_ context.Context, name, ownerID, userID, role, grantedBy string) (*CollaboratorRecord, error) {
 	f.collabMu.Lock()
 	defer f.collabMu.Unlock()
-	if _, ok := f.byName[name]; !ok {
+	server, ok := f.byName[name]
+	if !ok {
 		return nil, ErrNotFound
+	}
+	if server.OwnerID != ownerID {
+		return nil, ErrConflict
 	}
 	if f.collaborators[name] == nil {
 		f.collaborators[name] = map[string]string{}
@@ -1568,6 +1647,10 @@ func (f *fakeRepo) RecordRestore(_ context.Context, serverName, backupRef string
 	return nil
 }
 
+func (f *fakeRepo) RestoredSinceRebuild(_ context.Context, name string) (string, error) {
+	return f.restoredSinceRebuild[name], nil
+}
+
 func (f *fakeRepo) MarkBackupsCorrupt(context.Context, []string) error { return nil }
 
 func (f *fakeRepo) latestBackup(serverName string, ownerID *string) (*BackupRecord, error) {
@@ -1601,7 +1684,7 @@ func (f *fakeRepo) BackupByID(_ context.Context, id string) (*BackupRecord, erro
 			return &BackupRecord{
 				ID: b.view.ID, ServerName: b.view.ServerName,
 				FormerOwner: b.view.FormerOwner, BackupRef: b.ref,
-				SizeBytes: b.view.SizeBytes, Corrupt: b.view.Corrupt, SHA256: b.sha256,
+				SizeBytes: b.view.SizeBytes, Corrupt: b.view.Corrupt, SHA256: b.sha256, CreatedAt: b.view.CreatedAt,
 			}, nil
 		}
 	}
@@ -1622,7 +1705,9 @@ func (f *fakeRepo) ExpireBackup(_ context.Context, id string, at time.Time) erro
 	return ErrNotFound
 }
 
-func (f *fakeRepo) ExtendBackupRetention(context.Context, map[string]time.Duration) error { return nil }
+func (f *fakeRepo) SetArchivePolicy(ctx context.Context, change SettingChange, _ map[string]time.Duration) error {
+	return f.CompareAndSetSettings(ctx, change)
+}
 
 func (f *fakeRepo) UserByUsername(_ context.Context, username string) (*StaffUser, error) {
 	if u, ok := f.staff[username]; ok {
@@ -1660,10 +1745,17 @@ func (f *fakeRepo) UpsertOwner(_ context.Context, id, username, email string) er
 }
 
 func (f *fakeRepo) revokeUserAccess(userID string) {
+	f.revokeOtherAccess(userID, KeptAccess{})
+}
+
+// revokeOtherAccess returns the number of ended sessions.
+func (f *fakeRepo) revokeOtherAccess(userID string, keep KeptAccess) int {
 	f.dropSetupTokens(userID)
-	for _, s := range f.sessions {
-		if s.userID == userID {
+	ended := 0
+	for hash, s := range f.sessions {
+		if s.userID == userID && hash != keep.SessionHash && !s.revoked {
 			s.revoked = true
+			ended++
 		}
 	}
 	for i := range f.apiTokens {
@@ -1673,7 +1765,8 @@ func (f *fakeRepo) revokeUserAccess(userID string) {
 	}
 	f.deviceMu.Lock()
 	defer f.deviceMu.Unlock()
-	f.revokeTrustedDevicesLocked(userID, "")
+	f.revokeTrustedDevicesLocked(userID, keep.DeviceID)
+	return ended
 }
 
 func (f *fakeRepo) dropSetupTokens(userID string) {
@@ -1697,11 +1790,36 @@ func (f *fakeRepo) AdminExists(_ context.Context) (bool, error) {
 }
 
 func (f *fakeRepo) CreateSession(_ context.Context, ns NewSession) error {
+	if f.seededDead(ns.UserID) || !f.holdsCredential(ns.UserID, ns.Checked) {
+		return ErrNotFound
+	}
 	f.sessions[ns.TokenHash] = &fakeSession{
 		userID: ns.UserID, expiresAt: ns.ExpiresAt, createdAt: ns.CreatedAt, lastSeen: ns.CreatedAt,
 		userAgent: ns.UserAgent, clientIP: ns.ClientIP,
 	}
 	return nil
+}
+
+func (f *fakeRepo) holdsCredential(userID string, c SignInCredential) bool {
+	switch {
+	case c.OwnerPasswordHash != "":
+		return f.ownerPasswords[userID] == c.OwnerPasswordHash
+	case len(c.TOTPSecretEnc) > 0:
+		rec := f.totps[userID]
+		return !rec.Pending && bytes.Equal(rec.SecretEnc, c.TOTPSecretEnc)
+	case c.PasskeyID != "":
+		for _, cred := range f.passkeyCreds {
+			if cred.UserID == userID && cred.CredentialID == c.PasskeyID {
+				return true
+			}
+		}
+		return false
+	case c.Email != "":
+		u, err := f.UserByID(context.Background(), userID)
+		return err == nil && strings.EqualFold(u.Email, c.Email)
+	default:
+		return true
+	}
 }
 
 type fakeAPIToken struct {
@@ -1714,7 +1832,14 @@ func (t *fakeAPIToken) live(now time.Time) bool {
 	return !t.revoked && (t.ExpiresAt == nil || t.ExpiresAt.After(now))
 }
 
-func (f *fakeRepo) CreateAPIToken(_ context.Context, t *APIToken, hash string, limit int, now time.Time) error {
+func (f *fakeRepo) CreateAPIToken(_ context.Context, t *APIToken, hash, sessionHash string, limit int, now time.Time) error {
+	s := f.sessions[sessionHash]
+	if s == nil || s.userID != t.UserID {
+		return ErrNotFound
+	}
+	if _, live := f.liveSession(s, now); !live {
+		return ErrNotFound
+	}
 	n := 0
 	for i := range f.apiTokens {
 		if f.apiTokens[i].UserID == t.UserID && f.apiTokens[i].live(now) {
@@ -1747,15 +1872,6 @@ func (f *fakeRepo) RevokeAPIToken(_ context.Context, userID, id string, _ time.T
 		}
 	}
 	return ErrNotFound
-}
-
-func (f *fakeRepo) RevokeAllUserAPITokens(_ context.Context, userID string, _ time.Time) error {
-	for i := range f.apiTokens {
-		if f.apiTokens[i].UserID == userID && !f.apiTokens[i].revoked {
-			f.apiTokens[i].revoked = true
-		}
-	}
-	return nil
 }
 
 func (f *fakeRepo) APITokenUser(_ context.Context, hash string, now time.Time) (*StaffUser, *APIToken, error) {
@@ -1854,19 +1970,11 @@ func (f *fakeRepo) RevokeUserSession(_ context.Context, userID, tokenHash string
 	return nil
 }
 
-func (f *fakeRepo) RevokeOtherUserSessions(_ context.Context, userID, keepTokenHash string) (int, error) {
+func (f *fakeRepo) RevokeOtherUserSessions(_ context.Context, userID string, keep KeptAccess) (int, error) {
 	if f.failRevokeOthers != nil {
 		return 0, f.failRevokeOthers
 	}
-	f.dropSetupTokens(userID)
-	n := 0
-	for hash, s := range f.sessions {
-		if s.userID == userID && hash != keepTokenHash && !s.revoked {
-			s.revoked = true
-			n++
-		}
-	}
-	return n, nil
+	return f.revokeOtherAccess(userID, keep), nil
 }
 
 func (f *fakeRepo) GetSetting(_ context.Context, key string) ([]byte, error) {
@@ -2050,16 +2158,9 @@ func (f *fakeRepo) UpdateUser(_ context.Context, userID string, patch UpdateUser
 	return nil, ErrNotFound
 }
 
-func (f *fakeRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts func(context.Context, string) error) error {
+func (f *fakeRepo) DeleteUser(ctx context.Context, userID, _ string, takeDown func(context.Context, string) error) error {
 	for i, su := range f.seededUsers {
 		if su.view.ID == userID {
-			for name, record := range f.byName {
-				if record.OwnerID == userID {
-					if err := clearPorts(ctx, name); err != nil {
-						return err
-					}
-				}
-			}
 			now := time.Now()
 			for _, record := range f.byName {
 				if record.OwnerID == userID && record.Retire == nil {
@@ -2084,6 +2185,11 @@ func (f *fakeRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts 
 				delete(users, userID)
 			}
 			f.revokeUserAccess(userID)
+			for name, record := range f.byName {
+				if record.OwnerID == userID {
+					_ = takeDown(ctx, name)
+				}
+			}
 			return nil
 		}
 	}
@@ -2219,7 +2325,7 @@ func (f *fakeRepo) IssueMigrationCode(_ context.Context, sourceUserID, targetUse
 	return ErrConflict
 }
 
-func (f *fakeRepo) RedeemMigration(_ context.Context, targetUserID, codeHash string, now time.Time) (string, []string, error) {
+func (f *fakeRepo) RedeemMigration(_ context.Context, targetUserID, codeHash string, now time.Time) (*RedeemedMigration, error) {
 	var mig *fakeMigration
 	for _, m := range f.migrations {
 		if m.codeHash == codeHash && m.targetUserID == targetUserID &&
@@ -2229,16 +2335,17 @@ func (f *fakeRepo) RedeemMigration(_ context.Context, targetUserID, codeHash str
 		}
 	}
 	if mig == nil {
-		return "", nil, ErrLinkCodeInvalid
+		return nil, ErrLinkCodeInvalid
 	}
 	if f.migrateQuotaRefuse[targetUserID] {
 		for _, rec := range f.byName {
 			if rec.OwnerID == mig.sourceUserID {
-				return "", nil, ErrQuotaExceeded // before anything moves, as the real gate
+				return nil, ErrQuotaExceeded // before anything moves, as the real gate
 			}
 		}
 	}
-	var moved []string
+	redeemed := &RedeemedMigration{SourceUserID: mig.sourceUserID}
+	moved := []string{}
 	for name, rec := range f.byName {
 		if rec.OwnerID == mig.sourceUserID {
 			rec.OwnerID = targetUserID
@@ -2248,15 +2355,21 @@ func (f *fakeRepo) RedeemMigration(_ context.Context, targetUserID, codeHash str
 	sort.Strings(moved) // deterministic for assertions
 	for i, su := range f.seededUsers {
 		if su.view.ID == mig.sourceUserID {
+			if su.view.EmailVerified {
+				redeemed.SourceEmail = su.view.Email
+			}
 			f.seededUsers[i].view.Disabled = true
+			f.seededUsers[i].view.EmailVerified = false
 			f.seededUsers[i].detail.Disabled = true
+			f.seededUsers[i].detail.EmailVerified = false
 			t := now
 			f.seededUsers[i].detail.DeletedAt = &t
 		}
 	}
 	mig.state = "redeemed"
 	mig.redeemedAt = now
-	return mig.sourceUserID, moved, nil
+	redeemed.Servers = moved
+	return redeemed, nil
 }
 
 // seededDead treats unseeded fixtures as live.
@@ -2301,9 +2414,13 @@ func (f *fakeRepo) GetQuotas(_ context.Context, userID string) (*QuotaView, erro
 	return v, nil
 }
 
-func (f *fakeRepo) ClearQuotas(ctx context.Context, userID string) (*QuotaView, error) {
-	if !f.userLive(userID) {
-		return nil, ErrNotFound
+func (f *fakeRepo) ClearQuotas(ctx context.Context, userID, revision string) (*QuotaView, error) {
+	stored, err := f.GetQuotas(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if revision != "" && revision != stored.Revision {
+		return nil, ErrConflict
 	}
 	delete(f.fakeQuotas, userID)
 	return f.GetQuotas(ctx, userID)
@@ -2361,9 +2478,9 @@ func (f *fakeRepo) ListUserLinks(_ context.Context, userID string) ([]LinkedAcco
 	return out, nil
 }
 
-func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string, on SignInSupport) error {
+func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string, on SignInSupport, keep KeptAccess) (int, error) {
 	if f.links[mcUUID] != userID {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	totalLinks := 0
 	for _, uid := range f.links {
@@ -2374,7 +2491,7 @@ func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string, on
 	m := f.signInMethods(userID, on)
 	totpStays := m.totp && m.username != mcUUID
 	if !staffRole(m.role) && totalLinks == 1 && !m.email && m.passkeys == 0 && !totpStays {
-		return ErrLastLoginMethod
+		return 0, ErrLastLoginMethod
 	}
 	delete(f.links, mcUUID)
 	delete(f.linkAuthSource, mcUUID)
@@ -2387,7 +2504,7 @@ func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string, on
 		u.Username = "unlinked-" + u.ID
 		f.staff[u.Username] = u
 	}
-	return nil
+	return f.revokeOtherAccess(userID, keep), nil
 }
 
 func (f *fakeRepo) UnlinkAccount(_ context.Context, userID, mcUUID string) error {
@@ -2419,6 +2536,17 @@ func (f *fakeRepo) LinkAccount(_ context.Context, userID, mcUUID, authSource str
 	f.linkAuthSource[mcUUID] = authSource
 	f.linked[userID] = true
 	return nil
+}
+
+func (f *fakeRepo) LinkStaffAccount(ctx context.Context, userID, mcUUID, authSource string) error {
+	u, err := f.UserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !staffRole(u.Role) || f.seededDead(userID) {
+		return ErrNotFound
+	}
+	return f.LinkAccount(ctx, userID, mcUUID, authSource)
 }
 
 func (f *fakeRepo) UserByEmail(_ context.Context, email string) (*StaffUser, error) {
@@ -2601,6 +2729,7 @@ type fakeCluster struct {
 	wakeErr       map[string]error
 	acquired      []string // "name:kind" per admitted AcquireMaintenance
 	released      []string
+	started       []string
 	retried       []string
 	killed        []string
 	feeds         []ServerEventFeed
@@ -2716,6 +2845,9 @@ func (c *fakeCluster) SetDesiredState(_ context.Context, n string, s v1alpha1.De
 	}
 	if err := c.wakeErr[n]; err != nil && s == v1alpha1.DesiredRunning {
 		return err
+	}
+	if s == v1alpha1.DesiredRunning {
+		c.started = append(c.started, n)
 	}
 	c.desired[n] = s
 	return nil

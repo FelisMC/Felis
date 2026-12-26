@@ -154,6 +154,19 @@ func (s serverSize) equal(other serverSize) bool {
 	return s.storage == other.storage && equality.Semantic.DeepEqual(s.resources, other.resources)
 }
 
+type softwareBase struct {
+	image    string
+	software *ServerSoftware
+}
+
+func softwareOf(info *ServerInfo) *softwareBase {
+	return &softwareBase{image: info.Image, software: info.Software}
+}
+
+func (s softwareBase) equal(other softwareBase) bool {
+	return s.image == other.image && equality.Semantic.DeepEqual(s.software, other.software)
+}
+
 // ServerSpecPatch uses nil for unchanged fields and excludes routing identity to avoid cross-store drift.
 type ServerSpecPatch struct {
 	DisplayName     *string
@@ -172,6 +185,8 @@ type ServerSpecPatch struct {
 	// ClearSoftware removes the runtime-software selection when moving to a server image.
 	Software      *v1alpha1.SoftwareSpec
 	ClearSoftware bool
+	// SoftwareBase is what the server ran when Image, Software and ClearSoftware were decided.
+	SoftwareBase *softwareBase
 	// StorageSize moves only the world quota; the claim keeps the size it was created with.
 	StorageSize *string
 	// SizeBase is the size that Resources and StorageSize were worked out from.

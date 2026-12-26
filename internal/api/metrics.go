@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"felis.lolicon.best/internal/dbbackup"
@@ -26,7 +27,7 @@ func newAPIMetricsHandler(reg *prometheus.Registry) http.Handler {
 	reg.MustRegister(httpRequestsTotal, httpRequestDuration,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
+	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{ErrorHandling: promhttp.ContinueOnError, ErrorLog: log.Default()})
 }
 
 // MetricsHandler serves the API process's metrics on a listener of its own.
