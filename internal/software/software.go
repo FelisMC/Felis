@@ -48,6 +48,9 @@ const (
 	ForwardingNone     = "none"
 )
 
+// LaunchLine starts the line `felis launch` prints right before the game takes over the process.
+const LaunchLine = "felis launch: starting "
+
 // Spec mirrors the CRD software selection without a Kubernetes dependency and travels to init containers as JSON.
 type Spec struct {
 	Type             Type   `json:"type"`

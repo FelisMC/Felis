@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,42 +35,116 @@ func cmdInitForwarding(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	secret := os.Getenv(forwardingSecretEnv)
-	if os.Getenv(softwareEnv) != "" {
-		spec, err := readSoftwareSpec()
-		if err != nil {
-			fmt.Fprintf(stderr, "felis init-forwarding: %v\n", err)
-			return 2
-		}
-		wrote, err := writeSoftwareForwarding(*dataDir, spec, secret)
-		if err != nil {
-			fmt.Fprintf(stderr, "felis init-forwarding: %v\n", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "felis init-forwarding: %s\n", wrote)
-		return 0
-	}
-	if err := writePaperForwarding(*dataDir, secret); err != nil {
+	if err := restoreSettings(*dataDir, stdout); err != nil {
 		fmt.Fprintf(stderr, "felis init-forwarding: %v\n", err)
 		return 1
 	}
-	if secret == "" {
-		fmt.Fprintln(stdout, "felis init-forwarding: no forwarding secret set; leaving config untouched")
-	} else {
-		fmt.Fprintln(stdout, "felis init-forwarding: wrote Velocity modern-forwarding config")
+	wrote, err := writeForwarding(*dataDir, os.Getenv(forwardingSecretEnv))
+	if err != nil {
+		fmt.Fprintf(stderr, "felis init-forwarding: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "felis init-forwarding: %s\n", wrote)
+	if err := keepSettings(*dataDir); err != nil {
+		fmt.Fprintf(stderr, "felis init-forwarding: could not keep a copy of the settings: %v\n", err)
 	}
 	return 0
 }
 
-// writePaperForwarding writes both config surfaces (or nothing, when secret == "").
-func writePaperForwarding(dataDir, secret string) error {
-	if secret == "" {
+func writeForwarding(dataDir, secret string) (string, error) {
+	if os.Getenv(softwareEnv) == "" {
+		if secret == "" {
+			return "no forwarding secret set; leaving config untouched", nil
+		}
+		return "wrote Velocity modern-forwarding config", writePaperForwarding(dataDir, secret)
+	}
+	spec, err := readSoftwareSpec()
+	if err != nil {
+		return "", err
+	}
+	if err := renameOldBlocks(dataDir, spec); err != nil {
+		return "", err
+	}
+	return writeSoftwareForwarding(dataDir, spec, secret)
+}
+
+// presentBlockNames maps names from before Minecraft 1.13 that owners hide from X-ray clients.
+var presentBlockNames = map[string]string{
+	"lit_redstone_ore": "redstone_ore",
+	"log":              "oak_log",
+	"log2":             "acacia_log",
+	"mob_spawner":      "spawner",
+	"monster_egg":      "infested_stone",
+	"nether_brick":     "nether_bricks",
+	"planks":           "oak_planks",
+	"quartz_ore":       "nether_quartz_ore",
+	"stonebrick":       "stone_bricks",
+	"web":              "cobweb",
+}
+
+// renameOldBlocks updates the anti-xray lists in paper.yml, because Paper 1.19 and newer import the file and stop at an unknown block name.
+func renameOldBlocks(dataDir string, s software.Spec) error {
+	if s.Type != software.Paper && s.Type != software.Purpur || !software.AtLeast(s.MinecraftVersion, "1.19") {
 		return nil
 	}
-	if err := writePaperGlobal(dataDir, secret); err != nil {
+	path := filepath.Join(dataDir, "paper.yml")
+	root, err := readYAMLMap(path)
+	if errors.Is(err, errBrokenYAML) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	renamed := 0
+	worlds, _ := root["world-settings"].(map[string]any)
+	for _, world := range worlds {
+		settings, _ := world.(map[string]any)
+		antiXray, _ := settings["anti-xray"].(map[string]any)
+		for _, list := range []string{"hidden-blocks", "replacement-blocks"} {
+			blocks, _ := antiXray[list].([]any)
+			renamed += renameBlocks(blocks)
+		}
+	}
+	if renamed == 0 {
+		return nil
+	}
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", path, err)
+	}
+	return writeFileMode(path, out)
+}
+
+// renameBlocks changes the list in place and returns the number of renamed blocks.
+func renameBlocks(blocks []any) int {
+	renamed := 0
+	for i, block := range blocks {
+		name, _ := block.(string)
+		if present, old := presentBlockNames[name]; old {
+			blocks[i] = present
+			renamed++
+		}
+	}
+	return renamed
+}
+
+// writePaperForwarding writes the config surfaces of an image whose Paper version is unknown.
+func writePaperForwarding(dataDir, secret string) error {
+	if err := writePaperGlobalAndLegacy(dataDir, secret); err != nil {
 		return err
 	}
 	return writeProxiedProperties(dataDir)
+}
+
+// writePaperGlobalAndLegacy also updates, but never creates, paper.yml, because Paper 1.19 and newer import one they find over paper-global.yml.
+func writePaperGlobalAndLegacy(dataDir, secret string) error {
+	if err := writePaperGlobal(dataDir, secret); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "paper.yml")); err != nil {
+		return nil
+	}
+	return writeLegacyPaperYML(dataDir, secret)
 }
 
 // writePaperGlobal merges the proxies.velocity block into config/paper-global.yml and keeps every other key.
@@ -189,24 +264,88 @@ func writeSoftwareForwarding(dataDir string, s software.Spec, secret string) (st
 	if secret == "" {
 		return "no forwarding secret set; leaving config untouched", nil
 	}
+	if s.Type == software.Custom {
+		return renewForwardingSecret(dataDir, secret)
+	}
 	if s.Forwarding != software.ForwardingVelocity {
 		return "this server takes no forwarding; players join under offline-mode UUIDs", nil
 	}
 	switch s.Type {
 	case software.Paper, software.Purpur:
 		if software.AtLeast(s.MinecraftVersion, "1.19") {
-			return "wrote Velocity modern-forwarding config to config/paper-global.yml", writePaperGlobal(dataDir, secret)
+			return "wrote Velocity modern-forwarding config to config/paper-global.yml", writePaperGlobalAndLegacy(dataDir, secret)
 		}
 		return "wrote Velocity modern-forwarding config to paper.yml", writeLegacyPaperYML(dataDir, secret)
 	case software.Forge, software.NeoForge:
 		return "wrote Velocity modern-forwarding config to config/proxy-compatible-forge.toml", writePCFConfig(dataDir, secret)
 	case software.Fabric, software.Quilt:
 		return "FabricProxy-Lite reads the forwarding secret from the environment", nil
-	case software.Vanilla, software.Custom:
+	case software.Vanilla:
 		return "this server takes no forwarding", nil
 	default:
 		return "", fmt.Errorf("unsupported software type %q for Velocity forwarding", s.Type)
 	}
+}
+
+// renewForwardingSecret puts the current secret into the config files of a custom jar that already have Velocity forwarding on.
+func renewForwardingSecret(dataDir, secret string) (string, error) {
+	var renewed []string
+	for _, c := range []struct{ file, parent, section string }{
+		{"config/paper-global.yml", "proxies", "velocity"},
+		{"paper.yml", "settings", "velocity-support"},
+		{"config/proxy-compatible-forge.toml", "", "forwarding"},
+	} {
+		changed, err := renewSecretIn(filepath.Join(dataDir, c.file), c.parent, c.section, secret)
+		if err != nil {
+			return "", err
+		}
+		if changed {
+			renewed = append(renewed, c.file)
+		}
+	}
+	if len(renewed) == 0 {
+		return "this custom jar has no Velocity forwarding secret to renew", nil
+	}
+	return "renewed the forwarding secret in " + strings.Join(renewed, ", "), nil
+}
+
+// renewSecretIn leaves a file alone that is missing, unreadable, has forwarding off or already holds the secret.
+func renewSecretIn(path, parent, section, secret string) (bool, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, nil
+	}
+	isTOML := strings.HasSuffix(path, ".toml")
+	root := map[string]any{}
+	if isTOML {
+		_, err = toml.Decode(string(raw), &root)
+	} else {
+		err = yaml.Unmarshal(raw, &root, exactNumbers)
+	}
+	if err != nil {
+		return false, nil
+	}
+	node := root
+	if parent != "" {
+		node, _ = root[parent].(map[string]any)
+	}
+	velocity, _ := node[section].(map[string]any)
+	if on, _ := velocity["enabled"].(bool); !on || velocity["secret"] == secret {
+		return false, nil
+	}
+	velocity["secret"] = secret
+	if !isTOML {
+		out, err := yaml.Marshal(root)
+		if err != nil {
+			return false, fmt.Errorf("marshal %s: %w", path, err)
+		}
+		return true, writeFileMode(path, out)
+	}
+	var buf strings.Builder
+	if err := toml.NewEncoder(&buf).Encode(root); err != nil {
+		return false, fmt.Errorf("encode %s: %w", path, err)
+	}
+	return true, writeFileMode(path, []byte(buf.String()))
 }
 
 // readYAMLMap is the YAML mapping at path, empty when the file is missing or holds an empty document.
@@ -219,13 +358,19 @@ func readYAMLMap(path string) (map[string]any, error) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	var root map[string]any
-	if err := yaml.Unmarshal(raw, &root); err != nil {
+	if err := yaml.Unmarshal(raw, &root, exactNumbers); err != nil {
 		return nil, fmt.Errorf("parse existing %s: %w: %v", path, errBrokenYAML, err)
 	}
 	if root == nil {
 		root = map[string]any{}
 	}
 	return root, nil
+}
+
+// exactNumbers keeps every digit of the owner's numbers, such as 64-bit seeds.
+func exactNumbers(d *json.Decoder) *json.Decoder {
+	d.UseNumber()
+	return d
 }
 
 var errBrokenYAML = errors.New("not valid YAML")
@@ -240,11 +385,15 @@ func readOrSetAsideYAML(path, secret string) (map[string]any, error) {
 	if readErr != nil {
 		return nil, fmt.Errorf("read %s: %w", path, readErr)
 	}
+	return map[string]any{}, setAside(path, secret, raw, err)
+}
+
+func setAside(path, secret string, raw []byte, cause error) error {
 	if err := writeFileMode(path+".invalid", []byte(strings.ReplaceAll(string(raw), secret, ""))); err != nil {
-		return nil, err
+		return err
 	}
-	fmt.Fprintf(os.Stderr, "felis init-forwarding: %v; moved it to %s.invalid and wrote a fresh file\n", err, filepath.Base(path))
-	return map[string]any{}, nil
+	fmt.Fprintf(os.Stderr, "felis init-forwarding: %v; moved it to %s.invalid and wrote a fresh file\n", cause, filepath.Base(path))
+	return nil
 }
 
 // writeLegacyPaperYML merges settings.velocity-support into paper.yml, where Paper 1.13 to 1.18 keep it.
@@ -275,7 +424,10 @@ func writePCFConfig(dataDir, secret string) error {
 	root := map[string]any{}
 	if existing, err := os.ReadFile(path); err == nil {
 		if _, err := toml.Decode(string(existing), &root); err != nil {
-			return fmt.Errorf("parse existing %s: %w", path, err)
+			if err := setAside(path, secret, existing, fmt.Errorf("parse existing %s: %w", path, err)); err != nil {
+				return err
+			}
+			root = map[string]any{}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/build"
@@ -97,7 +98,28 @@ func (a *API) resolveManagedSoftware(ctx context.Context, req softwareRequest, s
 	return s, nil
 }
 
-func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alpha1.SoftwareSpec, string, error) {
+// pinRuntime keeps currentImage when it is the same runtime and the registry cannot be asked for a newer one.
+func (a *API) pinRuntime(ctx context.Context, java int, currentImage string) (string, error) {
+	ref := build.RuntimeImageRef(a.RuntimeRegistry, java)
+	if ref == "" {
+		return "", errSoftwareUnavailable
+	}
+	image, err := a.pinImage(ctx, ref)
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) {
+		return image, err
+	}
+	switch {
+	case apiErr.code == "registry_unavailable" && strings.HasPrefix(currentImage, ref+"@"):
+		return currentImage, nil
+	case apiErr.code == "image_not_in_registry":
+		return "", newError(http.StatusServiceUnavailable, "runtime_unavailable",
+			"the Java %d runtime has not been copied into the platform registry yet; the first copy after installation takes a few minutes, and if it persists, run `sudo felis mirror-build-tools` on the host", java)
+	}
+	return "", err
+}
+
+func (a *API) resolveSoftware(ctx context.Context, req softwareRequest, currentImage string) (*v1alpha1.SoftwareSpec, string, error) {
 	if a.Software == nil || a.RuntimeRegistry == "" {
 		return nil, "", errSoftwareUnavailable
 	}
@@ -121,17 +143,8 @@ func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alph
 			return nil, "", err
 		}
 	}
-	ref := build.RuntimeImageRef(a.RuntimeRegistry, s.Java)
-	if ref == "" {
-		return nil, "", errSoftwareUnavailable
-	}
-	image, err := a.pinImage(ctx, ref)
+	image, err := a.pinRuntime(ctx, s.Java, currentImage)
 	if err != nil {
-		var apiErr *apiError
-		if errors.As(err, &apiErr) && apiErr.code == "image_not_in_registry" {
-			return nil, "", newError(http.StatusServiceUnavailable, "runtime_unavailable",
-				"the Java %d runtime has not been copied into the platform registry yet; the first copy after installation takes a few minutes, and if it persists, run `felis mirror-build-tools` on the host", s.Java)
-		}
 		return nil, "", err
 	}
 	return &v1alpha1.SoftwareSpec{

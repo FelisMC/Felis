@@ -38,7 +38,7 @@ type StartupEnvVar struct {
 	Value string `json:"value"`
 }
 
-// settingsBase holds the lists an edit started from; a stored list that differs by now refuses the edit.
+// settingsBase holds the lists an edit started from; a stored list that is by now neither that one nor the wanted one refuses the edit.
 type settingsBase struct {
 	JavaFlags    *[]string             `json:"java_flags,omitempty"`
 	Args         *[]string             `json:"args,omitempty"`
@@ -47,19 +47,21 @@ type settingsBase struct {
 	ExtraPorts   *[]v1alpha1.ExtraPort `json:"extraPorts,omitempty"`
 }
 
-func (b *settingsBase) matches(spec *v1alpha1.MinecraftServerSpec) bool {
-	return b == nil || sameList(b.JavaFlags, spec.JavaFlags) && sameList(b.Args, spec.Args) &&
-		sameList(b.Env, userStartupEnv(spec.Env)) && sameStopCommands(b.StopCommands, spec.Lifecycle.StopCommands) &&
-		sameList(b.ExtraPorts, spec.ExtraPorts)
+func (b *settingsBase) matches(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch) bool {
+	return b == nil || listMatches(spec.JavaFlags, b.JavaFlags, p.JavaFlags) && listMatches(spec.Args, b.Args, p.Args) &&
+		listMatches(userStartupEnv(spec.Env), b.Env, p.Env) &&
+		stopCommandsMatch(spec.Lifecycle.StopCommands, b.StopCommands, p.StopCommands) &&
+		listMatches(spec.ExtraPorts, b.ExtraPorts, p.ExtraPorts)
 }
 
-func sameList[T comparable](base *[]T, stored []T) bool {
-	return base == nil || slices.Equal(*base, stored)
+func listMatches[T comparable](stored []T, base, wanted *[]T) bool {
+	return base == nil || slices.Equal(*base, stored) || wanted != nil && slices.Equal(*wanted, stored)
 }
 
-// sameStopCommands also accepts the list as it was typed before normalization.
-func sameStopCommands(base *[]string, stored []string) bool {
-	return sameList(base, stored) || slices.Equal(normalizeStopCommands(*base), stored)
+// stopCommandsMatch also accepts the lists as they were typed before normalization.
+func stopCommandsMatch(stored []string, base, wanted *[]string) bool {
+	return listMatches(stored, base, wanted) || slices.Equal(normalizeStopCommands(*base), stored) ||
+		wanted != nil && slices.Equal(normalizeStopCommands(*wanted), stored)
 }
 
 // normalizeStopCommands leaves an invalid command unchanged so that validateStartupSettings refuses it.

@@ -1,6 +1,7 @@
 package software
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha1"
 	"encoding/json"
@@ -75,6 +76,54 @@ func TestOlderForgeDoesNotStartTheNewerOne(t *testing.T) {
 	}
 	if launch.Jar != "forge-1.16.5-36.2.34.jar" || len(launch.Args) != 0 {
 		t.Fatalf("launch = %+v, want the 1.16.5 jar", launch)
+	}
+}
+
+func fabricModJar(t *testing.T, id string) string {
+	t.Helper()
+	var jar strings.Builder
+	zw := zip.NewWriter(&jar)
+	w, err := zw.Create("fabric.mod.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(w, `{"id":%q}`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return jar.String()
+}
+
+func TestCustomJarFromAnEarlierReleaseKeepsWorkingForwarding(t *testing.T) {
+	const (
+		proxyLite = "mods/felis-managed-FabricProxy-Lite-2.9.0.jar"
+		fabricAPI = "mods/felis-managed-fabric-api-0.119.2+1.21.4.jar"
+	)
+	custom := Spec{Type: Custom, Jar: "fabric-launcher.jar", Java: 21}
+	record, err := json.Marshal(Record{Format: PlanFormat, Plan: Plan{Format: PlanFormat, Spec: custom}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for secret, kept := range map[string]bool{"": false, "set-by-hand": true} {
+		dir := writeWorld(t, map[string]string{
+			custom.Jar:                     "launcher",
+			RecordPath:                     string(record),
+			proxyLite:                      fabricModJar(t, "fabricproxy-lite"),
+			fabricAPI:                      fabricModJar(t, "fabric-api"),
+			"config/FabricProxy-Lite.toml": fmt.Sprintf("hackOnlineMode = true\nsecret = %q\n", secret),
+		})
+		if _, err := (&Installer{DataDir: dir, Fetch: noDownloads{}}).Install(t.Context(), custom); err != nil {
+			t.Fatal(err)
+		}
+		files := readWorld(t, dir)
+		if _, has := files[proxyLite]; has != kept {
+			t.Errorf("secret %q: FabricProxy-Lite present %v, want %v", secret, has, kept)
+		}
+		if _, has := files[fabricAPI]; !has {
+			t.Errorf("secret %q: Fabric API is gone, which other mods need", secret)
+		}
 	}
 }
 

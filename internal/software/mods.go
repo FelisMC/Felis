@@ -7,7 +7,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// JarModIDs returns none for unreadable or non-mod jars; it only prevents duplicate managed forwarding mods.
+// JarModIDs returns none for unreadable or non-mod jars.
 func JarModIDs(jarPath string) []string {
 	zr, err := zip.OpenReader(jarPath)
 	if err != nil {

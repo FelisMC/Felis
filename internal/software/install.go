@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/safeopen"
+	"github.com/BurntSushi/toml"
 )
 
 // Fetcher succeeds only when dest matches the requested digest.
@@ -82,13 +84,13 @@ func (in *Installer) Install(ctx context.Context, s Spec) (*Launch, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	if s.Type == Custom {
-		return in.installCustom(s)
-	}
 	prev, err := ReadRecord(in.DataDir)
 	if err != nil {
 		in.logf("felis install-server: ignoring an unreadable installation record: %v", err)
 		prev = nil
+	}
+	if s.Type == Custom {
+		return in.installCustom(s, prev)
 	}
 	var plan *Plan
 	reuse := prev != nil && prev.Format == PlanFormat && prev.Plan.Format == PlanFormat && prev.Plan.Spec.Key() == s.Key()
@@ -147,7 +149,7 @@ func (in *Installer) Install(ctx context.Context, s Spec) (*Launch, error) {
 	return &launch, nil
 }
 
-func (in *Installer) installCustom(s Spec) (*Launch, error) {
+func (in *Installer) installCustom(s Spec, prev *Record) (*Launch, error) {
 	st, err := os.Stat(in.abs(s.Jar))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("software: the custom jar %s is not in the server's files yet; upload it, then start the server", s.Jar)
@@ -158,6 +160,7 @@ func (in *Installer) installCustom(s Spec) (*Launch, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("software: the custom jar %s is not a regular file", s.Jar)
 	}
+	in.removeProxyLite()
 	launch := Launch{Jar: s.Jar, GameArgs: []string{"nogui"}}
 	rec := Record{Format: PlanFormat, Plan: Plan{Format: PlanFormat, Spec: s, Launch: launch}, Launch: launch, InstalledAt: time.Now().UTC()}
 	if err := in.stageRecord(rec); err != nil {
@@ -166,7 +169,35 @@ func (in *Installer) installCustom(s Spec) (*Launch, error) {
 	if err := in.commitRecord(); err != nil {
 		return nil, err
 	}
+	if prev != nil {
+		in.removeStale(prev.Plan, rec.Plan)
+	}
 	return &launch, nil
+}
+
+// proxyLiteConfig is where an owner gives FabricProxy-Lite the forwarding secret by hand.
+const proxyLiteConfig = "config/FabricProxy-Lite.toml"
+
+// removeProxyLite removes the managed FabricProxy-Lite, which turns every player away without a secret; Fabric API stays for the other mods.
+func (in *Installer) removeProxyLite() {
+	var config struct {
+		Secret string `toml:"secret"`
+	}
+	_, err := toml.DecodeFile(in.abs(proxyLiteConfig), &config)
+	if config.Secret != "" || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	jars, _ := filepath.Glob(in.abs(path.Join(ModsDir, ManagedPrefix+"*.jar")))
+	for _, jar := range jars {
+		if !slices.Contains(JarModIDs(jar), proxyLiteID) {
+			continue
+		}
+		if err := os.Remove(jar); err != nil {
+			in.logf("felis install-server: %s could not be removed: %v", filepath.Base(jar), err)
+			continue
+		}
+		in.logf("felis install-server: removed %s, because a custom jar does not receive the forwarding secret", filepath.Base(jar))
+	}
 }
 
 func (in *Installer) ensure(ctx context.Context, f File) error {
@@ -236,12 +267,16 @@ func (in *Installer) runForgeInstaller(ctx context.Context, plan *Plan, installe
 	if err := in.ensure(ctx, inst.Jar); err != nil {
 		return Launch{}, err
 	}
+	libs, serverJar, err := ForgeLibraries(in.abs(inst.Jar.Path), plan.Spec.MinecraftVersion)
 	if installed != nil && in.launchPresent(*installed) && (installed.Jar != "" || argsNameVersion(installed.Args, inst.Version)) {
+		if err != nil {
+			in.logf("felis install-server: the libraries could not be checked: %v", err)
+		}
+		in.placeLibraries(ctx, libs)
 		l := *installed
 		l.JVMArgs = plan.Launch.JVMArgs
 		return l, nil
 	}
-	libs, serverJar, err := ForgeLibraries(in.abs(inst.Jar.Path), plan.Spec.MinecraftVersion)
 	if err != nil {
 		return Launch{}, err
 	}
@@ -252,11 +287,7 @@ func (in *Installer) runForgeInstaller(ctx context.Context, plan *Plan, installe
 			in.logf("felis install-server: the vanilla jar could not be placed ahead (the installer will download it): %v", err)
 		}
 	}
-	for _, f := range libs {
-		if err := in.ensure(ctx, f); err != nil {
-			in.logf("felis install-server: a library could not be placed ahead (the installer will download it): %v", err)
-		}
-	}
+	in.placeLibraries(ctx, libs)
 	timeout := in.InstallerTimeout
 	if timeout <= 0 {
 		timeout = 20 * time.Minute
@@ -282,6 +313,15 @@ func (in *Installer) runForgeInstaller(ctx context.Context, plan *Plan, installe
 	}
 	l.JVMArgs = plan.Launch.JVMArgs
 	return l, nil
+}
+
+// placeLibraries fetches the loader's libraries that are missing or damaged; the installer or the server reports one that stays so.
+func (in *Installer) placeLibraries(ctx context.Context, libs []File) {
+	for _, f := range libs {
+		if err := in.ensure(ctx, f); err != nil {
+			in.logf("felis install-server: a library could not be put in place: %v", err)
+		}
+	}
 }
 
 func (in *Installer) launchPresent(l Launch) bool {
@@ -356,8 +396,15 @@ func (in *Installer) removeStale(old, cur Plan) {
 	for _, f := range cur.Files {
 		keep[f.Path] = true
 	}
+	// A custom jar may load any library, and so may a loader whose installer does not list them.
+	keepLibraries := cur.Spec.Type == Custom
 	if cur.Installer != nil {
 		keep[cur.Installer.Jar.Path] = true
+		libs, _, err := ForgeLibraries(in.abs(cur.Installer.Jar.Path), cur.Spec.MinecraftVersion)
+		keepLibraries = err != nil || len(libs) == 0
+		for _, f := range libs {
+			keep[f.Path] = true
+		}
 	}
 	stale := append([]File{}, old.Files...)
 	if old.Installer != nil {
@@ -367,7 +414,7 @@ func (in *Installer) removeStale(old, cur Plan) {
 		if keep[f.Path] || safeRel(f.Path) != nil {
 			continue
 		}
-		if strings.HasPrefix(f.Path, ManagedDir+"/") || strings.HasPrefix(f.Path, LibrariesDir+"/") {
+		if strings.HasPrefix(f.Path, ManagedDir+"/") || !keepLibraries && strings.HasPrefix(f.Path, LibrariesDir+"/") {
 			_ = os.Remove(in.abs(f.Path))
 		}
 	}

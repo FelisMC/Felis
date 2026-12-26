@@ -379,13 +379,16 @@ func embeddedFile(p, content string) File {
 	return File{Path: p, Content: content, Digest: Digest{Algo: SHA256, Hex: hex.EncodeToString(sum[:])}}
 }
 
-// log4jRelease returns the release whose Log4j a weekly snapshot ships, taken from the libraries in Mojang's version files.
+// log4jRelease returns the release whose Log4j a snapshot or pre-release ships, taken from the libraries in Mojang's version files.
 func log4jRelease(mc string) string {
+	switch mc {
+	case "1.RV-Pre1":
+		return "1.9"
+	case "1.18.1-pre1", "1.18.1-rc1", "1.18.1-rc2":
+		return "1.18"
+	}
 	var year, week int
 	if _, err := fmt.Sscanf(mc, "%2dw%2d", &year, &week); err != nil {
-		if mc == "1.RV-Pre1" {
-			return "1.9"
-		}
 		return mc
 	}
 	switch at := year*100 + week; {
@@ -459,6 +462,8 @@ const (
 	ModrinthPCF              = "vDyrHl8l"
 )
 
+const proxyLiteID = "fabricproxy-lite"
+
 type forwardingMod struct {
 	project string
 	loader  string
@@ -468,10 +473,10 @@ type forwardingMod struct {
 func forwardingModsFor(t Type) []forwardingMod {
 	switch t {
 	case Fabric:
-		return []forwardingMod{{ModrinthFabricProxyLite, "fabric", "fabricproxy-lite"}, {ModrinthFabricAPI, "fabric", "fabric-api"}}
+		return []forwardingMod{{ModrinthFabricProxyLite, "fabric", proxyLiteID}, {ModrinthFabricAPI, "fabric", "fabric-api"}}
 	case Quilt:
 		// Quilt uses Quilted Fabric API because Fabric API may require a newer Fabric loader than Quilt provides.
-		return []forwardingMod{{ModrinthFabricProxyLite, "fabric", "fabricproxy-lite"}, {ModrinthQuiltedFabricAPI, "quilt", "quilted_fabric_api"}}
+		return []forwardingMod{{ModrinthFabricProxyLite, "fabric", proxyLiteID}, {ModrinthQuiltedFabricAPI, "quilt", "quilted_fabric_api"}}
 	case Forge:
 		return []forwardingMod{{ModrinthPCF, "forge", "pcf"}}
 	case NeoForge:

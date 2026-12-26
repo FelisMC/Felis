@@ -74,6 +74,11 @@ func cmdInstallServer(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis install-server: %v\n", err)
 		return 2
 	}
+	// Before levelName, because a lost world name would send the game into a new world.
+	if err := restoreSettings(*dataDir, stdout); err != nil {
+		fmt.Fprintf(stderr, "felis install-server: %v\n", err)
+		return 1
+	}
 	java, _ := javaBinary()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -185,7 +190,7 @@ func cmdLaunch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "felis launch: WARNING: Paper %s build %s is open to Log4Shell (CVE-2021-44228), which lets players run code on the server; change the server software to a newer build\n",
 			spec.MinecraftVersion, spec.Build)
 	}
-	fmt.Fprintf(stdout, "felis launch: starting %s %s on Java %d\n", spec.Type, spec.MinecraftVersion, spec.Java)
+	fmt.Fprintf(stdout, software.LaunchLine+"%s %s on Java %d\n", spec.Type, spec.MinecraftVersion, spec.Java)
 	if err := syscall.Exec(java, argv, env); err != nil {
 		fmt.Fprintf(stderr, "felis launch: exec java: %v\n", err)
 		return 1

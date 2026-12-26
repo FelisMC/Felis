@@ -61,7 +61,8 @@ const (
 	DefaultParallel     = 4
 	DefaultPerSource    = 2
 	DefaultSlotWait     = 10 * time.Second
-	DefaultTimeout      = 15 * time.Minute
+	// DefaultTimeout is the limit for transfers that keep moving; DefaultIdleTimeout ends stalled ones.
+	DefaultTimeout = 2 * time.Hour
 )
 
 type Cache struct {
@@ -87,6 +88,9 @@ type Cache struct {
 	calls       map[string]*call
 	sourceSlots map[string]int
 	slots       chan struct{}
+	// verified names the blobs whose content was hashed since the start; guarded by mu.
+	verified map[string]bool
+	verifyMu sync.Mutex
 }
 
 type call struct {
@@ -125,6 +129,7 @@ func (c *Cache) Init() error {
 		c.slots = make(chan struct{}, n)
 		c.calls = map[string]*call{}
 		c.sourceSlots = map[string]int{}
+		c.verified = map[string]bool{}
 	})
 	return c.initErr
 }
@@ -163,10 +168,68 @@ func (c *Cache) lookup(d software.Digest) string {
 			return ""
 		}
 	}
-	if _, err := os.Stat(c.blobPath(sum)); err != nil {
+	if !c.intact(sum) {
 		return ""
 	}
 	return sum
+}
+
+// intact reports whether a stored blob still has the content it is named after, and deletes a damaged one.
+func (c *Cache) intact(sum string) bool {
+	path := c.blobPath(sum)
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	if c.isVerified(sum) {
+		return true
+	}
+	c.verifyMu.Lock()
+	defer c.verifyMu.Unlock()
+	if c.isVerified(sum) {
+		return true
+	}
+	got, err := sha256File(path)
+	if err != nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if got == sum || c.verified[sum] {
+		c.verified[sum] = true
+		return true
+	}
+	c.discard(path, info.Size())
+	c.logger().Warn("damaged artifact deleted", "sha256", sum, "bytes", info.Size())
+	return false
+}
+
+func (c *Cache) isVerified(sum string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.verified[sum]
+}
+
+func sha256File(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// discard deletes a blob and returns its bytes to the budget; the caller holds mu.
+func (c *Cache) discard(path string, size int64) bool {
+	if os.Remove(path) != nil {
+		return false
+	}
+	c.total -= size
+	return true
 }
 
 // ServeHTTP handles /healthz and digest-verified GET /v1/fetch downloads.
@@ -412,6 +475,9 @@ func (c *Cache) fetch(ctx context.Context, src string, d software.Digest) (strin
 		writers = append(writers, h)
 	}
 	n, err := io.Copy(io.MultiWriter(writers...), io.LimitReader(idle, maxFile+1))
+	if err == nil {
+		err = tmp.Sync()
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -429,7 +495,7 @@ func (c *Cache) fetch(ctx context.Context, src string, d software.Digest) (strin
 		return "", software.ErrDigestMismatch
 	}
 	sum := sums[software.SHA256]
-	if err := c.place(tmp.Name(), c.blobPath(sum), n); err != nil {
+	if err := c.place(tmp.Name(), sum, n); err != nil {
 		return "", err
 	}
 	for algo, v := range sums {
@@ -445,12 +511,16 @@ func (c *Cache) fetch(ctx context.Context, src string, d software.Digest) (strin
 	return sum, nil
 }
 
-// place moves a verified download of n bytes to dest unless another download already put the same blob there.
-func (c *Cache) place(tmp, dest string, n int64) error {
+// place stores a verified download of n bytes as the blob sum unless an intact copy is already there.
+func (c *Cache) place(tmp, sum string, n int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, err := os.Stat(dest); err == nil {
-		return nil
+	dest := c.blobPath(sum)
+	if info, err := os.Stat(dest); err == nil {
+		if c.verified[sum] {
+			return nil
+		}
+		c.discard(dest, info.Size())
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
@@ -462,6 +532,7 @@ func (c *Cache) place(tmp, dest string, n int64) error {
 		c.total -= n
 		return err
 	}
+	c.verified[sum] = true
 	return nil
 }
 
@@ -491,8 +562,7 @@ func (c *Cache) reserve(n int64) error {
 		if c.total <= c.MaxBytes {
 			break
 		}
-		if os.Remove(b.path) == nil {
-			c.total -= b.size
+		if c.discard(b.path, b.size) {
 			c.logger().Info("artifact evicted", "path", filepath.Base(b.path), "bytes", b.size)
 		}
 	}

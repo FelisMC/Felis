@@ -518,6 +518,10 @@ func (r *Resolver) neoForgeVersions(ctx context.Context) ([]string, error) {
 
 // NeoForge versions map 21.4.x to Minecraft 1.21.4; year-based versions preserve the full game version and omit a zero patch.
 func neoForgeMinecraft(v string) (string, bool) {
+	// Builds such as 26.1.0.0-alpha.1+snapshot-1 run a snapshot instead of the release in their number.
+	if strings.Contains(v, "+") {
+		return "", false
+	}
 	base, _, _ := strings.Cut(v, "-")
 	f := strings.Split(base, ".")
 	nums := make([]int, len(f))
