@@ -56,10 +56,10 @@ func (p *PGRepo) AddLoginEmailOTP(ctx context.Context, id, userID, email, codeHa
 	return tx.Commit()
 }
 
-func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time) (string, error) {
+func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time, keep KeptAccess) (string, int, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer tx.Rollback()
 
@@ -76,24 +76,24 @@ func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash s
 		 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
 		userID, purpose).Scan(&id, &email, &storedHash, &attempts, &expiresAt); {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", ErrOTPInvalid
+		return "", 0, ErrOTPInvalid
 	case err != nil:
-		return "", err
+		return "", 0, err
 	}
 
 	if !expiresAt.After(now) {
-		return "", ErrOTPInvalid
+		return "", 0, ErrOTPInvalid
 	}
 	if until, err := otpLockedUntil(ctx, tx, userID, purpose, now, rowLockUpdate); err != nil {
-		return "", err
+		return "", 0, err
 	} else if !until.IsZero() {
-		return "", &OTPAccountLockedError{Until: until}
+		return "", 0, &OTPAccountLockedError{Until: until}
 	}
 	if attempts >= otpMaxAttempts {
-		return "", ErrOTPLocked
+		return "", 0, ErrOTPLocked
 	}
 	if subtle.ConstantTimeCompare([]byte(storedHash), []byte(codeHash)) != 1 {
-		return "", chargeOTPMismatch(ctx, tx, userID, purpose, purpose, now)
+		return "", 0, chargeOTPMismatch(ctx, tx, userID, purpose, purpose, now)
 	}
 
 	// users_verified_email_unique catches the cross-user race that passes this check.
@@ -102,28 +102,52 @@ func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash s
 		`SELECT EXISTS (SELECT 1 FROM users
 		 WHERE lower(email) = lower($1) AND email_verified = true AND id <> $2)`,
 		email, userID).Scan(&taken); err != nil {
-		return "", fmt.Errorf("check verified-email uniqueness: %w", err)
+		return "", 0, fmt.Errorf("check verified-email uniqueness: %w", err)
 	}
 	if taken {
-		return "", ErrEmailTaken
+		return "", 0, ErrEmailTaken
 	}
 
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE email_otps SET consumed_at = $2 WHERE id = $1`, id, now); err != nil {
-		return "", fmt.Errorf("consume otp: %w", err)
+		return "", 0, fmt.Errorf("consume otp: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE users SET email = $2, email_verified = true WHERE id = $1`, userID, email); err != nil {
+	var replaces bool
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT email_verified AND lower(COALESCE(email, '')) <> lower($2) FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+		userID, email).Scan(&replaces); {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", 0, ErrOTPInvalid
+	case err != nil:
+		return "", 0, fmt.Errorf("read the address to replace: %w", err)
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE users SET email = $2, email_verified = true
+		 WHERE id = $1 AND NOT disabled AND deleted_at IS NULL`, userID, email)
+	if err != nil {
 		// The unique index rejected a concurrent verify; the rollback keeps the code live.
 		if isUniqueViolation(err) {
-			return "", ErrEmailTaken
+			return "", 0, ErrEmailTaken
 		}
-		return "", fmt.Errorf("mark email verified: %w", err)
+		return "", 0, fmt.Errorf("mark email verified: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return "", 0, err
+	}
+	if n == 0 {
+		return "", 0, ErrOTPInvalid
+	}
+	ended := 0
+	if replaces {
+		if ended, err = revokeOtherAccessTx(ctx, tx, userID, keep); err != nil {
+			return "", 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return email, nil
+	return email, ended, nil
 }
 
 // ConsumeLoginEmailOTP locks all live codes, charges mismatches to every eligible code and the account, and consumes all on a match.
@@ -137,6 +161,7 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, devi
 	rows, err := tx.QueryContext(ctx,
 		`SELECT code_hash, attempts FROM email_otps
 		 WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL AND expires_at > $3
+		   AND lower(email) = (SELECT lower(email) FROM users WHERE id = $1)
 		 FOR UPDATE`,
 		userID, purpose, now)
 	if err != nil {
@@ -221,7 +246,7 @@ func otpLockedUntil(ctx context.Context, q rowQuerier, userID, budget string, no
 
 func otpLockEnd(windowStart time.Time, failures int, now time.Time) time.Time {
 	end := windowStart.Add(otpFailureWindow)
-	if failures < otpFailureBudget || !end.After(now) {
+	if failures < otpFailureBudget || !end.After(now) || windowStart.After(now.Add(factorClockTolerance)) {
 		return time.Time{}
 	}
 	return end
@@ -244,12 +269,12 @@ func chargeOTPMismatch(ctx context.Context, tx *sql.Tx, userID, purpose, budget 
 		`INSERT INTO otp_failure_windows (user_id, purpose, window_start, failures)
 		 VALUES ($1, $2, $3, 1)
 		 ON CONFLICT (user_id, purpose) DO UPDATE SET
-		   failures = CASE WHEN otp_failure_windows.window_start + $4 * interval '1 second' <= $3
+		   failures = CASE WHEN otp_failure_windows.window_start + $4 * interval '1 second' <= $3 OR otp_failure_windows.window_start > $5
 		                   THEN 1 ELSE otp_failure_windows.failures + 1 END,
-		   window_start = CASE WHEN otp_failure_windows.window_start + $4 * interval '1 second' <= $3
+		   window_start = CASE WHEN otp_failure_windows.window_start + $4 * interval '1 second' <= $3 OR otp_failure_windows.window_start > $5
 		                   THEN $3 ELSE otp_failure_windows.window_start END
 		 RETURNING window_start, failures`,
-		userID, budget, now, int64(otpFailureWindow/time.Second)).Scan(&start, &failures); err != nil {
+		userID, budget, now, int64(otpFailureWindow/time.Second), now.Add(factorClockTolerance)).Scan(&start, &failures); err != nil {
 		return fmt.Errorf("charge otp failure budget: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -38,9 +38,8 @@ func (a *API) noteOTPLock(r *http.Request, err error, userID, purpose, deviceID 
 	log.Printf("auth: %s codes for user %s locked until %s after %d wrong codes (request_id=%s)",
 		purpose, userID, lock.Until.UTC().Format(time.RFC3339), otpFailureBudget, requestIDFromContext(r.Context()))
 
-	ctx := r.Context()
 	actor := userID
-	u, uerr := a.Repo.UserByID(ctx, userID)
+	u, uerr := a.Repo.UserByID(context.WithoutCancel(r.Context()), userID)
 	if uerr == nil && u.Username != "" {
 		actor = u.Username
 	}
@@ -50,26 +49,11 @@ func (a *API) noteOTPLock(r *http.Request, err error, userID, purpose, deviceID 
 	a.auditEntry(r, AuditEntry{Actor: actor, ActorUserID: userID, Action: "auth.otp.locked", Payload: payload})
 
 	door, notify := otpDoorName[purpose]
-	if !notify || uerr != nil || u.Email == "" {
-		return
-	}
-	sender, ok := a.mailer(r.Context()).(noticeSender)
-	if !ok {
-		log.Printf("auth: no notice mailer; user %s was not told their %s is locked", userID, purpose)
-		return
-	}
-	if ok, _ := a.mailGate().take(mailGateKey); !ok {
-		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
-		log.Printf("auth: mail budget spent; user %s was not told their %s is locked", userID, purpose)
+	if !notify || uerr != nil {
 		return
 	}
 	subject, body := otpLockNotice(door, otpLockScope(deviceID), lock.Until)
-	if err := sender.SendNotice(ctx, u.Email, subject, body); err != nil {
-		metrics.MailTotal.WithLabelValues("notice", "failed").Inc()
-		log.Printf("auth: otp lock notice to user %s failed: %v", userID, err)
-		return
-	}
-	metrics.MailTotal.WithLabelValues("notice", "sent").Inc()
+	a.notifyAccountChange(r, u.Email, subject, body)
 }
 
 // otpLockScope names the browsers a lock covers, in Chinese and English.

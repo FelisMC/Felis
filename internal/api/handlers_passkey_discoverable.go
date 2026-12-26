@@ -18,9 +18,7 @@ var errTooManyChallenges = newError(http.StatusTooManyRequests, "too_many_challe
 
 // handlePasskeyLoginDiscoverableBegin requires JSON Content-Type for CSRF protection, despite having no request body.
 func (a *API) handlePasskeyLoginDiscoverableBegin(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if a.Passkey == nil {
@@ -84,8 +82,7 @@ func (a *API) resolveDiscoverableAccount(ctx context.Context, userHandle []byte)
 
 // handlePasskeyLoginDiscoverableFinish mints a session for the verified userHandle and returns uniform rejection responses.
 func (a *API) handlePasskeyLoginDiscoverableFinish(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if a.Passkey == nil {

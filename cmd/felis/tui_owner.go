@@ -31,7 +31,8 @@ const (
 	owOverride
 	owCode // typing the recovery code mailed to the named admin
 	owProvision
-	owWorking
+	owSending
+	owProvisioning
 	owDone
 )
 
@@ -163,12 +164,12 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
-		if m.step == owWorking {
-			var cmd tea.Cmd
-			m.sp, cmd = m.sp.Update(msg)
-			return m, cmd
+		if m.step != owSending && m.step != owProvisioning {
+			return m, nil
 		}
-		return m, nil
+		var cmd tea.Cmd
+		m.sp, cmd = m.sp.Update(msg)
+		return m, cmd
 
 	case tea.KeyPressMsg:
 		if handled, model, cmd := m.handleKey(msg); handled {
@@ -198,11 +199,19 @@ func (m *ownerModel) handleKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
 			return true, m, m.ownerResultCmd()
 		}
 		return true, m, nil
-	case owWorking:
+	case owSending:
 		if key == "ctrl+c" {
 			return true, m, tea.Quit
 		}
 		return true, m, nil
+	case owProvisioning:
+		if key != "ctrl+c" {
+			return true, m, nil
+		}
+		if m.operation == bgAddOperator {
+			return true, m, ownerFailCmd(errOperatorInterrupted)
+		}
+		return true, m, ownerFailCmd(errConsoleInterrupted)
 	default: // form steps — intercept cancel/back, let huh handle the rest
 		switch key {
 		case "ctrl+c":
@@ -224,7 +233,7 @@ func (m *ownerModel) onFormComplete() (tea.Model, tea.Cmd) {
 	switch m.step {
 	case owAuth:
 		m.attempt = strings.TrimSpace(m.authUser)
-		m.step = owWorking
+		m.step = owSending
 		m.working = "Sending a recovery code…"
 		user, rc, osUser, op := m.authUser, m.recovery, m.osUser, m.operation
 		return m, tea.Batch(m.sp.Tick, func() tea.Msg {
@@ -260,7 +269,7 @@ func (m *ownerModel) onFormComplete() (tea.Model, tea.Cmd) {
 		return m.proceedAsRoot()
 	case owProvision:
 		m.username = strings.TrimSpace(m.ownerUser)
-		m.step = owWorking
+		m.step = owProvisioning
 		m.working = "Provisioning " + m.subject() + " account…"
 		return m, tea.Batch(m.sp.Tick, m.provisionCmd())
 	}
@@ -420,6 +429,7 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 	}
 	emailHint := "optional"
 	if m.operation != bgAddOperator && (m.mode == modeRecovery || m.mode == modeRootOverride) {
+		desc += "\n\nAn existing Owner loses the password, the authenticator app, all sessions, API keys and remembered devices, and receives a one-time sign-in link."
 		emailHint = "leave empty to keep the current address"
 	}
 	if m.operation == bgAddOperator {
@@ -481,7 +491,7 @@ func (m *ownerModel) View() tea.View { return tea.NewView(m.content()) }
 
 func (m *ownerModel) content() string {
 	switch m.step {
-	case owWorking:
+	case owSending, owProvisioning:
 		return tuiBusy(m.sp, m.working)
 	case owDone:
 		return m.doneView()

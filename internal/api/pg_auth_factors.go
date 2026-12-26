@@ -45,8 +45,16 @@ func (r *PGRepo) GetTOTP(ctx context.Context, userID string) (TOTPRecord, error)
 	return rec, nil
 }
 
-func (r *PGRepo) ConfirmTOTP(ctx context.Context, userID string, secretEnc []byte, step int64, now time.Time) error {
-	res, err := r.db.ExecContext(ctx, `
+func (r *PGRepo) ConfirmTOTP(ctx context.Context, userID string, secretEnc []byte, step int64, now time.Time, keep *KeptAccess) (int, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockAccountTx(ctx, tx, userID); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `
 		UPDATE user_totp
 		   SET secret_enc = $2,
 		       pending = false,
@@ -57,16 +65,23 @@ func (r *PGRepo) ConfirmTOTP(ctx context.Context, userID string, secretEnc []byt
 		 WHERE user_id = $1 AND CASE WHEN pending THEN secret_enc ELSE next_secret_enc END = $2
 	`, userID, secretEnc, step, now)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if n == 0 {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
-	return nil
+	if keep == nil {
+		return 0, tx.Commit()
+	}
+	ended, err := revokeOtherAccessTx(ctx, tx, userID, *keep)
+	if err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
 }
 
 func (r *PGRepo) ConsumeTOTPStep(ctx context.Context, userID string, secretEnc []byte, step int64) (bool, error) {
@@ -90,24 +105,28 @@ func (r *PGRepo) DeleteTOTP(ctx context.Context, userID string) error {
 	return err
 }
 
-func (r *PGRepo) RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport) error {
+func (r *PGRepo) RemoveOwnTOTP(ctx context.Context, userID string, on SignInSupport, keep KeptAccess) (int, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	left, err := lockSignInMethodsTx(ctx, tx, userID, on)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	left.totp = false
 	if !left.signsIn() {
-		return ErrLastLoginMethod
+		return 0, ErrLastLoginMethod
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = $1`, userID); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit()
+	ended, err := revokeOtherAccessTx(ctx, tx, userID, keep)
+	if err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
 }
 
 func (r *PGRepo) ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error) {
@@ -154,42 +173,62 @@ func (r *PGRepo) GetOwnerPasswordHash(ctx context.Context, userID string) (strin
 }
 
 // SetOwnerPasswordFallback sets the Owner's password hash, or clears it when hash is empty, and the global JSONB flag in one transaction.
-func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash string) error {
+func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash string, keep KeptAccess) (int, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := lockOwnerPasswordTx(ctx, tx); err != nil {
-		return err
+		return 0, err
+	}
+	var replaces bool
+	err = tx.QueryRowContext(ctx,
+		`SELECT COALESCE(owner_password_hash, '') <> '' FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&replaces)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
 	}
 	if err := storeOwnerPasswordTx(ctx, tx, userID, hash); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit()
+	if !replaces {
+		return 0, tx.Commit()
+	}
+	ended, err := revokeOtherAccessTx(ctx, tx, userID, keep)
+	if err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
 }
 
-func (r *PGRepo) DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport) error {
+func (r *PGRepo) DisableOwnerPassword(ctx context.Context, userID string, on SignInSupport, keep KeptAccess) (int, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := lockOwnerPasswordTx(ctx, tx); err != nil {
-		return err
+		return 0, err
 	}
 	left, err := lockSignInMethodsTx(ctx, tx, userID, on)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	left.password = false
 	if !left.signsIn() {
-		return ErrLastLoginMethod
+		return 0, ErrLastLoginMethod
 	}
 	if err := storeOwnerPasswordTx(ctx, tx, userID, ""); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit()
+	ended, err := revokeOtherAccessTx(ctx, tx, userID, keep)
+	if err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
 }
 
 // lockOwnerPasswordTx must run before any users row is locked, the order every owner password change follows.
@@ -239,10 +278,14 @@ func writeOwnerPasswordFallbackFlag(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// factorClockTolerance is how far another API replica's clock may run ahead; a window that starts later is left over from a wrong clock.
+const factorClockTolerance = 5 * time.Minute
+
 // ReserveFactorAttempt atomically consumes one attempt slot inside a fixed window so concurrent probes cannot overshoot maxAttempts.
 func (r *PGRepo) ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error) {
 	if _, err := r.db.ExecContext(ctx,
-		`DELETE FROM auth_factor_attempts WHERE window_start <= $1`, now.Add(-factorAttemptRetention)); err != nil {
+		`DELETE FROM auth_factor_attempts WHERE window_start <= $1 OR window_start > $2`,
+		now.Add(-factorAttemptRetention), now.Add(factorClockTolerance)); err != nil {
 		return false, 0, err
 	}
 	cutoff := now.Add(-window)
@@ -269,11 +312,22 @@ func (r *PGRepo) ReserveFactorAttempt(ctx context.Context, bucketKey string, now
 	if attempts <= maxAttempts {
 		return true, 0, nil
 	}
-	wait := windowStart.Add(window).Sub(now)
-	if wait < time.Second {
-		wait = time.Second
+	return false, max(windowStart.Add(window).Sub(now), time.Second), nil
+}
+
+func (r *PGRepo) FactorAttemptWait(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (time.Duration, error) {
+	var windowStart time.Time
+	err := r.db.QueryRowContext(ctx, `
+		SELECT window_start FROM auth_factor_attempts
+		 WHERE bucket_key = $1 AND attempts >= $2 AND window_start > $3 AND window_start <= $4
+	`, bucketKey, maxAttempts, now.Add(-window), now.Add(factorClockTolerance)).Scan(&windowStart)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
 	}
-	return false, wait, nil
+	if err != nil {
+		return 0, err
+	}
+	return max(windowStart.Add(window).Sub(now), time.Second), nil
 }
 
 func (r *PGRepo) RefundFactorAttempt(ctx context.Context, bucketKey string) error {
@@ -306,8 +360,13 @@ func (r *PGRepo) ClearFactorAttempts(ctx context.Context, bucketPrefix string) (
 	return cleared, rows.Err()
 }
 
-// UpsertTrustedDevice records or refreshes a persistent trusted device, revoking the oldest active ones past maxActive.
-func (r *PGRepo) UpsertTrustedDevice(ctx context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error {
+func (r *PGRepo) ClearOTPFailures(ctx context.Context, userID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM otp_failure_windows WHERE user_id = $1`, userID)
+	return err
+}
+
+// UpsertTrustedDevice records or refreshes the device of a session that has not been revoked, and revokes the oldest active devices past maxActive.
+func (r *PGRepo) UpsertTrustedDevice(ctx context.Context, userID, deviceID, sessionHash string, now, expiresAt time.Time, maxActive int) error {
 	if maxActive <= 0 {
 		return errors.New("maxActive must be positive")
 	}
@@ -316,9 +375,17 @@ func (r *PGRepo) UpsertTrustedDevice(ctx context.Context, userID, deviceID strin
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtext('trusted-dev:' || $1))`, userID); err != nil {
+	if err := lockAccountTx(ctx, tx, userID); err != nil {
 		return err
+	}
+	var signedIn bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE token_hash = $1 AND user_id = $2 AND revoked_at IS NULL)`,
+		sessionHash, userID).Scan(&signedIn); err != nil {
+		return err
+	}
+	if !signedIn {
+		return ErrNotFound
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE trusted_devices
@@ -376,13 +443,4 @@ func (r *PGRepo) IsTrustedDeviceActive(ctx context.Context, userID, deviceID str
 		)
 	`, deviceID, userID, now).Scan(&ok)
 	return ok, err
-}
-
-func (r *PGRepo) RevokeTrustedDevices(ctx context.Context, userID, keepDeviceID string, now time.Time) error {
-	_, err := r.db.ExecContext(ctx, `
-		UPDATE trusted_devices
-		   SET revoked_at = $3
-		 WHERE user_id = $1 AND revoked_at IS NULL AND ($2 = '' OR id <> $2)
-	`, userID, keepDeviceID, now)
-	return err
 }

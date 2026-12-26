@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -122,25 +125,55 @@ func (s *bucketSet) admit(key string) (ok bool, wait time.Duration, first bool) 
 	}
 	first = !b.refusing
 	b.refusing = true
-	return false, s.wait(b), first
+	return false, s.wait(b, 1), first
 }
 
 func (s *bucketSet) peek(key string) (bool, time.Duration) {
-	if s == nil || !s.limit.enabled() {
+	return s.peekAbove(key, 0)
+}
+
+// peekAbove refuses while no more than the reserve share of the burst is left.
+func (s *bucketSet) peekAbove(key string, reserve float64) (bool, time.Duration) {
+	if s == nil {
 		return true, 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
+	if !s.limit.enabled() {
+		return true, 0
+	}
 	b, ok := s.buckets[key]
 	if !ok {
 		return true, 0
 	}
-	s.refill(b, now)
-	if b.tokens >= 1 {
+	s.refill(b, s.now())
+	if need := s.needAbove(reserve); b.tokens < need {
+		return false, s.wait(b, need)
+	}
+	return true, 0
+}
+
+// takeAbove takes a token unless no more than the reserve share of the burst is left.
+func (s *bucketSet) takeAbove(key string, reserve float64) (bool, time.Duration) {
+	if s == nil {
 		return true, 0
 	}
-	return false, s.wait(b)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.limit.enabled() {
+		return true, 0
+	}
+	b := s.bucket(key, s.now())
+	if need := s.needAbove(reserve); b.tokens < need {
+		return false, s.wait(b, need)
+	}
+	b.tokens--
+	return true, 0
+}
+
+// needAbove requires mu and rounds the reserve down, so that a full bucket always admits.
+func (s *bucketSet) needAbove(reserve float64) float64 {
+	return math.Floor(float64(s.limit.Burst)*reserve) + 1
 }
 
 // refund returns one token to a key that has spent some.
@@ -158,9 +191,9 @@ func (s *bucketSet) refund(key string) {
 	b.tokens = math.Min(float64(s.limit.Burst), b.tokens+1)
 }
 
-// wait requires mu.
-func (s *bucketSet) wait(b *tokenBucket) time.Duration {
-	missing := 1 - b.tokens
+// wait requires mu and returns the time until the bucket holds need tokens.
+func (s *bucketSet) wait(b *tokenBucket, need float64) time.Duration {
+	missing := need - b.tokens
 	return time.Duration(math.Ceil(missing / s.limit.PerMinute * float64(time.Minute)))
 }
 
@@ -202,7 +235,7 @@ func (a *API) unauthSourceMailGate() *bucketSet {
 // takeUnauthSourceMail charges the caller's network before address lookup.
 func (a *API) takeUnauthSourceMail(r *http.Request) error {
 	if ok, wait := a.unauthSourceMailGate().take(sourceKey(a.clientIP(r))); !ok {
-		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
+		metrics.MailTotal.WithLabelValues("otp", "limited").Inc()
 		return newError(http.StatusTooManyRequests, "mail_rate_limited",
 			"too many sign-in codes were requested from this network; try again shortly").retryAfter(wait)
 	}
@@ -220,10 +253,8 @@ func (a *API) refundSignInMail(r *http.Request, userID string) {
 }
 
 const (
-	mailGateKey          = "mail"
-	unauthMailGateKey    = "mail:unauth"
-	accountNoticeGateKey = "notice:account"
-	serverNoticeGateKey  = "notice:server"
+	mailGateKey       = "mail"
+	unauthMailGateKey = "mail:unauth"
 )
 
 var (
@@ -282,7 +313,7 @@ func (a *API) checkMailBudget(ctx context.Context) error {
 	if a.mailer(ctx) == nil {
 		return errMailUnavailable()
 	}
-	if ok, wait := a.mailGate().peek(mailGateKey); !ok {
+	if ok, wait := a.peekMail(mailSignedInCode); !ok {
 		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
 		return errMailRateLimited(wait)
 	}
@@ -294,7 +325,7 @@ func (a *API) checkUnauthMailBudget(ctx context.Context) error {
 	if a.mailer(ctx) == nil {
 		return errMailUnavailable()
 	}
-	if ok, wait := a.unauthMailGate().peek(unauthMailGateKey); !ok {
+	if ok, wait := a.peekMail(mailAnonymousCode); !ok {
 		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
 		return errMailRateLimited(wait)
 	}
@@ -340,33 +371,53 @@ func (a *API) isTrustedProxy(peer netip.Addr) bool {
 
 // AdminEdgeAllowed verifies that operator-console requests arrive via a trusted edge proxy and carry a valid Access assertion when configured.
 func (a *API) AdminEdgeAllowed(r *http.Request) bool {
-	if !hostIsAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) {
-		return true
-	}
-	if a.RequireTrustedProxyForAdmin && !a.isTrustedProxy(requestPeerIP(r)) {
-		return false
-	}
-	if a.AdminAccessVerifier != nil {
-		tok := strings.TrimSpace(r.Header.Get("Cf-Access-Jwt-Assertion"))
-		if tok == "" || a.AdminAccessVerifier.Verify(r.Context(), tok) != nil {
-			return false
-		}
-	}
-	return true
+	return a.adminEdgeError(r) == nil
 }
+
+func (a *API) adminEdgeError(r *http.Request) error {
+	if !hostIsAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) {
+		return nil
+	}
+	if peer := requestPeerIP(r); a.RequireTrustedProxyForAdmin && !a.isTrustedProxy(peer) {
+		return fmt.Errorf("the request came from %s, which is no trusted proxy", peer)
+	}
+	if a.AdminAccessVerifier == nil {
+		return nil
+	}
+	tok := strings.TrimSpace(r.Header.Get("Cf-Access-Jwt-Assertion"))
+	if tok == "" {
+		return errors.New("the request carries no Cloudflare Access assertion")
+	}
+	return a.AdminAccessVerifier.Verify(r.Context(), tok)
+}
+
+const adminEdgeLogInterval = 30 * time.Second
 
 // WrapAdminEdgeGuard enforces AdminEdgeAllowed in front of panel handlers serving static assets alongside the API.
 func (a *API) WrapAdminEdgeGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/healthz" && !a.AdminEdgeAllowed(r) {
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("X-Frame-Options", "DENY")
-			w.Header().Set("Referrer-Policy", "no-referrer")
-			writeError(w, r, newError(http.StatusForbidden, "access_denied",
-				"operator console requests require the configured edge access path"))
+		if r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err := a.adminEdgeError(r); err != nil {
+			withRequestID(a.refuseAdminEdge(err)).ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *API) refuseAdminEdge(reason error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := a.otpLimiter().reserve("admin-edge-refused", adminEdgeLogInterval); ok {
+			log.Printf("api: admin console request refused (request_id=%s): %v", requestIDFromContext(r.Context()), reason)
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		writeError(w, r, newError(http.StatusForbidden, "access_denied",
+			"operator console requests require the configured edge access path"))
 	})
 }
 

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -45,10 +46,14 @@ func (a *API) issueOpLoginOTP(r *http.Request, u *StaffUser, expiresAt time.Time
 	return a.enqueueUnauthOTP(r, u, code, "auth.op_login.otp_sent", releaseCooldown, "op_login")
 }
 
+func (a *API) opLoginCooldownKeys(r *http.Request, email string) (emailKey, clientKey string) {
+	emailKey = "oplogin:email:" + strings.ToLower(email)
+	return emailKey, emailKey + ":" + a.clientIP(r).String()
+}
+
 // handleOpLoginStart preserves existing codes and returns indistinguishable responses for unknown or non-staff addresses.
 func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -72,8 +77,7 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Reserve before lookup so every address answers alike: one request per address and client a minute, one mailed code per address a minute.
-	emailKey := "oplogin:email:" + strings.ToLower(email)
-	clientKey := emailKey + ":" + a.clientIP(r).String()
+	emailKey, clientKey := a.opLoginCooldownKeys(r, email)
 	lim := a.otpLimiter()
 	emailAt, fresh := lim.reserve(emailKey, otpResendCooldown)
 	clientAt, ok := lim.reserve(clientKey, otpResendCooldown)
@@ -154,9 +158,7 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 
 // handleOpLoginStatus returns approved:false for unknown, expired, denied or consumed requests.
 func (a *API) handleOpLoginStatus(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	id := r.PathValue("id")
@@ -221,12 +223,18 @@ func (a *API) consumeOpLoginFactors(w http.ResponseWriter, r *http.Request, requ
 	case errors.Is(err, ErrOTPInvalid), errors.Is(err, ErrOTPLocked), errors.Is(err, ErrOTPAccountLocked):
 		a.noteOTPLock(r, err, loginReq.UserID, otpPurposeOpLogin, devID)
 		a.authFailure(r, "op_login", otpFailureReason(err), a.opLoginAccount(r, loginReq.UserID))
+		if errors.Is(err, ErrOTPInvalid) {
+			invalid = newError(http.StatusBadRequest, "op_login_code_invalid", "email code is invalid or expired")
+		}
 		writeError(w, r, invalid)
 		return nil, false
 	case err != nil:
 		writeError(w, r, err)
 		return nil, false
 	}
+	// The mailed code is spent, so the next sign-in may request another one at once.
+	emailKey, clientKey := a.opLoginCooldownKeys(r, loginReq.Email)
+	a.otpLimiter().forget(emailKey, clientKey)
 	// Atomically consume the request so concurrent finishes cannot mint multiple sessions.
 	switch err := a.Repo.ConsumeOpLoginRequest(r.Context(), requestID, now); {
 	case errors.Is(err, ErrNotFound):
@@ -239,10 +247,9 @@ func (a *API) consumeOpLoginFactors(w http.ResponseWriter, r *http.Request, requ
 	return loginReq, true
 }
 
-// handleOpLoginFinish requires both factors and returns one uniform failure for invalid, locked or raced requests.
+// handleOpLoginFinish requires both factors; only an approved request learns that its code was wrong, every other failure is uniform.
 func (a *API) handleOpLoginFinish(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -272,10 +279,10 @@ func (a *API) handleOpLoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if !staffRole(u.Role) {
 		a.authFailure(r, "op_login", "not_staff", u)
-		writeError(w, r, newError(http.StatusForbidden, "staff_account", "that account is not an operator"))
+		writeError(w, r, newError(http.StatusForbidden, "not_operator", "that account is not an operator"))
 		return
 	}
-	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
+	if err := a.startCredentialSession(w, r, "op_login", u, SignInCredential{Email: loginReq.Email}); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -303,12 +310,20 @@ func (a *API) handleOpLoginPending(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]any{
 			"request_id": req.ID,
 			"username":   req.Username,
-			"email":      req.Email,
+			"email":      maskEmail(req.Email),
 			"client_ip":  req.ClientIP,
 			"created_at": req.CreatedAt.UTC(),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pending": out})
+}
+
+// opLoginEmail gives the full address only to the platform Owner and to the account that signs in.
+func opLoginEmail(req *OpLoginRequest, approver *StaffUser) string {
+	if isOwnerRole(approver.Role) || approver.ID == req.UserID {
+		return req.Email
+	}
+	return maskEmail(req.Email)
 }
 
 // opLoginApprover returns the same 403 for unlinked and non-staff game identities.
@@ -355,7 +370,7 @@ func (a *API) linkConfirmed(ctx context.Context, userID, mcUUID string) (bool, e
 	return slices.ContainsFunc(links, func(l LinkedAccount) bool { return l.MCUUID == mcUUID && l.Confirmed }), nil
 }
 
-// pendingOpLogin returns the same 404 for all requests that cannot be approved.
+// pendingOpLogin returns the same 404 for unknown, expired and consumed requests.
 func (a *API) pendingOpLogin(r *http.Request, id string) (*OpLoginRequest, error) {
 	notFound := newError(http.StatusNotFound, "op_login_not_found", "no pending operator login with that id")
 	req, err := a.Repo.OpLoginRequestByID(r.Context(), id)
@@ -365,10 +380,17 @@ func (a *API) pendingOpLogin(r *http.Request, id string) (*OpLoginRequest, error
 	case err != nil:
 		return nil, err
 	}
-	if req.Status != opLoginStatusPending || req.Consumed || !req.ExpiresAt.After(a.now()) {
+	if req.Consumed || !req.ExpiresAt.After(a.now()) {
 		return nil, notFound
 	}
-	return req, nil
+	switch req.Status {
+	case opLoginStatusPending:
+		return req, nil
+	case opLoginStatusApproved:
+		return nil, newError(http.StatusConflict, "op_login_already_approved", "that operator login is already approved")
+	default:
+		return nil, notFound
+	}
 }
 
 // handleOpLoginShow requires a linked staff approver because the Velocity command is available to all players.
@@ -378,7 +400,8 @@ func (a *API) handleOpLoginShow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "approver_uuid is required"))
 		return
 	}
-	if _, err := a.opLoginApprover(r, approverUUID); err != nil {
+	approver, err := a.opLoginApprover(r, approverUUID)
+	if err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -390,7 +413,7 @@ func (a *API) handleOpLoginShow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"request_id": req.ID,
 		"username":   req.Username,
-		"email":      req.Email,
+		"email":      opLoginEmail(req, approver),
 		"client_ip":  req.ClientIP,
 		"user_agent": req.UserAgent,
 		"created_at": req.CreatedAt.UTC(),
@@ -439,7 +462,9 @@ func (a *API) handleOpLoginApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	switch err := a.Repo.ApproveOpLogin(r.Context(), id, approver.ID, a.now()); {
 	case errors.Is(err, ErrNotFound):
-		writeError(w, r, newError(http.StatusNotFound, "op_login_not_found", "no pending operator login with that id"))
+		// The request was approved, finished or expired since it was read.
+		_, changed := a.pendingOpLogin(r, id)
+		writeError(w, r, cmp.Or(changed, err))
 		return
 	case err != nil:
 		writeError(w, r, err)
@@ -454,6 +479,6 @@ func (a *API) handleOpLoginApprove(w http.ResponseWriter, r *http.Request) {
 		Action: "auth.op_login.approved", Payload: payload,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"approved": true, "username": loginReq.Username, "email": loginReq.Email,
+		"approved": true, "username": loginReq.Username, "email": opLoginEmail(loginReq, approver),
 	})
 }

@@ -24,8 +24,12 @@ func TestSignInLinkLiftsTheLockoutOfRememberedBrowsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo.totps = map[string]TOTPRecord{"u-helper": {UserID: "u-helper", SecretEnc: enc, LastUsedStep: -1}}
+	session := NewSession{TokenHash: "helper-session", UserID: "u-helper", CreatedAt: now, ExpiresAt: now.Add(sessionTTL)}
+	if err := repo.CreateSession(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
 	remembered := httptest.NewRecorder()
-	a.setDeviceCookie(remembered, httptest.NewRequest("GET", "/", nil), "u-helper")
+	a.setDeviceCookie(remembered, httptest.NewRequest("GET", "/", nil), "u-helper", session.TokenHash)
 	cookies := remembered.Result().Cookies()
 	if len(cookies) != 1 {
 		t.Fatalf("remembering the browser set %d cookies, want 1", len(cookies))

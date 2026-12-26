@@ -394,6 +394,9 @@ var errMigrateNotConfirmed = newError(http.StatusConflict, "not_confirmed",
 var errMigrateQuotaExceeded = newError(http.StatusForbidden, "migrate_quota_exceeded",
 	"the servers this migration moves do not fit this account's quota; ask an admin to raise it, then redeem the same code again before it expires")
 
+var errMigrateCPULimitRequired = newError(http.StatusForbidden, "migrate_cpu_limit_required",
+	"this account has a total CPU quota and a server this migration moves has no CPU limit; set a CPU limit on that server, then redeem the same code again before it expires")
+
 type migrateRedeemRequest struct {
 	Code string `json:"code"`
 }
@@ -414,24 +417,29 @@ func (a *API) handleMigrateRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "code is required"))
 		return
 	}
-	sourceUserID, moved, err := a.Repo.RedeemMigration(r.Context(), p.UserID, otpCodeHash(code), a.now())
-	if err != nil {
-		if errors.Is(err, ErrLinkCodeInvalid) {
-			writeError(w, r, newError(http.StatusBadRequest, "invalid_code", "migrate code is invalid or expired"))
-			return
-		}
-		if errors.Is(err, ErrQuotaExceeded) {
-			writeError(w, r, errMigrateQuotaExceeded)
-			return
-		}
+	redeemed, err := a.Repo.RedeemMigration(r.Context(), p.UserID, otpCodeHash(code), a.now())
+	switch {
+	case errors.Is(err, ErrLinkCodeInvalid):
+		writeError(w, r, newError(http.StatusBadRequest, "invalid_code", "migrate code is invalid or expired"))
+		return
+	case errors.Is(err, ErrQuotaExceeded):
+		writeError(w, r, errMigrateQuotaExceeded)
+		return
+	case errors.Is(err, ErrCPUQuotaRequired):
+		writeError(w, r, errMigrateCPULimitRequired)
+		return
+	case err != nil:
 		writeError(w, r, err)
 		return
 	}
-	a.audit(r, "account.migrate.redeemed", sourceUserID)
-	a.notifyMigrateRedeemed(r, sourceUserID, p, moved)
+	a.audit(r, "account.migrate.redeemed", redeemed.SourceUserID)
+	for _, name := range redeemed.Servers {
+		a.auditDetail(r, "server.migrate_owner", name, map[string]any{"owner_from": redeemed.SourceUserID, "owner_to": p.UserID})
+	}
+	a.notifyMigrateRedeemed(r, redeemed, p.Username)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"migrated":      true,
-		"servers_moved": len(moved),
-		"servers":       moved,
+		"servers_moved": len(redeemed.Servers),
+		"servers":       redeemed.Servers,
 	})
 }

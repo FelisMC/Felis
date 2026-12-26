@@ -106,49 +106,52 @@ func (p *PGRepo) IssueMigrationCode(ctx context.Context, sourceUserID, targetUse
 	return nil
 }
 
-func transferOwnedServersTx(ctx context.Context, tx *sql.Tx, sourceUserID, targetUserID string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx,
-		`UPDATE servers SET owner_id = $2
-		 WHERE owner_id = $1 AND deleted_at IS NULL
-		 RETURNING name`,
-		sourceUserID, targetUserID)
+// checkMigrationQuotaTx lets an empty source retire even when the target is already over quota.
+func checkMigrationQuotaTx(ctx context.Context, tx *sql.Tx, sourceUserID, targetUserID string) error {
+	moving, err := ownerUsage(ctx, tx, sourceUserID, "")
+	if err != nil || moving.Servers == 0 {
+		return err
+	}
+	caps, err := readQuota(ctx, tx, targetUserID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-	var moved []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		moved = append(moved, name)
+	var unlimitedCPU bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND cached_cpu_milli = 0)`,
+		sourceUserID).Scan(&unlimitedCPU); err != nil {
+		return err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if caps.MaxCPU.Valid && unlimitedCPU {
+		return ErrCPUQuotaRequired
 	}
-	return moved, nil
+	used, err := ownerUsage(ctx, tx, targetUserID, "")
+	if err != nil {
+		return err
+	}
+	if len(quotaExcess(caps, used, moving)) > 0 {
+		return ErrQuotaExceeded
+	}
+	return nil
 }
 
-func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash string, now time.Time) (string, []string, error) {
+func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash string, now time.Time) (*RedeemedMigration, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	defer tx.Rollback()
 
-	// Lock only the pending migration bound to this target so intercepted codes cannot redeem for another account.
-	var migID, sourceUserID string
-	switch err := tx.QueryRowContext(ctx,
-		`SELECT m.id, m.source_user_id FROM account_migrations m JOIN users u ON u.id = m.source_user_id
+	// Match only the pending migration bound to this target so intercepted codes cannot redeem for another account.
+	const pending = `SELECT m.id, m.source_user_id FROM account_migrations m JOIN users u ON u.id = m.source_user_id
 		 WHERE m.code_hash = $1 AND m.target_user_id = $2 AND m.state = 'code_issued'
-		   AND m.code_expires_at > $3 AND u.role <> 'owner' AND NOT u.disabled AND u.deleted_at IS NULL
-		 FOR UPDATE OF m`,
-		codeHash, targetUserID, now).Scan(&migID, &sourceUserID); {
+		   AND m.code_expires_at > $3 AND u.role <> 'owner' AND NOT u.disabled AND u.deleted_at IS NULL`
+	var migID, sourceUserID string
+	switch err := tx.QueryRowContext(ctx, pending, codeHash, targetUserID, now).Scan(&migID, &sourceUserID); {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", nil, ErrLinkCodeInvalid
+		return nil, ErrLinkCodeInvalid
 	case err != nil:
-		return "", nil, err
+		return nil, err
 	}
 
 	// Lock both claim lanes in account-ID order to prevent crossing migrations from deadlocking and quota checks from racing claims.
@@ -159,47 +162,55 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	for _, id := range lanes {
 		switch err := lockLiveOwnerTx(ctx, tx, id); {
 		case errors.Is(err, errForbidden):
-			return "", nil, ErrLinkCodeInvalid
+			return nil, ErrLinkCodeInvalid
 		case err != nil:
-			return "", nil, err
+			return nil, err
 		}
+	}
+	// Revocations lock the account before its migration, so this order avoids a deadlock and sees a code they deleted.
+	switch err := tx.QueryRowContext(ctx, pending+` FOR UPDATE OF m`, codeHash, targetUserID, now).Scan(&migID, &sourceUserID); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrLinkCodeInvalid
+	case err != nil:
+		return nil, err
 	}
 
-	// Quota failure rolls back without consuming the code; an empty source may retire even when the target is already over quota.
-	moving, err := ownerUsage(ctx, tx, sourceUserID, "")
-	if err != nil {
-		return "", nil, err
+	var sourceEmail string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT CASE WHEN email_verified THEN COALESCE(email, '') ELSE '' END FROM users WHERE id = $1`,
+		sourceUserID).Scan(&sourceEmail); err != nil {
+		return nil, err
 	}
-	if moving.Servers > 0 {
-		caps, err := readQuota(ctx, tx, targetUserID)
-		if err != nil {
-			return "", nil, err
-		}
-		used, err := ownerUsage(ctx, tx, targetUserID, "")
-		if err != nil {
-			return "", nil, err
-		}
-		if len(quotaExcess(caps, used, moving)) > 0 {
-			return "", nil, ErrQuotaExceeded
-		}
+	servers, err := lockOwnedServerNamesTx(ctx, tx, sourceUserID)
+	if err != nil {
+		return nil, err
+	}
+	// A quota refusal rolls back without consuming the code.
+	if err := checkMigrationQuotaTx(ctx, tx, sourceUserID, targetUserID); err != nil {
+		return nil, err
 	}
 
-	moved, err := transferOwnedServersTx(ctx, tx, sourceUserID, targetUserID)
-	if err != nil {
-		return "", nil, err
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE servers SET owner_id = $2 WHERE owner_id = $1 AND deleted_at IS NULL`,
+		sourceUserID, targetUserID); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE world_backups SET former_owner = $2 WHERE former_owner = $1`,
 		sourceUserID, targetUserID); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	for _, name := range moved {
+	// Every transaction locks collaborators before schedules.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM server_collaborators WHERE user_id = $1`, sourceUserID); err != nil {
+		return nil, err
+	}
+	for _, name := range servers {
 		if err := disableServerSchedulesTx(ctx, tx, name); err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
 	if err := disableAuthoredSchedulesTx(ctx, tx, sourceUserID); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	for _, stmt := range []string{
 		`UPDATE sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
@@ -207,32 +218,31 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 		`UPDATE trusted_devices SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, sourceUserID, now); err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
 	for _, stmt := range []string{
 		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
 		`DELETE FROM account_links WHERE user_id = $1`,
-		`DELETE FROM server_collaborators WHERE user_id = $1`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, sourceUserID); err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET disabled = true, deleted_at = $2, email_verified = false WHERE id = $1 AND deleted_at IS NULL`,
 		sourceUserID, now); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE account_migrations SET state = 'redeemed', redeemed_at = $2 WHERE id = $1`,
 		migID, now); err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	return sourceUserID, moved, nil
+	return &RedeemedMigration{SourceUserID: sourceUserID, SourceEmail: sourceEmail, Servers: append([]string{}, servers...)}, nil
 }
 
 const (
@@ -367,7 +377,7 @@ func (p *PGRepo) RedeemSetupToken(ctx context.Context, tokenHash string, now tim
 	switch err := tx.QueryRowContext(ctx,
 		`UPDATE setup_tokens st SET consumed_at = $2
 		 FROM users u
-		 WHERE st.token_hash = $1 AND st.consumed_at IS NULL AND st.expires_at > $2
+		 WHERE st.token_hash = $1 AND st.consumed_at IS NULL AND st.expires_at > $2 AND st.created_at - interval '1 hour' <= $2
 		   AND u.id = st.user_id AND u.disabled = false AND u.deleted_at IS NULL
 		 RETURNING st.user_id`,
 		tokenHash, now).Scan(&userID); {

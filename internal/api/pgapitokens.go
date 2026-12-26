@@ -22,8 +22,8 @@ func scanAPIToken(row rowScanner, extra ...any) (*APIToken, error) {
 	return &t, nil
 }
 
-// CreateAPIToken locks the user row so concurrent creates cannot exceed the limit.
-func (p *PGRepo) CreateAPIToken(ctx context.Context, t *APIToken, hash string, limit int, now time.Time) error {
+// CreateAPIToken locks the user row so concurrent creates cannot exceed the limit and a revocation under way is seen.
+func (p *PGRepo) CreateAPIToken(ctx context.Context, t *APIToken, hash, sessionHash string, limit int, now time.Time) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -37,6 +37,16 @@ func (p *PGRepo) CreateAPIToken(ctx context.Context, t *APIToken, hash string, l
 			return ErrNotFound
 		}
 		return err
+	}
+	var signedIn bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+		                WHERE s.token_hash = $1 AND s.user_id = $3 AND `+sessionLive+`)`,
+		sessionHash, now, t.UserID).Scan(&signedIn); err != nil {
+		return err
+	}
+	if !signedIn {
+		return ErrNotFound
 	}
 	var n int
 	if err := tx.QueryRowContext(ctx,
@@ -84,13 +94,6 @@ func (p *PGRepo) RevokeAPIToken(ctx context.Context, userID, id string, now time
 		return ErrNotFound
 	}
 	return nil
-}
-
-func (p *PGRepo) RevokeAllUserAPITokens(ctx context.Context, userID string, now time.Time) error {
-	_, err := p.db.ExecContext(ctx,
-		`UPDATE api_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
-		userID, now)
-	return err
 }
 
 func (p *PGRepo) APITokenUser(ctx context.Context, hash string, now time.Time) (*StaffUser, *APIToken, error) {

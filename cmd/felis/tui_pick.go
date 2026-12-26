@@ -162,6 +162,11 @@ func (m *pickModel[O]) handleKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 			return true, m.choose()
 		}
 		return false, nil
+	case pickWorking:
+		if key == "ctrl+c" {
+			return true, func() tea.Msg { return pickResultMsg[O]{err: errConsoleInterrupted} }
+		}
+		return true, nil
 	default:
 		if key == "ctrl+c" {
 			return true, tea.Quit

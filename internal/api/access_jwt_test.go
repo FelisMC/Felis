@@ -145,10 +145,18 @@ func TestCloudflareAccessVerifier(t *testing.T) {
 		})
 	}
 
-	// JWKS unreachable after TTL expires must fail closed.
+	// JWKS unreachable after TTL expires must fail closed, even for a token that has not expired.
+	longLivedTok := signTestAccessJWT(t, key2, "RS256", "kid-2", map[string]any{
+		"iss": "https://myteam.cloudflareaccess.com",
+		"aud": "aud-admin",
+		"exp": now.Add(2 * accessJWKSCacheTTL).Unix(),
+	})
 	srv.Close()
+	if err := verifier.Verify(context.Background(), longLivedTok); err != nil {
+		t.Fatalf("cached key was refused before TTL expiry: %v", err)
+	}
 	now = now.Add(accessJWKSCacheTTL + time.Minute)
-	if err := verifier.Verify(context.Background(), rotatedTok); err == nil {
+	if err := verifier.Verify(context.Background(), longLivedTok); err == nil {
 		t.Fatal("verifier succeeded when JWKS was unreachable after TTL expiry")
 	}
 }

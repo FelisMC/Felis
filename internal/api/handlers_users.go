@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/metrics"
 )
 
@@ -84,7 +83,7 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Email = strings.TrimSpace(body.Email)
 	if body.Email != "" && !looksLikeEmail(body.Email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 
@@ -175,7 +174,7 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		}
 		*body.Email = strings.TrimSpace(*body.Email)
 		if *body.Email != "" && !looksLikeEmail(*body.Email) {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+			writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 			return
 		}
 	}
@@ -259,7 +258,7 @@ func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if !a.requireNotOwner(w, r, id, "the owner account cannot be deleted from the panel") {
 		return
 	}
-	if err := a.Repo.DeleteUser(r.Context(), id, p.Email, a.retireDeletedUserServer); err != nil {
+	if err := a.Repo.DeleteUser(r.Context(), id, p.Email, a.takeDownDeletedUserServer); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
 			return
@@ -272,7 +271,7 @@ func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
-func (a *API) retireDeletedUserServer(ctx context.Context, name string) error {
+func (a *API) takeDownDeletedUserServer(ctx context.Context, name string) error {
 	if a.Cluster == nil {
 		return nil
 	}
@@ -283,13 +282,11 @@ func (a *API) retireDeletedUserServer(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.Cluster.ClearOwnerSettings(ctx, name, info.UID); err != nil {
-		return err
+	var stopErr error
+	if !info.ReaperExempt {
+		stopErr = a.stopForRetirement(ctx, name, info.DesiredState)
 	}
-	if !info.ReaperExempt && info.DesiredState != string(v1alpha1.DesiredStopped) {
-		return a.Cluster.SetDesiredState(ctx, name, v1alpha1.DesiredStopped)
-	}
-	return nil
+	return errors.Join(stopErr, a.Cluster.ClearOwnerSettings(ctx, name, info.UID))
 }
 
 func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
@@ -398,15 +395,7 @@ func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 
 	v, err := a.Repo.SetQuotas(r.Context(), id, body, p.Email)
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
-			return
-		}
-		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "conflict", "the user's quota changed; reload before saving"))
-			return
-		}
-		writeError(w, r, err)
+		writeQuotaError(w, r, err)
 		return
 	}
 
@@ -415,6 +404,17 @@ func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 		"max_memory_mb": body.MaxMemoryMB, "max_storage_gb": body.MaxStorageGB,
 	})
 	writeJSON(w, http.StatusOK, v)
+}
+
+func writeQuotaError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
+	case errors.Is(err, ErrConflict):
+		writeError(w, r, newError(http.StatusConflict, "conflict", "the user's quota changed; reload before saving"))
+	default:
+		writeError(w, r, err)
+	}
 }
 
 func (a *API) handleClearQuotas(w http.ResponseWriter, r *http.Request) {
@@ -426,13 +426,9 @@ func (a *API) handleClearQuotas(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errBadRequest)
 		return
 	}
-	v, err := a.Repo.ClearQuotas(r.Context(), id)
+	v, err := a.Repo.ClearQuotas(r.Context(), id, r.URL.Query().Get("revision"))
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
-			return
-		}
-		writeError(w, r, err)
+		writeQuotaError(w, r, err)
 		return
 	}
 	a.audit(r, "user.clear_quotas", id)
@@ -577,7 +573,7 @@ func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isOwnerRole(d.Role) {
-		writeError(w, r, newError(http.StatusConflict, "owner_setup_on_host", "the Owner's setup link is minted on the host with felis setup-link -new-link"))
+		writeError(w, r, newError(http.StatusConflict, "owner_setup_on_host", "the Owner's setup link is minted on the host with sudo felis setup-link -new-link"))
 		return
 	}
 	if d.Disabled || d.DeletedAt != nil {
@@ -651,29 +647,18 @@ func (a *API) handleLinkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body struct {
-		MCUUID     string `json:"mc_uuid"`
-		AuthSource string `json:"auth_source"`
-	}
+	var body linkAccountRequest
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	mcUUID, err := parseMCUUID(body.MCUUID)
+	mcUUID, authSource, err := a.inGameIdentity(r.Context(), body)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if body.AuthSource == "" {
-		body.AuthSource = deriveAuthSource(mcUUID)
-	}
-	if !validAuthSource(body.AuthSource) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request",
-			"auth_source must be %q or %q", authSourceMojang, authSourceThirdParty))
-		return
-	}
 
-	if err := a.Repo.LinkAccount(r.Context(), userID, mcUUID, body.AuthSource); err != nil {
+	if err := a.Repo.LinkAccount(r.Context(), userID, mcUUID, authSource); err != nil {
 		if errors.Is(err, ErrConflict) {
 			writeError(w, r, newError(http.StatusConflict, "already_linked",
 				"this UUID is already linked to a different user"))
@@ -687,21 +672,68 @@ func (a *API) handleLinkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.auditDetail(r, "user.link_account", userID, map[string]any{"mc_uuid": mcUUID, "auth_source": body.AuthSource})
+	a.auditDetail(r, "user.link_account", userID, map[string]any{"mc_uuid": mcUUID, "auth_source": authSource})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"mc_uuid":     mcUUID,
-		"auth_source": body.AuthSource,
+		"auth_source": authSource,
 	})
+}
+
+// linkAccountRequest names the player by the in-game UUID, or by source and player.
+type linkAccountRequest struct {
+	MCUUID     string `json:"mc_uuid"`
+	AuthSource string `json:"auth_source"`
+	Source     string `json:"source"`
+	Player     string `json:"player"`
+}
+
+func (a *API) inGameIdentity(ctx context.Context, req linkAccountRequest) (mcUUID, authSource string, err error) {
+	if req.Source != "" {
+		return a.sourceIdentity(ctx, req.Source, req.Player)
+	}
+	mcUUID, err = parseMCUUID(req.MCUUID)
+	if err != nil {
+		return "", "", err
+	}
+	derived := deriveAuthSource(mcUUID)
+	switch req.AuthSource {
+	case "", derived:
+		return mcUUID, derived, nil
+	case authSourceMojang:
+		return mcUUID, authSourceMojang, nil
+	case authSourceThirdParty:
+		return "", "", newError(http.StatusBadRequest, "not_in_game_uuid",
+			"a third-party player has a version 3 UUID in game; send source and player to link by the profile of the source")
+	default:
+		return "", "", newError(http.StatusBadRequest, "bad_request",
+			"auth_source must be %q or %q", authSourceMojang, authSourceThirdParty)
+	}
+}
+
+func (a *API) sourceIdentity(ctx context.Context, source, player string) (mcUUID, authSource string, err error) {
+	sources, err := a.currentAuthSources(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	src, found := findAuthSourceByTag(sources, source)
+	if !found {
+		return "", "", errAuthSourceUnknown
+	}
+	profile, err := resolvePlayer(ctx, src, strings.TrimSpace(player))
+	if err != nil {
+		return "", "", err
+	}
+	return profile.MCUUID, profile.AuthSource, nil
 }
 
 func validateUsername(name string) error {
 	if len(name) == 0 || len(name) > 32 {
-		return newError(http.StatusBadRequest, "bad_request",
+		return newError(http.StatusBadRequest, "bad_username",
 			"username must be 1–32 characters")
 	}
 	if strings.TrimSpace(name) != name {
-		return newError(http.StatusBadRequest, "bad_request",
+		return newError(http.StatusBadRequest, "bad_username",
 			"username must not contain leading or trailing whitespace")
 	}
 	for _, c := range name {
@@ -711,7 +743,7 @@ func validateUsername(name string) error {
 		case c >= '0' && c <= '9':
 		case c == '-', c == '_', c == '.':
 		default:
-			return newError(http.StatusBadRequest, "bad_request",
+			return newError(http.StatusBadRequest, "bad_username",
 				"username contains invalid character %q", c)
 		}
 	}

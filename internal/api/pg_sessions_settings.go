@@ -7,8 +7,53 @@ import (
 	"time"
 )
 
+// CreateSession shares the account row that every revocation locks, so a revocation either refuses this session or ends it.
 func (p *PGRepo) CreateSession(ctx context.Context, s NewSession) error {
-	return insertSession(ctx, p.db, s)
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var held bool
+	err = tx.QueryRowContext(ctx,
+		`SELECT true FROM users WHERE id = $1 AND disabled = false AND deleted_at IS NULL FOR SHARE`, s.UserID).Scan(&held)
+	if err == nil {
+		held, err = holdsCredentialTx(ctx, tx, s.UserID, s.Checked)
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows), err == nil && !held:
+		return ErrNotFound
+	case err != nil:
+		return err
+	}
+	if err := insertSession(ctx, tx, s); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func holdsCredentialTx(ctx context.Context, tx *sql.Tx, userID string, c SignInCredential) (bool, error) {
+	var query string
+	var credential any
+	switch {
+	case c.OwnerPasswordHash != "":
+		query = `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND role = 'owner' AND owner_password_hash = $2)`
+		credential = c.OwnerPasswordHash
+	case len(c.TOTPSecretEnc) > 0:
+		query = `SELECT EXISTS(SELECT 1 FROM user_totp WHERE user_id = $1 AND secret_enc = $2 AND NOT pending)`
+		credential = c.TOTPSecretEnc
+	case c.PasskeyID != "":
+		query = `SELECT EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id = $1 AND credential_id = $2)`
+		credential = c.PasskeyID
+	case c.Email != "":
+		query = `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND lower(email) = lower($2))`
+		credential = c.Email
+	default:
+		return true, nil
+	}
+	var held bool
+	err := tx.QueryRowContext(ctx, query, userID, credential).Scan(&held)
+	return held, err
 }
 
 func insertSession(ctx context.Context, db sqlExecer, s NewSession) error {
@@ -19,8 +64,8 @@ func insertSession(ctx context.Context, db sqlExecer, s NewSession) error {
 	return err
 }
 
-// sessionLive uses $2 for now; disabled or deleted users never authenticate.
-const sessionLive = `s.revoked_at IS NULL AND s.expires_at > $2
+// sessionLive uses $2 for now; disabled or deleted users never authenticate, nor does a session last used over an hour in the future.
+const sessionLive = `s.revoked_at IS NULL AND s.expires_at > $2 AND s.last_seen_at - interval '1 hour' <= $2
 	AND u.disabled = false AND u.deleted_at IS NULL`
 
 func (p *PGRepo) SessionUser(ctx context.Context, tokenHash string, now time.Time) (*SessionedUser, error) {
@@ -137,10 +182,19 @@ func (p *PGRepo) RevokeAllUserSessions(ctx context.Context, userID string) error
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockAccountTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	if err := revokeUserAccessTx(ctx, tx, userID); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// lockAccountTx makes sign-ins and new API keys of the account wait; the link redemption that a revocation waits for still gets through.
+func lockAccountTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID)
+	return err
 }
 
 func (p *PGRepo) RevokeUserSession(ctx context.Context, userID, tokenHash string) error {
@@ -161,25 +215,49 @@ func (p *PGRepo) RevokeUserSession(ctx context.Context, userID, tokenHash string
 	return nil
 }
 
-func (p *PGRepo) RevokeOtherUserSessions(ctx context.Context, userID, keepTokenHash string) (int, error) {
+func (p *PGRepo) RevokeOtherUserSessions(ctx context.Context, userID string, keep KeptAccess) (int, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockAccountTx(ctx, tx, userID); err != nil {
+		return 0, err
+	}
+	ended, err := revokeOtherAccessTx(ctx, tx, userID, keep)
+	if err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
+}
+
+// revokeOtherAccessTx needs the account row locked and deletes sign-in links first, so that no sign-in under way keeps a live session.
+func revokeOtherAccessTx(ctx context.Context, tx *sql.Tx, userID string, keep KeptAccess) (int, error) {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM setup_tokens WHERE user_id = $1`, userID); err != nil {
 		return 0, err
 	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET revoked_at = now()
 		 WHERE user_id = $1 AND token_hash <> $2 AND revoked_at IS NULL AND expires_at > now()`,
-		userID, keepTokenHash)
+		userID, keep.SessionHash)
 	if err != nil {
 		return 0, err
 	}
-	n, err := res.RowsAffected()
+	ended, err := res.RowsAffected()
 	if err != nil {
 		return 0, err
 	}
-	return int(n), tx.Commit()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, userID); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM account_migrations WHERE source_user_id = $1 AND state = 'code_issued' AND confirm_session <> $2`,
+		userID, keep.SessionHash); err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx,
+		`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+		userID, keep.DeviceID)
+	return int(ended), err
 }

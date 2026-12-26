@@ -21,6 +21,7 @@ import (
 const (
 	accessJWKSCacheTTL        = 15 * time.Minute
 	accessJWKSRefreshCooldown = 30 * time.Second
+	accessJWKSRetryPause      = 3 * time.Second // used while no valid keys are held
 	accessJWTClockSkewSec     = 30
 	accessJWTMaxFutureIATSec  = 60
 	accessJWKSFetchTimeout    = 10 * time.Second
@@ -46,6 +47,7 @@ type CloudflareAccessVerifier struct {
 	keys       map[string]*rsa.PublicKey
 	fetchedAt  time.Time
 	refreshTry time.Time
+	refreshErr error
 }
 
 func NewCloudflareAccessVerifier(teamDomain, audience string) *CloudflareAccessVerifier {
@@ -76,7 +78,11 @@ func (v *CloudflareAccessVerifier) Verify(ctx context.Context, token string) err
 
 func (v *CloudflareAccessVerifier) cacheStateLocked(now time.Time) (valid, cooling bool) {
 	valid = v.keys != nil && !v.fetchedAt.IsZero() && now.Sub(v.fetchedAt) < accessJWKSCacheTTL
-	cooling = !v.refreshTry.IsZero() && now.Sub(v.refreshTry) < accessJWKSRefreshCooldown
+	pause := accessJWKSRefreshCooldown
+	if !valid {
+		pause = accessJWKSRetryPause
+	}
+	cooling = !v.refreshTry.IsZero() && now.Sub(v.refreshTry) < pause
 	return valid, cooling
 }
 
@@ -84,12 +90,16 @@ func (v *CloudflareAccessVerifier) lookupKey(ctx context.Context, kid string, no
 	v.mu.RLock()
 	cacheValid, cooldownActive := v.cacheStateLocked(now)
 	pub := v.keys[kid]
+	refreshErr := v.refreshErr
 	v.mu.RUnlock()
 
 	if cacheValid && pub != nil {
 		return pub, nil
 	}
-	if cacheValid && cooldownActive {
+	if cooldownActive && refreshErr != nil {
+		return nil, refreshErr
+	}
+	if cooldownActive {
 		return nil, fmt.Errorf("unknown signing key %q", kid)
 	}
 
@@ -110,17 +120,20 @@ func (v *CloudflareAccessVerifier) refreshKeys(ctx context.Context, kid string, 
 
 	v.mu.RLock()
 	cacheValid, cooldownActive := v.cacheStateLocked(now)
-	existing := v.keys
+	existing, refreshErr := v.keys, v.refreshErr
 	v.mu.RUnlock()
 
-	if cacheValid && (existing[kid] != nil || cooldownActive) {
+	if cacheValid && existing[kid] != nil {
 		return existing, nil
+	}
+	if cooldownActive {
+		return existing, refreshErr
 	}
 
 	keys, err := v.fetchJWKS(ctx)
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.refreshTry = v.now()
+	v.refreshTry, v.refreshErr = v.now(), err
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +142,10 @@ func (v *CloudflareAccessVerifier) refreshKeys(ctx context.Context, kid string, 
 	return keys, nil
 }
 
+// fetchJWKS outlives the request that started it, because every later request depends on its result.
 func (v *CloudflareAccessVerifier) fetchJWKS(ctx context.Context) (map[string]*rsa.PublicKey, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), accessJWKSFetchTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.CertsURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build access JWKS request: %w", err)

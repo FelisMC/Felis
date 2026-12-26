@@ -53,14 +53,35 @@ const (
 	bindCodeSignIn signInProof = false
 )
 
+var errSignInSuperseded = newError(http.StatusUnauthorized, "invalid_credentials",
+	"the account or its sign-in methods changed during this sign-in; sign in again")
+
 func (a *API) startSession(w http.ResponseWriter, r *http.Request, userID string, proof signInProof) error {
 	token, s := a.mintSession(r, userID)
-	if err := a.Repo.CreateSession(r.Context(), s); err != nil {
+	return a.openSession(w, r, token, s, proof)
+}
+
+// startCredentialSession signs in only while the account still holds the credential that was checked.
+func (a *API) startCredentialSession(w http.ResponseWriter, r *http.Request, door string, u *StaffUser, checked SignInCredential) error {
+	token, s := a.mintSession(r, u.ID)
+	s.Checked = checked
+	err := a.openSession(w, r, token, s, provenSignIn)
+	if errors.Is(err, errSignInSuperseded) {
+		a.authFailure(r, door, "credential_changed", u)
+	}
+	return err
+}
+
+func (a *API) openSession(w http.ResponseWriter, r *http.Request, token string, s NewSession, proof signInProof) error {
+	switch err := a.Repo.CreateSession(r.Context(), s); {
+	case errors.Is(err, ErrNotFound):
+		return errSignInSuperseded
+	case err != nil:
 		return err
 	}
 	setSessionCookie(w, token, s.ExpiresAt)
 	if proof == provenSignIn {
-		a.setDeviceCookie(w, r, userID)
+		a.setDeviceCookie(w, r, s.UserID, s.TokenHash)
 	}
 	return nil
 }
@@ -114,6 +135,7 @@ func setSessionCookie(w http.ResponseWriter, value string, expires time.Time) {
 		Value:    value,
 		Path:     "/",
 		Expires:  expires,
+		MaxAge:   int(sessionTTL.Seconds()),
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
@@ -283,10 +305,19 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 // errAuthBackend maps store failures to 503 instead of 401.
 var errAuthBackend = errors.New("auth backend unavailable")
 
-// localAuthEnabled fails closed on missing, invalid or unreadable settings.
-func localAuthEnabled(ctx context.Context, repo Repo) bool {
-	enabled, _ := localAuthEnabledStatus(ctx, repo)
-	return enabled
+// requireLocalAuth answers a store fault with 503, so an outage never looks like sign-in being turned off.
+func (a *API) requireLocalAuth(w http.ResponseWriter, r *http.Request) bool {
+	enabled, err := localAuthEnabledStatus(r.Context(), a.Repo)
+	if err != nil {
+		log.Printf("api: read whether sign-in is enabled (request_id=%s): %v", requestIDFromContext(r.Context()), err)
+		writeError(w, r, errAuthUnavailable)
+		return false
+	}
+	if !enabled {
+		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+		return false
+	}
+	return true
 }
 
 // localAuthEnabledStatus distinguishes a missing or invalid setting from a store outage.

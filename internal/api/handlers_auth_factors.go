@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -107,6 +108,16 @@ func (g *factorFailGate) sweepLocked(cutoff time.Time) {
 		}
 		delete(g.entries, oldestKey)
 	}
+}
+
+func (g *factorFailGate) refund(key string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if ts := g.entries[key]; len(ts) > 1 {
+		g.entries[key] = ts[:len(ts)-1]
+		return
+	}
+	delete(g.entries, key)
 }
 
 func (g *factorFailGate) clear(keys ...string) {
@@ -224,12 +235,15 @@ func encodeOwnerPasswordFallbackSetting(enabled bool) []byte {
 	return raw
 }
 
-func ownerPasswordFallbackEnabled(ctx context.Context, repo Repo) bool {
+func ownerPasswordFallbackEnabled(ctx context.Context, repo Repo) (bool, error) {
 	raw, err := repo.GetSetting(ctx, ownerPasswordFallbackSettingKey)
-	if err != nil {
-		return false
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
 	}
-	return parseOwnerPasswordFallbackSetting(raw)
+	if err != nil {
+		return false, err
+	}
+	return parseOwnerPasswordFallbackSetting(raw), nil
 }
 
 func (a *API) userHasConfirmedTOTP(ctx context.Context, userID string) (bool, error) {
@@ -244,8 +258,12 @@ func (a *API) userHasConfirmedTOTP(ctx context.Context, userID string) (bool, er
 }
 
 func (a *API) userHasOwnerPassword(ctx context.Context, userID, role string) (bool, error) {
-	if !isOwnerRole(role) || !ownerPasswordFallbackEnabled(ctx, a.Repo) {
+	if !isOwnerRole(role) {
 		return false, nil
+	}
+	enabled, err := ownerPasswordFallbackEnabled(ctx, a.Repo)
+	if err != nil || !enabled {
+		return false, err
 	}
 	hash, err := a.Repo.GetOwnerPasswordHash(ctx, userID)
 	if err != nil {
@@ -385,6 +403,7 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
 	if err != nil && !errors.Is(err, ErrNotFound) {
+		a.factorFails.refund(failKey)
 		writeError(w, r, err)
 		return
 	}
@@ -410,18 +429,22 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "invalid_totp_code", "invalid authenticator code"))
 		return
 	}
-	switch err := a.Repo.ConfirmTOTP(r.Context(), p.UserID, staged, step, a.now()); {
+	var keep *KeptAccess
+	if !rec.Pending && a.opensTOTP(p.UserID, rec.SecretEnc) {
+		keep = new(a.keptAccess(r, p))
+	}
+	ended, err := a.Repo.ConfirmTOTP(r.Context(), p.UserID, staged, step, a.now(), keep)
+	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, r, errTOTPNotPending)
 		return
 	case err != nil:
+		a.factorFails.refund(failKey)
 		writeError(w, r, err)
 		return
 	}
 	a.factorFails.clear(failKey)
-	if !rec.Pending && a.opensTOTP(p.UserID, rec.SecretEnc) {
-		a.revokeOtherSessionsAfter(r, "totp replacement")
-	}
+	countSecurityRevocations(ended)
 	a.audit(r, "account.totp_enrolled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 }
@@ -431,7 +454,8 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	switch err := a.Repo.RemoveOwnTOTP(r.Context(), p.UserID, a.signInSupport(r.Context())); {
+	ended, err := a.Repo.RemoveOwnTOTP(r.Context(), p.UserID, a.signInSupport(r.Context()), a.keptAccess(r, p))
+	switch {
 	case errors.Is(err, ErrLastLoginMethod):
 		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "add another sign-in method before removing your authenticator app"))
 		return
@@ -439,7 +463,7 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	a.revokeOtherSessionsAfter(r, "totp removal")
+	countSecurityRevocations(ended)
 	a.audit(r, "account.totp_removed", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 }
@@ -474,15 +498,45 @@ func errTooManyAttempts(wait time.Duration) error {
 }
 
 // chargeUnmatchedLogin spends the identifier's quota before a refusal, exactly as a wrong guess against a real account would.
-func (a *API) chargeUnmatchedLogin(ctx context.Context, prefix, ident string) error {
-	admitted, wait, err := a.reserveAnonLoginAttempt(ctx, prefix, ident)
+func (a *API) chargeUnmatchedLogin(r *http.Request, identKey, prefix, ident string) error {
+	admitted, wait, err := a.reserveAnonLoginAttempt(r.Context(), prefix, ident)
 	if err != nil {
+		a.returnLoginAttempt(r, identKey, factorAttempt{})
 		return errAuthUnavailable
 	}
 	if !admitted {
 		return errTooManyAttempts(wait)
 	}
 	return nil
+}
+
+// lockedOutWait answers a browser that used up its own attempts with the stored limit when that lasts longer, and tells the account holder.
+func (a *API) lockedOutWait(r *http.Request, prefix, ident string, factor lockoutFactor, wait time.Duration) time.Duration {
+	u, err := a.userByLoginIdentifier(r.Context(), ident)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return wait
+	}
+	stored, err := a.loginFactorWait(r, prefix, ident, u)
+	if err != nil || stored == 0 {
+		return wait
+	}
+	if u != nil && a.hasLoginFactor(r.Context(), u, factor) {
+		a.notifyFactorLockout(r, u, factor)
+	}
+	return max(wait, stored)
+}
+
+func (a *API) hasLoginFactor(ctx context.Context, u *StaffUser, factor lockoutFactor) bool {
+	switch factor {
+	case lockoutTOTP:
+		rec, err := a.Repo.GetTOTP(ctx, u.ID)
+		return err == nil && !rec.Pending
+	case lockoutPassword:
+		hash, err := a.Repo.GetOwnerPasswordHash(ctx, u.ID)
+		return err == nil && hash != ""
+	default:
+		return false
+	}
 }
 
 type totpLoginRequest struct {
@@ -493,8 +547,7 @@ type totpLoginRequest struct {
 var errTOTPLoginRefused = newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code")
 
 func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -521,11 +574,11 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	identKey := a.loginIdentGateKey(r, "totp-login", ident)
 	if ok, wait := a.identFails.reserve(identKey, a.now()); !ok {
-		writeError(w, r, errTooManyAttempts(wait))
+		writeError(w, r, errTooManyAttempts(a.lockedOutWait(r, "totp-login", ident, lockoutTOTP, wait)))
 		return
 	}
 	refuse := func(reason string, u *StaffUser) {
-		if err := a.chargeUnmatchedLogin(r.Context(), "totp-login", ident); err != nil {
+		if err := a.chargeUnmatchedLogin(r, identKey, "totp-login", ident); err != nil {
 			writeError(w, r, err)
 			return
 		}
@@ -538,6 +591,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 			refuse("bad_credentials", nil)
 			return
 		}
+		a.returnLoginAttempt(r, identKey, factorAttempt{})
 		writeError(w, r, err)
 		return
 	}
@@ -547,11 +601,13 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		a.returnLoginAttempt(r, identKey, factorAttempt{})
 		writeError(w, r, err)
 		return
 	}
 	attempt, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", ident, u.ID)
 	if err != nil {
+		a.returnLoginAttempt(r, identKey, attempt)
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
@@ -574,6 +630,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
 	if err != nil {
+		a.returnLoginAttempt(r, identKey, attempt)
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
@@ -584,6 +641,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), u.ID, rec.SecretEnc, step)
 	if err != nil {
+		a.returnLoginAttempt(r, identKey, attempt)
 		writeError(w, r, err)
 		return
 	}
@@ -595,7 +653,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	// Clear only the bucket this caller consumed so Owner logins never refresh an external attacker's daily anonymous quota.
 	a.identFails.clear(identKey)
 	a.completeLoginFactorAttempt(r.Context(), attempt)
-	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
+	if err := a.startCredentialSession(w, r, "totp_login", u, SignInCredential{TOTPSecretEnc: rec.SecretEnc}); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -650,18 +708,12 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	replaced, err := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
+	ended, err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, hash, a.keptAccess(r, p))
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, hash); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if replaced {
-		a.revokeOtherSessionsAfter(r, "owner password change")
-	}
+	countSecurityRevocations(ended)
 	a.audit(r, "account.owner_password_enabled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 }
@@ -675,7 +727,8 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	switch err := a.Repo.DisableOwnerPassword(r.Context(), p.UserID, a.signInSupport(r.Context())); {
+	ended, err := a.Repo.DisableOwnerPassword(r.Context(), p.UserID, a.signInSupport(r.Context()), a.keptAccess(r, p))
+	switch {
 	case errors.Is(err, ErrLastLoginMethod):
 		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll a passkey, authenticator app, or verified email before disabling password login"))
 		return
@@ -683,7 +736,7 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 		writeError(w, r, err)
 		return
 	}
-	a.revokeOtherSessionsAfter(r, "owner password disable")
+	countSecurityRevocations(ended)
 	a.audit(r, "account.owner_password_disabled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 }
@@ -694,11 +747,16 @@ type passwordLoginRequest struct {
 }
 
 func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
-	if !ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
+	enabled, err := ownerPasswordFallbackEnabled(r.Context(), a.Repo)
+	if err != nil {
+		log.Printf("api: read whether password sign-in is enabled (request_id=%s): %v", requestIDFromContext(r.Context()), err)
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !enabled {
 		writeError(w, r, newError(http.StatusForbidden, "password_login_disabled", "password sign-in is disabled"))
 		return
 	}
@@ -722,16 +780,17 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	identKey := a.loginIdentGateKey(r, "pw-login", ident)
 	if ok, wait := a.identFails.reserve(identKey, a.now()); !ok {
-		writeError(w, r, errTooManyAttempts(wait))
+		writeError(w, r, errTooManyAttempts(a.lockedOutWait(r, "pw-login", ident, lockoutPassword, wait)))
 		return
 	}
 
 	refuse := func(reason string, u *StaffUser) {
-		if err := a.chargeUnmatchedLogin(r.Context(), "pw-login", ident); err != nil {
+		if err := a.chargeUnmatchedLogin(r, identKey, "pw-login", ident); err != nil {
 			writeError(w, r, err)
 			return
 		}
 		if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
+			a.returnLoginAttempt(r, identKey, factorAttempt{clear: anonLoginBucket("pw-login", ident)})
 			writeError(w, r, errAuthBusy)
 			return
 		}
@@ -744,6 +803,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 			refuse("bad_credentials", nil)
 			return
 		}
+		a.returnLoginAttempt(r, identKey, factorAttempt{})
 		writeError(w, r, err)
 		return
 	}
@@ -753,6 +813,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := a.Repo.GetOwnerPasswordHash(r.Context(), u.ID)
 	if err != nil {
+		a.returnLoginAttempt(r, identKey, factorAttempt{})
 		writeError(w, r, err)
 		return
 	}
@@ -762,6 +823,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	attempt, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", ident, u.ID)
 	if err != nil {
+		a.returnLoginAttempt(r, identKey, attempt)
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
@@ -772,6 +834,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	valid, busy := verifyPasswordWithSlot(r.Context(), req.Password, hash)
 	if busy {
+		a.returnLoginAttempt(r, identKey, attempt)
 		writeError(w, r, errAuthBusy)
 		return
 	}
@@ -782,7 +845,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.identFails.clear(identKey)
 	a.completeLoginFactorAttempt(r.Context(), attempt)
-	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
+	if err := a.startCredentialSession(w, r, "password_login", u, SignInCredential{OwnerPasswordHash: hash}); err != nil {
 		writeError(w, r, err)
 		return
 	}

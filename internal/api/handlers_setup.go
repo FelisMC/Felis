@@ -12,10 +12,11 @@ type setupRedeemRequest struct {
 	Token string `json:"token"`
 }
 
+var errSetupNeedsIPAddress = newError(http.StatusForbidden, "setup_needs_ip_address",
+	"without a domain the administration pages open only by IP address; open this link with the server's IP address")
+
 func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -48,22 +49,26 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errTeamModeOnly)
 		return
 	}
-	// Consume the setup token and persist the session atomically so a storage failure does not invalidate the setup link.
-	sessionToken, session := a.mintSession(r, "")
-	if _, err := a.Repo.RedeemSetupToken(r.Context(), hashCookie(token), a.now(), session); err != nil {
-		a.writeSetupTokenError(w, r, err)
+	if isOwnerRole(u.Role) && singleOriginIPMode(a.RootDomain, a.PanelHostname, a.AdminHostname) && !hostIsIPOrLocalhost(r) {
+		a.authFailure(r, "setup_redeem", "host_name_without_domain", u)
+		writeError(w, r, errSetupNeedsIPAddress)
 		return
 	}
-	a.clearLoginLockouts(r, u)
-
 	view, err := a.buildSetupStatusView(r, u)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
+	// The link is spent in the transaction that stores the session, so no step after it may refuse.
+	sessionToken, session := a.mintSession(r, "")
+	if _, err := a.Repo.RedeemSetupToken(r.Context(), hashCookie(token), a.now(), session); err != nil {
+		a.writeSetupTokenError(w, r, err)
+		return
+	}
 	setSessionCookie(w, sessionToken, session.ExpiresAt)
-	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.setup_redeem", "")
+	a.clearLoginLockouts(r, u)
+	a.setDeviceCookie(w, r, u.ID, session.TokenHash)
 	writeJSON(w, http.StatusOK, view)
 }
 

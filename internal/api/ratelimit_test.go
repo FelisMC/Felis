@@ -129,7 +129,7 @@ func TestAuthDoorsIgnoreVisitorHeaderUnlessConfigured(t *testing.T) {
 func TestUnauthenticatedMailSpamDoesNotExhaustAuthenticatedDoor(t *testing.T) {
 	api, _, mailer := seedLoginEmailAPI(t)
 	api.External = staticExternal{p: &Principal{UserID: "u1", Email: "u1@example.net", Role: "user"}}
-	api.MailLimit = RateLimit{Burst: 1, PerMinute: 0.5}
+	api.MailLimit = RateLimit{Burst: 2, PerMinute: 0.5}
 	api.UnauthMailLimit = RateLimit{Burst: 1, PerMinute: 0.5}
 	eh := api.ExternalHandler()
 

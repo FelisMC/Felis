@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/mail"
 	"felis.lolicon.best/internal/metrics"
 	"felis.lolicon.best/internal/randid"
 )
@@ -93,24 +94,60 @@ func (a *API) reserveOTPCooldown(keyPrefix, userID, email string) (release func(
 	}, true
 }
 
+func onboardMailHourKey(userID string) string { return "onboard-mail:" + userID }
+
+func onboardMailDayKey(userID string) string { return "onboard-mail-day:" + userID }
+
 func (a *API) reserveOnboardMail(ctx context.Context, userID string) (bool, time.Duration, error) {
 	now := a.now()
-	admitted, wait, err := a.Repo.ReserveFactorAttempt(ctx, "onboard-mail:"+userID, now, time.Hour, onboardMailHourMax)
+	admitted, wait, err := a.Repo.ReserveFactorAttempt(ctx, onboardMailHourKey(userID), now, time.Hour, onboardMailHourMax)
 	if err != nil || !admitted {
 		return admitted, wait, err
 	}
-	return a.Repo.ReserveFactorAttempt(ctx, "onboard-mail-day:"+userID, now, 24*time.Hour, onboardMailDayMax)
+	admitted, wait, err = a.Repo.ReserveFactorAttempt(ctx, onboardMailDayKey(userID), now, 24*time.Hour, onboardMailDayMax)
+	if err != nil || !admitted {
+		a.refundMailAttempts(ctx, onboardMailHourKey(userID))
+	}
+	return admitted, wait, err
 }
 
+func (a *API) refundMailAttempts(ctx context.Context, keys ...string) {
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	for _, key := range keys {
+		if err := a.Repo.RefundFactorAttempt(ctx, key); err != nil {
+			log.Printf("api: refund mail attempt %s: %v", key, err)
+		}
+	}
+}
+
+// refundOnboardMail keeps slots spent on failures that an address can cause, so that one account cannot try addresses without limit.
+func (a *API) refundOnboardMail(ctx context.Context, p *Principal, err error) {
+	hour, day := onboardMailHourKey(p.UserID), onboardMailDayKey(p.UserID)
+	if errors.Is(err, mail.ErrMessageFailed) {
+		a.refundMailAttempts(ctx, hour)
+		return
+	}
+	// Some relays refuse a wrong sender only at the recipient, and staff correct that during setup.
+	if errors.Is(err, mail.ErrRecipientRefused) && !staffRole(p.Role) {
+		return
+	}
+	a.refundMailAttempts(ctx, hour, day)
+}
+
+// issueEmailOTP stores the code after its delivery, so that a failed resend keeps the earlier code valid.
 func (a *API) issueEmailOTP(ctx context.Context, userID, email, purpose string, expiresAt time.Time) error {
 	code, err := newEmailOTP()
 	if err != nil {
 		return err
 	}
-	if err := a.Repo.CreateEmailOTP(ctx, randid.Hex(16), userID, email, otpCodeHash(code), purpose, expiresAt); err != nil {
+	// A client that hangs up cannot abort the delivery and get its attempt back.
+	if err := a.deliverOTP(context.WithoutCancel(ctx), email, code); err != nil {
 		return err
 	}
-	return a.deliverOTP(ctx, email, code)
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	return a.Repo.CreateEmailOTP(ctx, randid.Hex(16), userID, email, otpCodeHash(code), purpose, expiresAt)
 }
 
 // handleEmailOTPStart supersedes the previous onboarding code and delivers it only by email.
@@ -167,6 +204,7 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 
 	expiresAt := a.now().Add(otpTTL)
 	if err := a.issueEmailOTP(r.Context(), p.UserID, email, otpPurposeOnboard, expiresAt); err != nil {
+		a.refundOnboardMail(r.Context(), p, err)
 		writeError(w, r, err)
 		return
 	}
@@ -197,7 +235,7 @@ func (a *API) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "code is required"))
 		return
 	}
-	email, err := a.Repo.VerifyEmailOTP(r.Context(), p.UserID, otpPurposeOnboard, otpCodeHash(code), a.now())
+	email, ended, err := a.Repo.VerifyEmailOTP(r.Context(), p.UserID, otpPurposeOnboard, otpCodeHash(code), a.now(), a.keptAccess(r, p))
 	if isOTPRefusal(err) {
 		a.authFailure(r, "onboard_email", otpFailureReason(err), nil)
 	}
@@ -225,16 +263,13 @@ func (a *API) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	a.audit(r, "account.email.verified", "")
 	// Changing a verified address retires sessions opened through the old address and notifies that mailbox.
 	if p.EmailVerified && !strings.EqualFold(p.Email, email) {
-		a.revokeOtherSessionsAfter(r, "email change")
+		countSecurityRevocations(ended)
 		a.notifyEmailChanged(r, p.Email, email)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"verified": true, "email": email})
 }
 
-const (
-	asyncMailMaxConcurrent = 16
-	asyncMailTimeout       = 15 * time.Second
-)
+const asyncMailMaxConcurrent = 16
 
 func (a *API) mailSem() chan struct{} {
 	a.asyncMailSemOnce.Do(func() {
@@ -255,7 +290,7 @@ func (a *API) dispatchAsyncMail(fn func(context.Context)) bool {
 	go func() {
 		defer a.asyncMailWG.Done()
 		defer func() { <-sem }()
-		ctx, cancel := context.WithTimeout(context.Background(), asyncMailTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), mail.SendTimeout)
 		defer cancel()
 		fn(ctx)
 	}()
@@ -273,9 +308,9 @@ func (a *API) enqueueUnauthOTP(r *http.Request, u *StaffUser, code, auditAction 
 	if mailer == nil {
 		return errMailUnavailable()
 	}
-	if ok, wait := a.unauthMailGate().take(unauthMailGateKey); !ok {
+	if ok, wait := a.takeMail(mailAnonymousCode); !ok {
 		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
-		log.Printf("api: OTP mail refused by the unauthenticated mail budget (request_id=%s)", requestIDFromContext(ctx))
+		log.Printf("api: OTP mail refused by the unauthenticated or the install-wide mail budget (request_id=%s)", requestIDFromContext(ctx))
 		return errMailRateLimited(wait)
 	}
 	sentAudit := a.accountAuditEntry(r, u, auditAction, "")
@@ -292,7 +327,7 @@ func (a *API) enqueueUnauthOTP(r *http.Request, u *StaffUser, code, auditAction 
 		a.writeAudit(bgCtx, sentAudit)
 	})
 	if !dispatched {
-		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
+		metrics.MailTotal.WithLabelValues("otp", "limited").Inc()
 		log.Printf("api: %s OTP queue saturated (request_id=%s)", flow, reqID)
 		releaseCooldown()
 	}
@@ -305,7 +340,7 @@ func (a *API) deliverOTP(ctx context.Context, email, code string) error {
 	if mailer == nil {
 		return errMailUnavailable()
 	}
-	if ok, wait := a.mailGate().take(mailGateKey); !ok {
+	if ok, wait := a.takeMail(mailSignedInCode); !ok {
 		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
 		log.Printf("api: OTP mail refused by the install-wide mail budget (request_id=%s)", requestIDFromContext(ctx))
 		return errMailRateLimited(wait)
@@ -314,8 +349,8 @@ func (a *API) deliverOTP(ctx context.Context, email, code string) error {
 		metrics.MailTotal.WithLabelValues("otp", "failed").Inc()
 		// Keep relay diagnostics in logs because they may expose SMTP account details.
 		log.Printf("api: OTP delivery failed (request_id=%s): %v", requestIDFromContext(ctx), err)
-		return newError(http.StatusBadGateway, "mail_undeliverable",
-			"the mail relay refused this message; ask the server operator to check the SMTP settings")
+		return errors.Join(newError(http.StatusBadGateway, "mail_undeliverable",
+			"the mail relay refused this message; ask the server operator to check the SMTP settings"), err)
 	}
 	metrics.MailTotal.WithLabelValues("otp", "sent").Inc()
 	return nil
@@ -345,7 +380,8 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	switch err := a.Repo.ChangeOwnEmail(r.Context(), p.UserID, email, a.signInSupport(r.Context())); {
+	ended, err := a.Repo.ChangeOwnEmail(r.Context(), p.UserID, email, a.signInSupport(r.Context()), a.keptAccess(r, p))
+	switch {
 	case errors.Is(err, ErrLastLoginMethod):
 		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll another sign-in method before replacing your verified email"))
 		return
@@ -354,7 +390,7 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p.EmailVerified {
-		a.revokeOtherSessionsAfter(r, "email change")
+		countSecurityRevocations(ended)
 		a.notifyEmailChanged(r, p.Email, email)
 	}
 	a.audit(r, "account.email.set", "")

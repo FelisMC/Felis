@@ -93,7 +93,11 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	host, _ := os.Hostname()
+	host := thisNode()
+	if os.Getenv("FELIS_CONTROLLER_HA") == "true" {
+		// The Pod may run on another controller than the one this command was entered on.
+		host = ""
+	}
 	recovery := recoveryConfig{open: panelFirstRecoveryMailer(func(ctx context.Context) (*mailsettings.Settings, error) {
 		raw, err := repo.GetSetting(ctx, mailsettings.Key)
 		if errors.Is(err, api.ErrNotFound) {
@@ -134,9 +138,10 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 		}
 		if res.setupTokenURL != "" {
 			fmt.Fprintf(stdout, "Open this one-time sign-in link within %s, then add a passkey, an authenticator app or an email:\n\n    %s\n\n", setupTokenTTL, res.setupTokenURL)
+			printHostsEntry(res.setupTokenURL, stdout)
 		}
 		if !res.isOperator && res.mode != modeBootstrap {
-			fmt.Fprintln(stdout, "The Owner's authenticator app was removed; enroll it again after signing in. All sessions, API keys and remembered devices of the Owner were revoked.")
+			fmt.Fprintln(stdout, "The Owner's password and authenticator app were removed; set them up again after signing in. All sessions, API keys and remembered devices of the Owner were revoked.")
 		}
 		if res.auditWarning != "" {
 			fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %s\n", res.auditWarning)
@@ -265,15 +270,19 @@ func performBreakGlass(ctx context.Context, s ownerStore, op breakGlassOp) (brea
 	}
 	// Audit before enableLocalAuth, which can still fail.
 	out := breakGlassOutcome{auditErr: auditBreakGlass(ctx, s, op)}
-	if err := enableLocalAuth(ctx, s); err != nil {
-		return breakGlassOutcome{}, err
-	}
-	link, err := mintSignInLink(ctx, s, op.consoleURL, op.ownerUsername)
+	link, err := openSignIn(ctx, s, op)
 	if err != nil {
-		return breakGlassOutcome{}, err
+		return breakGlassOutcome{}, fmt.Errorf("the Owner account %q was written, but it has no sign-in link yet; run sudo felis break-glass again: %w", op.ownerUsername, err)
 	}
 	out.setupTokenURL = link
 	return out, nil
+}
+
+func openSignIn(ctx context.Context, s ownerStore, op breakGlassOp) (string, error) {
+	if err := enableLocalAuth(ctx, s); err != nil {
+		return "", err
+	}
+	return mintSignInLink(ctx, s, op.consoleURL, op.ownerUsername)
 }
 
 // mintSignInLink replaces the account's earlier setup links with a fresh one on the console.
@@ -369,7 +378,7 @@ func performAddOperator(ctx context.Context, s ownerStore, op breakGlassOp) (bre
 	out := breakGlassOutcome{auditErr: auditAddOperator(ctx, s, op)}
 	link, err := mintSignInLink(ctx, s, op.consoleURL, op.ownerUsername)
 	if err != nil {
-		return breakGlassOutcome{}, err
+		return breakGlassOutcome{}, fmt.Errorf("the Operator %q was created, but it has no sign-in link; the Owner can create one in the panel: %w", op.ownerUsername, err)
 	}
 	out.setupTokenURL = link
 	return out, nil
@@ -414,7 +423,11 @@ type breakGlassResult struct {
 
 const breakGlassIdleLimit = 30 * time.Minute
 
-var errConsoleIdle = errors.New("closed after 30 minutes without a key press; the audit log lists what this run changed")
+var (
+	errConsoleIdle         = errors.New("closed after 30 minutes without a key press; the audit log lists what this run changed")
+	errConsoleInterrupted  = errors.New("interrupted while a change was being made. It may have been made completely or in part; run sudo felis break-glass again to finish it, or check the audit log in the panel")
+	errOperatorInterrupted = errors.New("interrupted while the Operator account was being created. If the panel lists the account, the Owner can create a sign-in link for it there; otherwise run sudo felis break-glass again")
+)
 
 func runBreakGlassTUI(rm *rootModel) (breakGlassResult, error) {
 	p := tea.NewProgram(rm)

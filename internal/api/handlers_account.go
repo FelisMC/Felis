@@ -23,6 +23,9 @@ const (
 	authSourceThirdParty = "thirdparty"
 )
 
+// CallerMod is a game server outside the cluster; its codes never sign in to an account that already exists.
+const CallerMod Caller = "mod"
+
 func validAuthSource(s string) bool {
 	return s == authSourceMojang || s == authSourceThirdParty
 }
@@ -100,7 +103,11 @@ func (a *API) handleCreateLinkCode(w http.ResponseWriter, r *http.Request) {
 	}
 	code := newLinkCode()
 	expiresAt := a.now().Add(LinkCodeTTL)
-	if err := a.Repo.CreateLinkCode(r.Context(), code, mcUUID, authSource, expiresAt); err != nil {
+	create := a.Repo.CreateLinkCode
+	if callerFromContext(r.Context()) == CallerMod {
+		create = a.Repo.CreateLinkOnlyCode
+	}
+	if err := create(r.Context(), code, mcUUID, authSource, expiresAt); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -121,17 +128,13 @@ func (a *API) handleLinkStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	_, err = a.Repo.UserByMCUUID(r.Context(), mcUUID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		// Unknown and unlinked UUIDs both mean the player cannot be admitted yet.
-		writeJSON(w, http.StatusOK, map[string]any{"linked": false})
-		return
-	case err != nil:
+	standing, err := a.standingByUUID(r.Context(), mcUUID)
+	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"linked": true})
+	// An unknown, unlinked or unconfirmed staff UUID means the player cannot be admitted yet.
+	writeJSON(w, http.StatusOK, map[string]any{"linked": standing.userID != ""})
 }
 
 type linkVerifyRequest struct {
@@ -173,7 +176,7 @@ func (a *API) handleLinkVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	a.audit(r, "account.link", "")
+	a.auditDetail(r, "account.link", "", map[string]any{"mc_uuid": mcUUID, "auth_source": authSource})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"linked": true, "mc_uuid": mcUUID, "auth_source": authSource,
 	})
@@ -202,7 +205,8 @@ func (a *API) handleUnlinkMyAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.UnlinkOwnAccount(r.Context(), p.UserID, mcUUID, a.signInSupport(r.Context())); err != nil {
+	ended, err := a.Repo.UnlinkOwnAccount(r.Context(), p.UserID, mcUUID, a.signInSupport(r.Context()), a.keptAccess(r, p))
+	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found",
 				"no linked account for this UUID"))
@@ -218,7 +222,7 @@ func (a *API) handleUnlinkMyAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "account.unlink", mcUUID)
-	a.revokeOtherSessionsAfter(r, "game account unlink")
+	countSecurityRevocations(ended)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mc_uuid": mcUUID})
 }
 

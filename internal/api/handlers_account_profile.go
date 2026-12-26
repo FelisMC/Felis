@@ -86,16 +86,19 @@ func (a *API) handleLinkProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	err = a.Repo.LinkAccount(r.Context(), p.UserID, profile.MCUUID, profile.AuthSource)
-	if errors.Is(err, ErrConflict) {
+	err = a.Repo.LinkStaffAccount(r.Context(), p.UserID, profile.MCUUID, profile.AuthSource)
+	switch {
+	case errors.Is(err, ErrConflict):
 		writeError(w, r, newError(http.StatusConflict, "already_linked", "that Minecraft role is linked to another user"))
 		return
-	}
-	if err != nil {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, r, errForbidden)
+		return
+	case err != nil:
 		writeError(w, r, err)
 		return
 	}
-	a.audit(r, "account.link_profile", "")
+	a.auditDetail(r, "account.link_profile", "", map[string]any{"mc_uuid": profile.MCUUID, "auth_source": profile.AuthSource})
 	writeJSON(w, http.StatusOK, map[string]any{"linked": true, "mc_uuid": profile.MCUUID, "auth_source": profile.AuthSource})
 }
 
@@ -217,9 +220,33 @@ func lookupSourceProfile(ctx context.Context, src AuthSource, input string) (*li
 	if err != nil {
 		return nil, err
 	}
-	authSource := authSourceThirdParty
+	return &linkedProfile{
+		Source: src.Tag, Name: profile.Name, ProfileUUID: profile.ID, MCUUID: canonical.String(), AuthSource: linkAuthSource(src),
+	}, nil
+}
+
+func linkAuthSource(src AuthSource) string {
 	if src.Identity {
-		authSource = authSourceMojang
+		return authSourceMojang
 	}
-	return &linkedProfile{Source: src.Tag, Name: profile.Name, ProfileUUID: profile.ID, MCUUID: canonical.String(), AuthSource: authSource}, nil
+	return authSourceThirdParty
+}
+
+// resolvePlayer accepts a role UUID without its name when the source cannot answer a lookup.
+func resolvePlayer(ctx context.Context, src AuthSource, player string) (*linkedProfile, error) {
+	profile, err := lookupSourceProfile(ctx, src, player)
+	if err == nil {
+		return profile, nil
+	}
+	id, notUUID := uuid.Parse(player)
+	var refused *apiError
+	if notUUID != nil || !errors.As(err, &refused) || refused.code == "minecraft_profile_not_found" {
+		return nil, err
+	}
+	nativeID := strings.ReplaceAll(id.String(), "-", "")
+	canonical, err := canonicalProfileUUID(src, nativeID)
+	if err != nil {
+		return nil, err
+	}
+	return &linkedProfile{Source: src.Tag, ProfileUUID: nativeID, MCUUID: canonical.String(), AuthSource: linkAuthSource(src)}, nil
 }

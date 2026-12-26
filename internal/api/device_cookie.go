@@ -80,7 +80,7 @@ func (a *API) knownDeviceID(r *http.Request, userID string) (string, bool) {
 	return devID, true
 }
 
-func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID string) {
+func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID, sessionHash string) {
 	key := a.derivedKey(deviceCookieKeyLabel)
 	if userID == "" || key == nil {
 		return
@@ -91,7 +91,7 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 	}
 	now := a.now()
 	expires := now.Add(deviceCookieTTL)
-	if err := a.Repo.UpsertTrustedDevice(r.Context(), userID, devID, now, expires, maxTrustedDevicesPerUser); err != nil {
+	if err := a.Repo.UpsertTrustedDevice(r.Context(), userID, devID, sessionHash, now, expires, maxTrustedDevicesPerUser); err != nil {
 		log.Printf("api: record trusted device (request_id=%s): %v", requestIDFromContext(r.Context()), err)
 		return
 	}
@@ -100,6 +100,7 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 		Value:    signDeviceToken(key, userID, devID),
 		Path:     "/",
 		Expires:  expires,
+		MaxAge:   int(deviceCookieTTL.Seconds()),
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
@@ -146,6 +147,7 @@ type factorAttempt struct {
 	refund   string
 }
 
+// reserveLoginFactorAttempt returns the buckets already charged even with an error, for returnLoginAttempt.
 func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, prefix, ident, userID string) (factorAttempt, error) {
 	now := a.now()
 	if devID, ok := a.knownDeviceID(r, userID); ok {
@@ -156,12 +158,49 @@ func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, pr
 		}
 		admitted, wait, err = a.Repo.ReserveFactorAttempt(ctx, acctBucket, now, factorDeviceAccountWindow, factorDeviceAccountMaxAttempts)
 		if err != nil || !admitted {
-			return factorAttempt{wait: wait}, err
+			return factorAttempt{wait: wait, clear: devBucket}, err
 		}
 		return factorAttempt{admitted: true, clear: devBucket, refund: acctBucket}, nil
 	}
 	admitted, wait, err := a.reserveAnonLoginAttempt(ctx, prefix, ident)
-	return factorAttempt{admitted: admitted, wait: wait, clear: anonLoginBucket(prefix, ident)}, err
+	if err != nil {
+		return factorAttempt{}, err
+	}
+	return factorAttempt{admitted: admitted, wait: wait, clear: anonLoginBucket(prefix, ident)}, nil
+}
+
+// loginFactorWait reports how long reserveLoginFactorAttempt would refuse; a nil u stands for an unknown account.
+func (a *API) loginFactorWait(r *http.Request, prefix, ident string, u *StaffUser) (time.Duration, error) {
+	ctx, now := r.Context(), a.now()
+	var devID string
+	var known bool
+	if u != nil {
+		devID, known = a.knownDeviceID(r, u.ID)
+	}
+	if !known {
+		return a.Repo.FactorAttemptWait(ctx, anonLoginBucket(prefix, ident), now, factorAnonWindow, factorAnonMaxAttempts)
+	}
+	device, err := a.Repo.FactorAttemptWait(ctx, deviceBucket(prefix, u.ID, devID), now, factorDeviceWindow, factorDeviceMaxAttempts)
+	if err != nil {
+		return 0, err
+	}
+	account, err := a.Repo.FactorAttemptWait(ctx, deviceAccountBucket(prefix, u.ID), now, factorDeviceAccountWindow, factorDeviceAccountMaxAttempts)
+	return max(device, account), err
+}
+
+// returnLoginAttempt gives back an attempt that ended without a verdict on the code or password.
+func (a *API) returnLoginAttempt(r *http.Request, identKey string, attempt factorAttempt) {
+	a.identFails.refund(identKey)
+	ctx, cancel := detachedCleanupCtx(r.Context())
+	defer cancel()
+	for _, bucket := range []string{attempt.clear, attempt.refund} {
+		if bucket == "" {
+			continue
+		}
+		if err := a.Repo.RefundFactorAttempt(ctx, bucket); err != nil {
+			log.Printf("api: refund sign-in attempt %s (request_id=%s): %v", bucket, requestIDFromContext(ctx), err)
+		}
+	}
 }
 
 func (a *API) completeLoginFactorAttempt(ctx context.Context, attempt factorAttempt) {
@@ -176,8 +215,11 @@ func (a *API) completeLoginFactorAttempt(ctx context.Context, attempt factorAtte
 	}
 }
 
-// clearLoginLockouts lifts the lockouts of new browsers, of the redeeming network and of every remembered browser once the account has signed in through a setup link.
+// clearLoginLockouts lifts every lockout of the account and of the redeeming network after a sign-in through a setup link.
 func (a *API) clearLoginLockouts(r *http.Request, u *StaffUser) {
+	if err := a.Repo.ClearOTPFailures(r.Context(), u.ID); err != nil {
+		log.Printf("api: clear mail code failures of %s (request_id=%s): %v", u.ID, requestIDFromContext(r.Context()), err)
+	}
 	for _, prefix := range []string{"totp-login", "pw-login"} {
 		devices := a.clearDeviceLockouts(r.Context(), prefix, u.ID)
 		for _, ident := range []string{u.Username, u.Email} {

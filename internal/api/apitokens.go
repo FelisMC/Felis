@@ -216,9 +216,12 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 	if body.ExpiresAt != nil {
 		tok.ExpiresAt = new(body.ExpiresAt.UTC())
 	}
-	switch err := a.Repo.CreateAPIToken(r.Context(), &tok, hash, maxAPITokensPerUser, now); {
+	switch err := a.Repo.CreateAPIToken(r.Context(), &tok, hash, callerSessionHash(r, p), maxAPITokensPerUser, now); {
 	case errors.Is(err, ErrAPITokenLimit):
 		writeError(w, r, newError(http.StatusConflict, "api_token_limit", "an account has at most %d API keys", maxAPITokensPerUser))
+		return
+	case errors.Is(err, ErrNotFound):
+		writeError(w, r, errUnauthorized)
 		return
 	case err != nil:
 		writeError(w, r, err)
@@ -282,9 +285,16 @@ func (a *API) handleSetAPITokenSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, err)
 		return
 	}
-	var body apiTokenSettingsView
+	var body struct {
+		Enabled  *bool  `json:"enabled"`
+		Revision string `json:"revision"`
+	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
+		return
+	}
+	if body.Enabled == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "enabled is required"))
 		return
 	}
 	current, expected, err := a.readAPITokenSettings(r.Context())
@@ -296,12 +306,12 @@ func (a *API) handleSetAPITokenSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, newError(http.StatusConflict, "conflict", "the API key setting changed; reload before saving"))
 		return
 	}
-	raw, _ := json.Marshal(body.Enabled)
+	raw, _ := json.Marshal(*body.Enabled)
 	if err := a.Repo.CompareAndSetSetting(r.Context(), APITokensEnabledKey, expected, raw); err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
-	a.auditDetail(r, "platform.api_tokens", "platform", map[string]any{"enabled": body.Enabled})
+	a.auditDetail(r, "platform.api_tokens", "platform", map[string]any{"enabled": *body.Enabled})
 	view, _, err := a.readAPITokenSettings(r.Context())
 	if err != nil {
 		writeError(w, r, err)

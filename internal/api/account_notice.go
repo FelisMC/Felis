@@ -44,39 +44,29 @@ func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor lockoutF
 		"检查并撤销未知的登录设备、重置相关认证凭据",
 		"review your sessions, revoke unfamiliar devices, and update your sign-in factors",
 		a.now(), a.noticeIP(r))
-	sender := a.noticeSenderFor(r, subject)
-	if sender == nil {
-		return
-	}
-	to := u.Email
-	reqID := requestIDFromContext(r.Context())
-	if !a.dispatchAsyncMail(func(ctx context.Context) { sendNotice(ctx, sender, to, subject, body, reqID) }) {
-		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
-	}
+	a.notifyAccountChange(r, u.Email, subject, body)
 }
 
+// notifyAccountChange sends in the background, so that a client that hangs up cannot suppress the notice.
 func (a *API) notifyAccountChange(r *http.Request, to, subject, body string) {
 	if to == "" {
 		return
 	}
-	if sender := a.noticeSenderFor(r, subject); sender != nil {
-		sendNotice(r.Context(), sender, to, subject, body, requestIDFromContext(r.Context()))
-	}
-}
-
-// noticeSenderFor returns nil when this install sends no notices or the shared mail budget is spent.
-func (a *API) noticeSenderFor(r *http.Request, subject string) noticeSender {
-	sender, ok := a.mailer(r.Context()).(noticeSender)
+	reqID := requestIDFromContext(r.Context())
+	sender, ok := a.mailer(context.WithoutCancel(r.Context())).(noticeSender)
 	if !ok {
-		log.Printf("auth: no notice mailer; account notice %q was not sent (request_id=%s)", subject, requestIDFromContext(r.Context()))
-		return nil
+		log.Printf("auth: no notice mailer; account notice %q was not sent (request_id=%s)", subject, reqID)
+		return
 	}
-	if ok, _ := a.mailGate().take(accountNoticeGateKey); !ok {
+	if ok, _ := a.takeMail(mailAccountNotice); !ok {
 		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
-		log.Printf("auth: mail budget spent; account notice %q was not sent (request_id=%s)", subject, requestIDFromContext(r.Context()))
-		return nil
+		log.Printf("auth: mail budget spent; account notice %q was not sent (request_id=%s)", subject, reqID)
+		return
 	}
-	return sender
+	if !a.dispatchAsyncMail(func(ctx context.Context) { sendNotice(ctx, sender, to, subject, body, reqID) }) {
+		metrics.MailTotal.WithLabelValues("notice", "limited").Inc()
+		log.Printf("auth: mail queue full; account notice %q was not sent (request_id=%s)", subject, reqID)
+	}
 }
 
 func sendNotice(ctx context.Context, sender noticeSender, to, subject, body, reqID string) {
@@ -93,7 +83,7 @@ func (a *API) allowPasskeyNotice(r *http.Request, p *Principal) bool {
 		return false
 	}
 	if _, ok := a.otpLimiter().reserve("notice:passkey:"+p.UserID, passkeyNoticeCooldown); !ok {
-		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
+		metrics.MailTotal.WithLabelValues("notice", "limited").Inc()
 		log.Printf("auth: passkey notice throttled for user %s (request_id=%s)", p.UserID, requestIDFromContext(r.Context()))
 		return false
 	}
@@ -134,8 +124,8 @@ func (a *API) notifyPasskeyRemoved(r *http.Request, p *Principal) {
 	}
 	subject, body := accountChangeNotice(
 		"已删除 Passkey", "passkey removed",
-		"你的 Felis 账户刚刚删除了一个 Passkey，其它设备上的登录已全部退出。",
-		"A passkey was just removed from your Felis account, and every other device was signed out.",
+		"你的 Felis 账户刚刚删除了一个 Passkey，其它设备上的登录已全部退出，全部 API 密钥也已失效。",
+		"A passkey was just removed from your Felis account, every other device was signed out, and all API keys were revoked.",
 		"检查剩下的 Passkey", "check the passkeys that remain",
 		a.now(), a.noticeIP(r))
 	a.notifyAccountChange(r, verifiedEmail(p), subject, body)
@@ -173,27 +163,18 @@ func (a *API) notifyMigrateCodeIssued(r *http.Request, to, target string, expire
 	a.notifyAccountChange(r, to, subject, body)
 }
 
-func (a *API) notifyMigrateRedeemed(r *http.Request, sourceUserID string, target *Principal, moved []string) {
-	src, err := a.Repo.UserDetail(r.Context(), sourceUserID)
-	if err != nil {
-		log.Printf("auth: migration notice to the source account was not sent (request_id=%s): %v",
-			requestIDFromContext(r.Context()), err)
-		return
-	}
-	if !src.EmailVerified {
-		return
-	}
-	zhWhat := "你的 Felis 账户刚刚迁移给了账户「" + target.Username + "」，本账户已停用，所有登录已退出。"
-	enWhat := "Your Felis account was just migrated to the account \"" + target.Username + "\". This account is retired and every device was signed out."
-	if len(moved) > 0 {
-		list := strings.Join(moved, ", ")
-		zhWhat += fmt.Sprintf("转过去的 %d 台服务器：%s。", len(moved), list)
-		enWhat += fmt.Sprintf(" The %d servers that moved: %s.", len(moved), list)
+func (a *API) notifyMigrateRedeemed(r *http.Request, redeemed *RedeemedMigration, targetName string) {
+	zhWhat := "你的 Felis 账户刚刚迁移给了账户「" + targetName + "」，本账户已停用，所有登录已退出。"
+	enWhat := "Your Felis account was just migrated to the account \"" + targetName + "\". This account is retired and every device was signed out."
+	if n := len(redeemed.Servers); n > 0 {
+		list := "\n· " + strings.Join(redeemed.Servers, "\n· ")
+		zhWhat += fmt.Sprintf("转过去的 %d 台服务器：%s", n, list)
+		enWhat += fmt.Sprintf(" The %d servers that moved:%s", n, list)
 	}
 	subject, body := renderNotice("服务器已迁出", "servers migrated away", zhWhat, enWhat,
 		"请立即联系服务器管理员。", "contact the server operator right away.",
 		a.now(), a.noticeIP(r))
-	a.notifyAccountChange(r, src.Email, subject, body)
+	a.notifyAccountChange(r, redeemed.SourceEmail, subject, body)
 }
 
 func accountChangeNotice(zhTitle, enTitle, zhWhat, enWhat, zhUndo, enUndo string, at time.Time, ip string) (subject, body string) {

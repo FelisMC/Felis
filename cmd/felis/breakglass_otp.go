@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -46,7 +47,7 @@ type recoveryMailer interface {
 // recoveryConfig resolves the relay in open only when a code goes out, so halting a server never needs [smtp] or the cluster.
 type recoveryConfig struct {
 	open    func(ctx context.Context) (recoveryMailer, error)
-	host    string
+	host    string // empty when the machine in use is not known
 	now     func() time.Time
 	console string // operator console origin the printed sign-in link opens
 }
@@ -176,9 +177,7 @@ func recoveryMail(code, host, osUser, admin string, op bgOperation) (subject, bo
 	if op == bgAddOperator {
 		what, whatZH = "add an Operator account", "添加 Operator 账号"
 	}
-	if host == "" {
-		host = "the Felis host"
-	}
+	where, whereZH := cmp.Or(host, "the Felis host"), cmp.Or(host, "Felis 主机")
 	minutes := int(recoveryCodeTTL / time.Minute)
 	subject = "Felis break-glass recovery code / 紧急恢复验证码"
 	body = fmt.Sprintf(`Someone with root on %[1]s (OS user %[2]s) opened felis break-glass and named your staff account %[3]q to %[4]s.
@@ -188,13 +187,13 @@ It works for %[7]d minutes.
 
 If this was not you, root on that machine is in someone else's hands: change its credentials and read the audit log for break_glass entries.
 
-有人在 %[1]s 上以 root 身份（系统用户 %[2]s）打开了 felis break-glass，指名你的管理员账号 %[3]q 来%[5]s。
+有人在 %[8]s 上以 root 身份（系统用户 %[2]s）打开了 felis break-glass，指名你的管理员账号 %[3]q 来%[5]s。
 
 恢复验证码：%[6]s
 %[7]d 分钟内有效。
 
 如果不是你本人，这台机器的 root 已落入他人之手：请更换它的凭据，并查看审计日志中的 break_glass 记录。
-`, host, osUser, admin, what, whatZH, code, minutes)
+`, where, osUser, admin, what, whatZH, code, minutes, whereZH)
 	return subject, body
 }
 

@@ -13,15 +13,7 @@ type authOptionsRequest struct {
 }
 
 func (a *API) handleAuthOptions(w http.ResponseWriter, r *http.Request) {
-	enabled, err := localAuthEnabledStatus(r.Context(), a.Repo)
-	if err != nil {
-		log.Printf("auth options: %v", err)
-		writeError(w, r, errAuthUnavailable)
-		return
-	}
-	if !enabled {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -39,6 +31,13 @@ func (a *API) handleAuthOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	passwordEnabled, err := ownerPasswordFallbackEnabled(r.Context(), a.Repo)
+	if err != nil {
+		log.Printf("api: read whether password sign-in is enabled (request_id=%s): %v", requestIDFromContext(r.Context()), err)
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+
 	methods := []string{}
 	if a.Passkey != nil {
 		methods = append(methods, "passkey")
@@ -49,7 +48,7 @@ func (a *API) handleAuthOptions(w http.ResponseWriter, r *http.Request) {
 	if a.mailer(r.Context()) != nil {
 		methods = append(methods, "email_otp")
 	}
-	if ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
+	if passwordEnabled {
 		methods = append(methods, "password")
 	}
 

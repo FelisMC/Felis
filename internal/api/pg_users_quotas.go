@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -110,7 +111,7 @@ func (p *PGRepo) UserByID(ctx context.Context, id string) (*StaffUser, error) {
 func (p *PGRepo) SetupTokenUser(ctx context.Context, tokenHash string, now time.Time) (*StaffUser, error) {
 	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text, u.email_verified
 		FROM setup_tokens st JOIN users u ON u.id = st.user_id
-		WHERE st.token_hash = $1 AND st.consumed_at IS NULL AND st.expires_at > $2
+		WHERE st.token_hash = $1 AND st.consumed_at IS NULL AND st.expires_at > $2 AND st.created_at - interval '1 hour' <= $2
 		  AND u.disabled = false AND u.deleted_at IS NULL`
 	var u StaffUser
 	switch err := p.db.QueryRowContext(ctx, q, tokenHash, now).Scan(
@@ -130,6 +131,7 @@ func revokeUserAccessTx(ctx context.Context, tx *sql.Tx, userID string) error {
 		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 		`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 		`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		`DELETE FROM account_migrations WHERE source_user_id = $1 AND state <> 'redeemed'`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
 			return err
@@ -204,9 +206,10 @@ func (p *PGRepo) InsertOperator(ctx context.Context, id, username, email string)
 
 func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView, int, error) {
 	limit := opts.Limit
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 {
 		limit = 20
 	}
+	limit = min(limit, 100)
 	offset := opts.Offset
 	if offset < 0 {
 		offset = 0
@@ -479,42 +482,78 @@ func lockLiveOwnerTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	return err
 }
 
-func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts func(context.Context, string) error) error {
+func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, takeDown func(context.Context, string) error) error {
+	servers, err := p.closeAccount(ctx, userID)
+	if err != nil {
+		return err
+	}
+	// The answer has to arrive before the panel gives up waiting for it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	for _, name := range servers {
+		if err := p.takeDownRetired(ctx, name, userID, takeDown); err != nil {
+			log.Printf("api: stop %s of a deleted account; the cleanup job repeats it: %v", name, err)
+		}
+	}
+	return nil
+}
+
+// takeDownRetired holds the server's row lock, so that a claim, a port change or a cancelled retirement waits for takeDown.
+func (p *PGRepo) takeDownRetired(ctx context.Context, name, ownerID string, takeDown func(context.Context, string) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
+	var held int
+	err = tx.QueryRowContext(ctx,
+		`SELECT 1 FROM servers
+		 WHERE name = $1 AND owner_id = $2 AND deleted_at IS NULL AND retire_requested_at IS NOT NULL FOR UPDATE`,
+		name, ownerID).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
+	}
+	return takeDown(ctx, name)
+}
+
+// closeAccount deletes the account, retires its servers and returns their names.
+func (p *PGRepo) closeAccount(ctx context.Context, userID string) ([]string, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
+		return nil, err
 	}
 	var id string
 	switch err := tx.QueryRowContext(ctx,
 		`SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, userID).Scan(&id); {
 	case errors.Is(err, sql.ErrNoRows):
-		return ErrNotFound
+		return nil, ErrNotFound
 	case err != nil:
-		return err
+		return nil, err
 	}
 	servers, err := lockOwnedServerNamesTx(ctx, tx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var protected sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT string_agg(name, ', ' ORDER BY name) FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND protected`,
 		userID).Scan(&protected); err != nil {
-		return err
+		return nil, err
 	}
 	if protected.Valid {
-		return newError(http.StatusConflict, "owns_protected_servers",
+		return nil, newError(http.StatusConflict, "owns_protected_servers",
 			"the account owns protected servers (%s); transfer them or turn their protection off first", protected.String)
-	}
-	for _, name := range servers {
-		if err := clearPorts(ctx, name); err != nil {
-			return err
-		}
 	}
 
 	if _, err := tx.ExecContext(ctx,
@@ -525,33 +564,36 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 		   RETURNING name)
 		 DELETE FROM server_allowlist WHERE server_name IN (SELECT name FROM retiring)`,
 		userID); err != nil {
-		return err
+		return nil, err
+	}
+	// Every transaction locks collaborators before schedules.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM server_collaborators WHERE user_id = $1`, userID); err != nil {
+		return nil, err
 	}
 	for _, name := range servers {
 		if err := disableServerSchedulesTx(ctx, tx, name); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := disableAuthoredSchedulesTx(ctx, tx, userID); err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := revokeUserAccessTx(ctx, tx, userID); err != nil {
-		return err
+		return nil, err
 	}
 	cleanupStmts := []string{
 		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
 		`DELETE FROM user_totp WHERE user_id = $1`,
 		`DELETE FROM account_links WHERE user_id = $1`,
-		`DELETE FROM server_collaborators WHERE user_id = $1`,
 		`UPDATE users SET disabled = true, deleted_at = now(), email_verified = false WHERE id = $1`,
 	}
 	for _, stmt := range cleanupStmts {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return tx.Commit()
+	return servers, tx.Commit()
 }
 
 func (p *PGRepo) SetUserDisabled(ctx context.Context, userID string, disabled bool) error {
@@ -617,6 +659,29 @@ func (p *PGRepo) requireLiveUser(ctx context.Context, userID string) error {
 	return nil
 }
 
+// lockQuotasTx serializes the quota changes of a live account; ErrConflict means that a non-empty revision is outdated.
+func lockQuotasTx(ctx context.Context, tx *sql.Tx, userID, revision string) error {
+	var live int
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, userID).Scan(&live); {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	}
+	if revision == "" {
+		return nil
+	}
+	stored, err := readQuotaView(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if stored.Revision != revision {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (p *PGRepo) SetQuotas(ctx context.Context, userID string, qi QuotaInput, setBy string) (*QuotaView, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -624,22 +689,8 @@ func (p *PGRepo) SetQuotas(ctx context.Context, userID string, qi QuotaInput, se
 	}
 	defer tx.Rollback()
 
-	var live int
-	switch err := tx.QueryRowContext(ctx,
-		`SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, userID).Scan(&live); {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, ErrNotFound
-	case err != nil:
+	if err := lockQuotasTx(ctx, tx, userID, qi.Revision); err != nil {
 		return nil, err
-	}
-	if qi.Revision != "" {
-		stored, err := readQuotaView(ctx, tx, userID)
-		if err != nil {
-			return nil, err
-		}
-		if stored.Revision != qi.Revision {
-			return nil, ErrConflict
-		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO quotas (user_id, updated_by, max_servers, max_cpu_milli, max_memory_mb, max_storage_gb)
@@ -657,14 +708,24 @@ func (p *PGRepo) SetQuotas(ctx context.Context, userID string, qi QuotaInput, se
 	return v, tx.Commit()
 }
 
-func (p *PGRepo) ClearQuotas(ctx context.Context, userID string) (*QuotaView, error) {
-	if err := p.requireLiveUser(ctx, userID); err != nil {
+func (p *PGRepo) ClearQuotas(ctx context.Context, userID, revision string) (*QuotaView, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := p.db.ExecContext(ctx, `DELETE FROM quotas WHERE user_id = $1`, userID); err != nil {
+	defer tx.Rollback()
+
+	if err := lockQuotasTx(ctx, tx, userID, revision); err != nil {
 		return nil, err
 	}
-	return readQuotaView(ctx, p.db, userID)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM quotas WHERE user_id = $1`, userID); err != nil {
+		return nil, err
+	}
+	v, err := readQuotaView(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return v, tx.Commit()
 }
 
 func (p *PGRepo) UserByEmail(ctx context.Context, email string) (*StaffUser, error) {

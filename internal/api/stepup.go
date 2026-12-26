@@ -128,6 +128,7 @@ func (a *API) verifyStepUpTOTP(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	unused, err := a.Repo.ConsumeTOTPStep(r.Context(), p.UserID, rec.SecretEnc, step)
 	if err != nil {
+		a.factorFails.refund(failKey)
 		writeError(w, r, err)
 		return false
 	}

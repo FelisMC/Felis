@@ -51,8 +51,8 @@ func TestMigrateVertical(t *testing.T) {
 
 	mk, mailer, _ := migrateEnv(repo)
 	ih := mk(src).InternalHandler()
-	ehSrc := mk(src).ExternalHandler()
-	ehTgt := mk(tgt).ExternalHandler()
+	apiSrc, apiTgt := mk(src), mk(tgt)
+	ehSrc, ehTgt := apiSrc.ExternalHandler(), apiTgt.ExternalHandler()
 
 	// 1) in-game start puts the linked account into migrate mode.
 	if w := startMigrate(t, ih, uuid); w.Code != http.StatusCreated {
@@ -109,6 +109,8 @@ func TestMigrateVertical(t *testing.T) {
 		t.Fatalf("source account not retired: %+v", d)
 	}
 
+	apiSrc.WaitAsyncMail()
+	apiTgt.WaitAsyncMail()
 	if len(mailer.notices) != 2 {
 		t.Fatalf("notices to verified source = %q, want 2", mailer.notices)
 	}
@@ -219,12 +221,10 @@ func TestMigrateConfirmHoldsForOneSessionBriefly(t *testing.T) {
 
 	mk, mail, _ := migrateEnv(repo)
 	now := time.Unix(1_700_000_000, 0)
-	external := func(p *Principal) http.Handler {
-		a := mk(p)
-		a.Now = func() time.Time { return now }
-		return a.ExternalHandler()
-	}
-	ehSrc, ehTgt := external(src), external(tgt)
+	apiSrc, apiTgt := mk(src), mk(tgt)
+	apiSrc.Now = func() time.Time { return now }
+	apiTgt.Now = apiSrc.Now
+	ehSrc, ehTgt := apiSrc.ExternalHandler(), apiTgt.ExternalHandler()
 	onA := map[string]string{"Content-Type": "application/json", "Cookie": sessionCookieName + "=cookie-a"}
 	onB := map[string]string{"Content-Type": "application/json", "Cookie": sessionCookieName + "=cookie-b"}
 
@@ -243,7 +243,9 @@ func TestMigrateConfirmHoldsForOneSessionBriefly(t *testing.T) {
 		return acctBody(t, do(ehSrc, "GET", "/api/v1/account/migrate", "", h))
 	}
 	issue := func(h map[string]string) *httptest.ResponseRecorder {
-		return do(ehSrc, "POST", "/api/v1/account/migrate/issue-code", `{"target_user_id":"u2"}`, h)
+		w := do(ehSrc, "POST", "/api/v1/account/migrate/issue-code", `{"target_user_id":"u2"}`, h)
+		apiSrc.WaitAsyncMail()
+		return w
 	}
 	refused := func(what string, w *httptest.ResponseRecorder) {
 		t.Helper()
@@ -307,6 +309,7 @@ func TestMigrateConfirmHoldsForOneSessionBriefly(t *testing.T) {
 	if w := do(ehTgt, "POST", "/api/v1/account/migrate/redeem", `{"code":"`+second+`"}`, jsonHeader); w.Code != http.StatusOK {
 		t.Fatalf("redeem: %d (%s)", w.Code, w.Body.String())
 	}
+	apiTgt.WaitAsyncMail()
 	if n := len(mail.notices); n != 3 || !strings.HasPrefix(mail.notices[2], "old@example.net|") ||
 		!strings.Contains(mail.notices[2], "「new」") || !strings.Contains(mail.notices[2], "alpha") {
 		t.Fatalf("notices after the redeem = %q, want a third to old@example.net naming new and alpha", mail.notices)

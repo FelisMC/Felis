@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -60,7 +61,7 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// A server pending retirement stays stopped until the reaper archives it; a start would change the archived world.
-	if rec != nil && rec.Retire != nil {
+	if rec.leaving() {
 		writeError(w, r, errServerRetiring)
 		return
 	}
@@ -109,7 +110,7 @@ func (a *API) restartServer(w http.ResponseWriter, r *http.Request, rec *ServerR
 	if !a.requireServerStartAllowed(w, r, rec.Name) {
 		return false
 	}
-	if rec.Retire != nil {
+	if rec.leaving() {
 		writeError(w, r, errServerRetiring)
 		return false
 	}
@@ -149,7 +150,7 @@ func (a *API) handleCancelStop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if rec.Retire != nil {
+	if rec.leaving() {
 		writeError(w, r, errServerRetiring)
 		return
 	}
@@ -177,14 +178,25 @@ func (a *API) handleCancelStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"name": rec.Name, "desiredState": "Running"})
 }
 
-// takeDownByHand also ends the scheduled runs that would start the server again.
+// takeDownByHand also ends the failover and the scheduled runs that would start the server again, once more after the stop for a run that began in between.
 func (a *API) takeDownByHand(ctx context.Context, name, step string) error {
-	if a.Schedules != nil {
-		if err := a.Schedules.CallOffRestarts(ctx, name, stoppedByHandDetail); err != nil {
-			return err
-		}
+	if err := a.callOffRestarts(ctx, name); err != nil {
+		return err
 	}
-	return a.takeDown(ctx, name, step)
+	if err := a.keepStopped(ctx, name); err != nil {
+		return err
+	}
+	if err := a.takeDown(ctx, name, step); err != nil {
+		return err
+	}
+	return a.callOffRestarts(ctx, name)
+}
+
+func (a *API) callOffRestarts(ctx context.Context, name string) error {
+	if a.Schedules == nil {
+		return nil
+	}
+	return a.Schedules.CallOffRestarts(ctx, name, stoppedByHandDetail)
 }
 
 func (a *API) stopServer(w http.ResponseWriter, r *http.Request, name string) bool {
@@ -237,6 +249,10 @@ func (a *API) handleClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := a.RecordRestores(r.Context()); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	claimed, err := a.Repo.ClaimServer(r.Context(), name, p.UserID)
 	if err != nil {
 		// A concurrent claim that spent the last slot surfaces here: ClaimServer re-checks quota under the per-user lock.
@@ -280,11 +296,7 @@ func (a *API) serverResources(ctx context.Context, name string) (ResourceSpec, e
 	if err != nil {
 		return ResourceSpec{}, err
 	}
-	return ResourceSpec{
-		CPUMilli:  quantityToMilli(info.Resources.Limits[corev1.ResourceCPU]),
-		MemoryMB:  quantityToMB(info.Resources.Limits[corev1.ResourceMemory]),
-		StorageMB: worldStorageMB(info.StorageSize),
-	}, nil
+	return resourcesOf(info), nil
 }
 
 func worldStorageMB(size string) int {
@@ -430,6 +442,7 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 			v := &servers[i]
 			v.PlayersOnline = info.PlayersOnline
 			v.PlayersMax = info.PlayersMax
+			v.PlayerCountUnknown = info.PlayerCountUnknown
 			v.DisplayName = info.DisplayName
 			v.DiskFull = info.DiskFull
 			if info.Phase != "" {
@@ -443,7 +456,6 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 				v.ExtraPorts, v.ExtraPortsPending = info.ExtraPorts, info.ExtraPortsPending
 				v.DesiredState = info.DesiredState
 				v.AutostartPolicy = info.AutostartPolicy
-				v.PlayerCountUnknown = info.PlayerCountUnknown
 				v.StopsInSeconds = info.StopsInSeconds
 				v.AutoRestarts = info.AutoRestarts
 				v.StartGaveUp = info.StartGaveUp
@@ -508,7 +520,7 @@ func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, err)
 			return
 		}
-		views = append(views, fleetServerView{ServerInfo: s, Owner: o.Owner, System: system, RemovalAt: removalAt,
+		views = append(views, fleetServerView{ServerInfo: s, Owner: o.OwnerFor(p), System: system, RemovalAt: removalAt,
 			Owned:        o.OwnerID != "" && o.OwnerID == p.UserID,
 			Claimable:    caps.CommunityMode() && known && o.OwnerID == "" && !o.Protected && o.Retire == nil && !system,
 			OwnerUnknown: unknown})
@@ -579,7 +591,7 @@ func (a *API) resolveCreateServerImage(ctx context.Context, body createServerReq
 	if !body.AcceptEULA {
 		return "", nil, errEULARequired
 	}
-	sw, image, err := a.resolveSoftware(ctx, *body.Software)
+	sw, image, err := a.resolveSoftware(ctx, *body.Software, "")
 	return image, sw, err
 }
 
@@ -951,15 +963,36 @@ func parseStorageQuantity(s string) (resource.Quantity, error) {
 	return q, nil
 }
 
+// minServerStorage is the smallest world quota a server is created with or resized to; a value without its unit falls below it.
+var minServerStorage = resource.MustParse("1Gi")
+
+func checkStorageFloor(q resource.Quantity) error {
+	if q.Cmp(minServerStorage) < 0 {
+		return newError(http.StatusBadRequest, "bad_request", "storage must be at least %s", minServerStorage.String())
+	}
+	return nil
+}
+
 func parseStorageSize(s string) (string, error) {
 	q, err := parseStorageQuantity(s)
 	if err != nil {
 		return "", err
 	}
+	if err := checkStorageFloor(q); err != nil {
+		return "", err
+	}
 	return q.String(), nil
 }
 
+const maxQuantityLength = 32
+
+var hugeExponent = regexp.MustCompile(`[eE][+-]?[0-9]{3}`)
+
 func parsePositiveQuantity(s, field string) (resource.Quantity, error) {
+	// ParseQuantity expands a decimal exponent to that many digits in memory.
+	if len(s) > maxQuantityLength || hugeExponent.MatchString(s) {
+		return resource.Quantity{}, newError(http.StatusBadRequest, "bad_request", "invalid %s quantity: the value is out of range", field)
+	}
 	q, err := resource.ParseQuantity(s)
 	if err != nil {
 		return resource.Quantity{}, newError(http.StatusBadRequest, "bad_request",
@@ -1050,6 +1083,9 @@ func validateSystemServerPatch(name string, body patchServerRequest) error {
 	if body.StartTimeoutSeconds != nil {
 		return newError(http.StatusBadRequest, "bad_request", "the start time limit of system services is fixed")
 	}
+	if body.Software != nil {
+		return newError(http.StatusBadRequest, "bad_request", "system services run their Felis image and cannot be switched to server software")
+	}
 	return nil
 }
 
@@ -1061,14 +1097,19 @@ func isEmptyServerPatch(body patchServerRequest) bool {
 		body.Env == nil && body.StopCommands == nil && body.ExtraPorts == nil && body.StartTimeoutSeconds == nil
 }
 
-func validateStoragePatch(raw string, disk *ServerDiskUsage) (string, error) {
+func validateStoragePatch(raw string, info *ServerInfo) (string, error) {
 	q, err := parseStorageQuantity(raw)
 	if err != nil {
 		return "", err
 	}
-	if disk != nil && disk.UsedBytes >= q.Value() {
+	if q.String() != info.StorageSize {
+		if err := checkStorageFloor(q); err != nil {
+			return "", err
+		}
+	}
+	if info.Disk != nil && info.Disk.UsedBytes >= q.Value() {
 		return "", newError(http.StatusConflict, "storage_below_usage",
-			"the world already uses %d bytes, so its storage must stay above that", disk.UsedBytes)
+			"the world already uses %d bytes, so its storage must stay above that", info.Disk.UsedBytes)
 	}
 	return q.String(), nil
 }
@@ -1177,6 +1218,14 @@ func (a *API) applyImagePatch(w http.ResponseWriter, r *http.Request, body patch
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "image cannot be empty"))
 		return "", false
 	}
+	info, err := current()
+	if err != nil {
+		writeLookupError(w, r, err)
+		return "", false
+	}
+	if *body.Image == info.Image {
+		return "", true
+	}
 	admitted, err := a.Builder.ImageAdmitted(r.Context(), *body.Image)
 	if err != nil {
 		writeError(w, r, err)
@@ -1189,11 +1238,6 @@ func (a *API) applyImagePatch(w http.ResponseWriter, r *http.Request, body patch
 	image, err := a.pinImage(r.Context(), *body.Image)
 	if err != nil {
 		writeError(w, r, err)
-		return "", false
-	}
-	info, err := current()
-	if err != nil {
-		writeLookupError(w, r, err)
 		return "", false
 	}
 	// Selecting the original tag again may resolve to a newer digest; only matching the current digest is a no-op.
@@ -1209,7 +1253,7 @@ func (a *API) applyImagePatch(w http.ResponseWriter, r *http.Request, body patch
 	}
 	patch.Image = &image
 	*changed = append(*changed, "image")
-	patch.ClearSoftware = info.Software != nil
+	patch.ClearSoftware, patch.SoftwareBase = info.Software != nil, softwareOf(info)
 	return info.Image, true
 }
 
@@ -1230,7 +1274,7 @@ func (a *API) applySoftwarePatch(w http.ResponseWriter, r *http.Request, body pa
 		writeError(w, r, errEULARequired)
 		return false
 	}
-	sw, image, err := a.resolveSoftware(r.Context(), *body.Software)
+	sw, image, err := a.resolveSoftware(r.Context(), *body.Software, info.Image)
 	if err != nil {
 		writeError(w, r, err)
 		return false
@@ -1244,7 +1288,7 @@ func (a *API) applySoftwarePatch(w http.ResponseWriter, r *http.Request, body pa
 			sw.Type, sw.MinecraftVersion))
 		return false
 	}
-	patch.Software = sw
+	patch.Software, patch.SoftwareBase = sw, softwareOf(info)
 	if image != info.Image {
 		patch.Image = &image
 	}
@@ -1263,7 +1307,7 @@ func applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body p
 			writeLookupError(w, r, err)
 			return corev1.ResourceRequirements{}, false, false
 		}
-		size, err := validateStoragePatch(*body.Storage, info.Disk)
+		size, err := validateStoragePatch(*body.Storage, info)
 		if err != nil {
 			writeError(w, r, err)
 			return corev1.ResourceRequirements{}, false, false
@@ -1426,14 +1470,14 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 		return
 	}
 
+	action, detail := "server.patch", map[string]any{"fields": changed}
 	switch {
 	case patch.Software != nil:
-		a.audit(r, "server.software", name)
+		action, detail["type"], detail["version"] = "server.software", patch.Software.Type, patch.Software.MinecraftVersion
 	case patch.Image != nil:
-		a.auditImageChange(r, name, imageFrom, *patch.Image)
-	default:
-		a.auditDetail(r, "server.patch", name, map[string]any{"fields": changed})
+		detail["image_from"], detail["image_to"] = imageFrom, *patch.Image
 	}
+	a.auditDetail(r, action, name, detail)
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "patched": changed})
 }
 
@@ -1455,9 +1499,6 @@ func (a *API) wakeAdmits(ctx context.Context, p *Principal, info *ServerInfo, re
 	allowed, _, err := a.checkServerAccess(ctx, p, info.Name, rec, ActionOperate)
 	if err != nil || allowed {
 		return allowed, err
-	}
-	if rec != nil && rec.Protected {
-		return false, nil
 	}
 	switch info.AutostartPolicy {
 	case string(v1alpha1.AutostartPublic):

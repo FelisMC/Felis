@@ -3,7 +3,6 @@ package api
 import (
 	"crypto/subtle"
 	"errors"
-	"log"
 	"net/http"
 
 	"felis.lolicon.best/internal/metrics"
@@ -58,12 +57,8 @@ func (a *API) handleRevokeMyOtherSessions(w http.ResponseWriter, r *http.Request
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	n, err := a.Repo.RevokeOtherUserSessions(r.Context(), p.UserID, callerSessionHash(r, p))
+	n, err := a.Repo.RevokeOtherUserSessions(r.Context(), p.UserID, a.keptAccess(r, p))
 	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.revokeOtherCredentials(r, p.UserID); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -72,29 +67,14 @@ func (a *API) handleRevokeMyOtherSessions(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
 }
 
-// revokeOtherSessionsAfter runs after a committed factor change; failure is logged without making the completed change appear retryable.
-func (a *API) revokeOtherSessionsAfter(r *http.Request, change string) {
-	p := principalFromContext(r.Context())
-	n, err := a.Repo.RevokeOtherUserSessions(r.Context(), p.UserID, callerSessionHash(r, p))
-	if err != nil {
-		log.Printf("api: sign out other sessions after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
-		return
-	}
-	if n > 0 {
-		metrics.SessionsRevokedTotal.WithLabelValues("security").Add(float64(n))
-	}
-	if err := a.revokeOtherCredentials(r, p.UserID); err != nil {
-		log.Printf("api: revoke other devices and api tokens after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
-	}
+func countSecurityRevocations(n int) {
+	metrics.SessionsRevokedTotal.WithLabelValues("security").Add(float64(n))
 }
 
-// revokeOtherCredentials revokes every trusted device except the caller's, and every API token.
-func (a *API) revokeOtherCredentials(r *http.Request, userID string) error {
-	keepDev, _ := a.knownDeviceID(r, userID)
-	return errors.Join(
-		a.Repo.RevokeTrustedDevices(r.Context(), userID, keepDev, a.now()),
-		a.Repo.RevokeAllUserAPITokens(r.Context(), userID, a.now()),
-	)
+// keptAccess names the browser that asks for a change, which stays signed in when all other access ends.
+func (a *API) keptAccess(r *http.Request, p *Principal) KeptAccess {
+	deviceID, _ := a.knownDeviceID(r, p.UserID)
+	return KeptAccess{SessionHash: callerSessionHash(r, p), DeviceID: deviceID}
 }
 
 func callerSessionHash(r *http.Request, p *Principal) string {

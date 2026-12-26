@@ -58,6 +58,7 @@ func TestLoginDoorLocksAfterDailyWrongCodeBudget(t *testing.T) {
 			t.Fatalf("wrong guess %d = %d", i+1, code)
 		}
 	}
+	api.WaitAsyncMail()
 	sends := mailer.calls
 	liveCode := mailer.code
 

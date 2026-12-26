@@ -13,13 +13,13 @@ import (
 
 type bindRedeemRequest struct {
 	Code string `json:"code"`
+	// NotStaff gives up the unconfirmed staff link of the player who received the code.
+	NotStaff bool `json:"not_staff"`
 }
 
 // handleBindRedeem permits returning-player login but never mints staff sessions; in team mode only accounts with server access get a session, and others are linked only where the entry policy requires it.
 func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -46,11 +46,21 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 	if team && !linkRequired {
 		newUserID = ""
 	}
-	userID, mcUUID, authSource, err := a.Repo.RedeemPlayerBindCode(r.Context(), newUserID, code, a.now())
+	bound, err := a.Repo.RedeemPlayerBindCode(r.Context(), newUserID, code, body.NotStaff, a.now())
 	switch {
 	case errors.Is(err, ErrPlayerNotLinked):
 		a.authFailure(r, "bind_redeem", "team_mode_staff_only", nil)
 		writeError(w, r, errTeamModeOnly)
+		return
+	case errors.Is(err, ErrStaffLinkUnproven):
+		a.authFailure(r, "bind_redeem", "staff_link_unconfirmed", nil)
+		writeError(w, r, newError(http.StatusConflict, "staff_link_unconfirmed",
+			"a staff account linked that Minecraft account without an in-game code; staff enter the code on their account page, anyone else repeats the request with not_staff"))
+		return
+	case errors.Is(err, ErrCodeLinkOnly):
+		a.authFailure(r, "bind_redeem", "code_cannot_sign_in", nil)
+		writeError(w, r, newError(http.StatusForbidden, "code_cannot_sign_in",
+			"this code comes from a server outside the platform and signs in to no existing account; get a code in the login space or on a platform server"))
 		return
 	case errors.Is(err, ErrLinkCodeInvalid):
 		a.authFailure(r, "bind_redeem", "bad_code", nil)
@@ -71,7 +81,7 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	allowed, err := a.panelPortalAllowed(r.Context(), userID, string(RoleUser))
+	allowed, err := a.panelPortalAllowed(r.Context(), bound.UserID, string(RoleUser))
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
@@ -82,14 +92,18 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if allowed {
-		if err := a.startSession(w, r, userID, bindCodeSignIn); err != nil {
+		if err := a.startSession(w, r, bound.UserID, bindCodeSignIn); err != nil {
 			writeError(w, r, err)
 			return
 		}
 	}
-	a.auditEntry(r, AuditEntry{Actor: "mc:" + mcUUID, ActorUserID: userID, Action: "account.bind_redeem"})
+	entry := AuditEntry{Actor: "mc:" + bound.MCUUID, ActorUserID: bound.UserID, Action: "account.bind_redeem"}
+	if bound.ReplacedStaffID != "" {
+		entry.Payload = auditPayload(map[string]any{"replaced_staff_user_id": bound.ReplacedStaffID})
+	}
+	a.auditEntry(r, entry)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user_id": userID, "linked": true, "mc_uuid": mcUUID, "auth_source": authSource, "signed_in": allowed,
+		"user_id": bound.UserID, "linked": true, "mc_uuid": bound.MCUUID, "auth_source": bound.AuthSource, "signed_in": allowed,
 	})
 }
 

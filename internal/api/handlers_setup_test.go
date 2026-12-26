@@ -138,3 +138,31 @@ func TestSignInLinkLiftsTheLockoutOnTheNetworkThatRedeemsIt(t *testing.T) {
 		t.Fatalf("login in a new browser on the same network after the link = %d (%s), want 200", w.Code, w.Body.String())
 	}
 }
+
+func TestOwnerLinkOpenedByHostNameWithoutADomainIsRefusedAndStaysUsable(t *testing.T) {
+	repo := newFakeRepo()
+	repo.settings[LocalAuthEnabledKey] = []byte("true")
+	repo.staff["root"] = &StaffUser{ID: "u-root", Username: "root", Role: "owner"}
+	a := newTestAPI(repo, newFakeCluster())
+	a.RootDomain = ""
+	h := a.ExternalHandler()
+	const token = "link-for-owner"
+	sum := sha256.Sum256([]byte(token))
+	if err := repo.CreateSetupToken(t.Context(), hex.EncodeToString(sum[:]), "u-root", a.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	redeemAt := func(host string) *httptest.ResponseRecorder {
+		return do(h, "POST", "https://"+host+"/api/v1/auth/setup/redeem", `{"token":"`+token+`"}`, jsonHeader)
+	}
+
+	w := redeemAt("felis.lan:30443")
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != "setup_needs_ip_address" {
+		t.Fatalf("redeem by host name = %d (%s), want 403 setup_needs_ip_address", w.Code, w.Body.String())
+	}
+	if len(repo.sessions) != 0 {
+		t.Fatalf("a refused link opened %d sessions", len(repo.sessions))
+	}
+	if w := redeemAt("192.0.2.10:30443"); w.Code != http.StatusOK {
+		t.Fatalf("redeem of the same link by IP address = %d (%s), want 200", w.Code, w.Body.String())
+	}
+}

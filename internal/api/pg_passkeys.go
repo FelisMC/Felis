@@ -316,7 +316,7 @@ func lockSignInMethodsTx(ctx context.Context, tx *sql.Tx, userID string, on Sign
 	var hasPassword bool
 	switch err := tx.QueryRowContext(ctx,
 		`SELECT role::text, username, email_verified, COALESCE(owner_password_hash, '') <> ''
-		   FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+		   FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
 		userID).Scan(&m.role, &m.username, &m.emailVerified, &hasPassword); {
 	case errors.Is(err, sql.ErrNoRows):
 		return signInMethods{}, ErrNotFound
@@ -345,36 +345,43 @@ func lockSignInMethodsTx(ctx context.Context, tx *sql.Tx, userID string, on Sign
 	return m, nil
 }
 
-func (p *PGRepo) ChangeOwnEmail(ctx context.Context, userID, email string, on SignInSupport) error {
+func (p *PGRepo) ChangeOwnEmail(ctx context.Context, userID, email string, on SignInSupport, keep KeptAccess) (int, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	left, err := lockSignInMethodsTx(ctx, tx, userID, on)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	left.email = false
 	if left.emailVerified && !left.signsIn() {
-		return ErrLastLoginMethod
+		return 0, ErrLastLoginMethod
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET email = $2, email_verified = false WHERE id = $1`, userID, email); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit()
+	if !left.emailVerified {
+		return 0, tx.Commit()
+	}
+	ended, err := revokeOtherAccessTx(ctx, tx, userID, keep)
+	if err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
 }
 
-func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string, on SignInSupport) error {
+func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string, on SignInSupport, keep KeptAccess) (int, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	methods, err := lockSignInMethodsTx(ctx, tx, userID, on)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var mine, usable, usableLeft int
 	if err := tx.QueryRowContext(ctx,
@@ -382,19 +389,23 @@ func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string,
 		        count(*) FILTER (WHERE id <> $2 AND domain = $3)
 		   FROM webauthn_credentials WHERE user_id = $1`,
 		userID, id, on.PasskeyDomain).Scan(&mine, &usable, &usableLeft); err != nil {
-		return err
+		return 0, err
 	}
 	if mine == 0 {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	if usable == 1 && usableLeft == 0 && !methods.email && !methods.totp && !methods.password {
-		return ErrLastPasskey
+		return 0, ErrLastPasskey
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM webauthn_credentials WHERE id = $1 AND user_id = $2`, id, userID); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit()
+	ended, err := revokeOtherAccessTx(ctx, tx, userID, keep)
+	if err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
 }
 
 func (p *PGRepo) DeleteAllPasskeyCredentialsForUser(ctx context.Context, userID string) error {

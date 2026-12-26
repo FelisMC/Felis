@@ -16,6 +16,10 @@ type loginEmailStartRequest struct {
 	Email string `json:"email"`
 }
 
+func loginEmailCooldownKey(email string) string {
+	return "login:email:" + strings.ToLower(email)
+}
+
 func (a *API) issueLoginEmailOTP(r *http.Request, u *StaffUser, expiresAt time.Time, releaseCooldown func()) error {
 	code, err := newEmailOTP()
 	if err != nil {
@@ -30,8 +34,7 @@ func (a *API) issueLoginEmailOTP(r *http.Request, u *StaffUser, expiresAt time.T
 
 // handleLoginEmailStart preserves existing codes and returns the same 202 for unknown, locked and verified accounts.
 func (a *API) handleLoginEmailStart(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -55,7 +58,7 @@ func (a *API) handleLoginEmailStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Reserve atomically before sending; namespace the recipient key separately from onboarding.
-	emailKey := "login:email:" + strings.ToLower(email)
+	emailKey := loginEmailCooldownKey(email)
 	lim := a.otpLimiter()
 	emailAt, ok := lim.reserve(emailKey, otpResendCooldown)
 	if !ok {
@@ -142,8 +145,7 @@ func (a *API) checkLoginEmailEligibility(w http.ResponseWriter, r *http.Request,
 
 // handleLoginEmailVerify returns a uniform invalid_code response and refuses staff with a passkey only after consuming valid proof.
 func (a *API) handleLoginEmailVerify(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -189,11 +191,13 @@ func (a *API) handleLoginEmailVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The mailed code is spent, so the next sign-in may request another one at once.
+	a.otpLimiter().forget(loginEmailCooldownKey(email))
 	staff, ok := a.checkLoginEmailEligibility(w, r, u)
 	if !ok {
 		return
 	}
-	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
+	if err := a.startCredentialSession(w, r, "login_email", u, SignInCredential{Email: u.Email}); err != nil {
 		writeError(w, r, err)
 		return
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -58,55 +60,101 @@ type sessionProfile struct {
 	Properties []json.RawMessage `json:"properties"`
 }
 
-func (a *API) normalizeHasJoinedProfile(ctx context.Context, sources []AuthSource, src AuthSource, prof *sessionProfile) (uuid.UUID, bool) {
+// normalizeHasJoinedProfile reports false for an unusable profile and fails when the player can get no in-game name.
+func (a *API) normalizeHasJoinedProfile(ctx context.Context, sources []AuthSource, src AuthSource, prof *sessionProfile, silent []string) (uuid.UUID, bool, error) {
 	// Keep Mojang UUIDs unchanged and namespace third-party UUIDs before returning them downstream.
 	canonical, err := canonicalProfileUUID(src, prof.ID)
 	if err != nil {
-		return uuid.UUID{}, false
+		return uuid.UUID{}, false, nil
 	}
-	if !src.Identity {
-		// Treat third-party profile names as untrusted even after upstream resolution.
-		if !mcUsernameRe.MatchString(prof.Name) {
-			return uuid.UUID{}, false
-		}
-		prof.Name = a.thirdPartyName(ctx, sources, src, canonical.String(), prof.Name)
+	if src.Identity {
+		return canonical, true, nil
 	}
-	return canonical, true
+	// Treat third-party profile names as untrusted even after upstream resolution.
+	if !mcUsernameRe.MatchString(prof.Name) {
+		return uuid.UUID{}, false, nil
+	}
+	prof.Name, err = a.thirdPartyName(ctx, sources, src, canonical.String(), prof.Name, silent...)
+	return canonical, err == nil, err
 }
 
-// thirdPartyName keeps the in-game name last given to mcUUID under the same sources while a lookup that decides it fails.
-func (a *API) thirdPartyName(ctx context.Context, sources []AuthSource, src AuthSource, mcUUID, name string) string {
+var errGameNameTaken = newError(http.StatusConflict, "in_game_name_taken",
+	"every in-game name this player could be given belongs to another player")
+
+// thirdPartyName gives mcUUID an in-game name no other player holds, and keeps the last one while a lookup that decides it fails; the sources in silent are not asked again.
+func (a *API) thirdPartyName(ctx context.Context, sources []AuthSource, src AuthSource, mcUUID, name string, silent ...string) (string, error) {
 	if src.Identity {
-		return name
+		return name, nil
+	}
+	reservedByPrefix, err := a.prefixReserves(ctx, sources, mcUUID, name)
+	if err != nil {
+		return "", err
+	}
+	taken, known := true, true
+	if !reservedByPrefix {
+		taken, known = nameTaken(ctx, sources, src, name, silent)
 	}
 	sourcesRevision := revisionOf(sources)
-	decided, known := decideProfileName(ctx, sources, src, name)
-	if known {
-		if err := a.Repo.SaveThirdPartyName(ctx, mcUUID, name, decided, sourcesRevision); err != nil {
-			log.Printf("api: remember the in-game name of %s: %v", mcUUID, err)
+	if !taken {
+		return a.claimThirdPartyName(ctx, src, mcUUID, name, name, sourcesRevision)
+	}
+	if !known {
+		if stored := a.storedThirdPartyName(ctx, mcUUID, name, sourcesRevision); stored != "" {
+			return stored, nil
 		}
-		return decided
 	}
-	stored, err := a.Repo.ThirdPartyName(ctx, mcUUID, name, sourcesRevision)
-	if err == nil {
-		return stored
+	reserved, known := reservedName(ctx, sources, src, mcUUID, name)
+	if !known {
+		if stored := a.storedThirdPartyName(ctx, mcUUID, name, sourcesRevision); stored != "" {
+			return stored, nil
+		}
 	}
-	if !errors.Is(err, ErrNotFound) {
-		log.Printf("api: read the in-game name of %s: %v", mcUUID, err)
-	}
-	return decided
+	return a.claimThirdPartyName(ctx, src, mcUUID, name, reserved, sourcesRevision)
 }
 
-// decideProfileName renames a third-party player whose name belongs to an official account or to a third-party source listed earlier; known is false when a failed lookup decided.
-func decideProfileName(ctx context.Context, sources []AuthSource, src AuthSource, name string) (decided string, known bool) {
-	prefixed := prefixedName(src.Prefix, name)
-	lookupFailed := false
-	if hasIdentitySource(sources) {
-		taken, answered := isPremiumName(ctx, name)
-		if taken && answered {
-			return prefixed, true
+// storedThirdPartyName is empty when no name was given to mcUUID under the same profile name and sources.
+func (a *API) storedThirdPartyName(ctx context.Context, mcUUID, name, sourcesRevision string) string {
+	stored, err := a.Repo.ThirdPartyName(ctx, mcUUID, name, sourcesRevision)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		log.Printf("api: read an in-game name: %v", err)
+	}
+	return stored
+}
+
+// claimThirdPartyName records gameName for mcUUID, or a distinct name when another player holds gameName.
+func (a *API) claimThirdPartyName(ctx context.Context, src AuthSource, mcUUID, name, gameName, sourcesRevision string) (string, error) {
+	distinct := distinctName(src.Prefix, name, mcUUID)
+	for _, candidate := range []string{gameName, distinct} {
+		err := a.Repo.SaveThirdPartyName(ctx, mcUUID, name, candidate, sourcesRevision)
+		if err == nil {
+			return candidate, nil
 		}
-		lookupFailed = !answered
+		if !errors.Is(err, ErrConflict) {
+			log.Printf("api: remember an in-game name: %v", err)
+			return cmp.Or(a.storedThirdPartyName(ctx, mcUUID, name, sourcesRevision), distinct), nil
+		}
+	}
+	return "", errGameNameTaken
+}
+
+// prefixReserves reports a name that looks prefixed and was never given to mcUUID.
+func (a *API) prefixReserves(ctx context.Context, sources []AuthSource, mcUUID, name string) (bool, error) {
+	if len(sources) < 2 || !hasSourcePrefix(sources, name) {
+		return false, nil
+	}
+	held, err := a.Repo.HoldsThirdPartyName(ctx, mcUUID, name)
+	return !held, err
+}
+
+// nameTaken reports a name that belongs to an official account or to a third-party source listed earlier; known is false when a failed lookup decided.
+func nameTaken(ctx context.Context, sources []AuthSource, src AuthSource, name string, silent []string) (taken, known bool) {
+	known = true
+	if hasIdentitySource(sources) {
+		premium, answered := isPremiumName(ctx, name)
+		if premium && answered {
+			return true, true
+		}
+		known = answered
 	}
 	for _, earlier := range sources {
 		if earlier.Tag == src.Tag {
@@ -115,16 +163,37 @@ func decideProfileName(ctx context.Context, sources []AuthSource, src AuthSource
 		if earlier.Identity {
 			continue
 		}
-		taken, answered := sourceHoldsName(ctx, earlier, name)
-		if taken && answered {
-			return prefixed, true
+		if slices.Contains(silent, earlier.Tag) {
+			known = false
+			continue
 		}
-		lookupFailed = lookupFailed || !answered
+		held, answered := sourceHoldsName(ctx, earlier, name)
+		if held && answered {
+			return true, true
+		}
+		known = known && answered
 	}
-	if lookupFailed {
-		return prefixed, false
+	return !known, known
+}
+
+// hasSourcePrefix ignores case.
+func hasSourcePrefix(sources []AuthSource, name string) bool {
+	return slices.ContainsFunc(sources, func(s AuthSource) bool {
+		return !s.Identity && strings.HasPrefix(strings.ToLower(name), strings.ToLower(s.Prefix)+"_")
+	})
+}
+
+// reservedName is the prefixed name, or a distinct one when an official account holds the prefixed name; known is false when that lookup failed.
+func reservedName(ctx context.Context, sources []AuthSource, src AuthSource, mcUUID, name string) (reserved string, known bool) {
+	prefixed := prefixedName(src.Prefix, name)
+	if !hasIdentitySource(sources) {
+		return prefixed, true
 	}
-	return name, true
+	premium, answered := isPremiumName(ctx, prefixed)
+	if premium && answered {
+		return distinctName(src.Prefix, name, mcUUID), true
+	}
+	return prefixed, answered
 }
 
 // sourceHoldsName treats a source that cannot be asked as holding the name; known is false when the lookup failed.
@@ -168,7 +237,7 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	prof, src, failed := resolveHasJoinedFromSources(r.Context(), sources, username, serverID, ip)
+	prof, src, failed, silent := resolveHasJoinedFromSources(r.Context(), sources, username, serverID, ip)
 	if prof == nil {
 		if failed {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -178,7 +247,12 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	canonical, ok := a.normalizeHasJoinedProfile(r.Context(), sources, src, prof)
+	canonical, ok, err := a.normalizeHasJoinedProfile(r.Context(), sources, src, prof, silent)
+	if err != nil {
+		log.Printf("hasJoined: %s from source %q: %v", canonical, src.Tag, err)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -249,13 +323,22 @@ var mcUsernameRe = regexp.MustCompile(`^[A-Za-z0-9_]{3,16}$`)
 
 const mcUsernameMax = 16
 
-// prefixedName truncates to the protocol limit; collisions may reject a connection but do not merge UUID identities.
+// prefixedName truncates to the protocol limit, so two names can give the same result.
 func prefixedName(prefix, name string) string {
+	return prefixedNameWithTail(prefix, name, "")
+}
+
+// distinctName ends in the first digits of the player's own UUID.
+func distinctName(prefix, name, mcUUID string) string {
+	return prefixedNameWithTail(prefix, name, "_"+mcUUID[:6])
+}
+
+func prefixedNameWithTail(prefix, name, tail string) string {
 	p := prefix + "_"
-	if keep := mcUsernameMax - len(p); len(name) > keep {
+	if keep := mcUsernameMax - len(p) - len(tail); len(name) > keep {
 		name = name[:keep]
 	}
-	return p + name
+	return p + name + tail
 }
 
 // canonicalProfileUUID preserves the source-native ID byte-for-byte to maintain existing third-party identities.
@@ -350,63 +433,77 @@ func lookupPremiumName(ctx context.Context, username string) (bool, error) {
 	}
 }
 
-func queryHasJoinedSource(ctx context.Context, src AuthSource, username, serverID, ip string) (prof *sessionProfile, failed bool) {
+// withoutURL drops the request address, which holds the player's name and IP.
+func withoutURL(err error) error {
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		return failed.Err
+	}
+	return err
+}
+
+// queryHasJoinedSource reports silent only for a failed source that gave no answer at all.
+func queryHasJoinedSource(ctx context.Context, src AuthSource, username, serverID, ip string) (prof *sessionProfile, failed, silent bool) {
 	u := src.URL + "?username=" + url.QueryEscape(username) + "&serverId=" + url.QueryEscape(serverID)
 	if ip != "" {
 		u += "&ip=" + url.QueryEscape(ip)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		log.Printf("hasJoined: source %q: %v", src.Tag, err)
-		return nil, true
+		log.Printf("hasJoined: source %q: %v", src.Tag, withoutURL(err))
+		return nil, true, false
 	}
 	resp, err := authHTTPClient.Do(req)
 	if err != nil {
-		log.Printf("hasJoined: source %q: %v", src.Tag, err)
-		return nil, true
+		log.Printf("hasJoined: source %q: %v", src.Tag, withoutURL(err))
+		return nil, true, true
 	}
 	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode == http.StatusNoContent {
-		return nil, false
+		return nil, false, false
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		log.Printf("hasJoined: source %q answered %s with Location %q; redirects are not followed, so set its url to the final endpoint", src.Tag, resp.Status, resp.Header.Get("Location"))
-		return nil, true
+		target, _, _ := strings.Cut(resp.Header.Get("Location"), "?")
+		log.Printf("hasJoined: source %q answered %s with Location %q; redirects are not followed, so set its url to the final endpoint", src.Tag, resp.Status, target)
+		return nil, true, false
 	}
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("hasJoined: source %q answered %s", src.Tag, resp.Status)
-		return nil, true
+		return nil, true, false
 	}
 
 	var p sessionProfile
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&p); err != nil || p.ID == "" {
 		log.Printf("hasJoined: source %q answered 200 without a usable profile (err=%v)", src.Tag, err)
-		return nil, true
+		return nil, true, false
 	}
 	// Validate a profile before accepting its source so an unusable response cannot hide later valid sources.
 	if src.Identity {
 		if _, err := uuid.Parse(p.ID); err != nil {
-			log.Printf("hasJoined: identity source %q answered 200 with an unparseable profile id %q", src.Tag, p.ID)
-			return nil, true
+			log.Printf("hasJoined: identity source %q answered 200 with an unparseable profile id", src.Tag)
+			return nil, true, false
 		}
 	} else if !mcUsernameRe.MatchString(p.Name) {
-		log.Printf("hasJoined: source %q answered 200 with an unusable profile name %q", src.Tag, p.Name)
-		return nil, true
+		log.Printf("hasJoined: source %q answered 200 with an unusable profile name", src.Tag)
+		return nil, true, false
 	}
-	return &p, false
+	return &p, false, false
 }
 
-func resolveHasJoinedFromSources(ctx context.Context, sources []AuthSource, username, serverID, ip string) (prof *sessionProfile, src AuthSource, failed bool) {
+func resolveHasJoinedFromSources(ctx context.Context, sources []AuthSource, username, serverID, ip string) (prof *sessionProfile, src AuthSource, failed bool, silent []string) {
 	for _, src := range sources {
-		p, srcFailed := queryHasJoinedSource(ctx, src, username, serverID, ip)
+		p, srcFailed, srcSilent := queryHasJoinedSource(ctx, src, username, serverID, ip)
+		if srcSilent {
+			silent = append(silent, src.Tag)
+		}
 		if srcFailed {
 			failed = true
 			continue
 		}
 		if p != nil {
-			return p, src, failed
+			return p, src, failed, silent
 		}
 	}
-	return nil, AuthSource{}, failed
+	return nil, AuthSource{}, failed, silent
 }

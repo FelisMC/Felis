@@ -64,6 +64,31 @@ func TestTeamModeBindCodeLinksWithoutOpeningThePanel(t *testing.T) {
 	}
 }
 
+func TestLinkModCodeOpensNoExistingAccount(t *testing.T) {
+	api, repo := seedBindAPI(t)
+	api.Internal = callerTokensForTest()
+	repo.seedUser(UserView{ID: "u-player", Username: "player", Role: "user"})
+	if err := repo.LinkAccount(t.Context(), "u-player", bindTestUUID, authSourceMojang); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		token      string
+		wantStatus int
+	}{
+		{"tok-mod", http.StatusForbidden},
+		{"tok-velocity", http.StatusOK},
+	} {
+		minted := do(api.InternalHandler(), "POST", "/api/v1/internal/account/link/code", `{"mc_uuid":"`+bindTestUUID+`"}`, bearer(tc.token))
+		if minted.Code != http.StatusCreated {
+			t.Fatalf("code for %s = %d %s, want 201", tc.token, minted.Code, minted.Body)
+		}
+		code, _ := acctBody(t, minted)["code"].(string)
+		if w := do(api.ExternalHandler(), "POST", "/api/v1/auth/bind", `{"code":"`+code+`"}`, jsonHeader); w.Code != tc.wantStatus {
+			t.Fatalf("sign-in with the code of %s = %d %s, want %d", tc.token, w.Code, w.Body, tc.wantStatus)
+		}
+	}
+}
+
 func sessionCookieValue(t *testing.T, w *httptest.ResponseRecorder) string {
 	t.Helper()
 	for _, c := range w.Result().Cookies() {

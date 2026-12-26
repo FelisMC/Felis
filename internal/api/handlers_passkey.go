@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/randid"
@@ -25,6 +26,7 @@ import (
 const (
 	passkeyChallengeTTL    = 5 * time.Minute    // credential-creation challenge lifetime
 	passkeyPurposeRegister = "passkey_register" // challenges are keyed per (user, purpose) so enrollment and login never collide
+	maxPasskeyName         = 100
 )
 
 // PasskeyVerifier performs the WebAuthn ceremony crypto; session data crosses it as opaque bytes.
@@ -216,8 +218,8 @@ func (a *API) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if len(name) > 100 {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "passkey name must be at most 100 characters"))
+	if utf8.RuneCountInString(name) > maxPasskeyName {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "passkey name must be at most %d characters", maxPasskeyName))
 		return
 	}
 	sessionData, err := a.Repo.ConsumePasskeyChallengeByUser(r.Context(), p.UserID, passkeyPurposeRegister, a.now())
@@ -314,7 +316,8 @@ func (a *API) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	if err := a.Repo.DeletePasskeyCredential(r.Context(), p.UserID, id, a.signInSupport(r.Context())); err != nil {
+	ended, err := a.Repo.DeletePasskeyCredential(r.Context(), p.UserID, id, a.signInSupport(r.Context()), a.keptAccess(r, p))
+	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found", "no such passkey"))
 			return
@@ -327,8 +330,8 @@ func (a *API) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	countSecurityRevocations(ended)
 	a.audit(r, "account.passkey.removed", id)
-	a.revokeOtherSessionsAfter(r, "passkey removal")
 	a.notifyPasskeyRemoved(r, p)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -339,12 +342,22 @@ type passkeyLoginBeginRequest struct {
 	Email string `json:"email"`
 }
 
-// passkeyLoginUser answers an address without a passkey with a stand-in credential, so begin never tells which addresses have one.
+// decoyCredentialID is stable per address, with a length that real authenticators also use.
+func decoyCredentialID(key []byte, email string) string {
+	block := func(part string) []byte {
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(part + strings.ToLower(email)))
+		return mac.Sum(nil)
+	}
+	lengths := []int{16, 20, 32, 48, 64}
+	n := lengths[int(block("length:")[0])%len(lengths)]
+	return base64.RawURLEncoding.EncodeToString(slices.Concat(block("a:"), block("b:"))[:n])
+}
+
+// passkeyLoginUser answers an address without a passkey with one stand-in credential, so begin gives away only accounts with several passkeys.
 func (a *API) passkeyLoginUser(ctx context.Context, email string) (PasskeyUser, error) {
-	mac := hmac.New(sha256.New, a.derivedKey("felis-passkey-decoy-v1"))
-	mac.Write([]byte(strings.ToLower(email)))
 	decoy := PasskeyUser{Name: email, DisplayName: email, Credentials: []PasskeyCredential{
-		{CredentialID: base64.RawURLEncoding.EncodeToString(mac.Sum(nil))},
+		{CredentialID: decoyCredentialID(a.derivedKey("felis-passkey-decoy-v1"), email)},
 	}}
 
 	u, err := a.Repo.UserByEmail(ctx, email)
@@ -366,9 +379,7 @@ func (a *API) passkeyLoginUser(ctx context.Context, email string) (PasskeyUser, 
 
 // handlePasskeyLoginBegin keeps an account's live challenges side by side, so a stranger's begin never cancels the owner's.
 func (a *API) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if a.Passkey == nil {
@@ -448,7 +459,11 @@ func (a *API) finishPasskeySession(w http.ResponseWriter, r *http.Request, door,
 		writeError(w, r, errTeamModeOnly)
 		return
 	}
-	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
+	switch err := a.startCredentialSession(w, r, door, u, SignInCredential{PasskeyID: va.CredentialID}); {
+	case errors.Is(err, errSignInSuperseded):
+		writeError(w, r, errPasskeyLoginInvalid)
+		return
+	case err != nil:
 		writeError(w, r, err)
 		return
 	}
@@ -457,8 +472,7 @@ func (a *API) finishPasskeySession(w http.ResponseWriter, r *http.Request, door,
 }
 
 func (a *API) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
-	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+	if !a.requireLocalAuth(w, r) {
 		return
 	}
 	if a.Passkey == nil {
