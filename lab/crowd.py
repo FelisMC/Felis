@@ -641,7 +641,7 @@ def snapshot(me):
         out["quota uwe"] = (str(a.data.get("max_memory_mb")), a)
     if a := ask("/settings/branding"):
         out["branding"] = (a.data["name"], a)
-    if a := ask("/users?limit=200"):
+    if a := ask("/users?limit=100"):
         rows = {u["id"]: u for u in a.data.get("users") or []}
         for uid in known_people():
             out.update({k: (v, a) for k, v in user_cells(uid, rows.get(uid)).items()})
@@ -971,7 +971,7 @@ def do_export(me, server, rnd):
     ticket, state = a.data["ticket"], {}
     while time.time() < S.deadline(a.end, 240) and state.get("state") not in ("ready", "failed"):
         time.sleep(2)
-        seen = act(me, "export state", server, "GET", f"/exports/{ticket}")
+        seen = act(me, "export state", server, "GET", f"/exports/{ticket}", may=("not_found",) if S.shaken(a.start) else ())
         state = seen.data
         if seen.status in (403, 404, 410):
             break
@@ -1066,7 +1066,7 @@ def known_people():
 def do_people(me, server, rnd):
     """Two Owners create, rename, promote, disable and delete the same accounts."""
     known = known_people()
-    a = act(me, "people", "platform", "GET", "/users?limit=200")
+    a = act(me, "people", "platform", "GET", "/users?limit=100")
     if not a.ok:
         return
     rows = {u["id"]: u for u in a.data.get("users") or [] if u["username"].startswith("temp")}
@@ -2032,6 +2032,8 @@ def came_and_went():
     volumes = (ssh("k3s kubectl -n minecraft get pvc -o name") or "no answer").split()
     problems = [f"{s} was deleted and is still there" for s in left]
     problems += [f"{s} was deleted and its volume {v} is still there" for s in gone for v in volumes if re.search(rf"[/-]{s}(-|$)", v)]
+    if kept:
+        problems += together(lambda s: stop_server(owner, s), [s for s in SERVERS if s not in S.gone])
     for at in range(0, len(kept), 3):
         problems += together(lambda s: start_server(owner, s) or stop_server(owner, s), kept[at:at + 3])
     print(f"{len(gone)} servers were deleted, {len(kept)} new ones kept")
@@ -2146,7 +2148,7 @@ def readback():
         bad += [f"{server}: a refused write left {name}" for name in there if name.startswith("leak")]
     stored = complete(owner)
     bad +=[f"backup {b} was deleted and is still listed as complete" for b in S.dropped if b in stored]
-    names = {u["username"] for u in owner.must("GET", "/users").get("users") or []}
+    names = {u["username"] for u in owner.must("GET", "/users?limit=100").get("users") or []}
     bad += [f"a refused request created the user {n}" for n in names if n.startswith("leak")]
     if not set(ADMINS + PLAYERS) <= names:
         bad.append(f"the user list lacks {sorted(set(ADMINS + PLAYERS) - names)}")

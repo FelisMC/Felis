@@ -1,4 +1,5 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: main
-storm ubuntu2404 team 1 40
-storm rocky10 community 2 40
+storm debian13 community 3 75
+storm rocky9 team 4 75
+storm ubuntu2604 community 5 75
