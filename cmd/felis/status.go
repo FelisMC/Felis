@@ -66,23 +66,43 @@ func statusCluster(ctx context.Context, env statusEnv, out io.Writer) {
 		fmt.Fprintf(out, "  cannot list it: %v\n", err)
 		return
 	}
-	sort.Slice(deps.Items, func(i, j int) bool { return deps.Items[i].Name < deps.Items[j].Name })
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	workloads := make([]workload, 0, len(deps.Items))
 	for _, d := range deps.Items {
 		want := int32(1)
 		if d.Spec.Replicas != nil {
 			want = *d.Spec.Replicas
 		}
+		workloads = append(workloads, workload{d.Name, d.Status.ReadyReplicas, want, d.Spec.Selector, d.Spec.Template.Spec.Containers})
+	}
+	// Several controllers run the game proxy as a DaemonSet.
+	var sets appsv1.DaemonSetList
+	setsErr := env.cl.List(ctx, &sets, client.InNamespace(ns))
+	for _, d := range sets.Items {
+		workloads = append(workloads, workload{d.Name, d.Status.NumberReady, d.Status.DesiredNumberScheduled, d.Spec.Selector, d.Spec.Template.Spec.Containers})
+	}
+	sort.Slice(workloads, func(i, j int) bool { return workloads[i].name < workloads[j].name })
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	for _, w := range workloads {
 		image := "-"
-		if cs := d.Spec.Template.Spec.Containers; len(cs) > 0 {
-			image = shortImage(cs[0].Image)
+		if len(w.containers) > 0 {
+			image = shortImage(w.containers[0].Image)
 		}
-		fmt.Fprintf(tw, "  %s\t%d/%d ready\t%s\trestarts %d\n", d.Name, d.Status.ReadyReplicas, want, image, podRestarts(d.Spec.Selector, pods.Items))
+		fmt.Fprintf(tw, "  %s\t%d/%d ready\t%s\trestarts %d\n", w.name, w.ready, w.want, image, podRestarts(w.selector, pods.Items))
 	}
 	tw.Flush()
+	if setsErr != nil {
+		fmt.Fprintf(out, "  cannot list its DaemonSets: %v\n", setsErr)
+	}
 }
 
-// podRestarts lists by the Deployment's selector, which the API server never lets be empty.
+type workload struct {
+	name        string
+	ready, want int32
+	selector    *metav1.LabelSelector
+	containers  []corev1.Container
+}
+
+// podRestarts lists by the workload's selector, which the API server never lets be empty.
 func podRestarts(selector *metav1.LabelSelector, pods []corev1.Pod) int32 {
 	sel, err := metav1.LabelSelectorAsSelector(selector)
 	if err != nil {
@@ -171,7 +191,7 @@ func orDash(s string) string {
 	return s
 }
 
-// newestWorldBackups counts only backups a restore can use.
+// newestWorldBackups counts only backups a restore can use, and none of an earlier server with the same name.
 func newestWorldBackups(ctx context.Context, url string) (map[string]time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -180,8 +200,12 @@ func newestWorldBackups(ctx context.Context, url string) (map[string]time.Time, 
 		return nil, err
 	}
 	defer drv.Close()
-	rows, err := drv.DB().QueryContext(ctx, `SELECT server_name, max(created_at) FROM world_backups
-		WHERE status = 'present' AND corrupt_at IS NULL GROUP BY server_name`)
+	rows, err := drv.DB().QueryContext(ctx, `SELECT b.server_name, max(b.created_at) FROM world_backups b
+		JOIN servers s ON s.name = b.server_name AND s.deleted_at IS NULL
+		WHERE b.status = 'present' AND b.corrupt_at IS NULL
+		  AND COALESCE(b.former_owner, '') = COALESCE(s.owner_id, '')
+		  AND b.created_at >= COALESCE(s.claimed_at, s.created_at)
+		GROUP BY b.server_name`)
 	if err != nil {
 		return nil, err
 	}

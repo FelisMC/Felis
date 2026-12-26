@@ -52,11 +52,11 @@ var (
 		Help:      "Email-code doors locked after too many wrong codes, by purpose.",
 	}, []string{"purpose"})
 
-	// MailTotal counts mail attempts by kind and result: sent, failed or throttled (install-wide budget).
+	// MailTotal counts mail attempts by kind and result: sent, failed, throttled (install-wide budget) or limited (one network, server or account, or a full queue).
 	MailTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: namespace,
 		Name:      "mail_total",
-		Help:      "Mail the API tried to send, by kind and result (sent, failed, throttled).",
+		Help:      "Mail the API tried to send, by kind and result (sent, failed, throttled, limited).",
 	}, []string{"kind", "result"})
 
 	// RateLimitedTotal counts requests rejected by scope.
@@ -80,11 +80,11 @@ var (
 		Help:      "Sessions revoked before expiry, by who revoked them.",
 	}, []string{"by"})
 
-	// AuditWriteFailuresTotal indicates completed actions whose audit record could not be written.
+	// AuditWriteFailuresTotal indicates completed actions whose audit record is lost for good.
 	AuditWriteFailuresTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: namespace,
 		Name:      "audit_write_failures_total",
-		Help:      "Audit rows the API failed to write.",
+		Help:      "Audit rows the API lost.",
 	})
 
 	// BuildInfo is 1 for the serving process, labelled by component and version, so absent(felis_build_info{component="api"}) detects a down api.
@@ -104,7 +104,7 @@ var OTPPurposes = []string{"onboard_email", "login_email", "op_login", "migrate_
 // Created at zero up front so increase() sees the first event of each label set.
 func init() {
 	for _, kind := range []string{"otp", "notice"} {
-		for _, result := range []string{"sent", "failed", "throttled"} {
+		for _, result := range []string{"sent", "failed", "throttled", "limited"} {
 			MailTotal.WithLabelValues(kind, result)
 		}
 	}

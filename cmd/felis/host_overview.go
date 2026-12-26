@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"sort"
 	"strings"
 	"time"
@@ -19,8 +20,10 @@ type hostOverview struct {
 
 	Disks  []hostDisk  `json:"disks"`
 	Memory *hostMemory `json:"memory,omitempty"`
-	Units  []hostUnit  `json:"units"`
-	Proxy  hostProxy   `json:"proxy"`
+	// MeasuredAt is when the watchdog measured the disks and the memory.
+	MeasuredAt *time.Time `json:"measuredAt,omitempty"`
+	Units      []hostUnit `json:"units"`
+	Proxy      hostProxy  `json:"proxy"`
 
 	Alerts      []hostAlert `json:"alerts"`
 	AlertsError string      `json:"alertsError,omitempty"`
@@ -101,6 +104,8 @@ type hostConnection struct {
 	Mode      string `json:"mode"`
 	PanelHost string `json:"panelHost"`
 	AdminHost string `json:"adminHost"`
+	// PasskeyDomain is the domain current passkeys belong to, empty while no hostname is set.
+	PasskeyDomain string `json:"passkeyDomain,omitempty"`
 	// AccessAud and AccessTeamDomain name the Cloudflare Access application whose tokens the admin console verifies.
 	AccessAud        string `json:"accessAud"`
 	AccessTeamDomain string `json:"accessTeamDomain"`
@@ -140,7 +145,8 @@ func hostAlertsFrom(open map[string]*watchdog.Alert, ignored map[string]bool) ([
 }
 
 func connectionOf(cfg *config.Config, defaultProxies []string) hostConnection {
-	c := hostConnection{Mode: "local", PanelHost: cfg.Auth.PanelHostname, AdminHost: cfg.Auth.AdminHostname, TrustedProxies: []string{}, PanelPort: setupPanelNodePort()}
+	c := hostConnection{Mode: "local", PanelHost: cfg.Auth.PanelHostname, AdminHost: cfg.Auth.AdminHostname, TrustedProxies: []string{}, PanelPort: setupPanelNodePort(),
+		PasskeyDomain: cmp.Or(cfg.Auth.PasskeyDomain, configuredNames(cfg).panel)}
 	switch {
 	case cfg.Auth.AccessJWTAud != "":
 		c.Mode = "cloudflare"

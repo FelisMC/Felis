@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/platform"
 )
 
@@ -29,15 +30,17 @@ type Finding struct {
 	Summary   string   `json:"summary"`
 	SummaryEN string   `json:"summary_en"`
 	Hint      string   `json:"hint,omitempty"`
+	// HintZH is empty when the hint holds only commands.
+	HintZH string `json:"hint_zh,omitempty"`
 	// For delays notification until a condition persists this long.
 	For time.Duration `json:"for"`
-	// Event is mailed once, without reminders or recovery notices.
+	// Event is mailed at most once a day and without a recovery notice.
 	Event bool `json:"event,omitempty"`
 }
 
 type Report struct {
 	Findings []Finding
-	// Unknown prefixes preserve alert state when their probes cannot run.
+	// Unknown lists keys, and prefixes that end in "/", whose alerts keep their state because their probes could not run.
 	Unknown []string
 	// Ignored keys stay tracked but are never mailed, reminded or reported as resolved.
 	Ignored map[string]bool
@@ -65,6 +68,8 @@ type State struct {
 	RelayFromPanel bool `json:"relay_from_panel,omitempty"`
 	// Heartbeat caches the panel URL so database outages do not stop pings.
 	Heartbeat string `json:"heartbeat,omitempty"`
+	// Offsite caches the last readable off-site record, which says whether another host mails the owners.
+	Offsite *offsite.Status `json:"offsite,omitempty"`
 }
 
 type Relay struct {
@@ -89,6 +94,15 @@ func (s *State) Open(now time.Time) bool {
 
 func (a *Alert) due(now time.Time) bool { return now.Sub(a.FirstSeen) >= a.For }
 
+// clampTo keeps times recorded while the clock was ahead from holding back mail once it is corrected.
+func (a *Alert) clampTo(now time.Time) {
+	for _, t := range []*time.Time{&a.FirstSeen, &a.Notified, &a.ClearedAt} {
+		if t.After(now) {
+			*t = now
+		}
+	}
+}
+
 const (
 	remindEvery  = 24 * time.Hour
 	resolveAfter = 10 * time.Minute
@@ -112,6 +126,9 @@ func (s *State) Observe(r Report, now time.Time) Plan {
 	if s.Alerts == nil {
 		s.Alerts = map[string]*Alert{}
 	}
+	for _, a := range s.Alerts {
+		a.clampTo(now)
+	}
 	seen := map[string]bool{}
 	var plan Plan
 	for _, f := range r.Findings {
@@ -132,7 +149,7 @@ func (s *State) Observe(r Report, now time.Time) Plan {
 			plan.Firing = append(plan.Firing, *a)
 		case notified && f.Severity == Critical && a.NotifiedSeverity != Critical:
 			plan.Firing = append(plan.Firing, *a)
-		case notified && !f.Event && now.Sub(a.Notified) >= remindEvery:
+		case notified && now.Sub(a.Notified) >= remindEvery:
 			plan.Reminders = append(plan.Reminders, *a)
 		}
 	}
@@ -147,6 +164,8 @@ func (s *State) Observe(r Report, now time.Time) Plan {
 				a.ClearedAt = now
 			}
 			plan.Firing = append(plan.Firing, *a)
+		case a.Event && !r.Ignored[key] && now.Sub(a.Notified) < remindEvery:
+			// A mailed event stays for a day, so that the next failure of the same task is not mailed again.
 		case a.Notified.IsZero() || a.Event || r.Ignored[key]:
 			delete(s.Alerts, key)
 		case a.ClearedAt.IsZero():
@@ -195,9 +214,9 @@ func singleLine(s string) string {
 	return string(line)
 }
 
-func underAny(key string, prefixes []string) bool {
-	for _, p := range prefixes {
-		if strings.HasPrefix(key, p) {
+func underAny(key string, unknown []string) bool {
+	for _, u := range unknown {
+		if key == u || (strings.HasSuffix(u, "/") && strings.HasPrefix(key, u)) {
 			return true
 		}
 	}
@@ -243,8 +262,10 @@ func (p Plan) Message(host string, now time.Time) (subject, body string) {
 			if since {
 				fmt.Fprintf(&b, "    自 / since %s\r\n", a.FirstSeen.UTC().Format("2006-01-02 15:04 UTC"))
 			}
-			if a.Hint != "" {
-				fmt.Fprintf(&b, "    → %s\r\n", a.Hint)
+			for _, hint := range []string{a.HintZH, a.Hint} {
+				if hint != "" {
+					fmt.Fprintf(&b, "    → %s\r\n", hint)
+				}
 			}
 		}
 	}

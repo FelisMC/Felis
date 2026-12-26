@@ -23,6 +23,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/watchdog"
 	appsv1 "k8s.io/api/apps/v1"
@@ -30,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -43,7 +45,7 @@ const minScrubLen = 8
 
 // secretEnvVars are felis-api's environment variables that hold secrets.
 var secretEnvVars = []string{
-	"FELIS_SERVICE_TOKEN", "FELIS_LIMBO_TOKEN", "FELIS_BUILD_TOKEN", "FELIS_OPS_TOKEN", "FELIS_FACTOR_KEY",
+	"FELIS_SERVICE_TOKEN", "FELIS_LIMBO_TOKEN", "FELIS_BUILD_TOKEN", "FELIS_OPS_TOKEN", "FELIS_MOD_TOKEN", "FELIS_FACTOR_KEY",
 	"FELIS_REGISTRY_PRUNE_TOKEN", "FELIS_REGISTRY_BUILD_TOKEN", "FELIS_UPLOADS_S3_ACCESS_KEY", "FELIS_UPLOADS_S3_SECRET_KEY", "FELIS_SMTP_PASSWORD",
 }
 
@@ -77,7 +79,7 @@ func podSupportBundle(cl client.Client, logs func(ctx context.Context, ns, pod, 
 		b.cfg = nil
 	}
 	b.doctor = func(ctx context.Context, out io.Writer) {
-		runDoctor(ctx, doctorEnv{now: b.now, host: b.host, cronJob: cronJob}, out)
+		runDoctor(ctx, doctorEnv{now: b.now, host: b.host, panel: panelSettings, cronJob: cronJob}, out)
 	}
 	return b
 }
@@ -323,6 +325,7 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 			{"pods", &corev1.PodList{}},
 			{"deployments", &appsv1.DeploymentList{}},
 			{"statefulsets", &appsv1.StatefulSetList{}},
+			{"daemonsets", &appsv1.DaemonSetList{}},
 			{"jobs", &batchv1.JobList{}},
 			{"cronjobs", &batchv1.CronJobList{}},
 			{"services", &corev1.ServiceList{}},
@@ -346,8 +349,7 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 		}
 		listed = append(listed, pods.Items...)
 		for _, p := range pods.Items {
-			namesPlayers := ns == minecraft || p.Labels[platform.LabelComponent] == "velocity"
-			if err := b.collectPodLogs(ctx, bw, p, namesPlayers && !b.serverLogs); err != nil {
+			if err := b.collectPodLogs(ctx, bw, p, printsFiles(p) || playerLogs(p, minecraft) && !b.serverLogs); err != nil {
 				return err
 			}
 		}
@@ -355,7 +357,18 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 	return bw.plain("cluster/pods.txt", podTable(listed, b.now))
 }
 
-// Collect current and previous log tails; initOnly excludes game and proxy logs containing player data.
+// printsFiles names the Jobs that answer the file manager through their log.
+func printsFiles(p corev1.Pod) bool { return p.Labels[fileedit.LabelOpID] != "" }
+
+// playerLogs covers the proxy and every game server; the other Jobs beside the servers log no players.
+func playerLogs(p corev1.Pod, minecraft string) bool {
+	if p.Namespace != minecraft {
+		return p.Labels[platform.LabelComponent] == "velocity"
+	}
+	return !slices.ContainsFunc(p.OwnerReferences, func(o metav1.OwnerReference) bool { return o.Kind == "Job" })
+}
+
+// Collect current and previous log tails; initOnly excludes logs containing player data or files.
 func (b *supportBundle) collectPodLogs(ctx context.Context, bw *bundleWriter, p corev1.Pod, initOnly bool) error {
 	type ctr struct {
 		name     string
@@ -444,6 +457,8 @@ func redactList(list client.ObjectList) {
 		case *appsv1.Deployment:
 			redactPodSpec(&o.Spec.Template.Spec)
 		case *appsv1.StatefulSet:
+			redactPodSpec(&o.Spec.Template.Spec)
+		case *appsv1.DaemonSet:
 			redactPodSpec(&o.Spec.Template.Spec)
 		case *batchv1.Job:
 			redactPodSpec(&o.Spec.Template.Spec)
@@ -543,9 +558,9 @@ func (b *supportBundle) manifest(bw *bundleWriter) []byte {
   status.txt, doctor.txt   the cluster and the game servers, and felis doctor, at collection time
   version.txt              the release and the kernel
   config.txt               a summary of felis.toml: hostnames, namespaces, which features are on
-  logs/                    up to %d lines of each container of the pods in %s and %s, and of the
-                           init containers of the game server pods in %s; the previous run too
-                           where a container restarted
+  logs/                    up to %d lines of each container of the pods in %s and %s, of the jobs
+                           on the servers' worlds and of the init containers of the game server
+                           pods in %s; the previous run too where a container restarted
   cluster/                 nodes, volumes, the MinecraftServers, and the pods, workloads, services,
                            volume claims, network policies and newest %d events of %s, %s and %s
 `, b.logLines, control, build, minecraft, bundleEvents, control, build, minecraft)
@@ -556,7 +571,7 @@ func (b *supportBundle) manifest(bw *bundleWriter) []byte {
 	}
 	fmt.Fprint(&buf, `
 Never collected: Kubernetes Secrets and ConfigMaps, what is in /etc/felis or any configuration
-file, the database, worlds, uploads.
+file, the database, worlds, uploads, the logs of file manager jobs, which hold the files' contents.
 
 Taken out:
 `)
@@ -571,6 +586,7 @@ Taken out:
 	fmt.Fprint(&buf, `  - passwords in URLs, private keys, Bearer and Basic credentials
   - in logs and command output, whatever follows password=, secret=, token=, api_key=,
     access_key=, private_key= or credentials= (and the same with a colon)
+  - in logs and command output, e-mail addresses
   - every literal env value in pod specs and MinecraftServers (valueFrom references stay)
 
 Read it through before you send it anywhere: redaction finds this host's known secrets and the
@@ -597,6 +613,8 @@ var (
 	urlUserinfo   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:)[^/\s@]+@`)
 	authScheme    = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	secretAssign  = regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_.-]*"?[ \t]*[=:][ \t]*"?)([^\s"',;&]{4,})`)
+	// emailAddress wants a letter after the last dot, which package versions and IP addresses lack.
+	emailAddress = regexp.MustCompile(`[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]`)
 )
 
 func (b *supportBundle) scrubber() *scrubber {
@@ -654,7 +672,8 @@ func (s *scrubber) values(data []byte) []byte {
 	return []byte(t)
 }
 
-// text is values, and whatever a log names as a secret as well.
+// text is values, and whatever a log names as a secret and every e-mail address as well.
 func (s *scrubber) text(data []byte) []byte {
-	return secretAssign.ReplaceAll(s.values(data), []byte("${1}"+redacted))
+	t := secretAssign.ReplaceAll(s.values(data), []byte("${1}"+redacted))
+	return emailAddress.ReplaceAll(t, []byte(redacted))
 }

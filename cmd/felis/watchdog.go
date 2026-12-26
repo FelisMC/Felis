@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/archivepolicy"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/heartbeatsettings"
 	"felis.lolicon.best/internal/mail"
@@ -94,8 +96,9 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 		host, _ = os.Hostname()
 	}
 	subject, body := plan.Message(host, now)
+	copies := w.offsiteRecord(cfg.Offsite.Enabled(), state)
 	beat := heartbeat{
-		standby: standsBy(cfg.Offsite.Enabled(), w.offsiteStatus),
+		standby: standsBy(copies),
 		quiet:   now.Before(watchdog.QuietUntil(w.quietPath)),
 	}
 	beat.url = heartbeatFor(state, panelBeat, panelErr)
@@ -111,7 +114,7 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	unheard, mailFailed := m.deliver(ctx, state, report, plan, subject, body, mailHold(w.quietPath, cfg.Offsite.Enabled(), w.offsiteStatus, now), now, stdout, stderr)
+	unheard, mailFailed := m.deliver(ctx, state, report, plan, subject, body, mailHold(w.quietPath, copies, now), now, stdout, stderr)
 	saveErr := watchdog.SaveStateOr(w.statePath, w.fallbackState, state)
 	if saveErr == nil && w.stateSecret != "" {
 		saveErr = pushWatchdogState(w.stateSecret, w.statePath)
@@ -143,6 +146,8 @@ type watchdogFlags struct {
 	offsiteStatus, toolsStatus, alertsConfigMap              string
 	offsiteStatusCM, stateSecret                             string
 	dryRun, backupRecord                                     bool
+	// offsiteUnread is set when the ConfigMap with the off-site record could not be read.
+	offsiteUnread bool
 }
 
 func (w *watchdogFlags) register(fs *flag.FlagSet) {
@@ -153,13 +158,21 @@ func (w *watchdogFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&w.quietPath, "quiet-file", "/run/felis/watchdog-quiet-until", "Unix time before which nothing is mailed; the panel's quiet window writes it")
 	fs.StringVar(&w.ignorePath, "ignore-file", defaultIgnoreFile, "JSON list of alert keys the owner ignores: still checked, never mailed")
 	fs.BoolVar(&w.backupRecord, "db-backup-record", false, "check the database backups' freshness from the record each backup leaves in the database")
-	fs.StringVar(&w.diskPaths, "disk-paths", "/,/var/lib/rancher/k3s,/var/lib/felis", "comma-separated paths whose filesystems must keep free space")
+	fs.StringVar(&w.diskPaths, "disk-paths", defaultDiskPaths(), "comma-separated paths whose filesystems must keep free space; path=name reports the one holding path as name")
 	fs.StringVar(&w.controlNS, "control-namespace", platform.ControlNamespace(), "namespace of the control plane")
 	fs.StringVar(&w.offsiteStatus, "offsite-status", offsite.DefaultStatusFile, "the record `felis offsite sync` leaves, checked when [offsite] is configured")
 	fs.StringVar(&w.offsiteStatusCM, "offsite-status-configmap", "", `ConfigMap in this pod's namespace holding that record, in place of -offsite-status ("" reads the file)`)
 	fs.StringVar(&w.toolsStatus, "build-tools-status", defaultBuildToolsStatus, "the record `felis mirror-build-tools` leaves, checked when builds scan against the registry's DB copy (empty reads the felis-build-tools CronJob instead)")
 	fs.BoolVar(&w.dryRun, "dry-run", false, "print every finding and the mail that is due; send nothing and keep the state as it was")
 	fs.StringVar(&w.alertsConfigMap, "alerts-configmap", "", `ConfigMap in -control-namespace where each run leaves its open alerts for the panel ("" leaves none)`)
+}
+
+// defaultDiskPaths names the host's paths; in a pod /tmp lies on the disk with /var/lib/kubelet, and the container's root on the disk that holds k3s.
+func defaultDiskPaths() string {
+	if inClusterPod() {
+		return "/tmp=/,/=/var/lib/rancher/k3s"
+	}
+	return "/,/var/lib/rancher/k3s,/var/lib/felis"
 }
 
 // readOffsiteStatusConfigMap points -offsite-status at a scratch copy of the record -offsite-status-configmap holds; release drops the copy.
@@ -169,10 +182,26 @@ func (w *watchdogFlags) readOffsiteStatusConfigMap() (release func(), err error)
 	}
 	path, finish, err := offsiteStatusPath(w.offsiteStatus, w.offsiteStatusCM)
 	if err != nil {
+		w.offsiteUnread = true
 		return func() {}, err
 	}
 	w.offsiteStatus = path
 	return func() { finish(false) }, nil
+}
+
+// offsiteRecord is the off-site copy's record: the last readable one while it does not read, nil before the first pass or with the copy off.
+func (w watchdogFlags) offsiteRecord(enabled bool, state *watchdog.State) *offsite.Status {
+	if !enabled {
+		state.Offsite = nil
+		return nil
+	}
+	if w.offsiteUnread {
+		return state.Offsite
+	}
+	if st, err := offsite.ReadStatus(w.offsiteStatus); err == nil {
+		state.Offsite = st
+	}
+	return state.Offsite
 }
 
 // A nil cluster client marks Kubernetes checks unknown; ownersErr records unavailable database recipients.
@@ -190,8 +219,9 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 	}
 	cl, err := buildSystemServerClient()
 	var found []watchdog.Finding
+	var unknown []string
 	if err == nil {
-		found, err = watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS, MinecraftNamespace: minecraftNS}.Check(ctx, now)
+		found, unknown, err = watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS, MinecraftNamespace: minecraftNS}.Check(ctx, now)
 	}
 	if err != nil {
 		cl = nil
@@ -200,37 +230,95 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 		report.Unknown = append(report.Unknown, watchdog.ClusterPrefixes...)
 	} else {
 		report.Findings = append(report.Findings, found...)
+		report.Unknown = append(report.Unknown, unknown...)
 	}
 
 	if owners, ownersErr = ownerEmails(ctx, cfg.Database.URL); ownersErr != nil {
 		f := watchdog.PostgresDown(ownersErr)
 		add(&f)
+		report.Unknown = append(report.Unknown, watchdog.DatabaseKeys...)
+	} else {
+		databaseProbes(ctx, w, cfg, cl, now, report)
+		scanDBProbe(ctx, w, cfg, cl, now, report)
 	}
-
-	if w.backupRecord {
-		installed := watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS}.InstalledAt(ctx)
-		add(recordedBackupFinding(ctx, cfg.Database.URL, installed, now))
-	}
-	if cfg.Offsite.Enabled() {
+	switch {
+	case !cfg.Offsite.Enabled():
+	case w.offsiteUnread:
+		report.Unknown = append(report.Unknown, "offsite")
+	default:
 		add(watchdog.OffsiteFinding(w.offsiteStatus, now))
-	}
-	customImages, err := effectiveCustomImages(ctx, cfg, 0)
-	if err != nil && ownersErr == nil {
-		f := watchdog.PostgresDown(err)
-		add(&f)
-	}
-	if usesMirroredScanDB(cfg, customImages) {
-		switch {
-		case w.toolsStatus != "":
-			add(watchdog.ScanDBFinding(w.toolsStatus, now))
-		case cl != nil:
-			add(watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS}.BuildToolsFinding(ctx, now))
-		}
 	}
 	report.Findings = append(report.Findings, watchdog.DiskFindings(splitList(w.diskPaths))...)
 	add(watchdog.MemoryFinding("/proc/meminfo"))
 	add(watchdog.ClockFinding(watchdog.ClockStatus()))
 	return cl, owners, ownersErr
+}
+
+// databaseProbes checks what the database records of the backups; a record that does not read is unknown.
+func databaseProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, cl client.Client, now time.Time, report *watchdog.Report) {
+	installed := watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS}.InstalledAt(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	drv, err := store.Open(ctx, cfg.Database.URL)
+	if err != nil {
+		report.Unknown = append(report.Unknown, "db-backup", "backup-corrupt", "backup-store-full")
+		return
+	}
+	defer drv.Close()
+	record := func(key string, f *watchdog.Finding, err error) {
+		switch {
+		case err != nil:
+			report.Unknown = append(report.Unknown, key)
+		case f != nil:
+			report.Findings = append(report.Findings, *f)
+		}
+	}
+	if w.backupRecord {
+		st, err := watchdog.RecordedBackup(ctx, drv.DB())
+		record("db-backup", watchdog.RecordedBackupFinding(st, installed, now), err)
+	}
+	damaged, err := watchdog.CorruptBackupServers(ctx, drv.DB())
+	record("backup-corrupt", watchdog.CorruptBackupsFinding(damaged), err)
+	stored, limit, err := backupStoreUse(ctx, drv.DB(), cfg)
+	record("backup-store-full", watchdog.BackupStoreFinding(stored, limit), err)
+}
+
+// backupStoreUse returns the size of the kept world backups and the cap in force, 0 for none.
+func backupStoreUse(ctx context.Context, db *sql.DB, cfg *config.Config) (stored, limit int64, err error) {
+	rcfg, err := reaperConfig(cfg)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := archivepolicy.ApplyFrom(ctx, db, &rcfg); err != nil {
+		return 0, 0, err
+	}
+	stored, err = watchdog.StoredBackupBytes(ctx, db)
+	return stored, rcfg.MaxLocalBytes, err
+}
+
+// scanDBProbe leaves scan-db unknown while the database or the cluster cannot tell whether the tools are due and when they were refreshed.
+func scanDBProbe(ctx context.Context, w watchdogFlags, cfg *config.Config, cl client.Client, now time.Time, report *watchdog.Report) {
+	customImages, err := effectiveCustomImages(ctx, cfg, 0)
+	if err != nil {
+		report.Findings = append(report.Findings, watchdog.PostgresDown(err))
+		report.Unknown = append(report.Unknown, "scan-db")
+		return
+	}
+	if !usesMirroredScanDB(cfg, customImages) {
+		return
+	}
+	var f *watchdog.Finding
+	switch {
+	case w.toolsStatus != "":
+		f = watchdog.ScanDBFinding(w.toolsStatus, now)
+	case cl != nil:
+		f = watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS}.BuildToolsFinding(ctx, now)
+	default:
+		report.Unknown = append(report.Unknown, "scan-db")
+	}
+	if f != nil {
+		report.Findings = append(report.Findings, *f)
+	}
 }
 
 // Heartbeat failure includes undelivered alerts or unsaved state that would repeat notifications.
@@ -328,18 +416,11 @@ func smtpPassword(c config.SMTPConfig, cached string) string {
 }
 
 // mailHold holds mail during the owner's quiet window or while standing by for another bucket writer.
-func mailHold(quietPath string, offsiteOn bool, offsiteStatus string, now time.Time) string {
+func mailHold(quietPath string, copies *offsite.Status, now time.Time) string {
 	if until := watchdog.QuietUntil(quietPath); now.Before(until) {
 		return fmt.Sprintf("quiet until %s", until.UTC().Format(time.RFC3339))
 	}
-	if !offsiteOn {
-		return ""
-	}
-	st, err := offsite.ReadStatus(offsiteStatus)
-	if err != nil {
-		return ""
-	}
-	if w := st.StandsBy(now); w != nil {
+	if w := copies.StandsBy(now); w != nil {
 		return fmt.Sprintf("this host stands by for %s, which wrote the off-site bucket at %s and mails its owners itself", w, w.At.UTC().Format(time.RFC3339))
 	}
 	return ""
@@ -390,22 +471,6 @@ func ownerEmails(ctx context.Context, url string) ([]string, error) {
 	}
 	defer drv.Close()
 	return watchdog.OwnerEmails(ctx, drv.DB())
-}
-
-// recordedBackupFinding is nil while the record cannot be read; the postgres check reports an unreachable database.
-func recordedBackupFinding(ctx context.Context, url string, installed, now time.Time) *watchdog.Finding {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	drv, err := store.Open(ctx, url)
-	if err != nil {
-		return nil
-	}
-	defer drv.Close()
-	st, err := watchdog.RecordedBackup(ctx, drv.DB())
-	if err != nil {
-		return nil
-	}
-	return watchdog.RecordedBackupFinding(st, installed, now)
 }
 
 // alertSender mails one alert; smtpSender is the real one.

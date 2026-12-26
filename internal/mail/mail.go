@@ -4,18 +4,32 @@ package mail
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"mime"
 	"net"
 	"net/smtp"
+	"net/textproto"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
-// sendTimeout bounds the whole SMTP conversation when the caller has no deadline.
-const sendTimeout = 30 * time.Second
+// SendTimeout bounds the whole SMTP conversation when the caller has no deadline.
+const SendTimeout = 30 * time.Second
+
+var (
+	// ErrRecipientRefused reports that the relay answered and did not accept the recipient.
+	ErrRecipientRefused = errors.New("recipient refused")
+	// ErrMessageFailed reports any other failure after the relay accepted the sender.
+	ErrMessageFailed = errors.New("message not accepted")
+)
+
+var mailAddress = regexp.MustCompile(`[^\s<>()"',;:]+@[^\s<>()"',;:]+`)
 
 // Password contains the resolved secret, not its configuration reference.
 type SMTP struct {
@@ -63,20 +77,39 @@ func (s *SMTP) deliver(c *smtp.Client, to string, msg []byte) error {
 		return fmt.Errorf("smtp: MAIL FROM %s: %w", s.From, err)
 	}
 	if err := c.Rcpt(to); err != nil {
-		return fmt.Errorf("smtp: RCPT TO: %w", err)
+		if answer := relayAnswer(err); answer != nil {
+			return fmt.Errorf("smtp: RCPT TO: %w: %w", ErrRecipientRefused, answer)
+		}
+		return fmt.Errorf("smtp: RCPT TO: %w: %w", ErrMessageFailed, err)
 	}
 	w, err := c.Data()
 	if err != nil {
-		return fmt.Errorf("smtp: DATA: %w", err)
+		return fmt.Errorf("smtp: DATA: %w: %w", ErrMessageFailed, withoutAddresses(err))
 	}
 	if _, err := w.Write(msg); err != nil {
-		return fmt.Errorf("smtp: write message: %w", err)
+		return fmt.Errorf("smtp: write message: %w: %w", ErrMessageFailed, err)
 	}
 	// Relays may reject the sender at end-of-DATA; include From in the error.
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("smtp: relay refused mail from %s: %w", s.From, err)
+		return fmt.Errorf("smtp: relay refused mail from %s: %w: %w", s.From, ErrMessageFailed, withoutAddresses(err))
 	}
 	return nil
+}
+
+// relayAnswer returns the relay's reply with e-mail addresses blanked, or nil when err is not a reply.
+func relayAnswer(err error) *textproto.Error {
+	var answer *textproto.Error
+	if !errors.As(err, &answer) {
+		return nil
+	}
+	return &textproto.Error{Code: answer.Code, Msg: mailAddress.ReplaceAllString(answer.Msg, "[address]")}
+}
+
+func withoutAddresses(err error) error {
+	if answer := relayAnswer(err); answer != nil {
+		return answer
+	}
+	return err
 }
 
 // connect uses implicit TLS on 465, STARTTLS otherwise, with one deadline for the entire conversation.
@@ -84,7 +117,7 @@ func (s *SMTP) connect(ctx context.Context) (*smtp.Client, error) {
 	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		deadline = time.Now().Add(sendTimeout)
+		deadline = time.Now().Add(SendTimeout)
 	}
 	dialer := &net.Dialer{Deadline: deadline, Control: s.Control}
 	// Without RequireTLS the relay sits on a trusted link, so its self-signed certificate is accepted.
@@ -132,17 +165,25 @@ func (s *SMTP) connect(ctx context.Context) (*smtp.Client, error) {
 	return c, nil
 }
 
-// headers uses CRLF and Q-encodes non-ASCII subjects.
+// headers uses CRLF, Q-encodes non-ASCII subjects and folds them between encoded words.
 func headers(from, to, subject string, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("From: " + from + "\r\n")
 	b.WriteString("To: " + to + "\r\n")
-	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
+	b.WriteString("Subject: " + strings.ReplaceAll(mime.QEncoding.Encode("utf-8", subject), "?= =?", "?=\r\n =?") + "\r\n")
 	b.WriteString("Date: " + now.Format(time.RFC1123Z) + "\r\n")
+	b.WriteString("Message-ID: " + newMessageID(from) + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: 8bit\r\n")
 	b.WriteString("\r\n")
 	return b.String()
+}
+
+// newMessageID names each mail, because some relays add no ID and large providers refuse mail without one.
+func newMessageID(from string) string {
+	domain := strings.TrimRight(from[strings.LastIndexByte(from, '@')+1:], "> ")
+	return "<" + randid.Hex(16) + "@" + domain + ">"
 }
 
 func message(from, to, code string, now time.Time) []byte {

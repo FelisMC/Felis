@@ -111,8 +111,9 @@ func (w clusterWatchdog) describe(ctx context.Context, ov *hostOverview) {
 	if json.Unmarshal([]byte(cm.Data[watchdogHostKey]), &usage) != nil || ov.At.Sub(usage.At) > hostFiguresMaxAge {
 		return
 	}
+	ov.MeasuredAt = &usage.At
 	for _, d := range usage.Disks {
-		ov.Disks = append(ov.Disks, hostDisk(d))
+		ov.Disks = append(ov.Disks, hostDisk{Path: d.Path, Total: d.Total, Available: d.Available})
 	}
 	if usage.Memory != nil {
 		ov.Memory = new(hostMemory(*usage.Memory))

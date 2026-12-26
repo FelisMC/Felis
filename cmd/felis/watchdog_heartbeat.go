@@ -113,10 +113,6 @@ func heartbeatFor(state *watchdog.State, panel *heartbeatsettings.Settings, pane
 }
 
 // Standby remains effective until takeover or this host's first write, regardless of status age.
-func standsBy(offsiteOn bool, statusPath string) bool {
-	if !offsiteOn {
-		return false
-	}
-	st, err := offsite.ReadStatus(statusPath)
-	return err == nil && st != nil && st.Standby
+func standsBy(copies *offsite.Status) bool {
+	return copies != nil && copies.Standby
 }

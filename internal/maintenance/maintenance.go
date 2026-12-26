@@ -21,8 +21,10 @@ const (
 	LabelFilesMode = "felis.lolicon.best/files-mode"
 	// World and file exports hold the volume; backup exports do not.
 	LabelExportMode = "felis.lolicon.best/export-mode"
-	// LabelWorldCopied marks a live backup that has copied the world and now only archives its private copy.
+	// LabelWorldCopied is "true" on a live backup that has copied the world and now only archives its private copy.
 	LabelWorldCopied = "felis.lolicon.best/world-copied"
+	// WorldCopyUnconfirmed is the first value of LabelWorldCopied on an upload that must not be recorded before its copy is confirmed.
+	WorldCopyUnconfirmed = "unconfirmed"
 	// LabelArchivePending marks a backup whose archive still has to reach the controller's store.
 	LabelArchivePending = "felis.lolicon.best/archive-pending"
 
@@ -41,6 +43,7 @@ const (
 const (
 	BackupDroppedServerStopped = "server_stopped"
 	BackupDroppedCopyTimeout   = "copy_timeout"
+	BackupDroppedSavingResumed = "saving_resumed"
 )
 
 const (
@@ -74,6 +77,9 @@ const (
 	ExportModeBackup = "backup"
 	ExportModeFiles  = "files"
 )
+
+// ExitCorruptArchive is the exit code of a restore or export process whose archive is damaged.
+const ExitCorruptArchive = 3
 
 // JobKind treats unknown file/export modes as holders; only known read-only operations are exempt.
 func JobKind(j *batchv1.Job) (string, bool) {
@@ -136,20 +142,35 @@ func parseLock(v string) (string, time.Time, bool) {
 	return kind, at, true
 }
 
-// Holder prefers unfinished Jobs or pending restore chains, then admission locks younger than Grace.
+// TTLAfter is the lifetime that keeps a Job for another keep, because Kubernetes counts it from the end of the Job.
+func TTLAfter(j *batchv1.Job, now time.Time, keep time.Duration) int32 {
+	for _, c := range j.Status.Conditions {
+		ended := c.Status == corev1.ConditionTrue && (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed)
+		if ended && !c.LastTransitionTime.IsZero() {
+			keep += max(0, now.Sub(c.LastTransitionTime.Time))
+		}
+	}
+	return int32(keep / time.Second)
+}
+
+// Holder prefers pending restore chains or unfinished Jobs, then admission locks younger than Grace.
 func Holder(server string, annotations map[string]string, jobs []batchv1.Job, now time.Time) (string, bool) {
 	for i := range jobs {
 		j := &jobs[i]
 		if j.Labels[LabelServer] != server {
 			continue
 		}
-		if j.Labels[LabelArchivePending] == "true" {
-			return KindBackup, true
-		}
 		if RestorePending(j) {
 			return KindRestore, true
 		}
-		if JobFinished(j) || j.Labels[LabelWorldCopied] == "true" {
+		copied := j.Labels[LabelWorldCopied]
+		if copied == "true" || copied == WorldCopyUnconfirmed && JobFinished(j) {
+			continue
+		}
+		if j.Labels[LabelArchivePending] == "true" {
+			return KindBackup, true
+		}
+		if JobFinished(j) {
 			continue
 		}
 		if kind, ok := JobKind(j); ok {
