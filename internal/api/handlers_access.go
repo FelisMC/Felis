@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
 
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/rcon"
@@ -66,18 +68,45 @@ func writeConsoleError(w http.ResponseWriter, r *http.Request, err error) {
 	writeLookupError(w, r, err)
 }
 
-// runAccessCommand requires charset-validated command fields and leaves auditing to the caller.
-func (a *API) runAccessCommand(ctx context.Context, w http.ResponseWriter, r *http.Request, name, command string) (string, bool) {
+// unchangedReplies are the game's answers to a kick of nobody and to a ban or pardon that already applies; the last two are from before 1.13.
+var unchangedReplies = []string{"No player was found", "Nothing changed", "cannot be found", "Could not unban player"}
+
+func commandChangedNothing(reply string) bool {
+	return slices.ContainsFunc(unchangedReplies, func(text string) bool { return strings.Contains(reply, text) })
+}
+
+// runAccessCommand requires charset-validated command fields and audits every command that may have changed something in the game.
+func (a *API) runAccessCommand(ctx context.Context, w http.ResponseWriter, r *http.Request, name, command string, audit accessAudit) (string, bool) {
 	if a.Console == nil {
 		writeError(w, r, errConsoleNotConfigured)
 		return "", false
 	}
 	out, err := a.Console.RunCommand(ctx, name, command)
-	if err != nil {
+	switch {
+	case err == nil && commandChangedNothing(out):
+		return out, true
+	case err == nil:
+		a.auditDetail(r, audit.action, name, audit.detail)
+		return out, true
+	case !consoleOutcomeUnknown(err):
 		writeConsoleError(w, r, err)
 		return "", false
 	}
-	return out, true
+	audit.detail["result"] = "unknown"
+	a.auditDetail(r, audit.action, name, audit.detail)
+	writeError(w, r, newError(http.StatusBadGateway, "command_outcome_unknown",
+		"the command may already have executed; check the console log before sending it again"))
+	return "", false
+}
+
+type accessAudit struct {
+	action string
+	detail map[string]any
+}
+
+// consoleOutcomeUnknown reports a command that was sent and got no usable reply.
+func consoleOutcomeUnknown(err error) bool {
+	return errors.Is(err, ErrConsoleUnavailable) && !errors.Is(err, rcon.ErrDial)
 }
 
 // handleAccessPlayers returns raw output alongside best-effort counts and player names.
@@ -90,15 +119,17 @@ func (a *API) handleAccessPlayers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errConsoleNotConfigured)
 		return
 	}
-	players, out, read, err := rcon.ListPlayers(func(command string) (string, error) {
-		return a.Console.RunCommand(r.Context(), name, command)
-	})
+	run := func(command string) (string, error) { return a.Console.RunCommand(r.Context(), name, command) }
+	players, out, read, err := rcon.ListPlayers(run)
 	if err != nil && out == "" {
 		writeConsoleError(w, r, err)
 		return
 	}
 	if !read {
 		players.Online = int32(len(players.Names))
+	}
+	if int(players.Online) > len(players.Names) {
+		players.Names = rcon.PlainNames(run, players.Names)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": name, "online": players.Online, "max": players.Max, "players": players.Names, "output": rcon.StripColors(out),
@@ -124,12 +155,12 @@ func (a *API) handleAccessKick(w http.ResponseWriter, r *http.Request) {
 	if !a.authorizeAccessCommand(w, r, name, ActionOperate) {
 		return
 	}
-	out, ok := a.runAccessCommand(r.Context(), w, r, name, "kick "+body.Player)
+	out, ok := a.runAccessCommand(r.Context(), w, r, name, "kick "+body.Player,
+		accessAudit{"access.kick", map[string]any{"player": body.Player}})
 	if !ok {
 		return
 	}
-	a.audit(r, "access.kick", name)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "player": body.Player, "output": out,
+		"name": name, "player": body.Player, "changed": !commandChangedNothing(out), "output": out,
 	})
 }

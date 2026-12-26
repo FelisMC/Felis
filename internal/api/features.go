@@ -29,16 +29,18 @@ type platformFeaturesView struct {
 	RequireAccountLink bool   `json:"requireAccountLink"`
 	CustomImages       bool   `json:"customImages"`
 	AllowSubmissions   bool   `json:"allowSubmissions"`
-	Revision           string `json:"revision"`
+	// BuildToolsDelayed answers a save that enabled custom images but could not start the copy of the build tools.
+	BuildToolsDelayed bool   `json:"buildToolsDelayed,omitempty"`
+	Revision          string `json:"revision"`
 }
 
 type setFeaturesRequest struct {
 	Mode                   string `json:"mode"`
 	UseLobby               *bool  `json:"useLobby,omitempty"`
 	AcceptLobbyEULA        bool   `json:"acceptLobbyEula,omitempty"`
-	CustomImages           bool   `json:"customImages"`
-	AllowSubmissions       bool   `json:"allowSubmissions"`
-	SyncRequireAccountLink *bool  `json:"syncRequireAccountLink,omitempty"`
+	CustomImages           *bool  `json:"customImages"`
+	AllowSubmissions       *bool  `json:"allowSubmissions"`
+	SyncRequireAccountLink bool   `json:"syncRequireAccountLink,omitempty"`
 	Revision               string `json:"revision"`
 }
 
@@ -76,26 +78,21 @@ func featuresRevision(f platformFeatures, useLobby, requireAccountLink bool) str
 	})
 }
 
-func applyEntryPolicySync(p entryPolicy, noLobby bool, useLobby, requireLink *bool) (entryPolicy, bool) {
-	next := p
-	if useLobby != nil {
-		next.UseLobby = *useLobby
-		if !next.UseLobby {
-			next = next.withoutLobby()
-		} else if next.RequireAccountLink {
-			next.WaitingSpace = string(WaitingSpaceLobby)
-		}
+// forFeatures applies the lobby choice and, with syncRequireAccountLink, the account linking that fits the mode.
+func (p entryPolicy) forFeatures(noLobby bool, body setFeaturesRequest) entryPolicy {
+	if body.UseLobby != nil {
+		p.UseLobby = *body.UseLobby
 	}
-	if requireLink != nil {
-		next.RequireAccountLink = *requireLink
-		if next.UseLobby && next.RequireAccountLink {
-			next.WaitingSpace = string(WaitingSpaceLobby)
-		}
+	if body.SyncRequireAccountLink {
+		p.RequireAccountLink = body.Mode == ModeCommunity
 	}
-	if noLobby {
-		next = next.withoutLobby()
+	if noLobby || !p.UseLobby {
+		return p.withoutLobby()
 	}
-	return next, next != p
+	if p.RequireAccountLink {
+		p.WaitingSpace = string(WaitingSpaceLobby)
+	}
+	return p
 }
 
 func (a *API) readStoredFeatures(ctx context.Context) (platformFeatures, []byte, error) {
@@ -266,6 +263,10 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "mode must be team or community"))
 		return
 	}
+	if body.CustomImages == nil || body.AllowSubmissions == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "customImages and allowSubmissions are required"))
+		return
+	}
 	if body.UseLobby != nil && *body.UseLobby && a.NoLobby {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "formal lobby is not installed on this host"))
 		return
@@ -281,13 +282,18 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nextEntry, entryChanged := applyEntryPolicySync(currentEntry.entryPolicy, a.NoLobby, body.UseLobby, body.SyncRequireAccountLink)
+	storedEntry := currentEntry.entryPolicy
+	if expectedEntry == nil {
+		storedEntry = defaultEntryPolicy(a.NoLobby, a.LobbyDisabledByDefault, body.Mode == ModeTeam)
+	}
+	nextEntry := currentEntry.forFeatures(a.NoLobby, body)
+	entryChanged := nextEntry != storedEntry
 	if entryChanged && !nextEntry.valid(a.NoLobby) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "resulting entry policy is invalid"))
 		return
 	}
-	enablingLobby := body.UseLobby != nil && !a.NoLobby && *body.UseLobby && !currentEntry.UseLobby
-	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(ctx, enablingLobby, body.AcceptLobbyEULA)
+	lobbyChanged := nextEntry.UseLobby != currentEntry.UseLobby
+	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(ctx, lobbyChanged && nextEntry.UseLobby, body.AcceptLobbyEULA)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -298,17 +304,18 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.UseLobby != nil && !a.NoLobby && *body.UseLobby != currentEntry.UseLobby {
-		if err := a.syncLobbyServer(ctx, *body.UseLobby); err != nil {
-			writeError(w, r, err)
+	var lobbySwitch []byte
+	if lobbyChanged {
+		if lobbySwitch, err = a.switchLobby(ctx, nextEntry.UseLobby); err != nil {
+			writeLookupError(w, r, err)
 			return
 		}
 	}
 
 	nextFeatures := normalizePlatformFeatures(platformFeatures{
 		Mode:             body.Mode,
-		CustomImages:     body.CustomImages,
-		AllowSubmissions: body.AllowSubmissions,
+		CustomImages:     *body.CustomImages,
+		AllowSubmissions: *body.AllowSubmissions,
 	})
 	rawFeatures, _ := json.Marshal(nextFeatures)
 	changes := []SettingChange{{Key: platformFeaturesKey, Expected: expectedFeatures, Value: rawFeatures}}
@@ -316,24 +323,30 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		rawEntry, _ := json.Marshal(nextEntry)
 		changes = append(changes, SettingChange{Key: entryPolicyKey, Expected: expectedEntry, Value: rawEntry})
 	}
-	if err := a.Repo.CompareAndSetSettings(ctx, changes...); err != nil {
+	err = a.Repo.CompareAndSetSettings(ctx, changes...)
+	a.finishLobbySwitch(ctx, lobbySwitch, err)
+	if err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
 	a.auditDetail(r, "platform.features", "platform", map[string]any{
-		"mode":             nextFeatures.Mode,
-		"useLobby":         nextEntry.UseLobby,
-		"customImages":     nextFeatures.CustomImages,
-		"allowSubmissions": nextFeatures.AllowSubmissions,
+		"mode":               nextFeatures.Mode,
+		"useLobby":           nextEntry.UseLobby,
+		"requireAccountLink": nextEntry.RequireAccountLink,
+		"customImages":       nextFeatures.CustomImages,
+		"allowSubmissions":   nextFeatures.AllowSubmissions,
 	})
-	view, _, _, _, _, err := a.readFeaturesView(ctx)
+	savedCtx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	view, _, _, _, _, err := a.readFeaturesView(savedCtx)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	if view.CustomImages && !currentView.CustomImages && a.MirrorBuildTools != nil {
-		if err := a.MirrorBuildTools(ctx); err != nil {
+		if err := a.MirrorBuildTools(savedCtx); err != nil {
 			log.Printf("api: custom images enabled, but the build tools copy did not start; the nightly copy brings them: %v", err)
+			view.BuildToolsDelayed = true
 		}
 	}
 	writeJSON(w, http.StatusOK, view)

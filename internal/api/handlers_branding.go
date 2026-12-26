@@ -198,12 +198,18 @@ func (a *API) handleSetBranding(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		brandingSettings
-		Revision string `json:"revision"`
+		ShowPoweredBy *bool  `json:"show_powered_by"`
+		Revision      string `json:"revision"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
+	if body.ShowPoweredBy == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "show_powered_by is required"))
+		return
+	}
+	body.brandingSettings.ShowPoweredBy = *body.ShowPoweredBy
 	body.Name = strings.TrimSpace(body.Name)
 	body.Notice = strings.TrimSpace(body.Notice)
 	if err := body.brandingSettings.check(); err != nil {

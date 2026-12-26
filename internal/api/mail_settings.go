@@ -75,24 +75,70 @@ func (m *MailSettings) effective(r resolvedMail) (*mailsettings.Settings, string
 	return nil, "none"
 }
 
-func mailBudget(perHour int) (auth, unauth int) {
+func mailPerHour(perHour int) int {
 	if perHour <= 0 {
-		perHour = config.DefaultMailPerHour
+		return config.DefaultMailPerHour
 	}
-	auth = max(perHour*3/5, 1)
-	return auth, max(perHour-auth, 1)
+	return perHour
 }
 
-// MailRateLimit allocates 60% of the hourly cap to authenticated OTP and notice flows.
+// hourlyLimit counts the burst towards the hour, so that no hour passes the cap.
+func hourlyLimit(perHour int) RateLimit {
+	burst := max(perHour/4, min(perHour/2, 5), 1)
+	return RateLimit{Burst: burst, PerMinute: float64(max(perHour-burst, 1)) / 60}
+}
+
+// MailRateLimit is the hourly cap for all mail of the install.
 func MailRateLimit(perHour int) RateLimit {
-	auth, _ := mailBudget(perHour)
-	return RateLimit{Burst: max(auth/4, 5), PerMinute: float64(auth) / 60}
+	return hourlyLimit(mailPerHour(perHour))
 }
 
-// UnauthMailRateLimit allocates 40% of the hourly cap so anonymous login requests cannot starve authenticated mail.
+// UnauthMailRateLimit allows anonymous login requests 40% of the hourly cap so they cannot starve other mail.
 func UnauthMailRateLimit(perHour int) RateLimit {
-	_, unauth := mailBudget(perHour)
-	return RateLimit{Burst: max(unauth/4, 3), PerMinute: float64(unauth) / 60}
+	return hourlyLimit(max(mailPerHour(perHour)*2/5, 1))
+}
+
+type mailKind uint8
+
+const (
+	mailAccountNotice mailKind = iota
+	mailSignedInCode
+	mailAnonymousCode
+	mailServerNotice
+)
+
+// mailReserve is the share of the install-wide burst that a kind leaves to more important mail.
+func mailReserve(kind mailKind) float64 {
+	switch kind {
+	case mailAccountNotice:
+		return 0
+	case mailSignedInCode, mailAnonymousCode:
+		return 0.125
+	}
+	return 0.5
+}
+
+func (a *API) peekMail(kind mailKind) (bool, time.Duration) {
+	if kind == mailAnonymousCode {
+		if ok, wait := a.unauthMailGate().peek(unauthMailGateKey); !ok {
+			return false, wait
+		}
+	}
+	return a.mailGate().peekAbove(mailGateKey, mailReserve(kind))
+}
+
+func (a *API) takeMail(kind mailKind) (bool, time.Duration) {
+	if kind != mailAnonymousCode {
+		return a.mailGate().takeAbove(mailGateKey, mailReserve(kind))
+	}
+	if ok, wait := a.unauthMailGate().take(unauthMailGateKey); !ok {
+		return false, wait
+	}
+	ok, wait := a.mailGate().takeAbove(mailGateKey, mailReserve(kind))
+	if !ok {
+		a.unauthMailGate().refund(unauthMailGateKey)
+	}
+	return ok, wait
 }
 
 func (a *API) mailer(ctx context.Context) OTPMailer {
@@ -291,7 +337,7 @@ func (a *API) handleTestMailSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if ok, wait := a.mailGate().take(mailGateKey); !ok {
+	if ok, wait := a.takeMail(mailSignedInCode); !ok {
 		writeError(w, r, errMailRateLimited(wait))
 		return
 	}

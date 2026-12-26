@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,23 +20,64 @@ type updateWindow struct {
 	End   *time.Time `json:"end"`
 }
 
-// handleGetUpdateWindow treats only missing keys as unset; store errors remain failures.
-func (a *API) handleGetUpdateWindow(w http.ResponseWriter, r *http.Request) {
-	raw, err := a.Repo.GetSetting(r.Context(), updateWindowKey)
+type updateWindowView struct {
+	updateWindow
+	Revision string `json:"revision"`
+}
+
+func (w updateWindow) view() updateWindowView {
+	return updateWindowView{updateWindow: w, Revision: revisionOf(w)}
+}
+
+// readUpdateWindow treats only missing keys as unset; store errors remain failures.
+func (a *API) readUpdateWindow(ctx context.Context) (updateWindowView, []byte, error) {
+	raw, err := a.Repo.GetSetting(ctx, updateWindowKey)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		writeJSON(w, http.StatusOK, updateWindow{})
-		return
+		return updateWindow{}.view(), nil, nil
 	case err != nil:
-		writeError(w, r, err)
-		return
+		return updateWindowView{}, nil, err
 	}
 	var win updateWindow
 	if err := json.Unmarshal(raw, &win); err != nil {
+		return updateWindowView{}, nil, err
+	}
+	return win.view(), raw, nil
+}
+
+func (a *API) handleGetUpdateWindow(w http.ResponseWriter, r *http.Request) {
+	view, _, err := a.readUpdateWindow(r.Context())
+	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, win)
+	writeJSON(w, http.StatusOK, view)
+}
+
+// setUpdateWindowRequest tells an absent endpoint from an explicit null.
+type setUpdateWindowRequest struct {
+	Start    json.RawMessage `json:"start"`
+	End      json.RawMessage `json:"end"`
+	Revision string          `json:"revision"`
+}
+
+func (b setUpdateWindowRequest) window() (updateWindow, error) {
+	var win updateWindow
+	if len(b.Start) == 0 || len(b.End) == 0 {
+		return win, newError(http.StatusBadRequest, "bad_request", "start and end are required; null clears the window")
+	}
+	if err := errors.Join(json.Unmarshal(b.Start, &win.Start), json.Unmarshal(b.End, &win.End)); err != nil {
+		return win, newError(http.StatusBadRequest, "bad_request", "invalid request body: %v", err)
+	}
+	switch {
+	case win.Start == nil && win.End == nil:
+		return win, nil
+	case win.Start == nil || win.End == nil:
+		return win, newError(http.StatusBadRequest, "bad_request", "start and end must both be set or both be null")
+	case !win.End.After(*win.Start):
+		return win, newError(http.StatusBadRequest, "bad_request", "end must be after start")
+	}
+	return win, nil
 }
 
 // handleSetUpdateWindow requires both valid endpoints or both null; past windows are allowed but never reopen.
@@ -47,34 +89,37 @@ func (a *API) handleSetUpdateWindow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	var body updateWindow
+	var body setUpdateWindowRequest
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	switch {
-	case body.Start == nil && body.End == nil:
-	case body.Start == nil || body.End == nil:
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request",
-			"start and end must both be set or both be null"))
-		return
-	case !body.End.After(*body.Start):
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request",
-			"end must be after start"))
-		return
-	}
-
-	value, err := json.Marshal(body)
+	next, err := body.window()
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.SetSetting(r.Context(), updateWindowKey, value); err != nil {
+
+	current, expected, err := a.readUpdateWindow(r.Context())
+	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	a.audit(r, "updates.window_set", "")
-	writeJSON(w, http.StatusOK, body)
+	if body.Revision != "" && body.Revision != current.Revision {
+		writeError(w, r, newError(http.StatusConflict, "conflict", "the maintenance window changed; reload before saving"))
+		return
+	}
+	value, err := json.Marshal(next)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.Repo.CompareAndSetSetting(r.Context(), updateWindowKey, expected, value); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.auditDetail(r, "updates.window_set", "", map[string]any{"start": next.Start, "end": next.End})
+	writeJSON(w, http.StatusOK, next.view())
 }
 
 type updateReportView struct {

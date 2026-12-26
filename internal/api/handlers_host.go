@@ -75,22 +75,26 @@ func (a *API) handleHostIgnore(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Key     string `json:"key"`
-		Ignored bool   `json:"ignored"`
+		Ignored *bool  `json:"ignored"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
+		return
+	}
+	if body.Ignored == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "ignored is required"))
 		return
 	}
 	if !nodecontrol.ValidAlertKey(body.Key) {
 		writeError(w, r, newError(400, "bad_request", "key names one watchdog check"))
 		return
 	}
-	if err := a.NodeControl.Ignore(r.Context(), body.Key, body.Ignored); err != nil {
+	if err := a.NodeControl.Ignore(r.Context(), body.Key, *body.Ignored); err != nil {
 		writeNodeControlError(w, r, err)
 		return
 	}
 	action := "platform.host.alert-restore"
-	if body.Ignored {
+	if *body.Ignored {
 		action = "platform.host.alert-ignore"
 	}
 	a.audit(r, action, body.Key)
