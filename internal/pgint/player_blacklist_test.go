@@ -65,8 +65,15 @@ func TestPlayerBlacklistRefusesStaffIdentities(t *testing.T) {
 	if err := repo.LinkAccount(ctx, admin.ID, mcUUID, "mojang"); err != nil {
 		t.Fatalf("LinkAccount: %v", err)
 	}
-	_, err := repo.AddPlayerBlacklist(ctx, api.BlacklistEntry{MCUUID: mcUUID, Reason: "griefing", BlacklistedAt: mustNow()})
-	if !errors.Is(err, api.ErrConflict) {
+	entry := api.BlacklistEntry{MCUUID: mcUUID, Reason: "griefing", BlacklistedAt: mustNow()}
+	if added, err := repo.AddPlayerBlacklist(ctx, entry); err != nil || !added {
+		t.Fatalf("add an identity an admin only looked up = %v, %v; want a new entry", added, err)
+	}
+	if err := repo.RemovePlayerBlacklist(ctx, mcUUID); err != nil {
+		t.Fatalf("RemovePlayerBlacklist: %v", err)
+	}
+	mustExec(t, `UPDATE account_links SET confirmed = true WHERE mc_uuid = $1`, mcUUID)
+	if _, err := repo.AddPlayerBlacklist(ctx, entry); !errors.Is(err, api.ErrConflict) {
 		t.Fatalf("add an admin's identity = %v, want ErrConflict", err)
 	}
 	if blacklisted(t, mcUUID) {

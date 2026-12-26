@@ -3,8 +3,10 @@
 package pgint
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"felis.lolicon.best/internal/build"
@@ -55,5 +57,38 @@ func TestACancelledBuildAdmitsNoImage(t *testing.T) {
 	}
 	if bld, err := builds.GetBuild(ctx, published.BuildID); err != nil || bld.Status != build.StatusSucceeded || !admitted(published) {
 		t.Fatalf("published build = (%+v, %v), admitted %t; want a succeeded build with its image", bld, err, admitted(published))
+	}
+}
+
+func TestAScanWithANULCharacterIsStored(t *testing.T) {
+	ctx := context.Background()
+	builds := build.NewPGStore(db)
+	id := "bld-scan-" + suffix(t)
+	if err := builds.CreateBuild(ctx, &build.Build{
+		ID: id, ImageRef: "registry.test:5000/pgint/" + id + ":latest", Status: build.StatusPending,
+		Dockerfile: "FROM scratch", RequestedBy: "admin", CreatedAt: mustNow(),
+	}); err != nil {
+		t.Fatalf("CreateBuild: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM image_builds WHERE id = $1`, id)
+	})
+
+	var log bytes.Buffer
+	if _, err := build.WriteScanEnvelope(&log, build.ScanEnvelope{Summary: build.ScanSummary{
+		Findings: []build.ScanFinding{{ID: "CVE-2021-44228", Package: "log4j-core", Installed: "2.14.0\x00"}},
+	}}); err != nil {
+		t.Fatalf("WriteScanEnvelope: %v", err)
+	}
+	env, err := build.ReadScanEnvelope(&log)
+	if err != nil {
+		t.Fatalf("ReadScanEnvelope: %v", err)
+	}
+	if err := builds.SaveScan(ctx, build.Scan{BuildID: id, Summary: env.Summary, ScannedAt: mustNow()}); err != nil {
+		t.Fatalf("SaveScan: %v", err)
+	}
+	scan, err := builds.GetScan(ctx, id)
+	if err != nil || len(scan.Summary.Findings) != 1 || !strings.HasPrefix(scan.Summary.Findings[0].Installed, "2.14.0") {
+		t.Fatalf("GetScan = (%+v, %v), want the finding with its version", scan, err)
 	}
 }

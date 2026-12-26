@@ -103,6 +103,45 @@ func TestOffsiteCopiesForgottenForAnotherBucket(t *testing.T) {
 	}
 }
 
+func TestAFetchedArchiveIsCopiedAgain(t *testing.T) {
+	ctx := context.Background()
+	cat := offsite.PGCatalog{DB: db}
+	sfx := suffix(t)
+	id, server := "damaged-"+sfx, "offsite-damaged-"+sfx
+	t.Cleanup(func() { db.ExecContext(ctx, `DELETE FROM world_backups WHERE server_name = $1`, server) })
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	mustExec(t, `INSERT INTO world_backups (id, server_name, backup_ref, size_bytes, reason, status, created_at, expires_at)
+		VALUES ($1, $2, $3, 1, 'manual', 'present', $4, $5)`,
+		id, server, "/archives/"+id+".tar.gz", now, now.Add(reaper.Day))
+	check := func(corrupt bool) {
+		t.Helper()
+		mine := func(w offsite.WorldBackup) bool { return w.ID == id }
+		present, err := cat.PresentWorlds(ctx)
+		if err != nil {
+			t.Fatalf("PresentWorlds: %v", err)
+		}
+		if i := slices.IndexFunc(present, mine); i < 0 || present[i].Corrupt != corrupt {
+			t.Fatalf("present archive %d of %+v, want corrupt=%v", i, present, corrupt)
+		}
+		pending, err := cat.PendingWorlds(ctx)
+		if err != nil {
+			t.Fatalf("PendingWorlds: %v", err)
+		}
+		if slices.ContainsFunc(pending, mine) == corrupt {
+			t.Fatalf("waiting for a copy with corrupt=%v: %+v", corrupt, pending)
+		}
+	}
+
+	if err := cat.MarkCorrupt(ctx, id, now); err != nil {
+		t.Fatalf("MarkCorrupt: %v", err)
+	}
+	check(true)
+	if err := cat.MarkVerified(ctx, id, now); err != nil {
+		t.Fatalf("MarkVerified: %v", err)
+	}
+	check(false)
+}
+
 func TestOwnerDeletedBackup(t *testing.T) {
 	ctx := context.Background()
 	sfx := suffix(t)

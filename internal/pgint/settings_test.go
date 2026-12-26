@@ -7,8 +7,10 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"felis.lolicon.best/internal/api"
+	"felis.lolicon.best/internal/backupjob"
 )
 
 func TestSettingsCompareAndSet(t *testing.T) {
@@ -55,6 +57,29 @@ func TestSettingsCompareAndSet(t *testing.T) {
 	}
 	if err := repo.CompareAndSetSetting(ctx, key, []byte(`[ { "enabled" : false, "tag" : "custom" } ]`), first); err != nil {
 		t.Fatalf("JSON equality = %v", err)
+	}
+}
+
+func TestOnlyAConfirmedCopyReadsAsConfirmed(t *testing.T) {
+	ctx := context.Background()
+	defer db.ExecContext(ctx, "DELETE FROM platform_settings WHERE key = $1", backupjob.ConfirmedKey)
+	for _, id := range []string{"bk-first", "bk-second"} {
+		stored, err := repo.GetSetting(ctx, backupjob.ConfirmedKey)
+		if err != nil && !errors.Is(err, api.ErrNotFound) {
+			t.Fatal(err)
+		}
+		value, err := backupjob.WithConfirmed(stored, id, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.CompareAndSetSetting(ctx, backupjob.ConfirmedKey, stored, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]bool{"bk-first": true, "bk-second": true, "bk-torn": false} {
+		if got, err := backupjob.Confirmed(ctx, db, id); err != nil || got != want {
+			t.Errorf("Confirmed(%s) = %v, %v; want %v", id, got, err, want)
+		}
 	}
 }
 

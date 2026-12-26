@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/archivepolicy"
+	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/mailsettings"
 	"felis.lolicon.best/internal/reaper"
 	"felis.lolicon.best/internal/store"
@@ -64,6 +65,7 @@ func TestJobsRoleRunsTheBackupAndReaperJobsAndReadsNoCredentials(t *testing.T) {
 	}{
 		{"read the schema version", func() error { _, err := store.ReadSchema(ctx, drv); return err }},
 		{"read the retention policy", func() error { c := reaper.DefaultConfig(); return archivepolicy.ApplyFrom(ctx, jobs, &c) }},
+		{"read the confirmed copies", func() error { _, err := backupjob.Confirmed(ctx, jobs, bk); return err }},
 		{"read the mail relay", func() error { _, err := mailsettings.Read(ctx, jobs); return err }},
 		{"look up an owner's email", func() error {
 			if _, err := st.VerifiedEmail(ctx, u.ID); !errors.Is(err, sql.ErrNoRows) {
@@ -83,7 +85,10 @@ func TestJobsRoleRunsTheBackupAndReaperJobsAndReadsNoCredentials(t *testing.T) {
 			return st.InsertBackup(ctx, reaper.BackupRecord{ID: bk, ServerName: idle, FormerOwner: u.ID,
 				BackupRef: "/archives/" + bk + ".tar.gz", SizeBytes: 1, Reason: "inactive_15d", ExpiresAt: now.Add(time.Hour)})
 		}},
-		{"find a fresh backup", func() error { _, _, err := st.FreshBackup(ctx, idle, now.Add(-time.Hour)); return err }},
+		{"name the state of a world", func() error { _, err := st.WorldMark(ctx, idle); return err }},
+		{"find a fresh backup", func() error { _, _, err := st.FreshBackup(ctx, idle, ""); return err }},
+		{"look for a newer backup", func() error { _, err := st.BackupSince(ctx, idle, now); return err }},
+		{"drop an unfinished creation", func() error { _, err := st.DropUnmade(ctx, idle, now); return err }},
 		{"record the run", func() error { _, err := st.BeginRun(ctx, now, false); return err }},
 		{"announce the removal", func() error { return st.SetIdleNotice(ctx, idle, now) }},
 		{"warn three days ahead", func() error { return st.MarkWarned(ctx, idle, reaper.Tier3d, now) }},

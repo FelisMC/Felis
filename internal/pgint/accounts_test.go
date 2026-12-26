@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -145,7 +146,7 @@ func TestTheOwnerAccountCannotBeMigratedAway(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := repo.RedeemMigration(ctx, dst.ID, "h-mo-"+sfx, t0.Add(time.Minute)); !errors.Is(err, api.ErrLinkCodeInvalid) {
+	if _, err := repo.RedeemMigration(ctx, dst.ID, "h-mo-"+sfx, t0.Add(time.Minute)); !errors.Is(err, api.ErrLinkCodeInvalid) {
 		t.Fatalf("redeeming the owner's migration = %v, want ErrLinkCodeInvalid", err)
 	}
 	if d, err := repo.UserDetail(ctx, ownerID); err != nil || d.DeletedAt != nil {
@@ -215,7 +216,7 @@ func TestHostRecoveryEndsTheOwnersExistingAccess(t *testing.T) {
 	}
 	session := newSession(t, ownerID, "recovery", now.Add(time.Hour))
 	_, key := newKey(t, ownerID, "recovery", nil)
-	if err := repo.UpsertTrustedDevice(ctx, ownerID, device, now, now.Add(time.Hour), 10); err != nil {
+	if err := repo.UpsertTrustedDevice(ctx, ownerID, device, session, now, now.Add(time.Hour), 10); err != nil {
 		t.Fatalf("UpsertTrustedDevice: %v", err)
 	}
 
@@ -301,24 +302,24 @@ func TestMigrationUnderConcurrency(t *testing.T) {
 
 		var wg sync.WaitGroup
 		errs := make([]error, 4)
-		moved := make([][]string, 4)
+		redeemed := make([]*api.RedeemedMigration, 4)
 		for i := range errs {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				_, moved[i], errs[i] = repo.RedeemMigration(ctx, dst.ID, "h-race", now)
+				redeemed[i], errs[i] = repo.RedeemMigration(ctx, dst.ID, "h-race", now)
 			}(i)
 		}
 		wg.Wait()
 		won, lost := 0, 0
 		for i, err := range errs {
 			switch {
-			case err == nil && len(moved[i]) == 1 && moved[i][0] == srv:
+			case err == nil && slices.Equal(redeemed[i].Servers, []string{srv}):
 				won++
 			case errors.Is(err, api.ErrLinkCodeInvalid):
 				lost++
 			default:
-				t.Fatalf("round %d: redeem %d = %v, %v", round, i, moved[i], err)
+				t.Fatalf("round %d: redeem %d = %+v, %v", round, i, redeemed[i], err)
 			}
 		}
 		if won != 1 || lost != 3 {
@@ -393,10 +394,10 @@ func TestStartMigrationBehindARedeem(t *testing.T) {
 	}
 	redeemed := make(chan error, 1)
 	go func() {
-		_, _, err := repo.RedeemMigration(ctx, dst.ID, "h-behind", now)
+		_, err := repo.RedeemMigration(ctx, dst.ID, "h-behind", now)
 		redeemed <- err
 	}()
-	waitForLockWait(t, "UPDATE servers SET owner_id")
+	waitForLockWait(t, "SELECT name FROM servers WHERE owner_id")
 	started := make(chan error, 1)
 	go func() { started <- repo.StartMigration(ctx, "migb-"+suffix(t), src.ID, now) }()
 	waitForLockWait(t, "DELETE FROM account_migrations")
@@ -478,7 +479,7 @@ func TestMigrationRedeemWaitsForClaims(t *testing.T) {
 		hold := holdLane(t, claimer)
 		redeemed := make(chan error, 1)
 		go func() {
-			_, _, err := repo.RedeemMigration(ctx, dst.ID, "h-wait", now)
+			_, err := repo.RedeemMigration(ctx, dst.ID, "h-wait", now)
 			redeemed <- err
 		}()
 		waitForLockWait(t, "SELECT pg_advisory_xact_lock")
@@ -495,6 +496,33 @@ func TestMigrationRedeemWaitsForClaims(t *testing.T) {
 	}
 }
 
+func TestMigrationRefusesAServerWithoutACPULimitUnderACPUQuota(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow()
+	src, dst := newUser(t, "user", "migc-src"), newUser(t, "user", "migc-dst")
+	srv := "mcpu-" + suffix(t)
+	seedOwnedServer(t, srv, src.ID, false)
+	mustExec(t, `UPDATE servers SET cached_cpu_milli = 0 WHERE name = $1`, srv)
+	cores := 2000
+	if _, err := repo.SetQuotas(ctx, dst.ID, api.QuotaInput{MaxCPUMilli: &cores}, "pgint"); err != nil {
+		t.Fatalf("SetQuotas: %v", err)
+	}
+	session := newSession(t, src.ID, "migc-src", now.Add(time.Hour))
+	startToCode(t, src.ID, dst.ID, "h-cpu", now, now.Add(10*time.Minute))
+	if _, err := repo.RedeemMigration(ctx, dst.ID, "h-cpu", now); !errors.Is(err, api.ErrCPUQuotaRequired) {
+		t.Fatalf("redeem with a server without a CPU limit = %v, want ErrCPUQuotaRequired", err)
+	}
+	untouched(t, "the refused redeem", src.ID, session, srv)
+
+	mustExec(t, `UPDATE servers SET cached_cpu_milli = 1000 WHERE name = $1`, srv)
+	if _, err := repo.RedeemMigration(ctx, dst.ID, "h-cpu", now); err != nil {
+		t.Fatalf("redeem after the CPU limit was set: %v", err)
+	}
+	if owner := serverOwner(t, srv); owner != dst.ID {
+		t.Fatalf("server owner after the redeem = %s, want the target", owner)
+	}
+}
+
 func TestCrossingMigrationsDoNotDeadlock(t *testing.T) {
 	ctx := context.Background()
 	now := mustNow()
@@ -508,8 +536,8 @@ func TestCrossingMigrationsDoNotDeadlock(t *testing.T) {
 
 	hold := holdLane(t, x.ID, y.ID)
 	errs := make(chan error, 2)
-	go func() { _, _, err := repo.RedeemMigration(ctx, y.ID, "h-x", now); errs <- err }()
-	go func() { _, _, err := repo.RedeemMigration(ctx, x.ID, "h-y", now); errs <- err }()
+	go func() { _, err := repo.RedeemMigration(ctx, y.ID, "h-x", now); errs <- err }()
+	go func() { _, err := repo.RedeemMigration(ctx, x.ID, "h-y", now); errs <- err }()
 	waitForLockWaiters(t, "SELECT pg_advisory_xact_lock", 2)
 	if err := hold.Commit(); err != nil {
 		t.Fatalf("release lanes: %v", err)
@@ -557,7 +585,7 @@ func TestMigrationRedeemRefusesAnAccountRetiredMeanwhile(t *testing.T) {
 		hold := holdLane(t, gone)
 		redeemed := make(chan error, 1)
 		go func() {
-			_, _, err := repo.RedeemMigration(ctx, dst.ID, "h-retired", now)
+			_, err := repo.RedeemMigration(ctx, dst.ID, "h-retired", now)
 			redeemed <- err
 		}()
 		waitForLockWait(t, "SELECT pg_advisory_xact_lock")
@@ -588,7 +616,7 @@ func TestMigrationTakesTheBackupsAlong(t *testing.T) {
 	seedWorldCopy(t, copyID, srv, src.ID, "manual", now.Add(-time.Hour), now.Add(30*24*time.Hour))
 	seedWorldCopy(t, archiveID, "mbk-gone-"+sfx, src.ID, "inactive_15d", now.Add(-time.Hour), now.Add(30*24*time.Hour))
 	startToCode(t, src.ID, dst.ID, "h-backups", now, now.Add(10*time.Minute))
-	if _, _, err := repo.RedeemMigration(ctx, dst.ID, "h-backups", now); err != nil {
+	if _, err := repo.RedeemMigration(ctx, dst.ID, "h-backups", now); err != nil {
 		t.Fatalf("RedeemMigration: %v", err)
 	}
 
@@ -636,8 +664,13 @@ func TestRevokeAllUserSessionsIsScoped(t *testing.T) {
 		return err
 	}
 
+	startToCode(t, u.ID, other.ID, "h-rall", now, now.Add(10*time.Minute))
+
 	if err := repo.RevokeAllUserSessions(ctx, u.ID); err != nil {
 		t.Fatalf("RevokeAllUserSessions: %v", err)
+	}
+	if _, err := repo.RedeemMigration(ctx, other.ID, "h-rall", now); !errors.Is(err, api.ErrLinkCodeInvalid) {
+		t.Fatalf("migration code after revoke-all = %v, want ErrLinkCodeInvalid", err)
 	}
 	if err := redeem(link); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("sign-in link after revoke-all = %v, want ErrNotFound", err)
@@ -709,10 +742,11 @@ func TestUnlinkedPlayerCannotReenterViaBindCode(t *testing.T) {
 	if err := repo.CreateLinkCode(ctx, code1, mcUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
 		t.Fatalf("CreateLinkCode 1: %v", err)
 	}
-	origID, _, _, err := repo.RedeemPlayerBindCode(ctx, "pgint-orig-"+suffix(t), code1, t0)
+	orig, err := repo.RedeemPlayerBindCode(ctx, "pgint-orig-"+suffix(t), code1, false, t0)
 	if err != nil {
 		t.Fatalf("RedeemPlayerBindCode 1: %v", err)
 	}
+	origID := orig.UserID
 
 	if err := repo.UnlinkAccount(ctx, origID, mcUUID); err != nil {
 		t.Fatalf("UnlinkAccount: %v", err)
@@ -721,11 +755,11 @@ func TestUnlinkedPlayerCannotReenterViaBindCode(t *testing.T) {
 	if err := repo.CreateLinkCode(ctx, code2, mcUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
 		t.Fatalf("CreateLinkCode 2: %v", err)
 	}
-	nextID, _, _, err := repo.RedeemPlayerBindCode(ctx, "pgint-next-"+suffix(t), code2, t0)
+	next, err := repo.RedeemPlayerBindCode(ctx, "pgint-next-"+suffix(t), code2, false, t0)
 	if err != nil {
 		t.Fatalf("RedeemPlayerBindCode 2: %v", err)
 	}
-	if nextID == origID {
+	if next.UserID == origID {
 		t.Fatalf("unlinked UUID re-entered original user %q", origID)
 	}
 
@@ -736,9 +770,9 @@ func TestUnlinkedPlayerCannotReenterViaBindCode(t *testing.T) {
 	if err := repo.CreateLinkCode(ctx, code3, legacyUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
 		t.Fatalf("CreateLinkCode 3: %v", err)
 	}
-	gotID, _, _, err := repo.RedeemPlayerBindCode(ctx, "pgint-fresh-"+suffix(t), code3, t0)
+	got, err := repo.RedeemPlayerBindCode(ctx, "pgint-fresh-"+suffix(t), code3, false, t0)
 	if !errors.Is(err, api.ErrPlayerAccountRetired) {
-		t.Fatalf("legacy unlinked username redeem = (%q, %v), want ErrPlayerAccountRetired", gotID, err)
+		t.Fatalf("legacy unlinked username redeem = (%q, %v), want ErrPlayerAccountRetired", got.UserID, err)
 	}
 	var linkedCount int
 	if err := db.QueryRow(`SELECT count(*) FROM account_links WHERE mc_uuid = $1`, legacyUUID).Scan(&linkedCount); err != nil {
@@ -770,12 +804,12 @@ func TestAuthenticatorKeepsWorkingUntilItsReplacementIsConfirmed(t *testing.T) {
 	}
 
 	stage(old)
-	if err := repo.ConfirmTOTP(ctx, u.ID, old, 100, t0); err != nil {
+	if _, err := repo.ConfirmTOTP(ctx, u.ID, old, 100, t0, nil); err != nil {
 		t.Fatalf("confirm the first authenticator: %v", err)
 	}
 	stage(first)
 	stage(second)
-	if err := repo.ConfirmTOTP(ctx, u.ID, first, 5, t0); !errors.Is(err, api.ErrNotFound) {
+	if _, err := repo.ConfirmTOTP(ctx, u.ID, first, 5, t0, nil); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("confirming a superseded secret = %v, want ErrNotFound", err)
 	}
 	if got := active(); got != "old" {
@@ -784,7 +818,7 @@ func TestAuthenticatorKeepsWorkingUntilItsReplacementIsConfirmed(t *testing.T) {
 	if ok, err := repo.ConsumeTOTPStep(ctx, u.ID, old, 101); err != nil || !ok {
 		t.Fatalf("a code of the old authenticator = %v, %v; want it accepted", ok, err)
 	}
-	if err := repo.ConfirmTOTP(ctx, u.ID, second, 7, t0); err != nil {
+	if _, err := repo.ConfirmTOTP(ctx, u.ID, second, 7, t0, nil); err != nil {
 		t.Fatalf("confirm the replacement: %v", err)
 	}
 	if ok, err := repo.ConsumeTOTPStep(ctx, u.ID, old, 102); err != nil || ok {
@@ -793,7 +827,7 @@ func TestAuthenticatorKeepsWorkingUntilItsReplacementIsConfirmed(t *testing.T) {
 	if got := active(); got != "second" {
 		t.Fatalf("active secret after the replacement = %q, want second", got)
 	}
-	if err := repo.ConfirmTOTP(ctx, u.ID, second, 8, t0); !errors.Is(err, api.ErrNotFound) {
+	if _, err := repo.ConfirmTOTP(ctx, u.ID, second, 8, t0, nil); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("confirming twice = %v, want ErrNotFound", err)
 	}
 }
@@ -807,7 +841,7 @@ func TestConcurrentRemovalsKeepOneSignInMethod(t *testing.T) {
 	if err := repo.StageTOTP(ctx, u.ID, []byte("sealed"), now); err != nil {
 		t.Fatalf("StageTOTP: %v", err)
 	}
-	if err := repo.ConfirmTOTP(ctx, u.ID, []byte("sealed"), 1, now); err != nil {
+	if _, err := repo.ConfirmTOTP(ctx, u.ID, []byte("sealed"), 1, now, nil); err != nil {
 		t.Fatalf("ConfirmTOTP: %v", err)
 	}
 	newAddress := "lastm-" + suffix(t) + "@example.net"
@@ -821,9 +855,15 @@ func TestConcurrentRemovalsKeepOneSignInMethod(t *testing.T) {
 		t.Fatalf("hold the account: %v", err)
 	}
 	errs := make(chan error, 2)
-	go func() { errs <- repo.ChangeOwnEmail(ctx, u.ID, newAddress, on) }()
+	go func() {
+		_, err := repo.ChangeOwnEmail(ctx, u.ID, newAddress, on, api.KeptAccess{})
+		errs <- err
+	}()
 	waitForLockWait(t, "%users")
-	go func() { errs <- repo.RemoveOwnTOTP(ctx, u.ID, on) }()
+	go func() {
+		_, err := repo.RemoveOwnTOTP(ctx, u.ID, on, api.KeptAccess{})
+		errs <- err
+	}()
 	waitForLockWaiters(t, "%users", 2)
 	if err := hold.Commit(); err != nil {
 		t.Fatalf("release the account: %v", err)
@@ -853,7 +893,7 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 		if err := repo.StageTOTP(ctx, userID, []byte("sealed"), t0); err != nil {
 			t.Fatalf("StageTOTP: %v", err)
 		}
-		if err := repo.ConfirmTOTP(ctx, userID, []byte("sealed"), 1, t0); err != nil {
+		if _, err := repo.ConfirmTOTP(ctx, userID, []byte("sealed"), 1, t0, nil); err != nil {
 			t.Fatalf("ConfirmTOTP: %v", err)
 		}
 	}
@@ -865,7 +905,7 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 	}
 	withTOTP(named.ID)
 	on := api.SignInSupport{OpensTOTP: func(string, []byte) bool { return true }}
-	if err := repo.UnlinkOwnAccount(ctx, named.ID, namedUUID, on); err != nil {
+	if _, err := repo.UnlinkOwnAccount(ctx, named.ID, namedUUID, on, api.KeptAccess{}); err != nil {
 		t.Fatalf("unlink with an authenticator under a kept username = %v, want nil", err)
 	}
 
@@ -874,12 +914,12 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 	if err := repo.CreateLinkCode(ctx, code, playerUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
 		t.Fatalf("CreateLinkCode: %v", err)
 	}
-	playerID, _, _, err := repo.RedeemPlayerBindCode(ctx, "pgint-unl-p-"+suffix(t), code, t0)
+	player, err := repo.RedeemPlayerBindCode(ctx, "pgint-unl-p-"+suffix(t), code, false, t0)
 	if err != nil {
 		t.Fatalf("RedeemPlayerBindCode: %v", err)
 	}
-	withTOTP(playerID)
-	if err := repo.UnlinkOwnAccount(ctx, playerID, playerUUID, on); !errors.Is(err, api.ErrLastLoginMethod) {
+	withTOTP(player.UserID)
+	if _, err := repo.UnlinkOwnAccount(ctx, player.UserID, playerUUID, on, api.KeptAccess{}); !errors.Is(err, api.ErrLastLoginMethod) {
 		t.Fatalf("unlink whose username is the UUID = %v, want ErrLastLoginMethod", err)
 	}
 }
@@ -926,12 +966,28 @@ func TestOnlyAnInGameCodeConfirmsALink(t *testing.T) {
 	if err := repo.CreateLinkCode(ctx, code, playerUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
 		t.Fatalf("CreateLinkCode: %v", err)
 	}
-	playerID, _, _, err := repo.RedeemPlayerBindCode(ctx, "pgint-cnf-p-"+suffix(t), code, t0)
+	player, err := repo.RedeemPlayerBindCode(ctx, "pgint-cnf-p-"+suffix(t), code, false, t0)
 	if err != nil {
 		t.Fatalf("RedeemPlayerBindCode: %v", err)
 	}
-	if !confirmed(playerID, playerUUID) {
+	if !confirmed(player.UserID, playerUUID) {
 		t.Fatal("a player created by a bind code reads as unconfirmed")
+	}
+
+	linked := newUser(t, "user", "pgint-cnf")
+	linkedUUID := testUUID(t)
+	if err := repo.LinkAccount(ctx, linked.ID, linkedUUID, "mojang"); err != nil {
+		t.Fatalf("LinkAccount: %v", err)
+	}
+	code = "C4" + strings.ToUpper(suffix(t)[:6])
+	if err := repo.CreateLinkCode(ctx, code, linkedUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
+		t.Fatalf("CreateLinkCode: %v", err)
+	}
+	if b, err := repo.RedeemPlayerBindCode(ctx, "", code, false, t0); err != nil || b.UserID != linked.ID {
+		t.Fatalf("RedeemPlayerBindCode for a linked player = %q, %v; want %q", b.UserID, err, linked.ID)
+	}
+	if !confirmed(linked.ID, linkedUUID) {
+		t.Fatal("a linked player signed in with an in-game code, but the link still reads as unconfirmed")
 	}
 }
 

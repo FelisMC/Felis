@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,7 +199,7 @@ func TestStoppingByHandKeepsAFailureAndMovesAPassedRun(t *testing.T) {
 		applied(t, "take the server down", ok, err, true)
 		return s.ID
 	}
-	stopping, failed := takenDown("stopping", "", ""), takenDown("returning", api.ScheduleFailed, "the backup failed: x")
+	stopping, failed := takenDown("stopping", "", ""), takenDown("returning", api.ScheduleFailed, "the backup failed: "+strings.Repeat("x", 480))
 
 	if err := repo.CallOffRestarts(ctx, name, "stopped by hand"); err != nil {
 		t.Fatalf("CallOffRestarts: %v", err)
@@ -214,6 +215,185 @@ func TestStoppingByHandKeepsAFailureAndMovesAPassedRun(t *testing.T) {
 	}
 	if g := mustGetSchedule(t, name, failed); !strings.Contains(g.LastDetail, "the backup failed: x") {
 		t.Fatalf("detail of the failed run = %q, want its failure kept", g.LastDetail)
+	}
+}
+
+func TestStoppingByHandEndsOnlyTheRunsThatStartTheServer(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "sch-hand")
+	name := "sch-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	now := mustNow().Truncate(time.Second)
+	delaying := func(then string) int64 {
+		t.Helper()
+		s := newSchedule(name, u.ID, api.StepDelay, nil)
+		s.Steps = append(s.Steps, api.ScheduleStep{Type: then})
+		mustCreateSchedule(t, s)
+		ok, err := mustClaim(t, s.ID, nil, nil, now)
+		applied(t, "claim", ok, err, true)
+		ok, err = repo.AdvanceScheduleRun(ctx, s.ID, claimed, api.RunPos{Step: 0, Phase: "delaying"}, false, "", "", now)
+		applied(t, "wait", ok, err, true)
+		return s.ID
+	}
+	starts, copies := delaying(api.StepStart), delaying(api.StepBackup)
+
+	if err := repo.CallOffRestarts(ctx, name, "stopped by hand"); err != nil {
+		t.Fatalf("CallOffRestarts: %v", err)
+	}
+	if g := mustGetSchedule(t, name, starts); g.RunState != "" || g.LastResult != api.ScheduleSkipped {
+		t.Fatalf("run with a later start: %s, want it ended as skipped", runView(g))
+	}
+	if g := mustGetSchedule(t, name, copies); g.RunState != "delaying" {
+		t.Fatalf("run with a later backup: %s, want it to go on", runView(g))
+	}
+}
+
+func TestSwitchingOffEndsAWaitingRunAndReturnsTheServer(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "sch-wait")
+	name := "sch-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	now := mustNow().Truncate(time.Second)
+	next := now.Add(time.Hour)
+	for tookDown, want := range map[bool]string{false: "", true: "returning"} {
+		s := mustCreateSchedule(t, newSchedule(name, u.ID, api.StepBackup, &next))
+		ok, err := mustClaim(t, s.ID, nil, nil, now)
+		applied(t, "claim", ok, err, true)
+		ok, err = repo.AdvanceScheduleRun(ctx, s.ID, claimed, api.RunPos{Step: 0, Phase: "queued"}, tookDown, "", "", now)
+		applied(t, "wait", ok, err, true)
+
+		edit := mustGetSchedule(t, name, s.ID)
+		if err := repo.UpdateSchedule(ctx, edit); !errors.Is(err, api.ErrScheduleRunning) {
+			t.Fatalf("save that keeps the task on during a run = %v, want ErrScheduleRunning", err)
+		}
+		edit.Enabled, edit.NextRunAt = false, nil
+		if err := repo.UpdateSchedule(ctx, edit); err != nil {
+			t.Fatalf("switch off: %v", err)
+		}
+		g := mustGetSchedule(t, name, s.ID)
+		if g.Enabled || g.RunState != want || g.RunResume != tookDown || g.LastResult != api.ScheduleSkipped {
+			t.Fatalf("switched off after taking the server down=%v: %s, want state %q", tookDown, runView(g), want)
+		}
+	}
+}
+
+func TestEditingADisabledTaskDoesNotEndItsWaitingRun(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "sch-edit")
+	name := "sch-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	now := mustNow().Truncate(time.Second)
+	s := mustCreateSchedule(t, newSchedule(name, u.ID, api.StepBackup, nil))
+	opened := mustGetSchedule(t, name, s.ID)
+	ok, err := mustClaim(t, s.ID, nil, nil, now)
+	applied(t, "claim", ok, err, true)
+	ok, err = repo.AdvanceScheduleRun(ctx, s.ID, claimed, api.RunPos{Step: 0, Phase: "queued"}, false, "", "", now)
+	applied(t, "wait", ok, err, true)
+
+	opened.Label = "renamed in another tab"
+	if err := repo.UpdateSchedule(ctx, opened); !errors.Is(err, api.ErrScheduleRunning) {
+		t.Fatalf("save of a disabled task during its run = %v, want ErrScheduleRunning", err)
+	}
+	if g := mustGetSchedule(t, name, s.ID); g.RunState != "queued" {
+		t.Fatalf("run after the refused save: %s, want it to go on", runView(g))
+	}
+}
+
+func TestAOneTimeTaskMissedByAWrongClockRunsAtItsTime(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "sch-clock")
+	name := "sch-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	now := mustNow().Truncate(time.Second)
+	due := now.Add(2 * time.Hour)
+	missedEarly := func() int64 {
+		t.Helper()
+		s := newSchedule(name, u.ID, api.StepStop, &due)
+		s.RunOnceAt = &due
+		mustCreateSchedule(t, s)
+		ok, err := repo.MissScheduleRun(ctx, s.ID, due, nil, "missed")
+		applied(t, "miss", ok, err, true)
+		mustExec(t, `UPDATE server_schedules SET updated_at = $2 WHERE id = $1`, s.ID, due.Add(time.Hour))
+		return s.ID
+	}
+	lost, keptOff := missedEarly(), missedEarly()
+	if err := repo.UpdateSchedule(ctx, mustGetSchedule(t, name, keptOff)); err != nil {
+		t.Fatalf("save the second task switched off: %v", err)
+	}
+
+	if err := repo.RestoreMissedOnce(ctx, now); err != nil {
+		t.Fatalf("RestoreMissedOnce: %v", err)
+	}
+	if g := mustGetSchedule(t, name, lost); !g.Enabled || g.NextRunAt == nil || !g.NextRunAt.Equal(due) || g.LastResult != "" {
+		t.Fatalf("task missed before its time: %s, want it on and due at %s", runView(g), due)
+	}
+	if g := mustGetSchedule(t, name, keptOff); g.Enabled {
+		t.Fatalf("task saved switched off since: %s, want it to stay off", runView(g))
+	}
+}
+
+func TestOnlyATaskWithRunsLeftGetsItsMissingNextRun(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "sch-lost")
+	name := "sch-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	now := mustNow().Truncate(time.Second)
+	withoutNext := func(change func(*api.Schedule)) int64 {
+		t.Helper()
+		s := newSchedule(name, u.ID, api.StepStop, &now)
+		change(s)
+		mustCreateSchedule(t, s)
+		mustExec(t, `UPDATE server_schedules SET next_run_at = NULL, run_count = 3 WHERE id = $1`, s.ID)
+		return s.ID
+	}
+	repeating := withoutNext(func(*api.Schedule) {})
+	withoutNext(func(s *api.Schedule) { s.MaxRuns = 3 })
+	withoutNext(func(s *api.Schedule) { s.RunOnceAt = &now })
+
+	idle, err := repo.RepeatingAfter(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []int64
+	for _, s := range idle {
+		if s.Server == name {
+			listed = append(listed, s.ID)
+		}
+	}
+	if !slices.Equal(listed, []int64{repeating}) {
+		t.Fatalf("tasks to give a next run = %v, want only %d, which has runs left", listed, repeating)
+	}
+
+	next := now.Add(time.Hour)
+	ok, err := repo.RescheduleRun(ctx, repeating, nil, next)
+	applied(t, "set the missing next run", ok, err, true)
+	ok, err = repo.RescheduleRun(ctx, repeating, nil, next.Add(time.Hour))
+	applied(t, "set it a second time", ok, err, false)
+	if g := mustGetSchedule(t, name, repeating); g.NextRunAt == nil || !g.NextRunAt.Equal(next) {
+		t.Fatalf("task after its repair: %s, want its next run at %s", runView(g), next)
+	}
+}
+
+func TestASaveFromBeforeTheLastRunDoesNotSwitchTheTaskOn(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "sch-last")
+	name := "sch-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	due := mustNow().Truncate(time.Second)
+	once := newSchedule(name, u.ID, api.StepStop, &due)
+	once.RunOnceAt = &due
+	mustCreateSchedule(t, once)
+
+	opened := mustGetSchedule(t, name, once.ID)
+	ok, err := mustClaim(t, once.ID, &due, nil, due)
+	applied(t, "claim", ok, err, true)
+	ok, err = repo.FinishScheduleRun(ctx, once.ID, claimed, api.ScheduleOK, "", nil, due)
+	applied(t, "finish", ok, err, true)
+	if err := repo.UpdateSchedule(ctx, opened); !errors.Is(err, api.ErrScheduleChanged) {
+		t.Fatalf("save from before the run = %v, want ErrScheduleChanged", err)
+	}
+	if g := mustGetSchedule(t, name, once.ID); g.Enabled {
+		t.Fatalf("one-time task after its run: %s, want it switched off", runView(g))
 	}
 }
 
@@ -271,7 +451,7 @@ func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
 	srv := "sa-" + sfx
 	seedOwnedServer(t, srv, owner.ID, false)
 	for _, u := range []*api.UserView{removed, editor, deleted, demoted, disabled} {
-		if _, err := repo.UpsertServerCollaborator(ctx, srv, u.ID, api.CollabRoleManager, owner.ID); err != nil {
+		if _, err := repo.UpsertServerCollaborator(ctx, srv, owner.ID, u.ID, api.CollabRoleManager, owner.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -302,7 +482,7 @@ func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
 		func() error { return repo.DeleteUser(ctx, deleted.ID, "pgint", noPorts) },
 		func() error { return repo.SetUserDisabled(ctx, disabled.ID, true) },
 		func() error {
-			_, err := repo.UpsertServerCollaborator(ctx, srv, demoted.ID, api.CollabRoleOperator, owner.ID)
+			_, err := repo.UpsertServerCollaborator(ctx, srv, owner.ID, demoted.ID, api.CollabRoleOperator, owner.ID)
 			return err
 		},
 		func() error {
@@ -340,7 +520,7 @@ func TestDueSchedulesTellWhoseAuthorLostAccess(t *testing.T) {
 	srv := "sd-" + suffix(t)
 	seedOwnedServer(t, srv, owner.ID, false)
 	for _, u := range []*api.UserView{manager, demoted, disabled} {
-		if _, err := repo.UpsertServerCollaborator(ctx, srv, u.ID, api.CollabRoleManager, owner.ID); err != nil {
+		if _, err := repo.UpsertServerCollaborator(ctx, srv, owner.ID, u.ID, api.CollabRoleManager, owner.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

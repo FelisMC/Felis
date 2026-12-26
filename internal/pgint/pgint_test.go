@@ -105,13 +105,13 @@ func TestOnboardingEmailOTPRejectsTakenEmail(t *testing.T) {
 	if err := repo.CreateEmailOTP(ctx, "tka-"+suffix(t), a.ID, addr, "h-a", purpose, now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP(a): %v", err)
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, a.ID, purpose, "h-a", now); err != nil {
+	if _, _, err := repo.VerifyEmailOTP(ctx, a.ID, purpose, "h-a", now, api.KeptAccess{}); err != nil {
 		t.Fatalf("verify a: %v", err)
 	}
 	if err := repo.CreateEmailOTP(ctx, "tkb-"+suffix(t), b.ID, addr, "h-b", purpose, now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP(b): %v", err)
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, b.ID, purpose, "h-b", now); !errors.Is(err, api.ErrEmailTaken) {
+	if _, _, err := repo.VerifyEmailOTP(ctx, b.ID, purpose, "h-b", now, api.KeptAccess{}); !errors.Is(err, api.ErrEmailTaken) {
 		t.Fatalf("second account proving a taken email = %v, want ErrEmailTaken", err)
 	}
 	assertConsumed(t, b.ID, purpose, false)
@@ -124,7 +124,7 @@ func TestOnboardingEmailOTPRejectsTakenEmail(t *testing.T) {
 	if err := repo.CreateEmailOTP(ctx, "tkb2-"+suffix(t), b.ID, own, "h-b2", purpose, now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP(b, own): %v", err)
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, b.ID, purpose, "h-b2", now); err != nil {
+	if _, _, err := repo.VerifyEmailOTP(ctx, b.ID, purpose, "h-b2", now, api.KeptAccess{}); err != nil {
 		t.Fatalf("b must still be able to prove its own address: %v", err)
 	}
 }
@@ -134,6 +134,7 @@ func TestOTPFailureBudgetContract(t *testing.T) {
 	u := newUser(t, "user", "otp-budget")
 	purpose := "login_email"
 	addr := "budget-" + suffix(t) + "@example.net"
+	mustExec(t, `UPDATE users SET email = $2 WHERE id = $1`, u.ID, addr)
 	start := mustNow().Truncate(time.Second)
 	mint := func(hash string, at time.Time) {
 		t.Helper()
@@ -214,13 +215,60 @@ func TestOTPFailureBudgetContract(t *testing.T) {
 				t.Fatalf("CreateEmailOTP onboard: %v", err)
 			}
 		}
-		_, err := repo.VerifyEmailOTP(ctx, u.ID, onboard, "h-wrong", at)
+		_, _, err := repo.VerifyEmailOTP(ctx, u.ID, onboard, "h-wrong", at, api.KeptAccess{})
 		if i == 9 && !errors.Is(err, api.ErrOTPAccountLocked) {
 			t.Fatalf("10th wrong onboarding guess = %v, want ErrOTPAccountLocked", err)
 		}
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, u.ID, onboard, "h-good", start.Add(10*time.Minute)); !errors.Is(err, api.ErrOTPAccountLocked) {
+	if _, _, err := repo.VerifyEmailOTP(ctx, u.ID, onboard, "h-good", start.Add(10*time.Minute), api.KeptAccess{}); !errors.Is(err, api.ErrOTPAccountLocked) {
 		t.Fatalf("right onboarding code while locked = %v, want ErrOTPAccountLocked", err)
+	}
+	assertEmailProven(t, u.ID, addr, false)
+}
+
+func TestSignInCodeMailedToTheFormerAddressIsRefused(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow()
+	u := newUser(t, "user", "otp-moved")
+	former, current := "former-"+suffix(t)+"@example.net", "current-"+suffix(t)+"@example.net"
+	mustExec(t, `UPDATE users SET email = $2, email_verified = true WHERE id = $1`, u.ID, former)
+	if err := repo.AddLoginEmailOTP(ctx, "moved-"+suffix(t), u.ID, former, "h-former", "login_email", now, now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("AddLoginEmailOTP: %v", err)
+	}
+	mustExec(t, `UPDATE users SET email = $2 WHERE id = $1`, u.ID, current)
+	if err := repo.ConsumeLoginEmailOTP(ctx, u.ID, "login_email", "", "h-former", now); !errors.Is(err, api.ErrOTPInvalid) {
+		t.Fatalf("code of the former address = %v, want ErrOTPInvalid", err)
+	}
+}
+
+func TestEmailIsNotProvenForAnAccountDeletedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow()
+	u := newUser(t, "user", "otp-gone")
+	addr := "gone-" + suffix(t) + "@example.net"
+	if err := repo.CreateEmailOTP(ctx, "gone-"+suffix(t), u.ID, addr, "h-gone", "onboard_email", now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("CreateEmailOTP: %v", err)
+	}
+
+	deletion, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer deletion.Rollback()
+	if _, err := deletion.Exec(`UPDATE users SET disabled = true, deleted_at = $2 WHERE id = $1`, u.ID, now); err != nil {
+		t.Fatalf("delete the account: %v", err)
+	}
+	verified := make(chan error, 1)
+	go func() {
+		_, _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h-gone", now, api.KeptAccess{})
+		verified <- err
+	}()
+	waitForLockWait(t, "SELECT email_verified")
+	if err := deletion.Commit(); err != nil {
+		t.Fatalf("commit the deletion: %v", err)
+	}
+	if err := <-verified; !errors.Is(err, api.ErrOTPInvalid) {
+		t.Fatalf("verify behind the deletion = %v, want ErrOTPInvalid", err)
 	}
 	assertEmailProven(t, u.ID, "", false)
 }
@@ -424,7 +472,7 @@ func TestUserAdminEmailEditClearsVerification(t *testing.T) {
 	if err := repo.CreateEmailOTP(ctx, "ae-"+suffix(t), u.ID, addr, "h", purpose, now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP: %v", err)
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, u.ID, purpose, "h", now); err != nil {
+	if _, _, err := repo.VerifyEmailOTP(ctx, u.ID, purpose, "h", now, api.KeptAccess{}); err != nil {
 		t.Fatalf("verify: %v", err)
 	}
 	assertEmailProven(t, u.ID, addr, true)
@@ -486,7 +534,7 @@ func TestDeadAccountsAreLockedOutInPG(t *testing.T) {
 	if err := repo.CreateEmailOTP(ctx, "de-"+suffix(t), u.ID, addr, "h", "onboard_email", now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP: %v", err)
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now); err != nil {
+	if _, _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now, api.KeptAccess{}); err != nil {
 		t.Fatalf("VerifyEmailOTP: %v", err)
 	}
 
@@ -542,11 +590,8 @@ func TestDeadAccountsAreLockedOutInPG(t *testing.T) {
 		t.Fatalf("deleted UserByEmail = %v, want ErrNotFound", err)
 	}
 	hash2 := "h2-" + suffix(t)
-	if err := repo.CreateSession(ctx, api.NewSession{TokenHash: hash2, UserID: u.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
-		t.Fatalf("CreateSession (deleted): %v", err)
-	}
-	if _, err := repo.SessionUser(ctx, hash2, now); !errors.Is(err, api.ErrNotFound) {
-		t.Fatalf("deleted SessionUser = %v, want ErrNotFound", err)
+	if err := repo.CreateSession(ctx, api.NewSession{TokenHash: hash2, UserID: u.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("CreateSession (deleted) = %v, want ErrNotFound", err)
 	}
 	for _, q := range []string{
 		`SELECT count(*) FROM account_links WHERE user_id = $1`,
@@ -572,12 +617,12 @@ func TestReplacingAVerifiedEmailClearsVerification(t *testing.T) {
 	if err := repo.CreateEmailOTP(ctx, "re-"+suffix(t), u.ID, "old-"+suffix(t)+"@example.net", "h", "onboard_email", now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP: %v", err)
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now); err != nil {
+	if _, _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now, api.KeptAccess{}); err != nil {
 		t.Fatalf("VerifyEmailOTP: %v", err)
 	}
 
 	addr := "new-" + suffix(t) + "@example.net"
-	if err := repo.ChangeOwnEmail(ctx, u.ID, addr, api.SignInSupport{}); err != nil {
+	if _, err := repo.ChangeOwnEmail(ctx, u.ID, addr, api.SignInSupport{}, api.KeptAccess{}); err != nil {
 		t.Fatalf("ChangeOwnEmail: %v", err)
 	}
 	var email string
@@ -621,7 +666,7 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 			wg.Add(1)
 			go func(j int, id string) {
 				defer wg.Done()
-				errs[j] = repo.DeletePasskeyCredential(ctx, u.ID, id, api.SignInSupport{})
+				_, errs[j] = repo.DeletePasskeyCredential(ctx, u.ID, id, api.SignInSupport{}, api.KeptAccess{})
 			}(j, id)
 		}
 		wg.Wait()
@@ -643,22 +688,22 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 
 	u := newUser(t, "admin", "lastpk")
 	last := seed(t, u.ID)
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
+	if _, err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}, api.KeptAccess{}); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("last passkey, unverified: %v, want ErrLastPasskey", err)
 	}
 	elsewhere := seed(t, u.ID)
 	mustExec(t, `UPDATE webauthn_credentials SET domain = 'console.old.example' WHERE id = $1`, elsewhere)
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
+	if _, err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}, api.KeptAccess{}); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("last passkey of this domain beside one of another: %v, want ErrLastPasskey", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, elsewhere, api.SignInSupport{}); err != nil {
+	if _, err := repo.DeletePasskeyCredential(ctx, u.ID, elsewhere, api.SignInSupport{}, api.KeptAccess{}); err != nil {
 		t.Fatalf("passkey of another domain: %v, want nil", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, "cred-none-"+suffix(t), api.SignInSupport{}); !errors.Is(err, api.ErrNotFound) {
+	if _, err := repo.DeletePasskeyCredential(ctx, u.ID, "cred-none-"+suffix(t), api.SignInSupport{}, api.KeptAccess{}); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("unknown id: %v, want ErrNotFound", err)
 	}
 	other := newUser(t, "user", "lastpk")
-	if err := repo.DeletePasskeyCredential(ctx, other.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrNotFound) {
+	if _, err := repo.DeletePasskeyCredential(ctx, other.ID, last, api.SignInSupport{}, api.KeptAccess{}); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("another user's passkey: %v, want ErrNotFound", err)
 	}
 
@@ -666,13 +711,13 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 	if err := repo.CreateEmailOTP(ctx, "lp-"+suffix(t), u.ID, "lastpk-"+suffix(t)+"@example.net", "h", "onboard_email", now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP: %v", err)
 	}
-	if _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now); err != nil {
+	if _, _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now, api.KeptAccess{}); err != nil {
 		t.Fatalf("VerifyEmailOTP: %v", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
+	if _, err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}, api.KeptAccess{}); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("last passkey, verified on a host without mail: %v, want ErrLastPasskey", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{Mail: true}); err != nil {
+	if _, err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{Mail: true}, api.KeptAccess{}); err != nil {
 		t.Fatalf("last passkey, verified: %v", err)
 	}
 	if n := count(t, u.ID); n != 0 {
@@ -709,6 +754,15 @@ func TestAssignPasskeyDomainFillsOnlyEmptyRows(t *testing.T) {
 
 func setupRepository(t *testing.T) (*api.PGRepo, *sql.DB) {
 	t.Helper()
+	drv, ms := emptySchema(t)
+	if _, err := store.Up(context.Background(), drv, ms); err != nil {
+		t.Fatal(err)
+	}
+	return api.NewPGRepo(drv.DB()), drv.DB()
+}
+
+func emptySchema(t *testing.T) (*store.PostgresDriver, []store.Migration) {
+	t.Helper()
 	schema := "setup_" + suffix(t)
 	mustExec(t, `CREATE SCHEMA `+schema)
 	u, err := url.Parse(os.Getenv("FELIS_TEST_PG_URL"))
@@ -727,10 +781,7 @@ func setupRepository(t *testing.T) (*api.PGRepo, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Up(context.Background(), drv, ms); err != nil {
-		t.Fatal(err)
-	}
-	return api.NewPGRepo(drv.DB()), drv.DB()
+	return drv, ms
 }
 
 func TestCompleteOwnerSetupSerializesFirstOwner(t *testing.T) {

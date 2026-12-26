@@ -5,9 +5,12 @@ package pgint
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"felis.lolicon.best/internal/api"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 func seedSized(t *testing.T, name, ownerID string, size api.ResourceSpec) {
@@ -124,6 +127,58 @@ func TestResizeServerWithoutOwner(t *testing.T) {
 	}
 	if _, err := repo.ResizeServer(ctx, free, size, api.ResizePolicyAdmin); err != nil {
 		t.Fatalf("growth by an administrator: %v", err)
+	}
+}
+
+type fixedServers []api.ServerInfo
+
+func (s fixedServers) ListServers(context.Context) ([]api.ServerInfo, error) { return s, nil }
+
+func TestSizeOfAnInterruptedResizeIsCorrected(t *testing.T) {
+	ctx := context.Background()
+	name := "swep-" + suffix(t)
+	before := api.ResourceSpec{CPUMilli: 1000, MemoryMB: 4096, StorageMB: 1024}
+	grown := api.ResourceSpec{CPUMilli: 1000, MemoryMB: 8192, StorageMB: 1024}
+	seedSized(t, name, newUser(t, "user", "swep").ID, before)
+	sized := func(memory string) fixedServers {
+		limits := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse(memory)}
+		return fixedServers{{Name: name, StorageSize: "1Gi", Resources: corev1.ResourceRequirements{Limits: limits}}}
+	}
+	sweep := &api.SizeSweep{Cluster: sized("4Gi"), Repo: repo}
+	run := func(when string, want api.ResourceSpec) {
+		t.Helper()
+		if err := sweep.Run(ctx); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if got := cachedSize(t, name); got != want {
+			t.Fatalf("%s: cached size = %+v, want %+v", when, got, want)
+		}
+	}
+
+	if _, err := repo.ResizeServer(ctx, name, grown, api.ResizePolicyAdmin); err != nil {
+		t.Fatalf("ResizeServer: %v", err)
+	}
+	run("while the resize may still be running", grown)
+	run("after the resize was interrupted", before)
+}
+
+func TestCPUQuotaRefusesTheClaimOfAServerWithoutACPULimit(t *testing.T) {
+	ctx := context.Background()
+	capped, free := newUser(t, "user", "ccpu-cap"), newUser(t, "user", "ccpu-free")
+	name := "ccpu-" + suffix(t)
+	seedSized(t, name, "", api.ResourceSpec{MemoryMB: 1024, StorageMB: 1})
+	cores := 2000
+	if _, err := repo.SetQuotas(ctx, capped.ID, api.QuotaInput{MaxCPUMilli: &cores}, "pgint"); err != nil {
+		t.Fatalf("SetQuotas: %v", err)
+	}
+	if ok, err := repo.ClaimServer(ctx, name, capped.ID); err == nil || ok || !strings.Contains(err.Error(), "CPU limit") {
+		t.Fatalf("claim under a CPU quota = %v, %v; want a refusal that names the CPU limit", ok, err)
+	}
+	if owner := serverOwner(t, name); owner != "" {
+		t.Fatalf("the refused claim made %q the owner", owner)
+	}
+	if ok, err := repo.ClaimServer(ctx, name, free.ID); err != nil || !ok {
+		t.Fatalf("claim without a CPU quota = %v, %v", ok, err)
 	}
 }
 

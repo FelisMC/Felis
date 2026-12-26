@@ -17,7 +17,8 @@ func newKey(t *testing.T, userID, tag string, expires *time.Time) (*api.APIToken
 	tok := &api.APIToken{ID: tag + "-" + suffix(t), UserID: userID, Name: tag, Prefix: "felis_pat_" + tag}
 	tok.ExpiresAt = expires
 	hash := "hash-" + tok.ID
-	if err := repo.CreateAPIToken(context.Background(), tok, hash, 10, mustNow()); err != nil {
+	session := newSession(t, userID, "key-"+tag, mustNow().Add(time.Hour))
+	if err := repo.CreateAPIToken(context.Background(), tok, hash, session, 10, mustNow()); err != nil {
 		t.Fatalf("CreateAPIToken(%s): %v", tag, err)
 	}
 	return tok, hash
@@ -25,6 +26,7 @@ func newKey(t *testing.T, userID, tag string, expires *time.Time) (*api.APIToken
 
 func TestAPITokenLimitHoldsUnderConcurrency(t *testing.T) {
 	u := newUser(t, "user", "key-limit")
+	session := newSession(t, u.ID, "key-limit", mustNow().Add(time.Hour))
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {
@@ -32,7 +34,7 @@ func TestAPITokenLimitHoldsUnderConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			tok := &api.APIToken{ID: "race-" + suffix(t), UserID: u.ID, Name: "race", Prefix: "felis_pat_race"}
-			errs[i] = repo.CreateAPIToken(context.Background(), tok, "hash-"+tok.ID, 3, mustNow())
+			errs[i] = repo.CreateAPIToken(context.Background(), tok, "hash-"+tok.ID, session, 3, mustNow())
 		}()
 	}
 	wg.Wait()
@@ -94,7 +96,9 @@ func TestAPITokenLookupSkipsDeadKeysAndUsers(t *testing.T) {
 func TestAdminAPITokenMustExpire(t *testing.T) {
 	u := newUser(t, "admin", "key-admin")
 	tok := &api.APIToken{ID: "admin-" + suffix(t), UserID: u.ID, Name: "ops", Prefix: "felis_pat_ops", Admin: true}
-	if err := repo.CreateAPIToken(context.Background(), tok, "hash-"+tok.ID, 10, mustNow()); err == nil {
-		t.Fatal("an admin key without an expiry was stored")
+	session := newSession(t, u.ID, "key-admin", mustNow().Add(time.Hour))
+	err := repo.CreateAPIToken(context.Background(), tok, "hash-"+tok.ID, session, 10, mustNow())
+	if err == nil || errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("storing an admin key without an expiry = %v, want the database to refuse it", err)
 	}
 }

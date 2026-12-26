@@ -184,30 +184,38 @@ func TestDeleteUserPortCleanupBlocksClaimAndStaleOwnerPatch(t *testing.T) {
 	}
 }
 
-func TestPortCleanupFailurePreservesAccountAndOwnership(t *testing.T) {
-	for _, operation := range []string{"delete user", "release world"} {
-		t.Run(operation, func(t *testing.T) {
-			ctx := context.Background()
-			u := newUser(t, "user", "port-fail")
-			name := "ports-failed-" + suffix(t)
-			failure := errors.New("operator has not confirmed port removal")
-			var err error
-			switch operation {
-			case "delete user":
-				seedOwnedServer(t, name, u.ID, false)
-				err = repo.DeleteUser(ctx, u.ID, "pgint", func(context.Context, string) error { return failure })
-			case "release world":
-				seedOwnedServer(t, name, u.ID, false)
-				err = reaper.NewPGStore(db).ReleaseWorld(ctx, name, time.Now(), func(string) error { return failure })
-			}
-			if !errors.Is(err, failure) || serverOwner(t, name) != u.ID {
-				t.Fatal("failed cleanup still released the server")
-			}
-			var active bool
-			if err := db.QueryRowContext(ctx, `SELECT NOT disabled AND deleted_at IS NULL FROM users WHERE id = $1`, u.ID).Scan(&active); err != nil || !active {
-				t.Fatal("failed cleanup retired the account")
-			}
-		})
+func TestPortCleanupFailureKeepsTheWorldWithItsOwner(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "port-fail")
+	name := "ports-failed-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	failure := errors.New("operator has not confirmed port removal")
+	err := reaper.NewPGStore(db).ReleaseWorld(ctx, name, time.Now(), func(string) error { return failure })
+	if !errors.Is(err, failure) || serverOwner(t, name) != u.ID {
+		t.Fatal("failed cleanup still released the server")
+	}
+}
+
+func TestServersAreTakenDownOnlyAfterTheirAccountIsDeleted(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "port-gone")
+	name := "ports-gone-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	var deleted bool
+	err := repo.DeleteUser(ctx, u.ID, "pgint", func(ctx context.Context, _ string) error {
+		if err := db.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM users WHERE id = $1`, u.ID).Scan(&deleted); err != nil {
+			return err
+		}
+		return errors.New("operator has not confirmed port removal")
+	})
+	if err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+	if !deleted {
+		t.Fatal("the server was taken down while the account could still be kept")
+	}
+	if at, _ := retireColumns(t, name); !at.Valid || serverOwner(t, name) != u.ID {
+		t.Fatal("the failed cleanup left the server claimable before its world was archived")
 	}
 }
 
@@ -241,8 +249,8 @@ func TestAccountMigrationWaitsForPortPatchAndRetainsConfiguration(t *testing.T) 
 		t.Fatal("port patch did not acquire the server row")
 	}
 	migrated := make(chan error, 1)
-	go func() { _, _, err := repo.RedeemMigration(ctx, dst.ID, code, now); migrated <- err }()
-	waitForLockWait(t, "UPDATE servers SET owner_id")
+	go func() { _, err := repo.RedeemMigration(ctx, dst.ID, code, now); migrated <- err }()
+	waitForLockWait(t, "SELECT name FROM servers WHERE owner_id")
 	close(proceed)
 	if err := <-patched; err != nil {
 		t.Fatal(err)

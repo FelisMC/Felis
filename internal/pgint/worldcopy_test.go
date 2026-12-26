@@ -11,12 +11,13 @@ import (
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/reaper"
+	"felis.lolicon.best/internal/store"
 )
 
 func seedWorldCopy(t *testing.T, id, server, owner, reason string, created, expires time.Time) {
 	t.Helper()
 	mustExec(t, `INSERT INTO world_backups (id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, 1, $5, 'present', $6, $7)`, id, server, owner, "/archives/"+id+".tar.gz", reason, created, expires)
+		VALUES ($1, $2, NULLIF($3, ''), $4, 1, $5, 'present', $6, $7)`, id, server, owner, "/archives/"+id+".tar.gz", reason, created, expires)
 	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DELETE FROM world_backups WHERE id = $1`, id) })
 }
 
@@ -57,6 +58,217 @@ func TestLatestWorldCopyFollowsARestore(t *testing.T) {
 	mustExec(t, `UPDATE world_backups SET status = 'present' WHERE id = $1`, wanted)
 	seedWorldCopy(t, played, name, owner.ID, "replica", now.Add(time.Hour), expires)
 	latest(played, "after a copy of the restored world")
+}
+
+func TestABackupRecordedAfterARestoreStillShowsTheReplacedWorld(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	owner := newUser(t, "user", "late")
+	name := "late-" + sfx
+	seedOwnedServer(t, name, owner.ID, false)
+	now := mustNow()
+	mustExec(t, `UPDATE servers SET created_at = $2 WHERE name = $1`, name, now.Add(-48*time.Hour))
+	expires := now.Add(30 * reaper.Day)
+	wanted := "bk-wanted-" + sfx
+	seedWorldCopy(t, wanted, name, owner.ID, "manual", now.Add(-24*time.Hour), expires)
+	if err := repo.RecordRestore(ctx, name, "/archives/"+wanted+".tar.gz", now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	seedWorldCopy(t, "bk-live-"+sfx, name, owner.ID, "scheduled", now.Add(-30*time.Minute), expires)
+	if b, err := repo.LatestWorldCopy(ctx, name); err != nil || b.ID != wanted {
+		t.Fatalf("LatestWorldCopy = (%+v, %v), want %s", b, err, wanted)
+	}
+}
+
+func TestARestoreCountsAfterTheClockWasCorrected(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	owner := newUser(t, "user", "ahead")
+	name := "ahead-" + sfx
+	seedOwnedServer(t, name, owner.ID, false)
+	now := mustNow()
+	mustExec(t, `UPDATE servers SET claimed_at = $2 WHERE name = $1`, name, now.Add(30*reaper.Day))
+	expires := now.Add(60 * reaper.Day)
+	source := "bk-source-" + sfx
+	seedWorldCopy(t, source, name, owner.ID, "manual", now.Add(-2*time.Hour), expires)
+	seedWorldCopy(t, "bk-replaced-"+sfx, name, owner.ID, "manual", now.Add(-time.Hour), expires)
+	if err := repo.RecordRestore(ctx, name, "/archives/"+source+".tar.gz", now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := repo.LatestWorldCopy(ctx, name); err != nil || b.ID != source {
+		t.Fatalf("LatestWorldCopy = (%+v, %v), want %s", b, err, source)
+	}
+}
+
+func TestAnAssignedWorldKeepsItsNewestBackup(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	from, to := newUser(t, "user", "gave"), newUser(t, "user", "got")
+	name := "gave-" + sfx
+	seedOwnedServer(t, name, from.ID, false)
+	now := mustNow()
+	expires := now.Add(30 * reaper.Day)
+	inherited, own := "bk-inherited-"+sfx, "bk-own-"+sfx
+	seedWorldCopy(t, "bk-older-"+sfx, name, from.ID, "scheduled", now.Add(-2*time.Hour), expires)
+	seedWorldCopy(t, inherited, name, from.ID, "scheduled", now.Add(-time.Hour), expires)
+	if _, _, err := repo.AssignServer(ctx, name, to.ID, nil, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	if b, err := repo.LatestWorldCopy(ctx, name); err != nil || b.ID != inherited {
+		t.Fatalf("LatestWorldCopy after the assignment = (%+v, %v), want %s", b, err, inherited)
+	}
+	if list, _, err := repo.BackupsForUser(ctx, to.ID, api.BackupListOpts{Server: name, Limit: 10}); err != nil || len(list) != 0 {
+		t.Fatalf("the new owner sees %+v, %v; want none of the former owner's backups", list, err)
+	}
+	seedWorldCopy(t, own, name, to.ID, "scheduled", now.Add(time.Hour), expires)
+	if b, err := repo.LatestWorldCopy(ctx, name); err != nil || b.ID != own {
+		t.Fatalf("LatestWorldCopy after the new owner's first backup = (%+v, %v), want %s", b, err, own)
+	}
+}
+
+func TestAClaimKeepsABackupOnlyOfTheWorldStillOnTheVolume(t *testing.T) {
+	ctx := context.Background()
+	claimer := newUser(t, "user", "claims")
+	for _, tc := range []struct {
+		name, owner string
+		emptied     bool
+	}{
+		{"a world without an owner", "", false},
+		{"a world without an owner that was archived and emptied", "", true},
+		{"the claimer's own former world", claimer.ID, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sfx := suffix(t)
+			name, world := "claims-"+sfx, "bk-world-"+sfx
+			mustExec(t, `INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb, owner_id)
+				VALUES ($1, 100, 128, 1, NULLIF($2, ''))`, name, tc.owner)
+			now := mustNow()
+			expires := now.Add(30 * reaper.Day)
+			seedWorldCopy(t, world, name, tc.owner, "manual", now.Add(-2*time.Hour), expires)
+			if tc.emptied {
+				seedWorldCopy(t, "bk-archive-"+sfx, name, tc.owner, "released", now.Add(-time.Hour), expires)
+				if err := reaper.NewPGStore(db).ReleaseWorld(ctx, name, now, func(string) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ok, err := repo.ClaimServer(ctx, name, claimer.ID); err != nil || !ok {
+				t.Fatalf("claim = %v, %v", ok, err)
+			}
+			b, err := repo.LatestWorldCopy(ctx, name)
+			if tc.emptied && !errors.Is(err, api.ErrNotFound) {
+				t.Fatalf("LatestWorldCopy of an emptied server = (%+v, %v), want ErrNotFound", b, err)
+			}
+			if !tc.emptied && (err != nil || b.ID != world) {
+				t.Fatalf("LatestWorldCopy = (%+v, %v), want %s", b, err, world)
+			}
+		})
+	}
+}
+
+func TestARecreatedServerHasNoneOfTheFormerServersBackups(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	name := "reused-" + sfx
+	manager := newUser(t, "user", "manages")
+	now := mustNow()
+	expires := now.Add(30 * reaper.Day)
+	current := "bk-current-" + sfx
+	if err := repo.SeedServer(ctx, name, name, 100, 128, 1); err != nil {
+		t.Fatal(err)
+	}
+	seedWorldCopy(t, "bk-former-"+sfx, name, "", "released", now.Add(-time.Hour), expires)
+	mustExec(t, `UPDATE servers SET deleted_at = now() WHERE name = $1`, name)
+	if err := repo.SeedServer(ctx, name, name, 100, 128, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.UpsertServerCollaborator(ctx, name, "", manager.ID, api.CollabRoleManager, manager.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if b, err := repo.LatestWorldCopy(ctx, name); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("LatestWorldCopy of the new server = (%+v, %v), want ErrNotFound", b, err)
+	}
+	seedWorldCopy(t, current, name, "", "manual", now.Add(time.Hour), expires)
+	list, _, err := repo.BackupsForUser(ctx, manager.ID, api.BackupListOpts{Server: name, Limit: 10})
+	if err != nil || len(list) != 1 || list[0].ID != current {
+		t.Fatalf("the new server's manager sees %+v, %v; want only %s", list, err, current)
+	}
+}
+
+func TestABackupFromAWrongClockHidesNoLaterOne(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	owner := newUser(t, "user", "clock")
+	name := "clock-" + sfx
+	seedOwnedServer(t, name, owner.ID, false)
+	now := mustNow()
+	mustExec(t, `UPDATE servers SET created_at = $2, last_active_at = $3 WHERE name = $1`, name, now.Add(-48*time.Hour), now.Add(-time.Minute))
+	expires := now.Add(60 * reaper.Day)
+	seedWorldCopy(t, "bk-future-"+sfx, name, owner.ID, "scheduled", now.Add(30*reaper.Day), expires)
+
+	due, err := repo.ScheduledBackupCandidates(ctx, now, false)
+	if err != nil || !slices.ContainsFunc(due, func(c api.ScheduledCandidate) bool { return c.Name == name }) {
+		t.Fatalf("servers due a backup = %+v, %v; want %s among them", due, err, name)
+	}
+	later := "bk-later-" + sfx
+	seedWorldCopy(t, later, name, owner.ID, "scheduled", now, expires)
+	if b, err := repo.LatestWorldCopy(ctx, name); err != nil || b.ID != later {
+		t.Fatalf("LatestWorldCopy = (%+v, %v), want %s", b, err, later)
+	}
+}
+
+func TestUpgradeKeepsTheOrderOfStoredBackups(t *testing.T) {
+	ctx := context.Background()
+	drv, ms := emptySchema(t)
+	var earlier []store.Migration
+	for _, m := range ms {
+		if m.Version < 63 {
+			earlier = append(earlier, m)
+		}
+	}
+	if _, err := store.Up(ctx, drv, earlier); err != nil {
+		t.Fatalf("migrate to the earlier schema: %v", err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := drv.DB().Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	now := mustNow()
+	ago := func(hours int) time.Time { return now.Add(-time.Duration(hours) * time.Hour) }
+	exec(`INSERT INTO users (id, username, role) VALUES ('owner', 'owner', 'user')`)
+	for _, s := range []struct {
+		name    string
+		claimed time.Time
+	}{{"kept", ago(20)}, {"reclaimed", ago(1)}, {"restored", ago(20)}, {"ahead", ago(20)}} {
+		exec(`INSERT INTO servers (name, owner_id, created_at, claimed_at, cached_cpu_milli, cached_memory_mb, cached_storage_mb)
+			VALUES ($1, 'owner', $2, $3, 100, 128, 1)`, s.name, ago(30), s.claimed)
+		for _, b := range []struct {
+			id    string
+			taken time.Time
+		}{{"-new", ago(5)}, {"-old", ago(10)}} {
+			exec(`INSERT INTO world_backups (id, server_name, former_owner, backup_ref, reason, created_at, expires_at)
+				VALUES ($1, $2, 'owner', $1, 'manual', $3, $4)`, s.name+b.id, s.name, b.taken, now.Add(reaper.Day))
+		}
+	}
+	for name, restored := range map[string]time.Time{"restored": ago(2), "ahead": ago(-2)} {
+		exec(`UPDATE servers SET restored_backup_id = name || '-old', restored_at = $2 WHERE name = $1`, name, restored)
+	}
+
+	if _, err := store.Up(ctx, drv, ms); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	upgraded := api.NewPGRepo(drv.DB())
+	for name, want := range map[string]string{"kept": "kept-new", "restored": "restored-old", "ahead": "ahead-old"} {
+		if b, err := upgraded.LatestWorldCopy(ctx, name); err != nil || b.ID != want {
+			t.Errorf("LatestWorldCopy of %s = (%+v, %v), want %s", name, b, err, want)
+		}
+	}
+	if b, err := upgraded.LatestWorldCopy(ctx, "reclaimed"); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("LatestWorldCopy of a server claimed after its backups = (%+v, %v), want ErrNotFound", b, err)
+	}
 }
 
 func TestWorldChangedAtCountsOnlyTheCurrentOwnersChanges(t *testing.T) {

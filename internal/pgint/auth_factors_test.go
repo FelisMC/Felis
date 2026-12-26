@@ -24,7 +24,7 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 		t.Fatalf("CreatePasskeyCredential: %v", err)
 	}
 
-	if err := repo.SetOwnerPasswordFallback(ctx, o1.ID, "hash-1"); err != nil {
+	if _, err := repo.SetOwnerPasswordFallback(ctx, o1.ID, "hash-1", api.KeptAccess{}); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o1, enable): %v", err)
 	}
 	raw, err := repo.GetSetting(ctx, "owner_password_fallback")
@@ -39,14 +39,14 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 		t.Fatalf("owner_password_fallback = %q (%v), want \"enabled\"", string(raw), err)
 	}
 
-	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID, api.SignInSupport{}); err != nil {
+	if _, err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID, api.SignInSupport{}, api.KeptAccess{}); err != nil {
 		t.Fatalf("DeletePasskeyCredential with owner fallback enabled = %v, want nil", err)
 	}
 
-	if err := repo.SetOwnerPasswordFallback(ctx, o2.ID, "hash-2"); err != nil {
+	if _, err := repo.SetOwnerPasswordFallback(ctx, o2.ID, "hash-2", api.KeptAccess{}); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o2, enable): %v", err)
 	}
-	if err := repo.SetOwnerPasswordFallback(ctx, o1.ID, ""); err != nil {
+	if _, err := repo.SetOwnerPasswordFallback(ctx, o1.ID, "", api.KeptAccess{}); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o1, disable): %v", err)
 	}
 	h1, err := repo.GetOwnerPasswordHash(ctx, o1.ID)
@@ -63,7 +63,7 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 	}
 
 	// Disabling the last owner with a password clears the global setting cleanly.
-	if err := repo.SetOwnerPasswordFallback(ctx, o2.ID, ""); err != nil {
+	if _, err := repo.SetOwnerPasswordFallback(ctx, o2.ID, "", api.KeptAccess{}); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o2, disable): %v", err)
 	}
 	raw, err = repo.GetSetting(ctx, "owner_password_fallback")
@@ -83,7 +83,7 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreatePasskeyCredential 2: %v", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID2, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
+	if _, err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID2, api.SignInSupport{}, api.KeptAccess{}); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("DeletePasskeyCredential without fallback = %v, want ErrLastPasskey", err)
 	}
 }
@@ -96,11 +96,11 @@ func TestUpdateUserRoleChangeRevokesSessionsKeysAndDevices(t *testing.T) {
 	sessHash := newSession(t, u.ID, "role-sess", now.Add(time.Hour))
 	if err := repo.CreateAPIToken(ctx, &api.APIToken{
 		ID: "tok-plain-" + suffix(t), UserID: u.ID, Name: "plain", Prefix: "felis_pat_11111111",
-	}, "hash-plain-"+suffix(t), 10, now); err != nil {
+	}, "hash-plain-"+suffix(t), sessHash, 10, now); err != nil {
 		t.Fatalf("CreateAPIToken plain: %v", err)
 	}
 	devID := "dev-role-" + u.ID
-	if err := repo.UpsertTrustedDevice(ctx, u.ID, devID, now, now.Add(time.Hour), 10); err != nil {
+	if err := repo.UpsertTrustedDevice(ctx, u.ID, devID, sessHash, now, now.Add(time.Hour), 10); err != nil {
 		t.Fatalf("UpsertTrustedDevice: %v", err)
 	}
 

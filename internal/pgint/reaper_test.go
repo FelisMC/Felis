@@ -14,6 +14,7 @@ import (
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/archivepolicy"
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/reaper"
 )
@@ -42,6 +43,17 @@ func (c *reclaimCluster) HoldWorld(ctx context.Context, _ string) (context.Conte
 
 func (c *reclaimCluster) WorldExists(context.Context, string) (bool, error) { return true, nil }
 
+func (c *reclaimCluster) WorldVolumes(_ context.Context, server string) ([]string, error) {
+	if server != c.name {
+		return nil, errors.New("unexpected look at the volumes of " + server)
+	}
+	return []string{reaper.WorldPVCName(server)}, nil
+}
+
+func (c *reclaimCluster) OldCopies(context.Context, string, time.Duration) ([]string, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+
 func (c *reclaimCluster) ClearOwnerSettings(context.Context, string, string) error { return nil }
 
 // DeleteServer is only reached by a retirement, which these tests do not ask for.
@@ -59,6 +71,15 @@ func (a *reclaimArchiver) Archive(_ context.Context, server, _ string) (backup.A
 
 func (a *reclaimArchiver) Restore(context.Context, backup.ArchiveRef, string) error { return nil }
 func (a *reclaimArchiver) Delete(context.Context, backup.ArchiveRef) error          { return nil }
+
+func worldMark(t *testing.T, st *reaper.PGStore, server string) string {
+	t.Helper()
+	mark, err := st.WorldMark(context.Background(), server)
+	if err != nil {
+		t.Fatalf("WorldMark(%s): %v", server, err)
+	}
+	return mark
+}
 
 func TestReclaimRestartsReaperClock(t *testing.T) {
 	ctx := context.Background()
@@ -82,9 +103,9 @@ func TestReclaimRestartsReaperClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO world_backups (id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at)
-		 VALUES ($1, $2, $3, $4, 7, 'inactive_15d', 'present', $5, $6)`,
-		"bk-"+suffix(t), name, first.ID, "/archives/"+name+"-old.tar.gz", reapedAt, reapedAt.Add(90*reaper.Day)); err != nil {
+		`INSERT INTO world_backups (id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at, world_mark)
+		 VALUES ($1, $2, $3, $4, 7, 'inactive_15d', 'present', $5, $6, $7)`,
+		"bk-"+suffix(t), name, first.ID, "/archives/"+name+"-old.tar.gz", reapedAt, reapedAt.Add(90*reaper.Day), worldMark(t, st, name)); err != nil {
 		t.Fatalf("seed the old archive: %v", err)
 	}
 	if err := st.ReleaseWorld(ctx, name, reapedAt, func(string) error { return nil }); err != nil {
@@ -113,8 +134,7 @@ func TestReclaimRestartsReaperClock(t *testing.T) {
 	if w3.Valid || w1.Valid {
 		t.Fatalf("warnings survived the claim: 3d=%v 1d=%v", w3, w1)
 	}
-	// The previous owner's archive is not this owner's world, whatever since says.
-	if f, ok, err := st.FreshBackup(ctx, name, reapedAt.Add(-30*reaper.Day)); err != nil || ok {
+	if f, ok, err := st.FreshBackup(ctx, name, worldMark(t, st, name)); err != nil || ok {
 		t.Fatalf("FreshBackup = (%+v, %v, %v): the old archive counted as the new world's", f, ok, err)
 	}
 
@@ -165,7 +185,7 @@ func TestIdleWorldAndBackupsSurviveTimeNobodyCouldUse(t *testing.T) {
 	mustExec(t, `UPDATE servers SET last_active_at = $2, claimed_at = $2 WHERE name = $1`, name, start.Add(-40*reaper.Day))
 	mustExec(t, `INSERT INTO world_backups (id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, 7, 'manual', 'present', $5, $6)`,
-		backupID, name, owner.ID, "/archives/"+backupID+".tar.gz", start.Add(-20*reaper.Day), start.Add(10*reaper.Day))
+		backupID, name, owner.ID, "/archives/"+backupID+".tar.gz", start.Add(-20*reaper.Day), start.Add(10*reaper.Day+12*time.Hour))
 
 	now, unsynced := start, false
 	cl := &reclaimCluster{name: name}
@@ -182,9 +202,12 @@ func TestIdleWorldAndBackupsSurviveTimeNobodyCouldUse(t *testing.T) {
 		{day: 3, why: "the notice period is still running"},
 		{day: 33, unsynced: true, why: "the host was off for a month"},
 		{day: 35, unsynced: true, why: "the clock has not been synchronized since the return"},
-		{day: 36, backupGone: true, why: "backups expire again a day after that; the world has a new notice period"},
-		{day: 38, backupGone: true, why: "the new notice period is still running"},
-		{day: 40, worldGone: true, backupGone: true, why: "the notice period after the return is over"},
+		{day: 36, why: "the hold ends, and the backup gets back the seven and a half days it had left at the last run before it"},
+		{day: 38, why: "the new notice period is still running"},
+		{day: 40, worldGone: true, why: "the notice period after the return is over"},
+		{day: 42, worldGone: true, why: "the backup still has a day and a half left"},
+		{day: 43, worldGone: true, why: "the backup still has half a day left"},
+		{day: 44, worldGone: true, backupGone: true, why: "the retention the backup had left is over"},
 	} {
 		now, r.Cfg.KeepIdle, unsynced = start.Add(step.day*reaper.Day), step.teamMode, step.unsynced
 		if _, err := r.RunOnce(ctx); err != nil {
@@ -228,14 +251,14 @@ func TestPlayerListEditOutdatesTheReaperArchive(t *testing.T) {
 			}
 			if err := st.InsertBackup(ctx, reaper.BackupRecord{
 				ID: "bk-" + name, ServerName: name, BackupRef: "/archives/" + name + ".tar.gz", SizeBytes: 10,
-				Reason: "released", TakenAt: now.Add(-time.Hour), ExpiresAt: now.Add(90 * reaper.Day),
+				Reason: "released", TakenAt: now.Add(-time.Hour), ExpiresAt: now.Add(90 * reaper.Day), WorldMark: worldMark(t, st, name),
 			}); err != nil {
 				t.Fatalf("InsertBackup: %v", err)
 			}
 			if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: action, ServerName: name}); err != nil {
 				t.Fatalf("Audit: %v", err)
 			}
-			if _, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || ok != current {
+			if _, ok, err := st.FreshBackup(ctx, name, worldMark(t, st, name)); err != nil || ok != current {
 				t.Fatalf("FreshBackup = (%v, %v); want %v", ok, err, current)
 			}
 		})
@@ -254,11 +277,12 @@ func TestBackupReadBack(t *testing.T) {
 	now := time.Now()
 	sfx := suffix(t)
 	older, newer := "bk-old-"+sfx, "bk-new-"+sfx
+	mark := worldMark(t, st, name)
 	for _, r := range []reaper.BackupRecord{
 		{ID: older, ServerName: name, BackupRef: "/archives/" + older + ".tar.gz", SizeBytes: 10,
-			Reason: "inactive_15d", ExpiresAt: now.Add(90 * reaper.Day), SHA256: "aa", SkippedEntries: 2},
+			Reason: "inactive_15d", ExpiresAt: now.Add(90 * reaper.Day), SHA256: "aa", SkippedEntries: 2, WorldMark: mark},
 		{ID: newer, ServerName: name, BackupRef: "/archives/" + newer + ".tar.gz", SizeBytes: 10,
-			Reason: "inactive_15d", ExpiresAt: now.Add(90 * reaper.Day)},
+			Reason: "inactive_15d", ExpiresAt: now.Add(90 * reaper.Day), WorldMark: mark},
 	} {
 		if err := st.InsertBackup(ctx, r); err != nil {
 			t.Fatalf("InsertBackup %s: %v", r.ID, err)
@@ -270,7 +294,7 @@ func TestBackupReadBack(t *testing.T) {
 		t.Fatalf("age backups: %v", err)
 	}
 
-	if f, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || !ok || f.ID != newer || f.SHA256 != "" {
+	if f, ok, err := st.FreshBackup(ctx, name, mark); err != nil || !ok || f.ID != newer || f.SHA256 != "" {
 		t.Fatalf("FreshBackup = (%+v, %v, %v); want %s with no digest yet", f, ok, err, newer)
 	}
 
@@ -318,13 +342,13 @@ func TestBackupReadBack(t *testing.T) {
 	if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: "file.download", ServerName: name}); err != nil {
 		t.Fatalf("Audit: %v", err)
 	}
-	if f, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || !ok || f.ID != older || f.SHA256 != "aa" {
+	if f, ok, err := st.FreshBackup(ctx, name, worldMark(t, st, name)); err != nil || !ok || f.ID != older || f.SHA256 != "aa" {
 		t.Fatalf("FreshBackup after corruption = (%+v, %v, %v); want the intact %s", f, ok, err, older)
 	}
 	if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: "file.write", ServerName: name + ":world/level.dat"}); err != nil {
 		t.Fatalf("Audit: %v", err)
 	}
-	if f, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || ok {
+	if f, ok, err := st.FreshBackup(ctx, name, worldMark(t, st, name)); err != nil || ok {
 		t.Fatalf("FreshBackup = (%+v, %v, %v): an archive older than a file edit counted as the current world", f, ok, err)
 	}
 	if got := due(now.Add(reaper.Day)); len(got) != 1 || got[older] == "" {
@@ -491,15 +515,24 @@ func TestLongerRetentionKeepsExistingBackupsLonger(t *testing.T) {
 	released, manual := "bk-rel-"+sfx, "bk-man-"+sfx
 	seed(released, reaper.ReasonReleased, 30*reaper.Day)
 	seed(manual, "manual", 30*reaper.Day)
+	const forgetPolicy = `DELETE FROM platform_settings WHERE key = $1`
+	mustExec(t, forgetPolicy, archivepolicy.Key)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM world_backups WHERE id IN ($1, $2)`, released, manual)
+		_, _ = db.ExecContext(context.Background(), forgetPolicy, archivepolicy.Key)
 	})
 
-	if err := repo.ExtendBackupRetention(ctx, map[string]time.Duration{
+	change := api.SettingChange{Key: archivepolicy.Key, Value: []byte("null")}
+	if err := repo.SetArchivePolicy(ctx, change, map[string]time.Duration{
 		reaper.ReasonReleased: 365 * reaper.Day,
 		"manual":              7 * reaper.Day,
 	}); err != nil {
-		t.Fatalf("ExtendBackupRetention: %v", err)
+		t.Fatalf("SetArchivePolicy: %v", err)
+	}
+	if err := repo.SetArchivePolicy(ctx, change, map[string]time.Duration{
+		reaper.ReasonReleased: 730 * reaper.Day,
+	}); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("SetArchivePolicy after another change = %v, want ErrConflict", err)
 	}
 	expiry := func(id string) time.Time {
 		t.Helper()
@@ -510,7 +543,7 @@ func TestLongerRetentionKeepsExistingBackupsLonger(t *testing.T) {
 		return at.UTC()
 	}
 	if got, want := expiry(released), created.Add(365*reaper.Day); !got.Equal(want) {
-		t.Fatalf("released archive expires %s, want %s after the retention was raised", got, want)
+		t.Fatalf("released archive expires %s, want %s: the accepted change alone counts", got, want)
 	}
 	if got, want := expiry(manual), created.Add(30*reaper.Day); !got.Equal(want) {
 		t.Fatalf("manual backup expires %s, want %s: shorter retention must not cut a kept backup short", got, want)

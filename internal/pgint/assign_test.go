@@ -44,7 +44,7 @@ func TestOwnershipChangesKeepSettingsUntilRelease(t *testing.T) {
 	}
 
 	helper := newUser(t, "user", "keep-helper")
-	if _, err := repo.UpsertServerCollaborator(ctx, name, helper.ID, api.CollabRoleManager, to.ID); err != nil {
+	if _, err := repo.UpsertServerCollaborator(ctx, name, to.ID, helper.ID, api.CollabRoleManager, to.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := reaper.NewPGStore(db).ReleaseWorld(ctx, name, time.Now(), func(string) error { return nil }); err != nil {
@@ -58,6 +58,28 @@ func TestOwnershipChangesKeepSettingsUntilRelease(t *testing.T) {
 	}
 	if tags, allowed := settings(); len(tags) != 0 || allowed {
 		t.Fatalf("after release and claim tags=%v allowlisted=%v; want the former owner's settings gone", tags, allowed)
+	}
+}
+
+func TestCPUQuotaRefusesTheAssignmentOfAServerWithoutACPULimit(t *testing.T) {
+	ctx := context.Background()
+	capped := newUser(t, "user", "acpu-cap")
+	name := "acpu-" + suffix(t)
+	size := api.ResourceSpec{MemoryMB: 1024, StorageMB: 1}
+	seedSized(t, name, "", size)
+	cores := 2000
+	if _, err := repo.SetQuotas(ctx, capped.ID, api.QuotaInput{MaxCPUMilli: &cores}, "pgint"); err != nil {
+		t.Fatalf("SetQuotas: %v", err)
+	}
+	want := []api.QuotaExcess{{Resource: "cpu_milli", Limit: 2000, Unlimited: true}}
+	if _, over, err := repo.AssignServer(ctx, name, capped.ID, nil, size, false); !errors.Is(err, api.ErrQuotaExceeded) || !slices.Equal(over, want) {
+		t.Fatalf("assignment under a CPU quota = %+v, %v; want %+v and ErrQuotaExceeded", over, err, want)
+	}
+	if owner := serverOwner(t, name); owner != "" {
+		t.Fatalf("the refused assignment made %q the owner", owner)
+	}
+	if _, _, err := repo.AssignServer(ctx, name, capped.ID, nil, size, true); err != nil || serverOwner(t, name) != capped.ID {
+		t.Fatalf("assignment above the quota by choice = %v, owner %q", err, serverOwner(t, name))
 	}
 }
 

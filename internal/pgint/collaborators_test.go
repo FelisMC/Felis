@@ -37,7 +37,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatalf("AssignServer(open): %v", err)
 	}
 
-	if _, err := repo.RequestRetire(ctx, protSrv, false, false); err != nil {
+	if _, err := repo.RequestRetire(ctx, protSrv, srvOwner.ID, false, false); err != nil {
 		t.Fatalf("RequestRetire: %v", err)
 	}
 	next := time.Now().Add(time.Hour)
@@ -67,19 +67,19 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatalf("SetServerProtected(missing) = %v, want ErrNotFound", err)
 	}
 
-	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, opUser.ID, api.CollabRoleOperator, owner.ID); err != nil {
+	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, srvOwner.ID, opUser.ID, api.CollabRoleOperator, owner.ID); err != nil {
 		t.Fatalf("UpsertServerCollaborator(opUser): %v", err)
 	}
-	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, mgrUser.ID, api.CollabRoleManager, owner.ID); err != nil {
+	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, srvOwner.ID, mgrUser.ID, api.CollabRoleManager, owner.ID); err != nil {
 		t.Fatalf("UpsertServerCollaborator(mgrUser): %v", err)
 	}
-	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, opUser.ID, api.CollabRoleManager, owner.ID); err != nil {
+	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, srvOwner.ID, opUser.ID, api.CollabRoleManager, owner.ID); err != nil {
 		t.Fatalf("UpsertServerCollaborator(upgrade): %v", err)
 	}
 	if role, err := repo.UserCollaboratorRole(ctx, protSrv, opUser.ID); err != nil || role != api.CollabRoleManager {
 		t.Fatalf("UserCollaboratorRole = %q, %v; want manager", role, err)
 	}
-	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, opUser.ID, api.CollabRoleOperator, owner.ID); err != nil {
+	if _, err := repo.UpsertServerCollaborator(ctx, protSrv, srvOwner.ID, opUser.ID, api.CollabRoleOperator, owner.ID); err != nil {
 		t.Fatalf("UpsertServerCollaborator(downgrade): %v", err)
 	}
 
@@ -104,20 +104,20 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	for _, c := range matched {
 		got[c.ID] = true
 	}
-	if !got[admin.ID] || !got[srvOwner.ID] || got[opUser.ID] || got[mgrUser.ID] || got[owner.ID] || len(got) != 2 {
-		t.Fatalf("CollaboratorCandidates(%q) = %+v; want only the unassigned admin and the server's owner", sfx, matched)
+	if !got[admin.ID] || len(got) != 1 {
+		t.Fatalf("CollaboratorCandidates(%q) = %+v; want only the unassigned admin", sfx, matched)
 	}
 	if literal, err := repo.CollaboratorCandidates(ctx, protSrv, "pa_"+sfx, 200); err != nil || len(literal) != 0 {
 		t.Fatalf("CollaboratorCandidates(pa_) = %+v, %v; an underscore must match only itself", literal, err)
 	}
 	addr := "hidden-" + sfx + "@candidate.test"
-	if err := repo.ChangeOwnEmail(ctx, srvOwner.ID, addr, api.SignInSupport{}); err != nil {
+	if _, err := repo.ChangeOwnEmail(ctx, srvOwner.ID, addr, api.SignInSupport{}, api.KeptAccess{}); err != nil {
 		t.Fatalf("ChangeOwnEmail: %v", err)
 	}
-	if part, err := repo.CollaboratorCandidates(ctx, protSrv, "@candidate.test", 200); err != nil || len(part) != 0 {
+	if part, err := repo.CollaboratorCandidates(ctx, openSrv, "@candidate.test", 200); err != nil || len(part) != 0 {
 		t.Fatalf("CollaboratorCandidates(part of an email) = %+v, %v; want none", part, err)
 	}
-	if whole, err := repo.CollaboratorCandidates(ctx, protSrv, strings.ToUpper(addr), 200); err != nil || len(whole) != 1 || whole[0].ID != srvOwner.ID {
+	if whole, err := repo.CollaboratorCandidates(ctx, openSrv, strings.ToUpper(addr), 200); err != nil || len(whole) != 1 || whole[0].ID != srvOwner.ID {
 		t.Fatalf("CollaboratorCandidates(complete email) = %+v, %v; want its account", whole, err)
 	}
 
@@ -153,7 +153,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	if ok, err := repo.ClaimServer(ctx, freeProt, mgrUser.ID); err == nil || ok || !strings.Contains(err.Error(), "protected") {
 		t.Fatalf("ClaimServer(protected) = %v, %v; want a refusal that names the protection", ok, err)
 	}
-	if _, err := repo.RequestRetire(ctx, protSrv, false, false); !errors.Is(err, api.ErrConflict) {
+	if _, err := repo.RequestRetire(ctx, protSrv, srvOwner.ID, false, false); !errors.Is(err, api.ErrConflict) {
 		t.Fatalf("RequestRetire after the server became protected = %v, want ErrConflict", err)
 	}
 
@@ -235,7 +235,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatalf("AssignServer left %d collaborators, want 0", len(list))
 	}
 
-	if _, err := repo.UpsertServerCollaborator(ctx, freeProt, opUser.ID, api.CollabRoleOperator, owner.ID); err != nil {
+	if _, err := repo.UpsertServerCollaborator(ctx, freeProt, "", opUser.ID, api.CollabRoleOperator, owner.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.SetServerProtected(ctx, freeProt, false, owner.ID); err != nil {
@@ -246,5 +246,36 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	}
 	if list, err := repo.ServerCollaborators(ctx, freeProt); err != nil || len(list) != 0 {
 		t.Fatalf("ClaimServer left %d collaborators, want 0", len(list))
+	}
+}
+
+func TestCollaboratorOfTheFormerOwnerIsRefusedAfterAHandover(t *testing.T) {
+	ctx := context.Background()
+	from, to, friend := newUser(t, "user", "hand-from"), newUser(t, "user", "hand-to"), newUser(t, "user", "hand-friend")
+	name := "hand-" + suffix(t)
+	seedOwnedServer(t, name, from.ID, false)
+
+	handover, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handover.Rollback()
+	if _, err := handover.Exec(`UPDATE servers SET owner_id = $2 WHERE name = $1`, name, to.ID); err != nil {
+		t.Fatal(err)
+	}
+	added := make(chan error, 1)
+	go func() {
+		_, err := repo.UpsertServerCollaborator(ctx, name, from.ID, friend.ID, api.CollabRoleManager, from.ID)
+		added <- err
+	}()
+	waitForLockWait(t, "SELECT COALESCE(owner_id, '') FROM servers")
+	if err := handover.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-added; !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("adding a collaborator behind the handover = %v, want ErrConflict", err)
+	}
+	if list, err := repo.ServerCollaborators(ctx, name); err != nil || len(list) != 0 {
+		t.Fatalf("collaborators of the new owner's server = %+v, %v; want none", list, err)
 	}
 }
