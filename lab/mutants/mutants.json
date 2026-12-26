@@ -176,8 +176,8 @@
     "package": "internal/api",
     "test": "TestSchedulesOfOneServerTakeTurns",
     "file": "internal/api/schedulerunner.go",
-    "old": "\t\tif busy {",
-    "new": "\t\tif busy && false {"
+    "old": "if len(others) == 0 {",
+    "new": "if len(others) >= 0 {"
   },
   {
     "name": "scheduled backup stops the server when the world is busy",
@@ -239,7 +239,7 @@
     "package": "internal/fileedit",
     "test": "TestScanFindsTheFolderOfADeadOperationForTheSweep",
     "file": "internal/fileedit/diskusage.go",
-    "old": "if s.started.Sub(time.Unix(stat.Mtim.Unix())) <= stagingMaxAge || len(s.leftovers)",
+    "old": "if !s.outlived(stat) || len(s.leftovers)",
     "new": "if len(s.leftovers)"
   },
   {
@@ -1661,8 +1661,8 @@
     "package": "internal/api",
     "test": "TestSettleLiveBackupDropsATornCopy",
     "file": "internal/api/livebackup.go",
-    "old": "case f.Job != \"\" && !samePod && !p.Released:",
-    "new": "case f.Job != \"\" && !samePod && !p.Released && !p.StagingDone:"
+    "old": "case f.Job != \"\" && !samePod && !confirmed:",
+    "new": "case f.Job != \"\" && !samePod && !confirmed && !p.StagingDone:"
   },
   {
     "name": "TestReapFinishesInterruptedReap in reaper.go",
@@ -1742,8 +1742,8 @@
     "package": "internal/api",
     "test": "TestOperatorConsoleCannotGrantPermissions",
     "file": "internal/api/handlers_console.go",
-    "old": "return escapedText.MatchString(line) || slices",
-    "new": "return slices"
+    "old": "return !clickCommand.MatchString(line) && !escapedText.MatchString(line)",
+    "new": "return !clickCommand.MatchString(line)"
   },
   {
     "name": "TestOperatorConsoleCannotGrantPermissions in handlers_console.go (2)",
@@ -1958,8 +1958,8 @@
     "package": "internal/api",
     "test": "TestThirdPartyPlayersNeverShareAnInGameName",
     "file": "internal/api/handlers_hasjoined.go",
-    "old": "if len(sources) > 1 && hasSourcePrefix(sources, name) {",
-    "new": "if len(sources) > 99 && hasSourcePrefix(sources, name) {"
+    "old": "if len(sources) < 2 || !hasSourcePrefix(sources, name) {",
+    "new": "if len(sources) < 99 || !hasSourcePrefix(sources, name) {"
   },
   {
     "name": "TestThirdPartyNameStaysWithItsFirstPlayer in pg_links.go",
@@ -2246,8 +2246,8 @@
     "package": "internal/api",
     "test": "TestSchedulesOfOneServerTakeTurns",
     "file": "internal/api/schedulerunner.go",
-    "old": "if step.Type != StepCommand {\n\t\tbusy, err := a.Schedules.OtherRunWorking",
-    "new": "if step.Type == StepCommand {\n\t\tbusy, err := a.Schedules.OtherRunWorking"
+    "old": "if step.Type != StepCommand {\n\t\tif waiting, err := a.awaitOtherRuns",
+    "new": "if step.Type == StepCommand {\n\t\tif waiting, err := a.awaitOtherRuns"
   },
   {
     "name": "TestAServerStoppedDuringItsBackupAttemptStaysStopped in schedulerunner.go",
@@ -2291,7 +2291,7 @@
     "package": "internal/api",
     "test": "TestBanReplacesATemporaryBan",
     "file": "internal/api/access_lists.go",
-    "old": "if old, listed := l.find(p.UUID); listed && (old.Expires == \"\" || old.Expires == neverExpires) {",
+    "old": "if old, listed := l.find(p.UUID); listed && !old.temporary() {",
     "new": "if _, listed := l.find(p.UUID); listed {"
   },
   {
@@ -2588,8 +2588,8 @@
     "package": "internal/maintenance",
     "test": "TestBackupHoldsTheWorldOnlyWhileItReadsIt",
     "file": "internal/maintenance/maintenance.go",
-    "old": "if j.Labels[LabelWorldCopied] == \"true\" {",
-    "new": "if j.Labels[LabelWorldCopied] == \"never\" {"
+    "old": "if copied == \"true\" || copied == WorldCopyUnconfirmed && JobFinished(j) {",
+    "new": "if copied == \"never\" {"
   },
   {
     "name": "TestFailoverReportsTheArchiveItCannotRestore in manager.go",
@@ -2615,8 +2615,8 @@
     "package": "internal/api",
     "test": "TestSettleLiveBackupNeedsAnAnswerAfterTheCopy",
     "file": "internal/api/livebackup.go",
-    "old": "\tif samePod {",
-    "new": "\tif samePod && !p.StagingDone {"
+    "old": "if samePod && !confirmed {",
+    "new": "if samePod && !confirmed && !p.StagingDone {"
   },
   {
     "name": "TestTornUploadIsWithdrawnOnceItIsRecorded in livebackup.go",
@@ -2651,8 +2651,8 @@
     "package": "internal/backupjob",
     "test": "TestLiveBackupRecordsUnderTheIDItIsWithdrawnBy",
     "file": "internal/backupjob/jobspec.go",
-    "old": "args = append(args, \"--id\", BackupID(p.JobName))",
-    "new": "args = append(args, \"--id\", p.JobName)"
+    "old": "args = append(args, \"--id\", BackupID(p.JobName), \"--await-confirmation\")",
+    "new": "args = append(args, \"--id\", p.JobName, \"--await-confirmation\")"
   },
   {
     "name": "TestTarLocalArchiveStopsAtTheReserve in tarlocal.go",
@@ -2849,8 +2849,8 @@
     "package": "internal/api",
     "test": "TestSettleLiveBackupNeedsAnAnswerAfterTheCopy",
     "file": "internal/api/livebackup.go",
-    "old": "if samePod {",
-    "new": "if samePod && !p.StagingDone {"
+    "old": "reply, err := a.Console.RunCommand(on, f.Server, command)\n\tif err != nil {\n\t\treturn false, err",
+    "new": "reply, err := a.Console.RunCommand(on, f.Server, command)\n\tif err != nil {\n\t\treturn true, nil"
   },
   {
     "name": "TestSettleLiveBackupDropsACopyMadeWhileTheGameSaved in livebackup.go",
@@ -3092,8 +3092,8 @@
     "package": "internal/offsite",
     "test": "TestForBundleHoldsWhatItsDatabaseLists",
     "file": "internal/offsite/index.go",
-    "old": "versions[inForce(versions, taken):]",
-    "new": "versions[len(versions)-1:]"
+    "old": "from := inForce(versions, taken)",
+    "new": "from := len(versions) - 1"
   },
   {
     "name": "TestLeaseKeepsItsIDBeforeTheBucketNamesIt in writer.go",
@@ -3299,8 +3299,8 @@
     "package": "cmd/felis",
     "test": "TestAdmissionTunnelPolicyOfAnEarlierReleaseAdmitsTheBackupJobsAfterTheUpgrade",
     "file": "cmd/felis/incluster_control.go",
-    "old": "\tstored.Spec = want",
-    "new": "\t_ = want"
+    "old": "\t\treturn nil\n\t}\n\tstored.Spec = want",
+    "new": "\t\treturn nil\n\t}\n\t_ = want"
   },
   {
     "name": "TestARollbackKeepsTheAccessMethodAndBackupTimeOfThePanel in incluster_rollback.go (2)",
@@ -3425,8 +3425,8 @@
     "package": "internal/fileedit",
     "test": "TestUploadsDoNotFillTheRoomOtherOperationsTook",
     "file": "internal/fileedit/growth.go",
-    "old": "return new(*left - grown - e.grown.since(server, sampledAt)), sampledAt",
-    "new": "return new(*left - grown), sampledAt"
+    "old": "return new(*sample.Left - grown - e.grown.since(server, sample.At)), sample.At",
+    "new": "return new(*sample.Left - grown), sample.At"
   },
   {
     "name": "TestADeletionReportedAsFailedDoesNotRunLater in k8sjobs.go",
@@ -3571,5 +3571,581 @@
     "file": "cmd/felis/gamesettings.go",
     "old": "len(bytes.Trim(content, blankBytes)) > 0",
     "new": "len(bytes.Trim(content, blankBytes)) < 0"
+  },
+  {
+    "name": "TestPlayerKeepsAPrefixedLookingNameWhenASourceIsAdded in handlers_hasjoined.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestPlayerKeepsAPrefixedLookingNameWhenASourceIsAdded",
+    "file": "internal/api/handlers_hasjoined.go",
+    "old": "return !held, err",
+    "new": "return held || true, err"
+  },
+  {
+    "name": "TestPlayerKeepsAPrefixedLookingNameWhenASourceIsAdded in handlers_hasjoined.go (2)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestPlayerKeepsAPrefixedLookingNameWhenASourceIsAdded",
+    "file": "internal/api/handlers_hasjoined.go",
+    "old": "if err != nil {\n\t\treturn \"\", err\n\t}\n\ttaken, known := true, true",
+    "new": "if err != nil && ctx.Err() != nil {\n\t\treturn \"\", err\n\t}\n\ttaken, known := true, true"
+  },
+  {
+    "name": "TestThirdPartyNameStaysWithItsFirstPlayer in pg_links.go (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestThirdPartyNameStaysWithItsFirstPlayer",
+    "file": "internal/api/pg_links.go",
+    "old": "WHERE mc_uuid = $1 AND lower(game_name) = lower($2))",
+    "new": "WHERE mc_uuid = $1 AND lower(game_name) = lower($2) AND decided_at = (SELECT max(decided_at) FROM third_party_names WHERE mc_uuid = $1))"
+  },
+  {
+    "name": "TestCleanupWaitsForARunningRebuild in incluster_offsite.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestCleanupWaitsForARunningRebuild",
+    "file": "cmd/felis/incluster_offsite.go",
+    "old": "const longestRebuild = 48 * time.Hour",
+    "new": "const longestRebuild = 24 * time.Hour"
+  },
+  {
+    "name": "TestCleanupWaitsForARunningRebuild in reaper.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestCleanupWaitsForARunningRebuild",
+    "file": "cmd/felis/reaper.go",
+    "old": "> longestRebuild+time.Hour {",
+    "new": "> 4*longestRebuild {"
+  },
+  {
+    "name": "TestAuditEntryWithALostAnswerIsStoredOnce in audit.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAuditEntryWithALostAnswerIsStoredOnce",
+    "file": "internal/api/audit.go",
+    "old": "insertAudit(context.Background(), a.Repo.AuditOnce, e)",
+    "new": "insertAudit(context.Background(), a.Repo.Audit, e)"
+  },
+  {
+    "name": "TestRepeatedAuditInsertKeepsEveryActionOfARequest in pg_audit.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestRepeatedAuditInsertKeepsEveryActionOfARequest",
+    "file": "internal/api/pg_audit.go",
+    "old": "IS NOT DISTINCT FROM",
+    "new": "="
+  },
+  {
+    "name": "TestAnUploadThatEndsKeepsARunningOneOfTheSameSubmission in s3store.go",
+    "kind": "go",
+    "package": "internal/submit",
+    "test": "TestAnUploadThatEndsKeepsARunningOneOfTheSameSubmission",
+    "file": "internal/submit/s3store.go",
+    "old": "if running.n == 0 {",
+    "new": "if running.n >= 0 {"
+  },
+  {
+    "name": "TestSyncImagesReplacesADamagedIndexAndKeepsItsObjects in index.go",
+    "kind": "go",
+    "package": "internal/offsite",
+    "test": "TestSyncImagesReplacesADamagedIndexAndKeepsItsObjects",
+    "file": "internal/offsite/index.go",
+    "old": "may name any object: %v\", k.name, v, err)\n\t\t\treturn 0",
+    "new": "may name any object: %v\", k.name, v, err)\n\t\t\tcontinue"
+  },
+  {
+    "name": "TestSyncImagesReplacesADamagedIndexAndKeepsItsObjects in images.go",
+    "kind": "go",
+    "package": "internal/offsite",
+    "test": "TestSyncImagesReplacesADamagedIndexAndKeepsItsObjects",
+    "file": "internal/offsite/images.go",
+    "old": "damage != nil || !sameImages(prev, c.next)",
+    "new": "!sameImages(prev, c.next)"
+  },
+  {
+    "name": "TestSyncImagesReplacesADamagedIndexAndKeepsItsObjects in index.go (2)",
+    "kind": "go",
+    "package": "internal/offsite",
+    "test": "TestSyncImagesReplacesADamagedIndexAndKeepsItsObjects",
+    "file": "internal/offsite/index.go",
+    "old": "for ; from > 0; from-- {",
+    "new": "for ; from > len(versions); from-- {"
+  },
+  {
+    "name": "TestSyncChangesNoIndexThatAnotherKeySealed in keymark.go",
+    "kind": "go",
+    "package": "internal/offsite",
+    "test": "TestSyncChangesNoIndexThatAnotherKeySealed",
+    "file": "internal/offsite/keymark.go",
+    "old": "rc.Close()\n\t\tif errors.Is(err, errOpened) {\n\t\t\treturn true",
+    "new": "rc.Close()\n\t\tif err != nil {\n\t\t\treturn true"
+  },
+  {
+    "name": "TestSyncUploadsReplacesTheOnlyIndexOnceDamaged in index.go",
+    "kind": "go",
+    "package": "internal/offsite",
+    "test": "TestSyncUploadsReplacesTheOnlyIndexOnceDamaged",
+    "file": "internal/offsite/index.go",
+    "old": "len(objs) == 0 || opensAny(",
+    "new": "len(objs) > 0 && opensAny("
+  },
+  {
+    "name": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate in incluster_control.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate",
+    "file": "cmd/felis/incluster_control.go",
+    "old": "return errors.Join(c.refreshTunnelPolicy(ctx), c.refreshConnector(ctx))",
+    "new": "return c.refreshTunnelPolicy(ctx)"
+  },
+  {
+    "name": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate in incluster_control.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate",
+    "file": "cmd/felis/incluster_control.go",
+    "old": "return current.ReadinessProbe != nil && current.Image != platform.DefaultCloudflaredImage &&",
+    "new": "return current.Image != platform.DefaultCloudflaredImage &&"
+  },
+  {
+    "name": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate in incluster_control.go (3)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate",
+    "file": "cmd/felis/incluster_control.go",
+    "old": "sec.Data[platform.CloudflaredTokenKey] = tok",
+    "new": "sec.Data = map[string][]byte{platform.CloudflaredTokenKey: tok}"
+  },
+  {
+    "name": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate in incluster_control.go (4)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradeBringsThePanelsTunnelConnectorUpToDate",
+    "file": "cmd/felis/incluster_control.go",
+    "old": "want.Template.Annotations = stored.Spec.Template.Annotations\n",
+    "new": "\n"
+  },
+  {
+    "name": "TestATunnelConnectedInV010SurvivesAFailedChange in incluster_control.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestATunnelConnectedInV010SurvivesAFailedChange",
+    "file": "cmd/felis/incluster_control.go",
+    "old": "[]string{connectorTokenKey(connector), platform.CloudflaredTokenKey, formerTunnelTokenKey}",
+    "new": "[]string{platform.CloudflaredTokenKey}"
+  },
+  {
+    "name": "TestATunnelConnectedInV010SurvivesAFailedChange in incluster_control.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestATunnelConnectedInV010SurvivesAFailedChange",
+    "file": "cmd/felis/incluster_control.go",
+    "old": "case cfg.Auth.AccessJWTAud == \"\":",
+    "new": "case cfg.Auth.AccessJWTAud != \"\":"
+  },
+  {
+    "name": "TestATunnelConnectedInV010SurvivesAFailedChange in incluster_control.go (3)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestATunnelConnectedInV010SurvivesAFailedChange",
+    "file": "cmd/felis/incluster_control.go",
+    "old": "tok, err := c.servingTunnelToken(ctx, cfg)\n\tif err != nil {\n\t\treturn err\n\t}",
+    "new": "tok, err := c.servingTunnelToken(ctx, cfg)\n\tif err != nil {\n\t\ttok = []byte{}\n\t}"
+  },
+  {
+    "name": "TestOperatorConsoleCannotGrantPermissions in handlers_console.go (4)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOperatorConsoleCannotGrantPermissions",
+    "file": "internal/api/handlers_console.go",
+    "old": "if first == \"execute\" && oldExecute(fields) {",
+    "new": "if first == \"return\" && oldExecute(fields) {"
+  },
+  {
+    "name": "TestOperatorConsoleCannotGrantPermissions in handlers_console.go (5)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOperatorConsoleCannotGrantPermissions",
+    "file": "internal/api/handlers_console.go",
+    "old": "return fields[5] == \"summon\" || !executeSubcommands[fields[5]]",
+    "new": "return fields[5] == \"summon\""
+  },
+  {
+    "name": "TestOperatorConsoleCannotGrantPermissions in handlers_console.go (6)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOperatorConsoleCannotGrantPermissions",
+    "file": "internal/api/handlers_console.go",
+    "old": "if unfinishedText.MatchString(line) || assembledData.MatchString(line) {",
+    "new": "if unfinishedText.MatchString(line) {"
+  },
+  {
+    "name": "TestOperatorConsoleCannotGrantPermissions in handlers_console.go (7)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOperatorConsoleCannotGrantPermissions",
+    "file": "internal/api/handlers_console.go",
+    "old": "if unfinishedText.MatchString(line) || assembledData.MatchString(line) {",
+    "new": "if assembledData.MatchString(line) {"
+  },
+  {
+    "name": "TestRunningBanReplacesATemporaryBan in handlers_access_lists.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestRunningBanReplacesATemporaryBan",
+    "file": "internal/api/handlers_access_lists.go",
+    "old": "old, _ := list.find(edit.target.UUID); old.temporary() {",
+    "new": "old, _ := list.find(edit.target.UUID); !old.temporary() {"
+  },
+  {
+    "name": "TestRunningBanReplacesATemporaryBan in handlers_access_lists.go (2)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestRunningBanReplacesATemporaryBan",
+    "file": "internal/api/handlers_access_lists.go",
+    "old": "if commandChangedNothing(out) {\n\t\t\t\twriteError(w, r, errBanNeedsStop)",
+    "new": "if out == \"\" {\n\t\t\t\twriteError(w, r, errBanNeedsStop)"
+  },
+  {
+    "name": "TestServerRecordTellsAnAnnouncedIdleRemovalFromAStartedOne in pg_servers.go (3)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestServerRecordTellsAnAnnouncedIdleRemovalFromAStartedOne",
+    "file": "internal/api/pg_servers.go",
+    "old": "s.idle_notice_at, ` + removalStarted + `\n",
+    "new": "s.idle_notice_at, false\n"
+  },
+  {
+    "name": "TestDBRestoreOntoANewHostTakesTheWorldsOfTheLostHost in settle.sql",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreOntoANewHostTakesTheWorldsOfTheLostHost",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "jsonb_build_object('former_owner', '',",
+    "new": "jsonb_build_object('former_owner', e.value ->> 'former_owner',"
+  },
+  {
+    "name": "TestDBRestoreOntoANewHostTakesTheWorldsOfTheLostHost in settle.sql (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreOntoANewHostTakesTheWorldsOfTheLostHost",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "greatest((e.value ->> 'expires_at')::timestamptz, now() + interval '7 days')",
+    "new": "(e.value ->> 'expires_at')::timestamptz"
+  },
+  {
+    "name": "TestDBRestoreKnowsAnAdoptedServerAgain in settle.sql",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreKnowsAnAdoptedServerAgain",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "interval '-1 second' AND interval '1 minute'",
+    "new": "interval '0' AND interval '0'"
+  },
+  {
+    "name": "TestDBRestoreKnowsAnAdoptedServerAgain in settle.sql (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreKnowsAnAdoptedServerAgain",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "(e.value ->> 'owner_id' IS NULL AND (e.value ->> 'protected')::boolean",
+    "new": "((e.value ->> 'protected')::boolean"
+  },
+  {
+    "name": "TestDBRestoreKnowsAnAdoptedServerAgain in settle.sql (3)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreKnowsAnAdoptedServerAgain",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "' AND (l.created_at = s.created_at OR l.restored_at IS NOT NULL)'",
+    "new": "''"
+  },
+  {
+    "name": "TestDBRestoreOntoANewHostTellsLaterWorldRestoresApart in pg_backups.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreOntoANewHostTellsLaterWorldRestoresApart",
+    "file": "internal/api/pg_backups.go",
+    "old": "p.updated_at BETWEEN $3 AND now())",
+    "new": "p.updated_at > now())"
+  },
+  {
+    "name": "TestDBRestoreOntoANewHostTellsLaterWorldRestoresApart in pg_backups.go (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreOntoANewHostTellsLaterWorldRestoresApart",
+    "file": "internal/api/pg_backups.go",
+    "old": "s.restored_at BETWEEN p.updated_at AND now()",
+    "new": "s.restored_at < p.updated_at"
+  },
+  {
+    "name": "TestInternalRestoreRebuildsAWorld in handlers_backups.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestInternalRestoreRebuildsAWorld",
+    "file": "internal/api/handlers_backups.go",
+    "old": "if restored != \"\" {",
+    "new": "if restored == \"-\" {"
+  },
+  {
+    "name": "TestSlowPassesReachEveryServerAndKeepServingRunsInProgress in schedule_pass.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestSlowPassesReachEveryServerAndKeepServingRunsInProgress",
+    "file": "internal/api/schedule_pass.go",
+    "old": "passOrder(byServer(due), a.ticks.unreached)",
+    "new": "passOrder(byServer(due), nil)"
+  },
+  {
+    "name": "TestSlowPassesReachEveryServerAndKeepServingRunsInProgress in schedule_pass.go (2)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestSlowPassesReachEveryServerAndKeepServingRunsInProgress",
+    "file": "internal/api/schedule_pass.go",
+    "old": "if slices.ContainsFunc(tasks, (*DueSchedule).underWay) {",
+    "new": "if false {"
+  },
+  {
+    "name": "TestAnUnreachableClusterDoesNotCancelAScheduledBackup in schedulerunner.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAnUnreachableClusterDoesNotCancelAScheduledBackup",
+    "file": "internal/api/schedulerunner.go",
+    "old": "return a.retryLookup(ctx, s, pos, \"read the server\", err)",
+    "new": "return a.failRun(ctx, s, pos, \"could not read the server: \"+err.Error())"
+  },
+  {
+    "name": "TestARestartWithoutAnAnswerIsNotRepeated in schedule_restart.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestARestartWithoutAnAnswerIsNotRepeated",
+    "file": "internal/api/schedule_restart.go",
+    "old": "return a.failRun(ctx, s, pos, \"could not restart the server: \"+err.Error())",
+    "new": "return a.startHeldUp(ctx, s, pos, err)"
+  },
+  {
+    "name": "TestOnePassStartsOneLiveBackupPerNode in schedule_pass.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOnePassStartsOneLiveBackupPerNode",
+    "file": "internal/api/schedule_pass.go",
+    "old": "live && a.startingOn(node, server) {",
+    "new": "live && a.startingOn(node, server) && false {"
+  },
+  {
+    "name": "TestAWeeklyTaskGoesOnAfterAClockChangeSkippedItsHour in schedules.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAWeeklyTaskGoesOnAfterAClockChangeSkippedItsHour",
+    "file": "internal/api/schedules.go",
+    "old": "day <= d+8; day++",
+    "new": "day <= d+7; day++"
+  },
+  {
+    "name": "TestAWeeklyTaskGoesOnAfterAClockChangeSkippedItsHour in schedule_pass.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAWeeklyTaskGoesOnAfterAClockChangeSkippedItsHour",
+    "file": "internal/api/schedule_pass.go",
+    "old": "(s.NextRunAt != nil && !s.NextRunAt.After(*next))",
+    "new": "s.NextRunAt == nil || !s.NextRunAt.After(*next)"
+  },
+  {
+    "name": "TestOnlyATaskWithRunsLeftGetsItsMissingNextRun in pgschedules.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestOnlyATaskWithRunsLeftGetsItsMissingNextRun",
+    "file": "internal/api/pgschedules.go",
+    "old": "(s.next_run_at IS NULL AND NOT `+scheduleFinal+`))",
+    "new": "s.next_run_at IS NULL)"
+  },
+  {
+    "name": "TestOnlyATaskWithRunsLeftGetsItsMissingNextRun in pgschedules.go (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestOnlyATaskWithRunsLeftGetsItsMissingNextRun",
+    "file": "internal/api/pgschedules.go",
+    "old": "next_run_at IS NOT DISTINCT FROM $2::timestamptz",
+    "new": "next_run_at = $2::timestamptz"
+  },
+  {
+    "name": "TestAnUpgradedPaperImportsForwardingAndTheOwnersSettings in initforwarding.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradedPaperImportsForwardingAndTheOwnersSettings",
+    "file": "cmd/felis/initforwarding.go",
+    "old": "\t\treturn nil\n\t}\n\treturn writeLegacyPaperYML(dataDir, secret)",
+    "new": "\t\treturn nil\n\t}\n\treturn nil"
+  },
+  {
+    "name": "TestAnUpgradedPaperImportsForwardingAndTheOwnersSettings in initforwarding.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUpgradedPaperImportsForwardingAndTheOwnersSettings",
+    "file": "cmd/felis/initforwarding.go",
+    "old": "if err := yaml.Unmarshal(raw, &root, exactNumbers); err != nil {",
+    "new": "if err := yaml.Unmarshal(raw, &root); err != nil {"
+  },
+  {
+    "name": "TestOnlyABackupWaitsForABackupThatHasCopiedTheWorld in schedulerunner.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOnlyABackupWaitsForABackupThatHasCopiedTheWorld",
+    "file": "internal/api/schedulerunner.go",
+    "old": "return true, a.waitTurn(ctx, s, pos)\n\tcase err != nil && !errors.Is(err, ErrNotFound):",
+    "new": "return false, nil\n\tcase err != nil && !errors.Is(err, ErrNotFound):"
+  },
+  {
+    "name": "TestOnlyABackupWaitsForABackupThatHasCopiedTheWorld in schedulerunner.go (2)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOnlyABackupWaitsForABackupThatHasCopiedTheWorld",
+    "file": "internal/api/schedulerunner.go",
+    "old": "backsUp := backsUpWhileDown(s)",
+    "new": "backsUp := false && backsUpWhileDown(s)"
+  },
+  {
+    "name": "TestAStopWaitsForABackupThatStartsTheServerAgain in schedulerunner.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAStopWaitsForABackupThatStartsTheServerAgain",
+    "file": "internal/api/schedulerunner.go",
+    "old": "return s.RunState != phaseBackingUp || s.RunResume || startsAgain(&s)",
+    "new": "return s.RunState != phaseBackingUp"
+  },
+  {
+    "name": "TestAFormerOperatorStaysRemovedAfterTheListWasClearedOrDeleted in exec.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAFormerOperatorStaysRemovedAfterTheListWasClearedOrDeleted",
+    "file": "internal/fileedit/exec.go",
+    "old": "len(bytes.TrimSpace(content)) > 0 {\n\t\t\treturn res\n\t\t}\n\t\treturn forgetKeptSettings(r, name)",
+    "new": "len(bytes.TrimSpace(content)) > 0 {\n\t\t\treturn res\n\t\t}\n\t\treturn Result{}"
+  },
+  {
+    "name": "TestAFormerOperatorStaysRemovedAfterTheListWasClearedOrDeleted in exec.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAFormerOperatorStaysRemovedAfterTheListWasClearedOrDeleted",
+    "file": "internal/fileedit/exec.go",
+    "old": "if u.Size > 0 {\n\t\t\treturn Result{}\n\t\t}\n\t\treturn forgetKeptSettings(r, name)",
+    "new": "if u.Size > 0 {\n\t\t\treturn Result{}\n\t\t}\n\t\treturn Result{}"
+  },
+  {
+    "name": "TestAFormerOperatorStaysRemovedAfterTheListWasClearedOrDeleted in gamesettings.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAFormerOperatorStaysRemovedAfterTheListWasClearedOrDeleted",
+    "file": "cmd/felis/gamesettings.go",
+    "old": "root.RemoveAll(keptSettingsDir + \"/\" + name)",
+    "new": "root.RemoveAll(keptSettingsDir + \"/\" + name + \".x\")"
+  },
+  {
+    "name": "TestScansDuringOperationsCountEachByteOnce in growth.go",
+    "kind": "go",
+    "package": "internal/fileedit",
+    "test": "TestScansDuringOperationsCountEachByteOnce",
+    "file": "internal/fileedit/growth.go",
+    "old": "s.Staged[stagingSuffix(op.ID)]",
+    "new": "s.Staged[op.ID]"
+  },
+  {
+    "name": "TestSweepAfterAScanFinishesOnlyEndedDeletions in abandoned.go",
+    "kind": "go",
+    "package": "internal/fileedit",
+    "test": "TestSweepAfterAScanFinishesOnlyEndedDeletions",
+    "file": "internal/fileedit/abandoned.go",
+    "old": "if !podEnded(pods.Items[i]) {",
+    "new": "if podEnded(pods.Items[i]) {"
+  },
+  {
+    "name": "TestADeletionThatOutlastsItsRequestIsListed in k8sjobs.go",
+    "kind": "go",
+    "package": "internal/fileedit",
+    "test": "TestADeletionThatOutlastsItsRequestIsListed",
+    "file": "internal/fileedit/k8sjobs.go",
+    "old": "`\":\"true\"}}}`",
+    "new": "`\":\"false\"}}}`"
+  },
+  {
+    "name": "TestCopyOfARunningServerIsRecordedOnlyOnceConfirmed in manager.go",
+    "kind": "go",
+    "package": "internal/distributed",
+    "test": "TestCopyOfARunningServerIsRecordedOnlyOnceConfirmed",
+    "file": "internal/distributed/manager.go",
+    "old": "if jobSucceeded(j) && j.Labels[maintenance.LabelWorldCopied] == maintenance.WorldCopyUnconfirmed {",
+    "new": "if jobSucceeded(j) && j.Labels[maintenance.LabelWorldCopied] == \"\" {"
+  },
+  {
+    "name": "TestConfirmedCopyOutlastsAFailedWrite in livebackup.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestConfirmedCopyOutlastsAFailedWrite",
+    "file": "internal/api/livebackup.go",
+    "old": "confirmed := p.Released || p.Dropped == \"\" && a.copyConfirmed(f)",
+    "new": "confirmed := p.Released"
+  },
+  {
+    "name": "TestConfirmedCopyOutlastsAFailedWrite in livebackup.go (2)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestConfirmedCopyOutlastsAFailedWrite",
+    "file": "internal/api/livebackup.go",
+    "old": "if samePod && !confirmed {",
+    "new": "if samePod {"
+  },
+  {
+    "name": "TestSettleLiveBackupDropsACopyMadeWhileTheGameSaved in livebackup.go (2)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestSettleLiveBackupDropsACopyMadeWhileTheGameSaved",
+    "file": "internal/api/livebackup.go",
+    "old": "if !stayedOff && f.Job != \"\" && p.Dropped == \"\" {",
+    "new": "if !stayedOff && f.Job == \"\" && p.Dropped == \"\" {"
+  },
+  {
+    "name": "TestCopyOfARunningServerIsNotRecordedUnconfirmed in backup.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestCopyOfARunningServerIsNotRecordedUnconfirmed",
+    "file": "cmd/felis/backup.go",
+    "old": "if ok && err == nil {",
+    "new": "if ok || err == nil {"
+  },
+  {
+    "name": "TestOnlyTheBackupOfARunningServerAwaitsConfirmation in jobspec.go",
+    "kind": "go",
+    "package": "internal/backupjob",
+    "test": "TestOnlyTheBackupOfARunningServerAwaitsConfirmation",
+    "file": "internal/backupjob/jobspec.go",
+    "old": "if p.Live && p.JobName != \"\" {",
+    "new": "if p.JobName != \"\" {"
+  },
+  {
+    "name": "TestBackupHoldsTheWorldOnlyWhileItReadsIt in maintenance.go (2)",
+    "kind": "go",
+    "package": "internal/maintenance",
+    "test": "TestBackupHoldsTheWorldOnlyWhileItReadsIt",
+    "file": "internal/maintenance/maintenance.go",
+    "old": "if copied == \"true\" || copied == WorldCopyUnconfirmed && JobFinished(j) {",
+    "new": "if copied != \"\" {"
+  },
+  {
+    "name": "TestOnlyAConfirmedCopyReadsAsConfirmed in confirm.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestOnlyAConfirmedCopyReadsAsConfirmed",
+    "file": "internal/backupjob/confirm.go",
+    "old": "AND value ? $2)",
+    "new": "AND $2 <> '')"
+  },
+  {
+    "name": "TestJobsRoleRunsTheBackupAndReaperJobsAndReadsNoCredentials in confirm.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestJobsRoleRunsTheBackupAndReaperJobsAndReadsNoCredentials",
+    "file": "internal/backupjob/confirm.go",
+    "old": "AND value ? $2)",
+    "new": "AND value ? $2 AND updated_at IS NOT NULL)"
   }
 ]

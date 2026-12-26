@@ -280,6 +280,14 @@ def log_lacks(name, bad):
         sys.exit("\n".join(found[:5]))
 
 
+def operators(name, *players):
+    """ops.json names exactly these players."""
+    text = read(name, "ops.json").decode(errors="replace")
+    print(text)
+    if sorted(row["name"] for row in json.loads(text or "[]")) != sorted(players):
+        sys.exit(f"expected {players}")
+
+
 # Backups
 
 def archives(name):
@@ -1057,7 +1065,7 @@ def undo(name, player, kind, action, target, value="", world="", refusable=""):
 
 
 commands = {f.__name__: f for f in (
-    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, crashed_and_back, ended, folder, upload, log_has, log_lacks,
+    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, crashed_and_back, ended, folder, upload, log_has, log_lacks, operators,
     backup, restore, run, typed, mark, marked, answers, protocol, listed, enter, refused, chat_key, bungeecord, identity, change, ban_needs_stop, ban_in_game,
     grant, visible, undo, entries)}
 if __name__ == "__main__":

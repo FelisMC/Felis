@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # software IMAGE GROUP: every server software, version changes, player lists, Log4Shell and LuckPerms.
-# GROUP is one of paper vanilla fabric forge old change downgrade log4shell luckperms.
+# GROUP is one of paper vanilla fabric forge old change jump downgrade log4shell luckperms.
 image="$1" group="$2"
 h=host1
 port=25600
@@ -327,6 +327,28 @@ group_change() {
   check "Paper $newest stops" client down swap
   check "no stop or start on the way failed" client ended swap
   check "LabAnna kept her id" client identity swap LabAnna
+}
+
+# group_jump takes Paper over 1.19, which imports the paper.yml of older versions at its first start.
+group_jump() {
+  local older name
+  : > "$LAB/empty.json"
+  for older in 1.12.2 1.16.5; do
+    name="jump-${older//./-}"
+    say "Paper $older to 1.20.4"
+    must "create Paper $older" client make "$name" paper "$older" memory=3Gi || continue
+    started "$name" "Paper $older" || continue
+    check "LabAnna becomes an operator" client run "$name" 'op LabAnna'
+    check "Paper $older stops" client down "$name"
+    check "the operator list names her" client operators "$name" LabAnna
+    check "the operator list is replaced by an empty file" client upload "$name" ops.json "$LAB/empty.json"
+    becomes "$name" paper 1.20.4 || continue
+    check "LabAnna enters at the first start after the change" client enter "$name" LabAnna 765
+    check "the server knows her by the account's id" client identity "$name" LabAnna
+    check "Paper 1.20.4 stops" client down "$name"
+    check "the operator list is still empty" client operators "$name"
+    check "no stop or start on the way failed" client ended "$name"
+  done
 }
 
 group_downgrade() {
