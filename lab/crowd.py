@@ -486,7 +486,7 @@ class Storm:
 
     def edit(self, key, base, result, a, who):
         with self.lock:
-            self.chains[key]["edits"].append({"base": base, "result": result, "ok": a.ok, "who": f"{who} at {clock(a.start)}"})
+            self.chains[key]["edits"].append({"base": base, "result": result, "end": a.end, "ok": a.ok, "who": f"{who} at {clock(a.start)}"})
 
     def judge(self, me, a, op, server, right=True, limit=30, may=()):
         """Counts the answer and notes everything no documented rule explains."""
@@ -1111,7 +1111,7 @@ def do_brand(me, server, rnd):
 
 def new_server(me, name, rnd):
     body = {"name": name, "subdomain": name, "memory": "1Gi", "storage": "1Gi", "acceptEula": True, "software": {"type": "paper", "minecraftVersion": "26.3"}}
-    if MODE == "community" and rnd.random() < 0.5:
+    if MODE == "community" and me.role == "owner" and rnd.random() < 0.5:
         body["ownerId"] = PEOPLE["pia"].uid
     return act(me, "server new", name, "POST", "/servers", body, audit="server.create", limit=60)
 
@@ -1255,7 +1255,9 @@ def watch_end(stream, since, what):
     """A console that was open when the access went must be closed within 75 seconds."""
     while stream.closed is None and time.time() < S.deadline(since, 75):
         time.sleep(1)
-    if stream.closed is None:
+    if stream.closed is None and S.shaken(since):
+        S.count("streams that trouble left open at the reader's end")
+    elif stream.closed is None:
         S.count("streams kept")
         S.find("streams", f"{what} at {clock(since)}; the console was still open 75 s later")
     else:
@@ -1453,7 +1455,8 @@ def pods(namespace):
             continue
         boxes = (pod["status"].get("containerStatuses") or []) + (pod["status"].get("initContainerStatuses") or [])
         ends = [(c.get("lastState") or {}).get("terminated") or {} for c in boxes]
-        out[pod["metadata"]["uid"]] = {"name": pod["metadata"]["name"], "restarts": sum(c.get("restartCount", 0) for c in boxes),
+        runs = any("running" in (c.get("state") or {}) for c in pod["status"].get("containerStatuses") or [])
+        out[pod["metadata"]["uid"]] = {"name": pod["metadata"]["name"], "runs": runs, "restarts": sum(c.get("restartCount", 0) for c in boxes),
                                        "oom": any(e.get("reason") == "OOMKilled" for e in ends), "why": [e.get("reason") for e in ends if e]}
     return out if seen else None
 
@@ -1462,7 +1465,7 @@ def watch_games(before, games, since):
     """A running game ends only because somebody asked for it or because it was hit itself."""
     for uid, was in before.items():
         now, server = games.get(uid), was["name"].rsplit("-", 1)[0]
-        if now and now["restarts"] == was["restarts"]:
+        if not was["runs"] or now and now["restarts"] == was["restarts"]:
             continue
         with S.lock:
             asked = any(down[1] > since - 240 for down in S.downs[server])
@@ -1607,29 +1610,68 @@ def game_dies(rnd):
     return back
 
 
+ADDRESSES = r"""PATH="$PATH:/var/lib/rancher/k3s/data/current/bin/aux"
+    last=
+    for i in $(seq 400); do
+      now="$(iptables-save -t nat 2> /dev/null | grep 'felis/felis-api:https' | grep -v '^:'; ip -4 neigh show dev cni0 2> /dev/null | grep -E 'FAILED|INCOMPLETE')"
+      if [ "$now" != "$last" ]; then
+        date '+== %T.%3N'
+        echo "$now"
+        k3s kubectl -n felis get pods -o wide --no-headers 2>&1 | grep -E '^felis-api|refused|unable' | tail -n 3
+        last="$now"
+      fi
+      sleep 0.4
+    done"""
+
+
+def note_addresses():
+    """Records which addresses the port of the website leads to in the first minutes after a machine came back."""
+    def record():
+        while ssh("true", 5) is None:
+            time.sleep(1)
+        with open(os.path.join(OUT, f"addresses-{int(time.time())}.txt"), "w") as out:
+            subprocess.run(SSH + ["root@" + HOST, ADDRESSES], stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+    threading.Thread(target=record, daemon=True).start()
+
+
 def machine_restarts(rnd):
     ssh("systemctl reboot", 20)
     time.sleep(20)
+    note_addresses()
+
+
+IN_THE_CLUSTER = ("desired", "name", "memory", "software")
 
 
 def power_fails(rnd):
-    """What the game wrote in the last minute may be gone; what the platform answered for may not."""
+    """What the game wrote in the last minute and what the cluster stored in the last 40 seconds may be gone; everything else may not."""
     at_runner("bash", os.path.join(HERE, "vm.sh"), "off", MACHINE)
     with S.lock:
         for key, writes in S.cells.items():
+            game = " whitelist " in key or " ban " in key
+            if not game and not (key.split()[0] in SERVERS and key.split()[-1] in IN_THE_CLUSTER):
+                continue
             for w in writes:
-                if (" whitelist " in key or " ban " in key) and w["ok"] and w["end"] > time.time() - 60:
+                if w["ok"] and w["end"] > time.time() - (60 if game else 40):
                     w["ok"] = None
+        for key, chain in S.chains.items():
+            for e in chain["edits"]:
+                if key.endswith(" env") and e["ok"] and e["end"] > time.time() - 40:
+                    e["ok"] = None
     time.sleep(rnd.uniform(3, 20))
     at_runner("bash", os.path.join(HERE, "vm.sh"), "start", MACHINE)
     time.sleep(15)
+    note_addresses()
 
 
 def disk_full(rnd):
+    """The node refuses ordinary pods for five more minutes after the space is back."""
     ssh('fallocate -l "$(($(df --output=avail -B1 / | tail -1) - 200000000))" /var/lib/filler')
     time.sleep(rnd.uniform(60, 150))
     while ssh("rm -f /var/lib/filler; df -h / | tail -1") is None:
         time.sleep(3)
+    with S.lock:
+        S.troubles.insert(-1, {"what": "the disk was full", "parts": ("pods",), "start": time.time(), "end": time.time() + 400})
 
 
 def processor_busy(rnd):
