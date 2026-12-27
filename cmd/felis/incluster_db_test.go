@@ -5,9 +5,11 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -35,5 +37,31 @@ func TestADatabaseRestoreIsRefusedDuringAnOffsiteCopy(t *testing.T) {
 	}
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(restore), &batchv1.Job{}); !apierrors.IsNotFound(err) {
 		t.Errorf("the restore Job was created beside the copy: %v", err)
+	}
+}
+
+func TestADatabaseRestoreWaitsForTheControlPlaneToStop(t *testing.T) {
+	const ns = "felis"
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	for phase, stopped := range map[corev1.PodPhase]bool{
+		corev1.PodRunning: false, corev1.PodPending: false, corev1.PodUnknown: false,
+		corev1.PodFailed: true, corev1.PodSucceeded: true,
+	} {
+		t.Run(string(phase), func(t *testing.T) {
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "felis-api-1", Labels: map[string]string{
+					"app.kubernetes.io/name": "felis", "app.kubernetes.io/component": "api",
+				}},
+				Status: corev1.PodStatus{Phase: phase},
+			}).Build()
+			synctest.Test(t, func(t *testing.T) {
+				if err := waitControlPlaneStopped(t.Context(), cl, ns); (err == nil) != stopped {
+					t.Fatalf("a %s felis-api pod: %v, want the wait to end %v", phase, err, stopped)
+				}
+			})
+		})
 	}
 }

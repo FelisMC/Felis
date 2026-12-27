@@ -794,11 +794,15 @@ handle_node_peer() {
   fi
 }
 
+# Evicted pods stay listed after their Deployment is scaled to zero.
+UNFINISHED_PODS='status.phase!=Failed,status.phase!=Succeeded'
+
 # run_db_job runs the database backup Job's pod with the changes $2 under the name $1, shows its log, and fails unless it succeeds within $3 seconds.
 run_db_job() {
   local name="$1" pod="$2" deadline database manifest state=""
   deadline=$(( $(date +%s) + $3 ))
-  database="$($KUBECTL -n "$NS" get pods -l 'app.kubernetes.io/name=felis,app.kubernetes.io/component=postgres' -o name)" || return 1
+  database="$($KUBECTL -n "$NS" get pods -l 'app.kubernetes.io/name=felis,app.kubernetes.io/component=postgres' --field-selector="$UNFINISHED_PODS" \
+    -o 'jsonpath={.items[*].spec.nodeName}')" || return 1
   # Under controller high availability the pod must share the database's node, and a stopped database has none.
   [ -n "$database" ] || pod="{\"affinity\":{\"podAffinity\":null},${pod#\{}"
   manifest="$($KUBECTL -n "$NS" create job "$name" --from=cronjob/felis-db-backup --dry-run=client -o json \
@@ -822,12 +826,13 @@ run_db_job() {
   return 1
 }
 
-# wait_stopped waits until felis-api, felis-operator and felis-postgres have no pod left.
+# wait_stopped waits until every pod of felis-api, felis-operator and felis-postgres has ended.
 wait_stopped() {
   local deadline left
   deadline=$(( $(date +%s) + 300 ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    if left="$($KUBECTL -n "$NS" get pods -l 'app.kubernetes.io/name=felis,app.kubernetes.io/component in (api,operator,postgres)' -o name)" && [ -z "$left" ]; then
+    if left="$($KUBECTL -n "$NS" get pods -l 'app.kubernetes.io/name=felis,app.kubernetes.io/component in (api,operator,postgres)' \
+      --field-selector="$UNFINISHED_PODS" -o name)" && [ -z "$left" ]; then
       return 0
     fi
     sleep 2

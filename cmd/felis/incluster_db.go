@@ -445,18 +445,27 @@ func scaleClusterControlPlane(ctx context.Context, cl client.Client, ns string, 
 	if replicas > 0 {
 		return nil
 	}
+	return waitControlPlaneStopped(ctx, cl, ns)
+}
+
+func waitControlPlaneStopped(ctx context.Context, cl client.Client, ns string) error {
 	wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	for {
 		var pods corev1.PodList
 		err := cl.List(wait, &pods, client.InNamespace(ns), client.MatchingLabelsSelector{Selector: controlPlaneSelector})
-		if err == nil && len(pods.Items) == 0 {
+		if err == nil && !slices.ContainsFunc(pods.Items, unfinishedPod) {
 			return nil
 		}
 		if err := waitCtx(wait, 2*time.Second); err != nil {
 			return fmt.Errorf("wait for felis-api and felis-operator to stop: %w", err)
 		}
 	}
+}
+
+// unfinishedPod leaves out ended pods, such as evicted ones, which stay listed after their Deployment is scaled to zero.
+func unfinishedPod(p corev1.Pod) bool {
+	return p.Status.Phase != corev1.PodFailed && p.Status.Phase != corev1.PodSucceeded
 }
 
 // tail keeps the last limit bytes of s, from a line start.
