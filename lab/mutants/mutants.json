@@ -4489,5 +4489,14 @@
     "file": "internal/api/handlers_backups.go",
     "old": "\tif err := a.refuseUsedWorld(r, name); err != nil {",
     "new": "\tif err := a.refuseUsedWorld(r, name); err != nil && restored != \"\" {"
+  },
+  {
+    "name": "TestAcquireLiveBackupAdmitsOnlyARunningFreeServer in livebackup_cluster.go (lock)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAcquireLiveBackupAdmitsOnlyARunningFreeServer",
+    "file": "internal/api/livebackup_cluster.go",
+    "old": "k.clock().Add(liveUnrecordedGrace-maintenance.Grace))",
+    "new": "k.clock())"
   }
 ]

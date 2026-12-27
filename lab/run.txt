@@ -1,4 +1,4 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: four-areas
-offsite rocky9 ubuntu2404
-ops debian13 database
+worlds ubuntu2404
+worlds rocky9
