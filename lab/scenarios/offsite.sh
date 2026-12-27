@@ -105,5 +105,5 @@ check "the backup made on this host is still listed" within 120 two_backups
 check "the server runs again" awake alpha 600
 check "the server that changed hands starts" awake never 600
 check "its new owner signs in" felis login ben
-check "its new owner finds no file of the Owner"felis refusal ben GET "/api/v1/servers/never/file?path=marker.txt" "" 404 .
+check "its new owner finds no file of the Owner" felis refusal ben GET "/api/v1/servers/never/file?path=marker.txt" "" 404 .
 check "doctor after the second rebuild" within 420 doctor new
