@@ -493,7 +493,7 @@ func TestInternalRestoreScopesBackupsToCurrentOwner(t *testing.T) {
 	}
 
 	refUnclaimed := "/archives/" + name + "-unclaimed.tar.gz"
-	seedBackup("bk-u-"+suffix(t), nil, refUnclaimed, now.Add(-2*time.Hour))
+	seedBackup("bk-u-"+suffix(t), nil, refUnclaimed, time.Now())
 	if w := call(); w.Code != http.StatusAccepted || len(restorer.refs) != 1 || restorer.refs[0] != refUnclaimed {
 		t.Fatalf("unclaimed server with unclaimed backup = %d %s, refs=%v; want 202 and %s", w.Code, w.Body.String(), restorer.refs, refUnclaimed)
 	}
