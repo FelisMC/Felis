@@ -194,6 +194,17 @@ for h in c1 c2 c3; do check "rerun the installer on $h" install_felis "$h" "reru
 check "the panel answers" within 300 panel_back
 check "doctor" within 420 doctor c1
 
+say "the database is damaged"
+root c1 'k3s kubectl -n felis create job lab-recover-backup --from=cronjob/felis-db-backup && k3s kubectl -n felis wait --for=condition=complete job/lab-recover-backup --timeout=5m'
+bundle="$(root c1 'k3s kubectl -n felis logs job/lab-recover-backup' | sed -n 's|.*/\(felis-db-[^/ ]*\.tar\).*|\1|p' | tail -1)"
+check "back the database up" test -n "$bundle"
+root c1 'k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- sh -c '\''dd if=/dev/zero of="$PGDATA/global/pg_control" bs=8192 count=1 conv=notrunc && kill -QUIT 1'\'
+check "recover the database" on c1 "sudo felis db recover -yes $bundle"
+check "the panel comes back" within 420 panel_back
+check "every workload is ready" settled c1 600
+check "the account is still there" accounts_have late
+check "the server still runs" runs one
+
 say "remove a controller for good"
 check "a server on c3" felis mksrv two paper 26.3 1Gi 2Gi c3
 never_idle two

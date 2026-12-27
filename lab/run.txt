@@ -1,3 +1,14 @@
 # "source:" names the branch to build and test, then one scenario per line below it
-source: deep-fix
-chaos rocky9 network
+source: four-areas
+ha ubuntu2404 ubuntu2404 debian13
+ha rocky10 rocky10 rocky10
+multinode rocky10 ubuntu2404 rocky9
+multinode ubuntu2404 rocky10 debian13
+worlds ubuntu2404
+worlds rocky9
+offsite rocky9 ubuntu2404
+ops debian13 database
+ops rocky9 platform
+coverage ubuntu2404 community
+upgrade ubuntu2404
+upgrade rocky9

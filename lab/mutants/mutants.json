@@ -153,13 +153,112 @@
     "new": "_ = lost"
   },
   {
-    "name": "server changes hands while a restore holds it",
+    "name": "a running server changes hands without holding its world",
     "kind": "go",
     "package": "internal/api",
-    "test": "TestPendingRestoreHoldsTheServerWithItsOwner",
-    "file": "internal/api/handlers_assign.go",
-    "old": "if err := a.Cluster.CheckFileAccess(ctx, name); err != nil {",
-    "new": "if err := a.Cluster.CheckFileAccess(ctx, name); err != nil && false {"
+    "test": "TestAnAssignmentHoldsTheWorldOfAServerThatIsUp",
+    "file": "internal/api/k8scluster.go",
+    "old": "whileUp := assigning || kind == maintenance.KindBackup && ms.Frozen()",
+    "new": "whileUp := kind == maintenance.KindBackup && ms.Frozen()"
+  },
+  {
+    "name": "file writes go on during a change of owner",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAnAssignmentHoldsTheWorldOfAServerThatIsUp",
+    "file": "internal/api/k8scluster.go",
+    "old": "kind != maintenance.KindConfigWrite && kind != maintenance.KindExport",
+    "new": "kind != maintenance.KindConfigWrite && kind != maintenance.KindExport && kind != maintenance.KindAssignment"
+  },
+  {
+    "name": "a backup that a failover needs can be deleted",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestDeleteBackup",
+    "file": "internal/api/handlers_backups.go",
+    "old": "return a.Distribution.NeedsArchive(ctx, b.BackupRef)",
+    "new": "return false, nil"
+  },
+  {
+    "name": "a failover moves a server that is being removed",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAServerBeingRemovedStaysOnTheLostNode",
+    "file": "internal/api/failover.go",
+    "old": "if rec.leaving() {\n\t\treturn skip(\"retiring\", nil)",
+    "new": "if rec.leaving() && false {\n\t\treturn skip(\"retiring\", nil)"
+  },
+  {
+    "name": "an automatic failover picks a server that is being removed",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAServerBeingRemovedStaysOnTheLostNode",
+    "file": "internal/api/failover.go",
+    "old": "if rec.leaving() {\n\t\ts.Retiring = true",
+    "new": "if rec.leaving() && false {\n\t\ts.Retiring = true"
+  },
+  {
+    "name": "a file write starts while a restore holds the world",
+    "kind": "go",
+    "package": "internal/fileedit",
+    "test": "TestAWriteIsRefusedOnceTheWorldIsHeld",
+    "file": "internal/fileedit/k8sjobs.go",
+    "old": "if k.Admit != nil && mutates(p.Op) {",
+    "new": "if k.Admit != nil && p.Op == OpWrite {"
+  },
+  {
+    "name": "a world that reads back wrong counts as restored",
+    "kind": "go",
+    "package": "internal/backup",
+    "test": "TestTarLocalWorldThatReadsBackWrongStaysMarked",
+    "file": "internal/backup/tarlocal.go",
+    "old": "if t.ReadBack {",
+    "new": "if t.ReadBack && false {"
+  },
+  {
+    "name": "a download may fill the disk",
+    "kind": "go",
+    "package": "internal/backup",
+    "test": "TestADownloadDoesNotFillTheDisk",
+    "file": "internal/backup/room.go",
+    "old": "if roomFor(need, avail, total) {",
+    "new": "if need <= avail {"
+  },
+  {
+    "name": "the off-site snapshot is never renewed",
+    "kind": "go",
+    "package": "internal/offsite",
+    "test": "TestSyncRenewsTheSnapshotWithoutDailyBundles",
+    "file": "internal/offsite/sync.go",
+    "old": "Abs() < snapshotEvery",
+    "new": "Abs() < 30*snapshotEvery"
+  },
+  {
+    "name": "a backup made before its restore was recorded counts as older",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestABackupMadeBeforeItsRestoreWasRecordedIsTheNewest",
+    "file": "internal/api/pg_backups.go",
+    "old": "(n.created_at < $3 OR n.created_at > now())",
+    "new": "(n.created_at < $3 OR true)"
+  },
+  {
+    "name": "a reinstall leaves the panel port of a kept tunnel open",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAKeptTunnelServesThePanelAgainAfterItsConnectorWasRemoved",
+    "file": "cmd/felis/incluster_rollback.go",
+    "old": "reinstalled := kept && svc.Annotations[annotationSettledType] == \"\"",
+    "new": "reinstalled := kept && false"
+  },
+  {
+    "name": "a lost tunnel connector is not deployed again",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAKeptTunnelServesThePanelAgainAfterItsConnectorWasRemoved",
+    "file": "cmd/felis/incluster_rollback.go",
+    "old": "return true, apierrors.IsNotFound(err), client.IgnoreNotFound(err)",
+    "new": "return true, false, client.IgnoreNotFound(err)"
   },
   {
     "name": "schedule runs by hand for an author without access",
@@ -608,8 +707,8 @@
     "package": "internal/backup",
     "test": "TestRestoreLeavesATenthOfTheDiskFree",
     "file": "internal/backup/room.go",
-    "old": "floor := uint64(float64(total) * MinFreeAfter)",
-    "new": "floor := uint64(float64(total) * 0)"
+    "old": "uint64(float64(total)*MinFreeAfter)",
+    "new": "uint64(float64(total)*0)"
   },
   {
     "name": "TestHalfRestoredWorldIsNotBackedUpOnTheNode in backup.go",
@@ -1688,8 +1787,8 @@
     "package": "cmd/felis",
     "test": "TestARollbackKeepsTheAccessMethodAndBackupTimeOfThePanel",
     "file": "cmd/felis/incluster_rollback.go",
-    "old": "== string(want) && helmSetServiceType(svc)",
-    "new": "== string(want)"
+    "old": "(settled || reinstalled) && helmSetServiceType(svc)",
+    "new": "(settled || reinstalled)"
   },
   {
     "name": "TestALobbyOnTheConfiguredImageFollowsTheNextUpgrade in player_entry.go",
@@ -2129,8 +2228,8 @@
     "package": "internal/api",
     "test": "TestAssignmentKeepsARestoreFromStarting",
     "file": "internal/api/handlers_assign.go",
-    "old": "release = func() { a.releaseMaintenance(ctx, name, lock) }",
-    "new": "a.releaseMaintenance(ctx, name, lock)\n\t\trelease = func() {}"
+    "old": "\tdefer release()",
+    "new": "\trelease()"
   },
   {
     "name": "TestRestoreStartsWithSafetySnapshot in handlers_backups.go",
@@ -2363,8 +2462,8 @@
     "package": "internal/api",
     "test": "TestAssignmentKeepsARestoreFromStarting",
     "file": "internal/api/handlers_assign.go",
-    "old": "return errors.Is(err, ErrNotStopped) || errors.As(err, &nodeTask)",
-    "new": "return errors.Is(err, ErrNotStopped) || errors.Is(err, ErrMaintenanceInProgress) || errors.As(err, &nodeTask)"
+    "old": "a.lockWorld(ctx, name, maintenance.KindAssignment, \"\")",
+    "new": "a.lockWorld(ctx, name, maintenance.KindConfigWrite, \"\")"
   },
   {
     "name": "TestABackupRecordedAfterARestoreStillShowsTheReplacedWorld in pg_backups.go",
