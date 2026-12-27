@@ -6,6 +6,7 @@ import (
 
 	"felis.lolicon.best/internal/platform"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -70,6 +71,62 @@ func TestARollbackKeepsTheAccessMethodAndBackupTimeOfThePanel(t *testing.T) {
 			if backup.Spec.Schedule != "30 4 * * *" {
 				t.Errorf("backup schedule = %q, want the one saved in the panel", backup.Spec.Schedule)
 			}
+		})
+	}
+}
+
+func TestAKeptTunnelServesThePanelAgainAfterItsConnectorWasRemoved(t *testing.T) {
+	const ns = "felis"
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	meta := func(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Namespace: ns, Name: name} }
+	for _, tc := range []struct {
+		name string
+		port corev1.ServiceType
+	}{
+		{"reinstalled with the panel port open", corev1.ServiceTypeNodePort},
+		{"uninstall interrupted with the panel port closed", corev1.ServiceTypeClusterIP},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			panel := &corev1.Service{
+				ObjectMeta: meta(platform.SAAPI),
+				Spec:       corev1.ServiceSpec{Type: tc.port, Ports: []corev1.ServicePort{{Name: "https", Port: 443}}},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+				panel,
+				&corev1.Secret{ObjectMeta: meta(platform.ConfigSecretName), Data: map[string][]byte{platform.ConfigSecretKey: []byte("[auth]\naccess_jwt_aud = \"cloudflare-tunnel\"\n")}},
+				&corev1.Secret{ObjectMeta: meta(platform.CloudflaredSecretName), Data: map[string][]byte{platform.CloudflaredTokenKey: []byte("token")}},
+			).Build()
+			c := newInClusterNodeControl(withServiceTypeSetBy(t, cl, "helm"), ns, nil)
+			portIs := func(want corev1.ServiceType, when string) {
+				t.Helper()
+				var svc corev1.Service
+				if err := cl.Get(ctx, client.ObjectKeyFromObject(panel), &svc); err != nil || svc.Spec.Type != want {
+					t.Fatalf("panel Service %s is %s (%v), want %s", when, svc.Spec.Type, err, want)
+				}
+			}
+
+			if err := c.keepPanelSettings(ctx); err == nil {
+				t.Fatal("a connector that has not started was reported as connected")
+			}
+			var connector appsv1.Deployment
+			if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.CloudflaredName}, &connector); err != nil {
+				t.Fatalf("the connector was not deployed again: %v", err)
+			}
+			portIs(tc.port, "before the connector is connected")
+
+			n := *connector.Spec.Replicas
+			connector.Status = appsv1.DeploymentStatus{ObservedGeneration: connector.Generation, Replicas: n, UpdatedReplicas: n, AvailableReplicas: n}
+			if err := cl.Status().Update(ctx, &connector); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.keepPanelSettings(ctx); err != nil {
+				t.Fatal(err)
+			}
+			portIs(corev1.ServiceTypeClusterIP, "once the connector is connected")
 		})
 	}
 }

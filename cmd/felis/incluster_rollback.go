@@ -24,7 +24,7 @@ import (
 // annotationSettledType holds the Service type felis-api last accepted; the chart does not know it, so a rollback keeps it.
 const annotationSettledType = v1alpha1.GroupName + "/settled-type"
 
-// keepPanelSettings puts back the access method and backup time chosen in the panel after `helm rollback`, which applies those of an old revision.
+// keepPanelSettings puts back the access method and backup time chosen in the panel after `helm rollback` or a reinstall, which apply other ones.
 func (c *inClusterNodeControl) keepPanelSettings(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -40,7 +40,13 @@ func (c *inClusterNodeControl) keepAccess(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if rolledBackAccess(&svc, cfg.Auth) {
+	kept, lost, err := c.keptTunnel(ctx, cfg.Auth)
+	if err != nil {
+		return err
+	}
+	// A reinstall makes the Service anew, without the annotation, and opens the panel port of a kept tunnel.
+	reinstalled := kept && svc.Annotations[annotationSettledType] == ""
+	if lost || rolledBackAccess(&svc, cfg.Auth, reinstalled) {
 		return c.restoreAccess(ctx, cfg)
 	}
 	current := string(svc.Spec.Type)
@@ -51,10 +57,25 @@ func (c *inClusterNodeControl) keepAccess(ctx context.Context) error {
 	return c.cl.Update(ctx, &svc)
 }
 
+// keptTunnel reports whether the panel's tunnel has its token, and whether its connector is lost, as an uninstall leaves it.
+func (c *inClusterNodeControl) keptTunnel(ctx context.Context, auth config.AuthConfig) (kept, lost bool, err error) {
+	if auth.AccessJWTAud == "" {
+		return false, false, nil
+	}
+	var token corev1.Secret
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.CloudflaredSecretName}, &token); err != nil {
+		return false, false, client.IgnoreNotFound(err)
+	}
+	var connector appsv1.Deployment
+	err = c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.CloudflaredName}, &connector)
+	return true, apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+}
+
 // rolledBackAccess reports whether Helm, and not a person, moved the Service away from the type felis.toml asks for.
-func rolledBackAccess(svc *corev1.Service, auth config.AuthConfig) bool {
+func rolledBackAccess(svc *corev1.Service, auth config.AuthConfig, reinstalled bool) bool {
 	want := accessServiceType(auth)
-	return svc.Spec.Type != want && svc.Annotations[annotationSettledType] == string(want) && helmSetServiceType(svc)
+	settled := svc.Annotations[annotationSettledType] == string(want)
+	return svc.Spec.Type != want && (settled || reinstalled) && helmSetServiceType(svc)
 }
 
 // helmSetServiceType reports whether Helm made the last change to the Service type, which the API server records as field ownership.
@@ -126,12 +147,12 @@ func (c *inClusterNodeControl) restoreTunnelAccess(ctx context.Context, cfg *con
 		return err
 	}
 	if !connected {
-		return fmt.Errorf("port %d stays open until the tunnel connector is connected to Cloudflare", setupPanelNodePort())
+		return fmt.Errorf("the tunnel connector is not connected to Cloudflare yet; port %d is closed once it is, if it is open", setupPanelNodePort())
 	}
 	return c.closeDirect(ctx)
 }
 
-// tunnelConnected deploys the connector again when the rollback removed it.
+// tunnelConnected deploys the connector again when a rollback or uninstall removed it.
 func (c *inClusterNodeControl) tunnelConnected(ctx context.Context, cfg *config.Config) (bool, error) {
 	var connector appsv1.Deployment
 	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.CloudflaredName}, &connector)
