@@ -256,7 +256,9 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 	if err := step(stepDatabase, "restoring the database", func() error {
 		noted := st.WorldOwners
 		st.Replacing = o.task
-		st.noteWorldOwners(ctx, r)
+		if err := st.noteWorldOwners(ctx, r); err != nil {
+			return err
+		}
 		if err := st.save(o.dir); err != nil {
 			return err
 		}
@@ -315,14 +317,18 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 }
 
 // noteWorldOwners records whose worlds this host holds; what an unfinished run recorded stays, since the database may be replaced already.
-func (st *restoreState) noteWorldOwners(ctx context.Context, r *clusterRestoreRunner) {
+func (st *restoreState) noteWorldOwners(ctx context.Context, r *clusterRestoreRunner) error {
 	owners, err := r.worldOwners(ctx)
+	if errors.Is(err, errDatabaseDown) {
+		return err
+	}
 	if err != nil {
 		fmt.Fprintf(r.stdout, "the owners of this host's servers are unknown, so a server without a backup of its present owner keeps the world it has here: %v\n", err)
-		return
+		return nil
 	}
 	maps.Copy(owners, st.WorldOwners)
 	st.WorldOwners = owners
+	return nil
 }
 
 // foreignWorlds names the servers that belong to another owner now than their worlds did before.
@@ -600,12 +606,14 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string) {
 	}
 }
 
+var errDatabaseDown = errors.New("the database cannot be reached")
+
 func askDatabase(ctx context.Context, url string, ask func(context.Context, *sql.DB) error) error {
-	ctx, cancel := context.WithTimeout(ctx, podDBWindow+10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, podStoreWindow+10*time.Second)
 	defer cancel()
-	drv, err := store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, nil)
+	drv, err := store.OpenRetrying(ctx, url, podStoreWindow, podDBInterval, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errDatabaseDown, err)
 	}
 	defer drv.Close()
 	return ask(ctx, drv.DB())

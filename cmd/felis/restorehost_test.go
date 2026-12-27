@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"math"
@@ -143,6 +144,16 @@ func TestANewRebuildStillKnowsWhoseWorldsAnUnfinishedOneLeft(t *testing.T) {
 	}
 	if st.Done[stepDatabase] || st.WorldOwners["survival"] != "ann" {
 		t.Fatalf("after starting over: database restored = %v, owner of the world = %q; want false and ann", st.Done[stepDatabase], st.WorldOwners["survival"])
+	}
+}
+
+func TestARebuildWaitsUntilItKnowsWhoseWorldsThisHostHolds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := &clusterRestoreRunner{cfg: &config.Config{}, stdout: io.Discard}
+	r.cfg.Database.URL = "postgres://felis@127.0.0.1:1/felis"
+	if err := newRestoreState().noteWorldOwners(ctx, r); err == nil {
+		t.Fatal("the rebuild went on to replace the database although nobody could say whose worlds this host holds")
 	}
 }
 
