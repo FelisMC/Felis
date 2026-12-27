@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -103,9 +104,10 @@ func bundleWith(t *testing.T, m dbbackup.Manifest) string {
 	return path
 }
 
-// refusingAPI answers the first refusals restore requests with 409 code and accepts the next.
+// refusingAPI answers the first refusals restore requests with 409 code, or with broken when set, and accepts the next.
 type refusingAPI struct {
 	code     string
+	broken   error
 	refusals int
 	asked    int
 }
@@ -114,6 +116,9 @@ func (a *refusingAPI) RoundTrip(*http.Request) (*http.Response, error) {
 	a.asked++
 	status, body := http.StatusAccepted, `{"backup_id":"bk-1"}`
 	if a.asked <= a.refusals {
+		if a.broken != nil {
+			return nil, a.broken
+		}
 		status, body = http.StatusConflict, `{"error":{"code":"`+a.code+`"}}`
 	}
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -149,17 +154,20 @@ func TestRebuildRestoresAWorldOnceItsServerStops(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		code     string
+		broken   error
 		refusals int
 		want     string
 	}{
-		{"it stops within a minute", "not_stopped", 20, "bk-1"},
-		{"it never stops", "not_stopped", math.MaxInt, ""},
-		{"another operation holds its world", "maintenance_in_progress", 1, ""},
-		{"its last restore came from a backup that is gone", "only_older_backups", 1, restoredOlder},
+		{"it stops within a minute", "not_stopped", nil, 20, "bk-1"},
+		{"it never stops", "not_stopped", nil, math.MaxInt, ""},
+		{"another operation holds its world", "maintenance_in_progress", nil, 1, ""},
+		{"its last restore came from a backup that is gone", "only_older_backups", nil, 1, restoredOlder},
+		{"the API cannot be reached at first", "", &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}, 3, "bk-1"},
+		{"the restore may have started before the connection broke", "", &net.OpError{Op: "read", Err: io.ErrUnexpectedEOF}, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				http.DefaultTransport = &refusingAPI{code: tc.code, refusals: tc.refusals}
+				http.DefaultTransport = &refusingAPI{code: tc.code, broken: tc.broken, refusals: tc.refusals}
 				id, err := restoreServerWorld(t.Context(), cl, "http://felis-api", "token", "minecraft", "survival", time.Now().Add(worldStopWindow))
 				if id != tc.want || (err == nil) != (tc.want != "") {
 					t.Fatalf("restore = %q, %v; want backup %q", id, err, tc.want)

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -540,10 +541,16 @@ func countServers(ctx context.Context, url string) (int, error) {
 
 var errServerNotStopped = errors.New("felis-operator has not stopped the server yet")
 
+// notStarted reports that the API has certainly not begun the restore, so that asking again cannot start a second one.
+func notStarted(err error) bool {
+	var conn *net.OpError
+	return errors.Is(err, errServerNotStopped) || errors.As(err, &conn) && conn.Op == "dial"
+}
+
 // restoreServerWorld returns the id of the backup the world comes from, restoredOlder, or "" when the server has none, and gives it until stoppedBy to stop.
 func restoreServerWorld(ctx context.Context, cl client.Client, base, token, namespace, server string, stoppedBy time.Time) (string, error) {
 	id, started, err := requestWorldRestore(ctx, base, token, server)
-	for errors.Is(err, errServerNotStopped) && time.Now().Before(stoppedBy) {
+	for notStarted(err) && time.Now().Before(stoppedBy) {
 		if err := waitCtx(ctx, 3*time.Second); err != nil {
 			return "", err
 		}
