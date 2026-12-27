@@ -58,6 +58,34 @@ func TestRebuildStartsOverOnlyWhenNothingIsLeftToResume(t *testing.T) {
 	}
 }
 
+func TestAResumedRebuildFetchesTheImagesAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		task string
+		done []string
+		want bool
+	}{
+		{"another task before the servers are back", "second", []string{stepFetchDB, stepImages, stepDatabase}, true},
+		{"another task after the servers are back", "second", []string{stepFetchDB, stepImages, stepDatabase, stepServers}, false},
+		{"another pod of the same task", "first", []string{stepFetchDB, stepImages, stepDatabase}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newRestoreState()
+			st.Task, st.Bundle = "first", "a.tar"
+			for _, step := range tc.done {
+				st.Done[step] = true
+			}
+			o := restoreOptions{dir: t.TempDir(), task: tc.task, bundle: st.Bundle}
+			if err := admitRebuild(t.Context(), &clusterRestoreRunner{stdout: io.Discard}, o, st); err != nil {
+				t.Fatal(err)
+			}
+			if got := !st.Done[stepImages]; got != tc.want {
+				t.Fatalf("images are fetched again = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRebuildRefusesABundleItCannotUse(t *testing.T) {
 	servers := []dbbackup.ManifestEntry{{Name: dbbackup.ServersEntry}}
 	for _, tc := range []struct {

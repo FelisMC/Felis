@@ -164,6 +164,10 @@ func admitRebuild(ctx context.Context, r *clusterRestoreRunner, o restoreOptions
 	if !st.Done[stepDatabase] {
 		delete(st.Done, stepFetchDB)
 	}
+	// The registry cleanup removes images that no server uses, so those of an earlier task may be gone.
+	if !st.Done[stepServers] {
+		delete(st.Done, stepImages)
+	}
 	st.Task, st.Bucket = o.task, o.bucket
 	return st.save(o.dir)
 }
