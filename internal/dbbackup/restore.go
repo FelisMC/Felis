@@ -285,6 +285,9 @@ func Restore(ctx context.Context, o RestoreOptions) (Manifest, string, error) {
 		}
 	}
 
+	if o.Reconcile != ReconcileNone {
+		before = "SET LOCAL felis.bundle_time = '" + m.CreatedAt.UTC().Format(time.RFC3339Nano) + "';\n" + before
+	}
 	replayErr := replay(ctx, c, o.Tools, scratch.Name(), before, after, logw)
 	if replayErr != nil && safety == "" {
 		return m, "", replayErr

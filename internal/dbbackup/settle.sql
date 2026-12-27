@@ -31,6 +31,11 @@ BEGIN
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
     RETURN;
   END IF;
+  -- Without the rows of a damaged database, felis-api tells servers made since the backup by the dates of their objects.
+  IF nullif(current_setting('felis.live_servers', true), '') IS NULL THEN
+    INSERT INTO public.platform_settings (key, value) VALUES ('recovered_from', to_jsonb(current_setting('felis.bundle_time')))
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+  END IF;
   UPDATE public.world_backups b SET status = (g.value ->> 'status')::public.backup_status, deleted_at = (g.value ->> 'deleted_at')::timestamptz
     FROM jsonb_array_elements(coalesce(nullif(current_setting('felis.gone_world_backups', true), ''), '[]')::jsonb) g
    WHERE b.id = g.value ->> 'id' AND b.status = 'present';

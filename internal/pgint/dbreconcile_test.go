@@ -5,6 +5,7 @@ package pgint
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -235,6 +236,57 @@ func TestDBRestoreKnowsAnAdoptedServerAgain(t *testing.T) {
 			t.Errorf("LatestWorldCopy = (%+v, %v), want bk-bob", b, err)
 		}
 	})
+}
+
+func TestARecoveredDatabaseGivesAReusedNameToNobody(t *testing.T) {
+	ctx := context.Background()
+	r := newRestoreRig(t)
+	r.seed(t)
+	r.exec(t, r.url,
+		`UPDATE servers SET created_at = now() - interval '1 day' WHERE name = 'alice-smp'`,
+		`INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb, created_at)
+			VALUES ('rebuilt-smp', 500, 1024, 2048, now() - interval '1 day')`)
+	bundle := r.backup(t)
+	afterBackup := time.Now().Add(time.Minute)
+	objects := map[string]time.Time{
+		"alice-smp":   afterBackup,
+		"bob-smp":     afterBackup,
+		"rebuilt-smp": time.Now().Add(-time.Hour),
+	}
+	forgotten := func() (names []string) {
+		r.with(t, r.url, func(d *store.PostgresDriver) {
+			var err error
+			if names, err = dbbackup.ForgetReplacedServers(ctx, d.DB(), objects); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return names
+	}
+
+	r.mustRestore(t, bundle, func(o *dbbackup.RestoreOptions) { o.Reconcile = dbbackup.ReconcileInstall })
+	if got := forgotten(); len(got) != 0 {
+		t.Errorf("a restore over a database that could be read forgets %v", got)
+	}
+
+	r.exec(t, r.url, `DROP OWNED BY CURRENT_USER`)
+	r.mustRestore(t, bundle, func(o *dbbackup.RestoreOptions) {
+		o.Reconcile, o.SkipSafetyBackup = dbbackup.ReconcileInstall, true
+	})
+	if got := forgotten(); !slices.Equal(got, []string{"alice-smp"}) {
+		t.Errorf("forgotten after a recovery = %v, want only the server whose name was reused", got)
+	}
+	r.with(t, r.url, func(d *store.PostgresDriver) {
+		if ok, err := dbbackup.AdoptServer(ctx, d.DB(), "alice-smp", "alice", afterBackup); err != nil || !ok {
+			t.Fatalf("AdoptServer = (%v, %v), want true", ok, err)
+		}
+	})
+	r.check(t, map[string]string{
+		`SELECT count(*) FROM servers WHERE name = 'alice-smp' AND deleted_at IS NULL AND protected AND owner_id IS NULL`: "1",
+		`SELECT u.username FROM servers s JOIN users u ON u.id = s.owner_id WHERE s.deleted_at IS NULL`:                   "bob",
+	})
+	if got := forgotten(); len(got) != 0 {
+		t.Errorf("the next start of felis-api forgets %v", got)
+	}
 }
 
 func TestAdoptServer(t *testing.T) {

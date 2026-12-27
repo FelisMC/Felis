@@ -26,6 +26,44 @@ func LiveServers(ctx context.Context, db *sql.DB) (map[string]bool, error) {
 	return names, rows.Err()
 }
 
+// ForgetReplacedServers marks rows deleted, once after a backup replaced a damaged database, whose name a server created since the backup has taken.
+func ForgetReplacedServers(ctx context.Context, db *sql.DB, created map[string]time.Time) ([]string, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var taken time.Time
+	err = tx.QueryRowContext(ctx,
+		`DELETE FROM platform_settings WHERE key = 'recovered_from' RETURNING (value #>> '{}')::timestamptz`).Scan(&taken)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the date of the restored backup: %w", err)
+	}
+	var replaced []string
+	for name, at := range created {
+		if !at.After(taken) {
+			continue
+		}
+		// The object of a new server follows its row within 10 minutes.
+		res, err := tx.ExecContext(ctx, `UPDATE servers SET deleted_at = now(), owner_id = NULL
+			WHERE name = $1 AND deleted_at IS NULL AND created_at < $2::timestamptz - interval '10 minutes'`, name, at)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			replaced = append(replaced, name)
+		}
+	}
+	return replaced, tx.Commit()
+}
+
 // adoptServer keeps the server protected, so that nobody can claim it and the cleanup leaves it alone.
 const adoptServer = `INSERT INTO servers (name, protected, created_at) VALUES ($1, true, $2)
 	ON CONFLICT (name) DO UPDATE SET owner_id = NULL, claimed_at = NULL, last_active_at = now(),
