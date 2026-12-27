@@ -228,12 +228,13 @@ func TestAClaimKeepsABackupOnlyOfTheWorldStillOnTheVolume(t *testing.T) {
 	ctx := context.Background()
 	claimer := newUser(t, "user", "claims")
 	for _, tc := range []struct {
-		name, owner string
-		emptied     bool
+		name, owner       string
+		emptied, released bool
 	}{
-		{"a world without an owner", "", false},
-		{"a world without an owner that was archived and emptied", "", true},
-		{"the claimer's own former world", claimer.ID, true},
+		{name: "a world without an owner"},
+		{name: "a world without an owner that was emptied before its release was recorded", emptied: true},
+		{name: "a world without an owner that was archived and emptied", emptied: true, released: true},
+		{name: "the claimer's own former world", owner: claimer.ID, emptied: true, released: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sfx := suffix(t)
@@ -245,6 +246,8 @@ func TestAClaimKeepsABackupOnlyOfTheWorldStillOnTheVolume(t *testing.T) {
 			seedWorldCopy(t, world, name, tc.owner, "manual", now.Add(-2*time.Hour), expires)
 			if tc.emptied {
 				seedWorldCopy(t, "bk-archive-"+sfx, name, tc.owner, "released", now.Add(-time.Hour), expires)
+			}
+			if tc.released {
 				if err := reaper.NewPGStore(db).ReleaseWorld(ctx, name, now, func(string) error { return nil }); err != nil {
 					t.Fatal(err)
 				}
