@@ -4561,5 +4561,68 @@
     "file": "internal/api/livebackup_cluster.go",
     "old": "k.clock().Add(liveUnrecordedGrace-maintenance.Grace))",
     "new": "k.clock())"
+  },
+  {
+    "name": "TestAnUploadedEmptyWorldPushesOutNoOlderBackup in manager.go (declined)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUploadedEmptyWorldPushesOutNoOlderBackup",
+    "file": "internal/distributed/manager.go",
+    "old": "\tif rec.Declined {",
+    "new": "\tif rec.Declined && p.Reason == backupjob.ReasonPreRestore {"
+  },
+  {
+    "name": "TestAnUploadedEmptyWorldPushesOutNoOlderBackup in manager.go (reason)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnUploadedEmptyWorldPushesOutNoOlderBackup",
+    "file": "internal/distributed/manager.go",
+    "old": "if backupjob.SkipsEmptyWorld(reason) {",
+    "new": "if reason == backupjob.ReasonScheduled {"
+  },
+  {
+    "name": "TestAnEmptyWorldPushesOutNoOlderBackup in jobspec.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnEmptyWorldPushesOutNoOlderBackup",
+    "file": "internal/backupjob/jobspec.go",
+    "old": "return reason == ReasonManual || reason == ReasonScheduled",
+    "new": "return reason == ReasonScheduled"
+  },
+  {
+    "name": "TestARebuildRemovesOnlyTheWorldsOfServersThatChangedHands in restorehost.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestARebuildRemovesOnlyTheWorldsOfServersThatChangedHands",
+    "file": "cmd/felis/restorehost.go",
+    "old": "present != owner && present != dbbackup.Unclaimable",
+    "new": "present != owner"
+  },
+  {
+    "name": "TestANewRebuildStillKnowsWhoseWorldsAnUnfinishedOneLeft in restorehost.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestANewRebuildStillKnowsWhoseWorldsAnUnfinishedOneLeft",
+    "file": "cmd/felis/restorehost.go",
+    "old": "\t\towners := st.WorldOwners\n",
+    "new": "\t\tvar owners map[string]string\n"
+  },
+  {
+    "name": "TestAWorldWaitsForTheRemovalOfTheOldVolume in k8scluster.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAWorldWaitsForTheRemovalOfTheOldVolume",
+    "file": "internal/api/k8scluster.go",
+    "old": "if err == nil && pvc.DeletionTimestamp != nil {",
+    "new": "if err != nil && pvc.DeletionTimestamp != nil {"
+  },
+  {
+    "name": "TestARebuildKnowsTheOwnersBeforeAndAfterIt in adopt.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestARebuildKnowsTheOwnersBeforeAndAfterIt",
+    "file": "internal/dbbackup/adopt.go",
+    "old": "CASE WHEN protected THEN $1",
+    "new": "CASE WHEN NOT protected THEN $1"
   }
 ]

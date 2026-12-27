@@ -4,3 +4,4 @@ offsite rocky9 ubuntu2404
 ops debian13 database
 worlds ubuntu2404
 worlds rocky9
+multinode rocky10 ubuntu2404 rocky9

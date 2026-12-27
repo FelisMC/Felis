@@ -78,7 +78,16 @@ sync_now
 check "the old host notices that another one writes the bucket" within 420 offsite_is '.displaced'
 use_host new
 check "the new host's Owner" signed_in 60
+# hand_over SERVER ACCOUNT takes the name of an account or the role owner.
+hand_over() {
+  local id
+  id="$(felis api main GET /api/v1/users | head -1 | jq -r --arg who "$2" 'first(.users[] | select(.username == $who or .role == $who) | .id)')"
+  felis api main POST "/api/v1/servers/$1/assignment" "{\"user_id\":\"$id\",\"allow_over_quota\":true}"
+}
+check "a server without a backup gets another owner" hand_over never ben
 check "the new host copies to the bucket" synced
+check "that server goes back to the Owner" hand_over never owner
+check "the Owner's file in its world" felis put never marker.txt "only for the Owner"
 check "doctor on the new host" within 420 doctor new
 
 say "the new host is rebuilt again"
@@ -87,8 +96,13 @@ check "a world that only the new host has" felis put alpha marker.txt "from the 
 check "stop and back up every world there" node_task '{"action":"backup-now","params":{"all":"true","stop":"true"},"confirmMaintenance":true}' 600
 check "both backups are listed" within 120 two_backups
 check "the second rebuild ends well" node_task '{"action":"restore-host","params":{"takeOver":"false","force":"true"},"confirmMaintenance":true}' 1500
+cp "$OUT/last.txt" "$OUT/rebuild2.txt"
+check "it removed the world of the server that changed hands" grep 'never: removed the world of its earlier owner' "$OUT/rebuild2.txt"
+check "it removed no other world" refused grep 'alpha: removed the world' "$OUT/rebuild2.txt"
 check "the Owner signs in again" signed_in 300
 check "the world comes from the bucket's backup" felis expect alpha marker.txt "from the old host"
 check "the backup made on this host is still listed" within 120 two_backups
 check "the server runs again" awake alpha 600
+check "the server that changed hands starts" awake never 600
+check "its new owner finds no file of the Owner" felis refusal ben GET "/api/v1/servers/never/file?path=marker.txt" "" 404 .
 check "doctor after the second rebuild" within 420 doctor new
