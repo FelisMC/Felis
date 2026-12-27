@@ -42,6 +42,8 @@ func maintenanceLabel(kind string) string {
 		return "a world export or file download"
 	case maintenance.KindReap:
 		return "the idle-world reaper"
+	case maintenance.KindAssignment:
+		return "a change of owner"
 	}
 	return "another operation"
 }

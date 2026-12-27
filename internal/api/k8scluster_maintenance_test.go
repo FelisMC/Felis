@@ -68,6 +68,45 @@ func annotations(t *testing.T, c client.Client) (map[string]string, v1alpha1.Des
 	return ms.Annotations, ms.Spec.DesiredState
 }
 
+func TestAnAssignmentHoldsTheWorldOfAServerThatIsUp(t *testing.T) {
+	ctx := context.Background()
+	server := stoppedServer()
+	server.Spec.DesiredState, server.Status.Phase, server.Status.Ready = v1alpha1.DesiredRunning, v1alpha1.PhaseRunning, true
+	server.Annotations = map[string]string{v1alpha1.AnnotationRestart: "1"}
+	k, _ := lockCluster(t, server)
+
+	lock, err := k.AcquireMaintenance(ctx, "survival", maintenance.KindAssignment)
+	if err != nil {
+		t.Fatalf("hold a running server for its new owner: %v", err)
+	}
+	if err := k.CheckFileAccess(ctx, "survival"); !errors.Is(err, ErrMaintenanceInProgress) {
+		t.Fatalf("a file write during the change of owner: %v, want ErrMaintenanceInProgress", err)
+	}
+	if err := k.ReleaseMaintenance(ctx, "survival", lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.CheckFileAccess(ctx, "survival"); err != nil {
+		t.Fatalf("a file write after the change of owner: %v", err)
+	}
+
+	labeled := func(labels map[string]string) *batchv1.Job {
+		labels[maintenance.LabelServer] = "survival"
+		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "world-job", Namespace: "minecraft", Labels: labels}}
+	}
+	for name, job := range map[string]*batchv1.Job{
+		"restore": runningRestore(t),
+		"file write of the former owner": labeled(map[string]string{
+			maintenance.LabelManagedBy: "felis-files", maintenance.LabelFilesMode: "write"}),
+		"backup that a restore follows": labeled(map[string]string{
+			maintenance.LabelManagedBy: "felis-backup", maintenance.LabelThenRestore: maintenance.ThenRestorePending}),
+	} {
+		k, _ := lockCluster(t, server.DeepCopy(), job)
+		if _, err := k.AcquireMaintenance(ctx, "survival", maintenance.KindAssignment); !errors.Is(err, ErrMaintenanceInProgress) {
+			t.Errorf("assignment during a %s: %v, want ErrMaintenanceInProgress", name, err)
+		}
+	}
+}
+
 func TestReleaseMaintenanceKeepsANewerLock(t *testing.T) {
 	ctx := context.Background()
 	k, c := lockCluster(t, stoppedServer())

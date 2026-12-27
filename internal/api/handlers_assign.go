@@ -89,19 +89,10 @@ func (a *API) handleAssignPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, assignmentView{Name: name, OwnerID: owner, Over: nonNilExcess(over)})
 }
 
-// holdForAssignment refuses while a backup or another operation holds the world, and keeps a restore from starting until release is called.
+// holdForAssignment refuses while another operation holds the world, and keeps the former owner from starting one until release is called.
 func (a *API) holdForAssignment(ctx context.Context, name string) (release func(), err error) {
-	lock, err := a.Cluster.AcquireMaintenance(ctx, name, maintenance.KindConfigWrite)
-	switch {
-	case err == nil:
-		release = func() { a.releaseMaintenance(ctx, name, lock) }
-	case refusesRestoreToo(err):
-		release = func() {}
-	default:
-		return nil, err
-	}
-	if err := a.Cluster.CheckFileAccess(ctx, name); err != nil {
-		release()
+	release, err = a.lockWorld(ctx, name, maintenance.KindAssignment, "")
+	if err != nil {
 		return nil, err
 	}
 	if err := a.RecordRestores(ctx); err != nil {
@@ -109,12 +100,6 @@ func (a *API) holdForAssignment(ctx context.Context, name string) (release func(
 		return nil, err
 	}
 	return release, nil
-}
-
-// refusesRestoreToo reports an AcquireMaintenance error that keeps a restore of the same server from starting as well.
-func refusesRestoreToo(err error) bool {
-	var nodeTask *apiError
-	return errors.Is(err, ErrNotStopped) || errors.As(err, &nodeTask)
 }
 
 func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +129,7 @@ func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 	}
 	release, err := a.holdForAssignment(r.Context(), name)
 	if err != nil {
-		writeLookupError(w, r, maintenanceError(err, ""))
+		writeLookupError(w, r, err)
 		return
 	}
 	defer release()

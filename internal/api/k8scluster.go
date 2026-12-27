@@ -508,8 +508,11 @@ func (k *K8sCluster) startWith(ctx context.Context, name, annotation string) err
 
 // AcquireMaintenance persists the admission lock; after Job creation and ReleaseMaintenance, the Job holds the volume.
 func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) (string, error) {
-	if err := k.checkNodeMaintenance(ctx); err != nil {
-		return "", err
+	assigning := kind == maintenance.KindAssignment
+	if !assigning {
+		if err := k.checkNodeMaintenance(ctx); err != nil {
+			return "", err
+		}
 	}
 
 	var lock string
@@ -522,8 +525,8 @@ func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) 
 		if desired == "" {
 			desired = v1alpha1.DesiredStopped
 		}
-		frozenBackup := kind == maintenance.KindBackup && ms.Frozen()
-		if !frozenBackup && (kind != maintenance.KindConfigWrite || !naming.IsSystemServer(name)) {
+		whileUp := assigning || kind == maintenance.KindBackup && ms.Frozen()
+		if !whileUp && (kind != maintenance.KindConfigWrite || !naming.IsSystemServer(name)) {
 			if desired != v1alpha1.DesiredStopped || ms.Status.Ready || ms.Status.Phase != v1alpha1.PhaseStopped {
 				return ErrNotStopped
 			}
@@ -534,7 +537,7 @@ func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) 
 			}
 		}
 		// A frozen server restarts only after it wakes, which the lock holds back.
-		if ms.Annotations[v1alpha1.AnnotationRestart] != "" && !frozenBackup {
+		if ms.Annotations[v1alpha1.AnnotationRestart] != "" && !whileUp {
 			return ErrMaintenanceInProgress
 		}
 		holder, held, err := k.maintenanceHolder(ctx, &ms)

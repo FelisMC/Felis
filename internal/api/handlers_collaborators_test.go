@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -434,16 +435,6 @@ func TestRemovedManagerLosesOpenTransfers(t *testing.T) {
 	}
 }
 
-func TestPendingRestoreHoldsTheServerWithItsOwner(t *testing.T) {
-	a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", false)
-	cl.fileAccessErr = &MaintenanceBusyError{Kind: maintenance.KindRestore}
-	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
-	w := do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/assignment", `{"user_id":"u-stranger"}`, jsonHeader)
-	if w.Code != http.StatusConflict || decodeErr(t, w) != "maintenance_in_progress" || repo.owners["survival"].OwnerID != "u-srv-owner" {
-		t.Fatalf("assignment during a restore = %d %s, owner %q", w.Code, w.Body.String(), repo.owners["survival"].OwnerID)
-	}
-}
-
 type assigningRepo struct {
 	*fakeRepo
 	during func()
@@ -457,7 +448,9 @@ func (r assigningRepo) AssignServer(ctx context.Context, name, userID string, ex
 func TestAssignmentKeepsARestoreFromStarting(t *testing.T) {
 	a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", false)
 	locked := false
-	a.Repo = assigningRepo{fakeRepo: repo, during: func() { locked = len(cl.acquired) == 1 && len(cl.released) == 0 }}
+	a.Repo = assigningRepo{fakeRepo: repo, during: func() {
+		locked = slices.Equal(cl.acquired, []string{"survival:" + maintenance.KindAssignment}) && len(cl.released) == 0
+	}}
 	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
 	w := do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/assignment", `{"user_id":"u-stranger"}`, jsonHeader)
 	if w.Code != http.StatusOK || !locked || len(cl.released) != 1 {

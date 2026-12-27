@@ -61,6 +61,8 @@ const (
 	KindExport      = "export"
 	// KindReap has no Job; the reaper refreshes its annotation within Grace.
 	KindReap = "reap"
+	// KindAssignment has no Job and also locks a running server, for the moment its owner changes.
+	KindAssignment = "assignment"
 )
 
 const (
