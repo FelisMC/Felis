@@ -57,7 +57,7 @@ func TestRunWaitsForABusyServersSlot(t *testing.T) {
 func TestAWriteIsRefusedOnceTheWorldIsHeld(t *testing.T) {
 	held := errors.New("a restore holds the world")
 	for op, refused := range map[string]bool{OpWrite: true, OpUpload: true, OpDelete: true, OpRead: false} {
-		p := testParams(op)
+		p := opParams(op)
 		cs := fake.NewSimpleClientset()
 		k := NewK8sRunner(cs)
 		k.Admit = func(_ context.Context, server string) error {
