@@ -4399,5 +4399,95 @@
     "file": "cmd/felis/incluster_db.go",
     "old": "if err == nil && !slices.ContainsFunc(pods.Items, unfinishedPod) {",
     "new": "if err == nil {"
+  },
+  {
+    "name": "TestAReleasedServerForgetsItsFormerOwnersRestore in pgstore.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAReleasedServerForgetsItsFormerOwnersRestore",
+    "file": "internal/reaper/pgstore.go",
+    "old": "restored_backup_id = NULL, restored_at = now(), tags = '{}',",
+    "new": "restored_backup_id = NULL, restored_at = NULL, tags = '{}',"
+  },
+  {
+    "name": "TestUsedSinceTellsPeopleFromTheRebuild in pg_backups.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestUsedSinceTellsPeopleFromTheRebuild",
+    "file": "internal/api/pg_backups.go",
+    "old": "w.changed_at > $2 AND a.actor <> $3)",
+    "new": "w.changed_at > $2 AND a.actor <> $3 || 'x')"
+  },
+  {
+    "name": "TestUsedSinceTellsPeopleFromTheRebuild in pg_backups.go (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestUsedSinceTellsPeopleFromTheRebuild",
+    "file": "internal/api/pg_backups.go",
+    "old": "s.deleted_at IS NULL AND s.last_active_at > $2)",
+    "new": "s.deleted_at IS NULL AND s.last_active_at > $2::timestamptz + interval '1 year')"
+  },
+  {
+    "name": "TestARecoveredDatabaseGivesAReusedNameToNobody in settle.sql",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestARecoveredDatabaseGivesAReusedNameToNobody",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "IF nullif(current_setting('felis.live_servers', true), '') IS NULL THEN",
+    "new": "IF true THEN"
+  },
+  {
+    "name": "TestARecoveredDatabaseGivesAReusedNameToNobody in adopt.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestARecoveredDatabaseGivesAReusedNameToNobody",
+    "file": "internal/dbbackup/adopt.go",
+    "old": "if !at.After(taken) {",
+    "new": "if at.IsZero() {"
+  },
+  {
+    "name": "TestARecoveredDatabaseGivesAReusedNameToNobody in adopt.go (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestARecoveredDatabaseGivesAReusedNameToNobody",
+    "file": "internal/dbbackup/adopt.go",
+    "old": "interval '10 minutes'`, name, at)",
+    "new": "interval '0 minutes'`, name, at)"
+  },
+  {
+    "name": "TestARecoveryKeepsTheRowsOfRebuiltServers in adopt_servers.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestARecoveryKeepsTheRowsOfRebuiltServers",
+    "file": "cmd/felis/adopt_servers.go",
+    "old": "if !rebuilt && !hasSystemRole(ms) {",
+    "new": "if !(rebuilt && hasSystemRole(ms)) {"
+  },
+  {
+    "name": "TestARepeatedRebuildSparesServersUsedSinceTheFirstRun in restorehost.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestARepeatedRebuildSparesServersUsedSinceTheFirstRun",
+    "file": "cmd/felis/restorehost.go",
+    "old": "if !st.Done[stepServers] || !st.LeftAt.IsZero() {",
+    "new": "if !st.Done[stepServers] {"
+  },
+  {
+    "name": "TestRebuildRestoresAWorldOnceItsServerStops in restorehost.go (6)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestRebuildRestoresAWorldOnceItsServerStops",
+    "file": "cmd/felis/restorehost.go",
+    "old": "body.Error.Code == \"world_in_use\":",
+    "new": "body.Error.Code == \"world_used\":"
+  },
+  {
+    "name": "TestInternalRestoreRebuildsAWorld in handlers_backups.go (used since)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestInternalRestoreRebuildsAWorld",
+    "file": "internal/api/handlers_backups.go",
+    "old": "\tif err := a.refuseUsedWorld(r, name); err != nil {",
+    "new": "\tif err := a.refuseUsedWorld(r, name); err != nil && restored != \"\" {"
   }
 ]
