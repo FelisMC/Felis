@@ -604,7 +604,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a server's newest backup while rebuilding a host (service token; server must be stopped).
-         * @description felis restore-host POSTs here for each server it brings back from the off-site copy. It restores the newest intact backup without a safety snapshot, creating the world volume first when the server has never started on this host, and is audited to "restore-host". A world that was restored since the rebuild replaced the database stays as it is, and its server may run.
+         * @description felis restore-host POSTs here for each server it brings back from the off-site copy. It restores the newest intact backup that came with the restored database without a safety snapshot, creating the world volume first when the server has never started on this host, and is audited to "restore-host". A world that was restored since the rebuild replaced the database stays as it is, and its server may run.
          */
         post: operations["internalRestoreLatest"];
         delete?: never;

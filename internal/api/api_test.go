@@ -184,9 +184,10 @@ type fakeSession struct {
 }
 
 type fakeBackup struct {
-	view   BackupView
-	ref    string
-	sha256 string
+	view         BackupView
+	ref          string
+	sha256       string
+	sinceRebuild bool
 }
 
 type fakeLinkCode struct {
@@ -1636,6 +1637,13 @@ func (f *fakeRepo) LatestWorldCopy(_ context.Context, serverName string) (*Backu
 		return nil, ErrNotFound
 	}
 	return f.latestBackup(serverName, &rec.OwnerID)
+}
+
+func (f *fakeRepo) WorldCopyForRebuild(ctx context.Context, serverName string) (*BackupRecord, error) {
+	all := f.backups
+	defer func() { f.backups = all }()
+	f.backups = slices.DeleteFunc(slices.Clone(all), func(b fakeBackup) bool { return b.sinceRebuild })
+	return f.LatestWorldCopy(ctx, serverName)
 }
 
 func (f *fakeRepo) WorldChangedAt(_ context.Context, name string) (time.Time, error) {

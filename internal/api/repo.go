@@ -392,6 +392,8 @@ type Repo interface {
 	HoldBackup(ctx context.Context, id string, until time.Time) error
 	// LatestWorldCopy is the newest intact copy of the world as it is now: after a restore or a change of owner, the restored or inherited backup until a newer one exists.
 	LatestWorldCopy(ctx context.Context, serverName string) (*BackupRecord, error)
+	// WorldCopyForRebuild is LatestWorldCopy without the backups made since a rebuild replaced the database.
+	WorldCopyForRebuild(ctx context.Context, serverName string) (*BackupRecord, error)
 	// WorldChangedAt is when the current owner's world was last played, edited or received with a backup, zero when it never was.
 	WorldChangedAt(ctx context.Context, serverName string) (time.Time, error)
 	// RecordRestore notes the archive that replaced the world at the given time; an older restore changes nothing.

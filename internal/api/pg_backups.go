@@ -118,21 +118,27 @@ func (p *PGRepo) HoldBackup(ctx context.Context, id string, until time.Time) err
 }
 
 func (p *PGRepo) LatestWorldCopy(ctx context.Context, serverName string) (*BackupRecord, error) {
-	return latestWorldCopy(ctx, p.db, serverName)
+	return latestWorldCopy(ctx, p.db, serverName, "")
+}
+
+func (p *PGRepo) WorldCopyForRebuild(ctx context.Context, serverName string) (*BackupRecord, error) {
+	return latestWorldCopy(ctx, p.db, serverName, ` AND b.seq <= COALESCE((SELECT p.value::bigint FROM platform_settings p
+		WHERE p.key = 'host_rebuilt' AND jsonb_typeof(p.value) = 'number'), b.seq)`)
 }
 
 // errOnlyReplacedCopies means that the backup a world was restored from is gone and the remaining ones show the world it replaced.
 var errOnlyReplacedCopies = fmt.Errorf("only backups of the replaced world are left: %w", ErrNotFound)
 
-func latestWorldCopy(ctx context.Context, q rowQuerier, serverName string) (*BackupRecord, error) {
+// latestWorldCopy considers only the backups b that meet the SQL condition among, which starts with AND.
+func latestWorldCopy(ctx context.Context, q rowQuerier, serverName, among string) (*BackupRecord, error) {
 	// A live backup is recorded minutes after the state it holds, so its seq alone does not place it behind a restore.
-	const newest = `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
+	newest := `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
 		COALESCE(b.sha256, ''), b.created_at, b.reason
 		FROM servers s JOIN world_backups b
 		  ON (b.server_name = s.name AND b.former_owner IS NOT DISTINCT FROM s.owner_id AND b.seq > s.world_seq
 		      AND (s.restored_at IS NULL OR s.restored_at > now() OR b.created_at >= s.restored_at))
 		    OR (b.id = s.restored_backup_id AND (s.claimed_at > now() OR s.restored_at >= COALESCE(s.claimed_at, '-infinity')))
-		WHERE s.name = $1 AND s.deleted_at IS NULL AND b.status = 'present' AND b.corrupt_at IS NULL
+		WHERE s.name = $1 AND s.deleted_at IS NULL AND b.status = 'present' AND b.corrupt_at IS NULL` + among + `
 		ORDER BY COALESCE(b.id = s.restored_backup_id, false), ` + newestFirst + ` LIMIT 1`
 	var b BackupRecord
 	err := q.QueryRowContext(ctx, newest, serverName).Scan(
@@ -143,11 +149,11 @@ func latestWorldCopy(ctx context.Context, q rowQuerier, serverName string) (*Bac
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	const replacedLeft = `SELECT EXISTS (SELECT 1 FROM servers s JOIN world_backups b
+	replacedLeft := `SELECT EXISTS (SELECT 1 FROM servers s JOIN world_backups b
 		  ON b.server_name = s.name AND b.former_owner IS NOT DISTINCT FROM s.owner_id
 		    AND b.created_at >= COALESCE(s.claimed_at, s.created_at)
 		WHERE s.name = $1 AND s.deleted_at IS NULL AND s.restored_backup_id IS NOT NULL
-		  AND b.status = 'present' AND b.corrupt_at IS NULL)`
+		  AND b.status = 'present' AND b.corrupt_at IS NULL` + among + `)`
 	var left bool
 	if err := q.QueryRowContext(ctx, replacedLeft, serverName).Scan(&left); err != nil {
 		return nil, err
@@ -164,7 +170,7 @@ const newestSeq = `COALESCE((SELECT max(n.seq) FROM world_backups n WHERE n.serv
 // carryWorldTx hands the newest copy of the world to the server's next owner, unless an unowned world was archived and emptied since.
 func carryWorldTx(ctx context.Context, tx *sql.Tx, serverName string) error {
 	var copyID string
-	switch b, err := latestWorldCopy(ctx, tx, serverName); {
+	switch b, err := latestWorldCopy(ctx, tx, serverName, ""); {
 	case err == nil:
 		copyID = b.ID
 	case !errors.Is(err, ErrNotFound):

@@ -15,6 +15,7 @@ func TestInternalRestoreRebuildsAWorld(t *testing.T) {
 		repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
 		repo.backups = []fakeBackup{
 			{view: BackupView{ID: "bk-1", ServerName: "survival", FormerOwner: "owner1", Status: "present", CreatedAt: time.Unix(1_700_000_000, 0)}, ref: "/backups/1.tar.gz", sha256: "fedcba98"},
+			{view: BackupView{ID: "bk-2", ServerName: "survival", FormerOwner: "owner1", Status: "present", CreatedAt: time.Unix(1_700_050_000, 0)}, ref: "/backups/2.tar.gz", sha256: "01234567", sinceRebuild: true},
 		}
 		cl := newFakeCluster()
 		cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Stopped", DesiredState: string(v1alpha1.DesiredStopped)}

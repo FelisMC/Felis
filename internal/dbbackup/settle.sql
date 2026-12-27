@@ -169,3 +169,19 @@ BEGIN
   END IF;
 END
 $felis$;
+
+-- A rebuild restores only the backups up to this seq; the upgrade numbers the backups of an older version from 1.
+DO $felis$
+DECLARE
+  v_newest text := 'count(*)';
+BEGIN
+  IF current_setting('felis.reconcile') <> 'rebuild' THEN
+    RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'public.world_backups'::regclass AND attname = 'seq') THEN
+    v_newest := 'coalesce(max(seq), 0)';
+  END IF;
+  EXECUTE 'UPDATE public.platform_settings SET value = to_jsonb((SELECT ' || v_newest
+    || ' FROM public.world_backups)) WHERE key = ''host_rebuilt''';
+END
+$felis$;

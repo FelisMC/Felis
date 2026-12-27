@@ -4,6 +4,7 @@ package pgint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -162,6 +163,44 @@ func TestDBRestoreOntoANewHostTakesTheWorldsOfTheLostHost(t *testing.T) {
 	r.check(t, map[string]string{
 		`SELECT count(*) FROM world_backups WHERE id = 'bk-new-host' AND status = 'present' AND expires_at > now() + interval '6 days'`: "1",
 	})
+}
+
+func TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost(t *testing.T) {
+	const orderVersion = 63
+	ctx := context.Background()
+	ms, err := store.LoadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := ms[slices.IndexFunc(ms, func(m store.Migration) bool { return m.Version == orderVersion })]
+	for _, tc := range []struct {
+		name             string
+		dropOrder, order []string
+	}{
+		{name: "bundle of this version"},
+		{"bundle of a version without the order of backups",
+			[]string{`ALTER TABLE world_backups DROP COLUMN seq`, `ALTER TABLE servers DROP COLUMN world_seq`}, []string{order.SQL}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRestoreRig(t)
+			r.seed(t)
+			// The lost host's clock ran an hour ahead.
+			r.exec(t, r.url, append(tc.dropOrder, worldBackup("alice-smp", "bk-lost-host", "-1 hour"))...)
+			bundle := r.backup(t)
+			r.mustRestore(t, bundle, ontoANewHost)
+			r.exec(t, r.url, append(tc.order, worldBackup("alice-smp", "bk-empty-alice", "0 hours"), worldBackup("bob-smp", "bk-empty-bob", "0 hours"))...)
+
+			r.with(t, r.url, func(d *store.PostgresDriver) {
+				rp := api.NewPGRepo(d.DB())
+				if b, err := rp.WorldCopyForRebuild(ctx, "alice-smp"); err != nil || b.ID != "bk-lost-host" {
+					t.Errorf("the rebuild restores (%+v, %v), want the backup of the lost host", b, err)
+				}
+				if b, err := rp.WorldCopyForRebuild(ctx, "bob-smp"); !errors.Is(err, api.ErrNotFound) {
+					t.Errorf("the rebuild restores (%+v, %v) into a server the lost host never backed up, want none", b, err)
+				}
+			})
+		})
+	}
 }
 
 func TestDBRestoreOntoANewHostTellsLaterWorldRestoresApart(t *testing.T) {

@@ -627,7 +627,7 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	backup, err := a.Repo.LatestWorldCopy(r.Context(), name)
+	backup, err := a.Repo.WorldCopyForRebuild(r.Context(), name)
 	if err != nil {
 		writeError(w, r, noWorldCopyError(err))
 		return
