@@ -796,8 +796,11 @@ handle_node_peer() {
 
 # run_db_job runs the database backup Job's pod with the changes $2 under the name $1, shows its log, and fails unless it succeeds within $3 seconds.
 run_db_job() {
-  local name="$1" pod="$2" deadline manifest state=""
+  local name="$1" pod="$2" deadline database manifest state=""
   deadline=$(( $(date +%s) + $3 ))
+  database="$($KUBECTL -n "$NS" get pods -l 'app.kubernetes.io/name=felis,app.kubernetes.io/component=postgres' -o name)" || return 1
+  # Under controller high availability the pod must share the database's node, and a stopped database has none.
+  [ -n "$database" ] || pod="{\"affinity\":{\"podAffinity\":null},${pod#\{}"
   manifest="$($KUBECTL -n "$NS" create job "$name" --from=cronjob/felis-db-backup --dry-run=client -o json \
     | $KUBECTL patch --local -f - -o json -p "{\"spec\":{\"backoffLimit\":0,\"template\":{\"spec\":${pod}}}}")" || return 1
   $KUBECTL -n "$NS" create -f - <<< "$manifest" >/dev/null || return 1
