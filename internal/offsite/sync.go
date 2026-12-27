@@ -430,7 +430,10 @@ func keptBundles(ranked []string, keep int) map[string]bool {
 	return kept
 }
 
-// snapshotDB uploads a bundle with the server definitions unless the newest one is such a snapshot and no archive was copied after it.
+// snapshotEvery renews the off-site snapshot on a platform that takes no daily bundle of its own.
+const snapshotEvery = 24 * time.Hour
+
+// snapshotDB uploads a bundle with the server definitions unless the newest one is such a snapshot, still recent, and no archive was copied after it.
 func (s *Syncer) snapshotDB(ctx context.Context, res *Result, fail func(string, ...any)) {
 	if s.Snapshot == nil || s.DBDir == "" {
 		return
@@ -441,7 +444,8 @@ func (s *Syncer) snapshotDB(ctx context.Context, res *Result, fail func(string, 
 		return
 	}
 	taken, label, _ := dbbackup.ParseBundleName(res.NewestDB)
-	if label == dbbackup.LabelOffsite && !copied.Truncate(time.Second).After(taken) {
+	recent := s.now().Sub(taken).Abs() < snapshotEvery
+	if label == dbbackup.LabelOffsite && recent && !copied.Truncate(time.Second).After(taken) {
 		return
 	}
 	hasServers, err := s.Catalog.HasServers(ctx)

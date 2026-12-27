@@ -96,6 +96,26 @@ func TestSyncSnapshotsAfterCopyingWorlds(t *testing.T) {
 	}
 }
 
+func TestSyncRenewsTheSnapshotWithoutDailyBundles(t *testing.T) {
+	s, b := newSyncer(t, &fakeCatalog{servers: true})
+	sn := withSnapshot(t, s)
+	at := now
+	s.Now = func() time.Time { return at }
+	for _, pass := range []struct {
+		after time.Duration
+		want  int
+	}{{0, 1}, {23 * time.Hour, 1}, {25 * time.Hour, 2}} {
+		at = now.Add(pass.after)
+		res, err := s.Run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sn.calls != pass.want || len(dbKeys(b)) != pass.want {
+			t.Fatalf("%v after the first snapshot: %d taken, bucket %v, result %+v; want %d", pass.after, sn.calls, dbKeys(b), res, pass.want)
+		}
+	}
+}
+
 func TestSyncSnapshotsServersWithoutAnArchive(t *testing.T) {
 	s, b := newSyncer(t, &fakeCatalog{servers: true})
 	sn := withSnapshot(t, s)
