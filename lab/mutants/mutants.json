@@ -4624,5 +4624,14 @@
     "file": "internal/dbbackup/adopt.go",
     "old": "CASE WHEN protected THEN $1",
     "new": "CASE WHEN NOT protected THEN $1"
+  },
+  {
+    "name": "TestARebuildWaitsUntilItKnowsWhoseWorldsThisHostHolds in restorehost.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestARebuildWaitsUntilItKnowsWhoseWorldsThisHostHolds",
+    "file": "cmd/felis/restorehost.go",
+    "old": "if errors.Is(err, errDatabaseDown) {",
+    "new": "if err == nil && errors.Is(err, errDatabaseDown) {"
   }
 ]
