@@ -71,6 +71,25 @@ func TestInternalRestoreRebuildsAWorld(t *testing.T) {
 		t.Errorf("no backup = %d %s", w.Code, w.Body.String())
 	}
 
+	used := time.Unix(1_700_100_000, 0).UTC()
+	for _, tc := range []struct {
+		firstRunEnded time.Time
+		status, calls int
+	}{
+		{used.Add(-time.Hour), http.StatusConflict, 0},
+		{used.Add(time.Hour), http.StatusAccepted, 1},
+	} {
+		a, repo, _, restorer = mk()
+		repo.worldChanged = map[string]time.Time{"survival": used}
+		w = do(a.InternalHandler(), "POST", path+"?unless_used_since="+tc.firstRunEnded.Format(time.RFC3339), "", nil)
+		if w.Code != tc.status || restorer.calls != tc.calls {
+			t.Errorf("a server last used at %s, for a rebuild that first ended at %s = %d %s (restores %d)", used, tc.firstRunEnded, w.Code, w.Body.String(), restorer.calls)
+		}
+		if tc.status == http.StatusConflict && decodeErr(t, w) != "world_in_use" {
+			t.Errorf("a server used since = %s", w.Body.String())
+		}
+	}
+
 	a, _, _, _ = mk()
 	if w = do(a.InternalHandler(), "POST", "/api/v1/internal/servers/ghost/restore", "", nil); w.Code != http.StatusNotFound {
 		t.Errorf("an unknown server = %d %s", w.Code, w.Body.String())

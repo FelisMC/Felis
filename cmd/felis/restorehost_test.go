@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/maintenance"
 
@@ -138,10 +139,12 @@ type refusingAPI struct {
 	broken   error
 	refusals int
 	asked    int
+	query    string // of the last request
 }
 
-func (a *refusingAPI) RoundTrip(*http.Request) (*http.Response, error) {
+func (a *refusingAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	a.asked++
+	a.query = r.URL.RawQuery
 	status, body := http.StatusAccepted, `{"backup_id":"bk-1"}`
 	if a.asked <= a.refusals {
 		if a.broken != nil {
@@ -175,6 +178,39 @@ func TestRebuildReportsAWorldWhoseRestoreFailed(t *testing.T) {
 	}
 }
 
+func TestARepeatedRebuildSparesServersUsedSinceTheFirstRun(t *testing.T) {
+	t.Setenv("FELIS_OPS_TOKEN", "token")
+	restores, transport := &refusingAPI{}, http.DefaultTransport
+	http.DefaultTransport = restores
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	r := &clusterRestoreRunner{cfg: &config.Config{}, cl: restoreJob(t, batchv1.JobComplete), ns: "felis"}
+	r.cfg.K8s.Namespace = "minecraft"
+	dir, st := t.TempDir(), newRestoreState()
+	st.Servers, st.Done[stepServers] = []string{"survival"}, true
+
+	if err := restoreAllServerWorlds(t.Context(), r, dir, st, io.Discard); err != nil || restores.query != "" {
+		t.Fatalf("first run: %v, query %q; want no condition", err, restores.query)
+	}
+	clear(st.Restored)
+	if err := st.leave(dir); err != nil {
+		t.Fatal(err)
+	}
+	firstEnd := st.LeftAt
+	st, err := loadRestoreState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.leave(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreAllServerWorlds(t.Context(), r, dir, st, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if want := "unless_used_since=" + firstEnd.UTC().Format(time.RFC3339); !st.LeftAt.Equal(firstEnd) || restores.query != want {
+		t.Fatalf("a later run asks with %q, want %q", restores.query, want)
+	}
+}
+
 func TestRebuildRestoresAWorldOnceItsServerStops(t *testing.T) {
 	cl := restoreJob(t, batchv1.JobComplete)
 	transport := http.DefaultTransport
@@ -190,13 +226,14 @@ func TestRebuildRestoresAWorldOnceItsServerStops(t *testing.T) {
 		{"it never stops", "not_stopped", nil, math.MaxInt, ""},
 		{"another operation holds its world", "maintenance_in_progress", nil, 1, ""},
 		{"its last restore came from a backup that is gone", "only_older_backups", nil, 1, restoredOlder},
+		{"it was used since the rebuild first ended", "world_in_use", nil, 1, keptWorld},
 		{"the API cannot be reached at first", "", &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}, 3, "bk-1"},
 		{"the restore may have started before the connection broke", "", &net.OpError{Op: "read", Err: io.ErrUnexpectedEOF}, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				http.DefaultTransport = &refusingAPI{code: tc.code, broken: tc.broken, refusals: tc.refusals}
-				id, err := restoreServerWorld(t.Context(), cl, "http://felis-api", "token", "minecraft", "survival", time.Now().Add(worldStopWindow))
+				id, err := restoreServerWorld(t.Context(), cl, "http://felis-api", "token", "minecraft", "survival", time.Time{}, time.Now().Add(worldStopWindow))
 				if id != tc.want || (err == nil) != (tc.want != "") {
 					t.Fatalf("restore = %q, %v; want backup %q", id, err, tc.want)
 				}

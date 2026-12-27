@@ -1651,6 +1651,10 @@ func (f *fakeRepo) RestoredSinceRebuild(_ context.Context, name string) (string,
 	return f.restoredSinceRebuild[name], nil
 }
 
+func (f *fakeRepo) UsedSince(_ context.Context, name string, since time.Time) (bool, error) {
+	return f.worldChanged[name].After(since), nil
+}
+
 func (f *fakeRepo) MarkBackupsCorrupt(context.Context, []string) error { return nil }
 
 func (f *fakeRepo) latestBackup(serverName string, ownerID *string) (*BackupRecord, error) {

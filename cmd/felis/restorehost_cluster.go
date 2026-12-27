@@ -37,6 +37,9 @@ const offsiteIncompleteExit = 6
 // fetchReportLimit bounds what the progress record keeps of an incomplete fetch.
 const fetchReportLimit = 2 << 10
 
+// rebuildFieldOwner is the field manager of the MinecraftServer objects that a rebuild creates.
+const rebuildFieldOwner = "felis-restore-host"
+
 // restoreHostCluster is the rebuild Job the panel starts on a Helm install; it records the outcome in the panel's task and always starts the control plane again.
 func restoreHostCluster(cfgPath string, o restoreOptions, stdout, stderr io.Writer) int {
 	cfg, err := config.Load(cfgPath)
@@ -86,6 +89,9 @@ func (c *clusterRestoreRunner) run(ctx context.Context, o restoreOptions) error 
 		return err
 	}
 	err = runRestoreHost(ctx, c, o, st, c.stdout)
+	if err != nil {
+		err = errors.Join(err, st.leave(o.dir))
+	}
 	printRestoreSummary(c.stdout, st, c.cfg.Server.RootDomain)
 	return err
 }
@@ -201,7 +207,7 @@ func (c *clusterRestoreRunner) applyServers(ctx context.Context, list []byte) er
 	for _, it := range parsed.Items {
 		obj := &unstructured.Unstructured{Object: it}
 		obj.SetNamespace(c.cfg.K8s.Namespace)
-		if err := c.cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner("felis-restore-host"), client.ForceOwnership); err != nil {
+		if err := c.cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(rebuildFieldOwner), client.ForceOwnership); err != nil {
 			return fmt.Errorf("create server %s: %w", obj.GetName(), err)
 		}
 	}
@@ -212,12 +218,12 @@ func (c *clusterRestoreRunner) serverCount(ctx context.Context) (int, error) {
 	return countServers(ctx, c.cfg.Database.URL)
 }
 
-func (c *clusterRestoreRunner) restoreWorld(ctx context.Context, server string, stoppedBy time.Time) (string, error) {
+func (c *clusterRestoreRunner) restoreWorld(ctx context.Context, server string, unlessUsedSince, stoppedBy time.Time) (string, error) {
 	token := os.Getenv("FELIS_OPS_TOKEN")
 	if token == "" {
 		return "", errors.New("FELIS_OPS_TOKEN is empty, so the API cannot be asked to restore")
 	}
-	return restoreServerWorld(ctx, c.cl, platform.InternalAPIBaseURL(c.ns), token, c.cfg.K8s.Namespace, server, stoppedBy)
+	return restoreServerWorld(ctx, c.cl, platform.InternalAPIBaseURL(c.ns), token, c.cfg.K8s.Namespace, server, unlessUsedSince, stoppedBy)
 }
 
 func waitDeploymentReady(ctx context.Context, cl client.Client, ns, name string, limit time.Duration) error {

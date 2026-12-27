@@ -45,8 +45,12 @@ const (
 	stepTakeOver      = "take_over"
 )
 
-// restoredOlder stands for the backup of a server whose remaining backups are all older than its last restore.
-const restoredOlder = "older"
+const (
+	// restoredOlder stands for the backup of a server whose remaining backups are all older than its last restore.
+	restoredOlder = "older"
+	// keptWorld stands for the backup of a server that was used since an earlier run brought it back.
+	keptWorld = "kept"
+)
 
 // restoreState is the progress record.
 type restoreState struct {
@@ -62,6 +66,8 @@ type restoreState struct {
 	Servers  []string          `json:"servers,omitempty"`
 	Restored map[string]string `json:"restored,omitempty"`
 	Failed   map[string]string `json:"failed,omitempty"`
+	// LeftAt is when a run first ended after it brought the servers back.
+	LeftAt time.Time `json:"left_at,omitzero"`
 }
 
 func newRestoreState() *restoreState {
@@ -107,6 +113,15 @@ func (st *restoreState) save(dir string) error {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(dir, restoreStateFile))
+}
+
+// leave records the end of an unfinished run, from which on people can use the servers it brought back.
+func (st *restoreState) leave(dir string) error {
+	if !st.Done[stepServers] || !st.LeftAt.IsZero() {
+		return nil
+	}
+	st.LeftAt = time.Now()
+	return st.save(dir)
 }
 
 type restoreOptions struct {
@@ -361,7 +376,7 @@ func restoreAllServerWorlds(ctx context.Context, r *clusterRestoreRunner, dir st
 		if _, done := st.Restored[name]; done {
 			continue
 		}
-		id, err := r.restoreWorld(ctx, name, stoppedBy)
+		id, err := r.restoreWorld(ctx, name, st.LeftAt, stoppedBy)
 		if err != nil {
 			st.Failed[name] = err.Error()
 			fmt.Fprintf(stdout, "  %s: %v\n", name, err)
@@ -389,6 +404,8 @@ func worldOutcome(id string) string {
 		return "no backup of its present owner was recorded, so its world starts empty; the platform Owner can restore any backup of an earlier owner in the Web panel"
 	case restoredOlder:
 		return "the backup its world was restored from is gone, so its world starts empty; restore one of its older backups in the Web panel"
+	case keptWorld:
+		return "it was played, changed or handed over since the rebuild first ended, so its world stays as it is; to replace that world, restore a backup on its page in the Web panel"
 	}
 	return "world restored from backup " + id
 }
@@ -551,14 +568,14 @@ func notStarted(err error) bool {
 	return errors.Is(err, errServerNotStopped) || errors.As(err, &conn) && conn.Op == "dial"
 }
 
-// restoreServerWorld returns the id of the backup the world comes from, restoredOlder, or "" when the server has none, and gives it until stoppedBy to stop.
-func restoreServerWorld(ctx context.Context, cl client.Client, base, token, namespace, server string, stoppedBy time.Time) (string, error) {
-	id, started, err := requestWorldRestore(ctx, base, token, server)
+// restoreServerWorld returns what requestWorldRestore does once the restore is over, and gives the server until stoppedBy to stop.
+func restoreServerWorld(ctx context.Context, cl client.Client, base, token, namespace, server string, unlessUsedSince, stoppedBy time.Time) (string, error) {
+	id, started, err := requestWorldRestore(ctx, base, token, server, unlessUsedSince)
 	for notStarted(err) && time.Now().Before(stoppedBy) {
 		if err := waitCtx(ctx, 3*time.Second); err != nil {
 			return "", err
 		}
-		id, started, err = requestWorldRestore(ctx, base, token, server)
+		id, started, err = requestWorldRestore(ctx, base, token, server, unlessUsedSince)
 	}
 	if err != nil || !started {
 		return id, err
@@ -566,9 +583,13 @@ func restoreServerWorld(ctx context.Context, cl client.Client, base, token, name
 	return id, waitRestoreJob(ctx, cl, namespace, server)
 }
 
-// requestWorldRestore returns the id of the backup the world comes from, restoredOlder, or "" when the server has none, and whether a restore Job was started.
-func requestWorldRestore(ctx context.Context, base, token, server string) (id string, started bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/internal/servers/"+server+"/restore", nil)
+// requestWorldRestore returns the id of the backup the world comes from, restoredOlder, keptWorld, or "" when the server has none, and whether a restore Job was started.
+func requestWorldRestore(ctx context.Context, base, token, server string, unlessUsedSince time.Time) (id string, started bool, err error) {
+	target := base + "/api/v1/internal/servers/" + server + "/restore"
+	if !unlessUsedSince.IsZero() {
+		target += "?unless_used_since=" + unlessUsedSince.UTC().Format(time.RFC3339)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -593,6 +614,8 @@ func requestWorldRestore(ctx context.Context, base, token, server string) (id st
 		return "", false, errServerNotStopped
 	case resp.StatusCode == http.StatusConflict && decErr == nil && body.Error.Code == "only_older_backups":
 		return restoredOlder, false, nil
+	case resp.StatusCode == http.StatusConflict && decErr == nil && body.Error.Code == "world_in_use":
+		return keptWorld, false, nil
 	case resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK:
 		return "", false, fmt.Errorf("the API refused the restore (%d %s: %s)", resp.StatusCode, body.Error.Code, body.Error.Message)
 	case decErr != nil:

@@ -398,6 +398,8 @@ type Repo interface {
 	RecordRestore(ctx context.Context, serverName, backupRef string, at time.Time) error
 	// RestoredSinceRebuild is the id of the backup restored into the server's world after a rebuild replaced the database, "" when there is none.
 	RestoredSinceRebuild(ctx context.Context, serverName string) (string, error)
+	// UsedSince reports whether the server was played, changed by anyone but a rebuild, or handed over after since.
+	UsedSince(ctx context.Context, serverName string, since time.Time) (bool, error)
 	// MarkBackupsCorrupt takes the backups with these archive references out of every list of restorable copies.
 	MarkBackupsCorrupt(ctx context.Context, refs []string) error
 	BackupByID(ctx context.Context, id string) (*BackupRecord, error)

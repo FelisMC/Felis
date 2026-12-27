@@ -4227,6 +4227,7 @@ paths:
       security: [{ serviceToken: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: unless_used_since, in: query, required: false, schema: { type: string, format: date-time }, description: Refuse with world_in_use when the server was played, changed or handed over after this time. }
       responses:
         '200':
           description: The world was already restored from backup_id since the rebuild; nothing was started.
@@ -4249,7 +4250,7 @@ paths:
                   name: { type: string }
                   backup_id: { type: string }
         '400':
-          description: Invalid server name (bad_name).
+          description: Invalid server name (bad_name) or time (bad_request).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4261,7 +4262,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: The server is not stopped (not_stopped), a restore or another operation holds its world (restore_in_progress, maintenance_in_progress), only backups older than the last restore are left (only_older_backups), or platform maintenance other than a rebuild is running (node_operation_busy).
+          description: The server is not stopped (not_stopped), it was used after unless_used_since (world_in_use), a restore or another operation holds its world (restore_in_progress, maintenance_in_progress), only backups older than the last restore are left (only_older_backups), or platform maintenance other than a rebuild is running (node_operation_busy).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

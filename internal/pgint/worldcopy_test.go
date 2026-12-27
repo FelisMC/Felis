@@ -122,6 +122,81 @@ func TestARestoreCountsAfterTheClockWasCorrected(t *testing.T) {
 	}
 }
 
+func TestAReleasedServerForgetsItsFormerOwnersRestore(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	owner := newUser(t, "user", "leaves")
+	name := "leaves-" + sfx
+	seedOwnedServer(t, name, owner.ID, false)
+	now := mustNow()
+	mustExec(t, `UPDATE servers SET created_at = $2 WHERE name = $1`, name, now.Add(-48*time.Hour))
+	source := "bk-source-" + sfx
+	seedWorldCopy(t, source, name, owner.ID, "manual", now.Add(-24*time.Hour), now.Add(30*reaper.Day))
+	if err := reaper.NewPGStore(db).ReleaseWorld(ctx, name, now, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		when string
+		at   time.Time
+		want string
+	}{
+		{"before the release", now.Add(-10 * time.Minute), ""},
+		{"after the release", now.Add(time.Minute), source},
+	} {
+		if err := repo.RecordRestore(ctx, name, "/archives/"+source+".tar.gz", tc.at); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		b, err := repo.LatestWorldCopy(ctx, name)
+		if err == nil {
+			got = b.ID
+		} else if !errors.Is(err, api.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("LatestWorldCopy with a restore %s = %q, want %q", tc.when, got, tc.want)
+		}
+	}
+}
+
+func TestUsedSinceTellsPeopleFromTheRebuild(t *testing.T) {
+	ctx := context.Background()
+	owner, next := newUser(t, "user", "rebuilt"), newUser(t, "user", "next")
+	firstRunEnded := mustNow().Add(-time.Hour)
+	restoredBy := func(actor string) func(string) error {
+		return func(name string) error {
+			return repo.Audit(ctx, api.AuditEntry{Actor: actor, Source: "pgint", Action: "backup.restore", ServerName: name})
+		}
+	}
+	for _, tc := range []struct {
+		what string
+		do   func(name string) error
+		want bool
+	}{
+		{"nothing", func(string) error { return nil }, false},
+		{"a restore by the rebuild", restoredBy("restore-host"), false},
+		{"a restore by hand", restoredBy("admin"), true},
+		{"a player", func(name string) error { return repo.RecordActivity(ctx, []string{name}) }, true},
+		{"a new owner", func(name string) error {
+			_, _, err := repo.AssignServer(ctx, name, next.ID, nil, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true)
+			return err
+		}, true},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			name := "used-" + suffix(t)
+			seedOwnedServer(t, name, owner.ID, false)
+			mustExec(t, `UPDATE servers SET last_active_at = $2 WHERE name = $1`, name, firstRunEnded.Add(-time.Hour))
+			if err := tc.do(name); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := repo.UsedSince(ctx, name, firstRunEnded); err != nil || got != tc.want {
+				t.Errorf("UsedSince = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestAnAssignedWorldKeepsItsNewestBackup(t *testing.T) {
 	ctx := context.Background()
 	sfx := suffix(t)

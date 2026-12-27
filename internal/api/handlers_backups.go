@@ -623,6 +623,10 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"name": name, "backup_id": restored})
 		return
 	}
+	if err := a.refuseUsedWorld(r, name); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	backup, err := a.Repo.LatestWorldCopy(r.Context(), name)
 	if err != nil {
 		writeError(w, r, noWorldCopyError(err))
@@ -658,6 +662,26 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := auditPayload(map[string]any{"backup_id": backup.ID, "rebuild": true})
-	a.auditEntry(r, AuditEntry{Actor: "restore-host", Source: internalSource(r), Action: "backup.restore", ServerName: name, Payload: payload})
+	a.auditEntry(r, AuditEntry{Actor: rebuildActor, Source: internalSource(r), Action: "backup.restore", ServerName: name, Payload: payload})
 	writeJSON(w, http.StatusAccepted, map[string]any{"name": name, "backup_id": backup.ID})
+}
+
+// refuseUsedWorld protects what players and owners did on a server after an earlier run of the rebuild brought it back.
+func (a *API) refuseUsedWorld(r *http.Request, name string) error {
+	since := r.URL.Query().Get("unless_used_since")
+	if since == "" {
+		return nil
+	}
+	at, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		return newError(http.StatusBadRequest, "bad_request", "unless_used_since must be an RFC 3339 time")
+	}
+	used, err := a.Repo.UsedSince(r.Context(), name, at)
+	if err != nil {
+		return err
+	}
+	if used {
+		return newError(http.StatusConflict, "world_in_use", "the server was played, changed or handed over since %s", since)
+	}
+	return nil
 }

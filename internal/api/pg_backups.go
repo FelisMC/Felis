@@ -221,6 +221,19 @@ func (p *PGRepo) RestoredSinceRebuild(ctx context.Context, serverName string) (s
 	return id, err
 }
 
+// rebuildActor is the audit actor of the restores that a rebuild makes.
+const rebuildActor = "restore-host"
+
+func (p *PGRepo) UsedSince(ctx context.Context, serverName string, since time.Time) (bool, error) {
+	// A claim, an assignment and a release move last_active_at too.
+	const q = `SELECT EXISTS (SELECT 1 FROM servers s WHERE s.name = $1 AND s.deleted_at IS NULL AND s.last_active_at > $2)
+		OR EXISTS (SELECT 1 FROM world_changes w JOIN audit_logs a ON a.id = w.change_id
+		  WHERE w.server_name = $1 AND w.changed_at > $2 AND a.actor <> $3)`
+	var used bool
+	err := p.db.QueryRowContext(ctx, q, serverName, since, rebuildActor).Scan(&used)
+	return used, err
+}
+
 func (p *PGRepo) BackupByID(ctx context.Context, id string) (*BackupRecord, error) {
 	const q = `SELECT id, server_name, COALESCE(former_owner, ''), backup_ref, COALESCE(size_bytes, 0),
 		corrupt_at IS NOT NULL, COALESCE(sha256, ''), created_at

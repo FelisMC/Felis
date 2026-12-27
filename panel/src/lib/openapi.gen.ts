@@ -7816,7 +7816,10 @@ export interface operations {
     };
     internalRestoreLatest: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Refuse with world_in_use when the server was played */
+                unless_used_since?: string;
+            };
             header?: never;
             path: {
                 name: string;
@@ -7849,7 +7852,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid server name (bad_name). */
+            /** @description Invalid server name (bad_name) or time (bad_request). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7868,7 +7871,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The server is not stopped (not_stopped), a restore or another operation holds its world (restore_in_progress, maintenance_in_progress), only backups older than the last restore are left (only_older_backups), or platform maintenance other than a rebuild is running (node_operation_busy). */
+            /** @description The server is not stopped (not_stopped), it was used after unless_used_since (world_in_use), a restore or another operation holds its world (restore_in_progress, maintenance_in_progress), only backups older than the last restore are left (only_older_backups), or platform maintenance other than a rebuild is running (node_operation_busy). */
             409: {
                 headers: {
                     [name: string]: unknown;
