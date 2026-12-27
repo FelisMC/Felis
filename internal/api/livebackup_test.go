@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -109,10 +110,11 @@ type liveBackuper struct {
 	err     error
 }
 
-func (b *liveBackuper) BackupLive(_ context.Context, name, _, reason string) (string, error) {
+func (b *liveBackuper) BackupLive(_ context.Context, name, formerOwner, reason string) (string, error) {
 	if b.err != nil {
 		return "", b.err
 	}
+	b.gotFormerOwn = formerOwner
 	b.live = append(b.live, name)
 	b.reasons = append(b.reasons, reason)
 	return "backup-" + name + "-live", nil
@@ -120,6 +122,26 @@ func (b *liveBackuper) BackupLive(_ context.Context, name, _, reason string) (st
 
 func (b *liveBackuper) BackupScheduled(ctx context.Context, name, formerOwner string) error {
 	return b.Backup(ctx, name, formerOwner)
+}
+
+func (b *liveBackuper) BackupReplica(ctx context.Context, name, formerOwner string) error {
+	return b.Backup(ctx, name, formerOwner)
+}
+
+// handoverCluster gives a server to another owner just before its world is locked.
+type handoverCluster struct {
+	*liveCluster
+	repo *fakeRepo
+}
+
+func (c handoverCluster) AcquireMaintenance(ctx context.Context, name, kind string) (string, error) {
+	c.repo.byName[name].OwnerID = "u-new"
+	return c.liveCluster.AcquireMaintenance(ctx, name, kind)
+}
+
+func (c handoverCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFreeze, error) {
+	c.repo.byName[name].OwnerID = "u-new"
+	return c.liveCluster.AcquireLiveBackup(ctx, name)
 }
 
 type liveFixture struct {
@@ -139,6 +161,48 @@ func newLiveFixture() *liveFixture {
 	f.a.Backuper = f.backup
 	f.a.External = staticExternal{p: &Principal{UserID: "owner1", Role: "user"}}
 	return f
+}
+
+func TestABackupBelongsToTheOwnerOfTheLockedWorld(t *testing.T) {
+	ctx := context.Background()
+	manual := func(a *API) error {
+		if w := do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/backup", "", nil); w.Code != http.StatusAccepted {
+			return fmt.Errorf("%d %s", w.Code, w.Body.String())
+		}
+		return nil
+	}
+	scheduled := func(a *API) error {
+		s := &BackupScheduler{API: a, Store: dueServers{{Name: "survival"}}, Jobs: idleJobs{}, Every: time.Hour}
+		return s.Tick(ctx)
+	}
+	for _, tc := range []struct {
+		name    string
+		running bool
+		start   func(*API) error
+	}{
+		{"manual, stopped", false, manual},
+		{"manual, running", true, manual},
+		{"scheduled, stopped", false, scheduled},
+		{"scheduled, running", true, scheduled},
+		{"replica, stopped", false, func(a *API) error { return a.startReplicaAtRest(ctx, "survival") }},
+		{"replica, running", true, func(a *API) error { return a.startReplicaLive(ctx, "survival") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLiveFixture()
+			f.a.Cluster = handoverCluster{f.cl, f.repo}
+			if tc.running {
+				f.cl.maintErr["survival"] = ErrNotStopped
+			} else {
+				f.cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: string(v1alpha1.PhaseStopped), DesiredState: string(v1alpha1.DesiredStopped)}
+			}
+			if err := tc.start(f.a); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.backup.live)+f.backup.calls != 1 || f.backup.gotFormerOwn != "u-new" {
+				t.Fatalf("backups: %d live, %d at rest, the last for %q; want one for u-new", len(f.backup.live), f.backup.calls, f.backup.gotFormerOwn)
+			}
+		})
+	}
 }
 
 func TestLiveBackupFreezesCopiesAndThaws(t *testing.T) {
@@ -189,7 +253,7 @@ func TestLiveBackupUndoesAFailedStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newLiveFixture()
 			setup(f)
-			if err := f.a.startLiveBackup(context.Background(), "survival", "owner1", ""); err == nil {
+			if err := f.a.startLiveBackup(context.Background(), "survival", ""); err == nil {
 				t.Fatal("a failed start reported success")
 			}
 			if f.cl.freezes["survival"] != nil {
@@ -208,7 +272,7 @@ func TestLiveBackupUndoesAFailedStart(t *testing.T) {
 func TestLiveBackupKeepsSavingOffUntilItsJobIsGone(t *testing.T) {
 	f := newLiveFixture()
 	f.backup.err, f.cl.deleteErr = errors.New("answer lost"), errors.New("cluster down")
-	if err := f.a.startLiveBackup(context.Background(), "survival", "owner1", ""); err == nil {
+	if err := f.a.startLiveBackup(context.Background(), "survival", ""); err == nil {
 		t.Fatal("a failed start reported success")
 	}
 	frozen := f.cl.freezes["survival"]
@@ -230,7 +294,7 @@ func TestLiveBackupKeepsSavingOffUntilItsJobIsGone(t *testing.T) {
 func TestLiveBackupThatCannotRestoreSavingIsRetried(t *testing.T) {
 	f := newLiveFixture()
 	f.console.fail["save-all flush"], f.console.fail["save-on"] = true, true
-	if err := f.a.startLiveBackup(context.Background(), "survival", "owner1", ""); err == nil {
+	if err := f.a.startLiveBackup(context.Background(), "survival", ""); err == nil {
 		t.Fatal("a failed start reported success")
 	}
 	frozen := f.cl.freezes["survival"]

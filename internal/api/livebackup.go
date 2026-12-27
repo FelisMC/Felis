@@ -21,7 +21,8 @@ import (
 
 const liveFreezeCap = 5 * time.Minute
 
-const liveFlushTimeout = 2 * time.Minute
+// liveFlushTimeout leaves save-off and the creation of the Job time before the world lock runs out.
+const liveFlushTimeout = maintenance.Grace - 30*time.Second
 
 // liveUnrecordedGrace outlasts save-off, the flush and the creation of the Job.
 const liveUnrecordedGrace = liveFlushTimeout + time.Minute
@@ -59,7 +60,7 @@ func (a *API) liveBackupParts() (LiveBackupCluster, LiveBackuper, bool) {
 }
 
 // startLiveBackup undoes a failed start; when saving cannot be turned back on, the freeze stays for SettleLiveBackups to retry.
-func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason string) error {
+func (a *API) startLiveBackup(ctx context.Context, name, reason string) error {
 	lc, lb, ok := a.liveBackupParts()
 	if !ok {
 		return errLiveBackupUnavailable
@@ -90,6 +91,11 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 			log.Printf("api: live backup of %s: could not clear the freeze: %v", name, err)
 		}
 	}
+	owner, err := a.lockedWorldOwner(ctx, name)
+	if err != nil {
+		thaw(true)
+		return err
+	}
 	off, cancel := context.WithTimeout(ctx, 15*time.Second)
 	reply, err := a.Console.RunCommand(off, name, "save-off")
 	cancel()
@@ -108,7 +114,7 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 		thaw(wasOff)
 		return errLiveBackupConsole
 	}
-	job, err := lb.BackupLive(ctx, name, formerOwner, reason)
+	job, err := lb.BackupLive(ctx, name, owner, reason)
 	if err == nil {
 		f.Job, f.WasOff = job, wasOff
 		err = lc.SaveLiveBackup(ctx, f)

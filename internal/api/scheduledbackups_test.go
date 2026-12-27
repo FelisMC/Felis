@@ -37,6 +37,7 @@ func TestAFullStoreStillReplacesTheOldestScheduledBackup(t *testing.T) {
 	repo, cl := newFakeRepo(), newFakeCluster()
 	repo.backups = []fakeBackup{{view: BackupView{ID: "bk1", ServerName: "kept", Status: "present", SizeBytes: 100}}}
 	for _, name := range []string{"new", "kept"} {
+		repo.byName[name] = &ServerRecord{Name: name, OwnerID: "owner1"}
 		cl.byName[name] = &ServerInfo{Name: name, Phase: string(v1alpha1.PhaseStopped)}
 	}
 	b := &rotatingBackuper{}

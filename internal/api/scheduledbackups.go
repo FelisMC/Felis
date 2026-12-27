@@ -19,9 +19,8 @@ type ScheduledBackuper interface {
 }
 
 type ScheduledCandidate struct {
-	Name    string
-	OwnerID string
-	Stored  int // the owner's scheduled backups of this server
+	Name   string
+	Stored int // the owner's scheduled backups of this server
 }
 
 // ScheduleStore prioritizes worlds with no scheduled backup, then the longest waiting, and only includes worlds played since both the claim and the last intact backup.
@@ -98,7 +97,10 @@ func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper,
 	case err != nil:
 		return false, fmt.Errorf("lock the world of %s: %w", c.Name, err)
 	}
-	err = b.BackupScheduled(ctx, c.Name, c.OwnerID)
+	owner, err := s.API.lockedWorldOwner(ctx, c.Name)
+	if err == nil {
+		err = b.BackupScheduled(ctx, c.Name, owner)
+	}
 	// The Job holds the volume after creation; the annotation protects only the admission gap.
 	s.API.releaseMaintenance(ctx, c.Name, lock)
 	s.tried[c.Name] = now
@@ -187,7 +189,7 @@ func (s *BackupScheduler) noteFailedServer(ctx context.Context, name string, now
 // startLive retries console failures after a quarter interval; transitional, unsupported or busy servers wait for later ticks.
 func (s *BackupScheduler) startLive(ctx context.Context, c ScheduledCandidate, now time.Time) (bool, error) {
 	var busy *MaintenanceBusyError
-	switch err := s.API.startLiveBackup(ctx, c.Name, c.OwnerID, backupjob.ReasonScheduled); {
+	switch err := s.API.startLiveBackup(ctx, c.Name, backupjob.ReasonScheduled); {
 	case err == nil:
 	case errors.Is(err, ErrNotRunning):
 		return false, s.noteFailedServer(ctx, c.Name, now)

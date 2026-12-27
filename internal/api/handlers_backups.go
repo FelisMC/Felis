@@ -342,6 +342,11 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	// The new restore replaces the Job of an earlier one, which may not be recorded yet.
+	if err := a.RecordRestores(r.Context()); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	if !a.holdBackup(w, r, backup.ID) {
 		return
 	}
@@ -402,7 +407,7 @@ func (a *API) handleBackupNow(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	a.enqueueBackup(w, r, name, rec, auditActor(p), "external")
+	a.enqueueBackup(w, r, name, auditActor(p), "external")
 }
 
 // backupAllowance bounds manual backups by per-server cooldown and the owner's total stored backup size.
@@ -509,13 +514,12 @@ func (a *API) handleInternalBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	rec, err := a.Repo.ServerByName(r.Context(), name)
-	if err != nil {
+	if _, err := a.Repo.ServerByName(r.Context(), name); err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
 
-	a.enqueueBackup(w, r, name, rec, actor, internalSource(r))
+	a.enqueueBackup(w, r, name, actor, internalSource(r))
 }
 
 func (a *API) auditBackupCreate(r *http.Request, actor, source, name string, payload []byte) {
@@ -526,14 +530,14 @@ func (a *API) auditBackupCreate(r *http.Request, actor, source, name string, pay
 	a.auditEntry(r, e)
 }
 
-func (a *API) enqueueLiveBackup(w http.ResponseWriter, r *http.Request, info *ServerInfo, name string, rec *ServerRecord, actor, source string) {
+func (a *API) enqueueLiveBackup(w http.ResponseWriter, r *http.Request, info *ServerInfo, name, actor, source string) {
 	// Use live backup only for running servers; transitional states cannot provide a consistent world.
 	if !info.Ready || info.DesiredState != string(v1alpha1.DesiredRunning) || a.Backuper == nil {
 		writeError(w, r, newError(http.StatusConflict, "not_stopped",
 			"the server is starting or stopping; back it up once it is running or stopped"))
 		return
 	}
-	if err := a.startLiveBackup(r.Context(), name, rec.OwnerID, ""); err != nil {
+	if err := a.startLiveBackup(r.Context(), name, ""); err != nil {
 		if errors.Is(err, ErrNotRunning) {
 			err = newError(http.StatusConflict, "not_stopped", "the server is starting or stopping; back it up once it is running or stopped")
 		}
@@ -545,7 +549,7 @@ func (a *API) enqueueLiveBackup(w http.ResponseWriter, r *http.Request, info *Se
 }
 
 // enqueueBackup shares volume gating and asynchronous handoff between user and internal backup routes.
-func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string, rec *ServerRecord, actor, source string) {
+func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name, actor, source string) {
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
 		writeLookupError(w, r, err)
@@ -557,7 +561,7 @@ func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string,
 		return
 	}
 	if !info.hibernated() && (info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped)) {
-		a.enqueueLiveBackup(w, r, info, name, rec, actor, source)
+		a.enqueueLiveBackup(w, r, info, name, actor, source)
 		return
 	}
 
@@ -582,7 +586,12 @@ func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string,
 	}
 	defer release()
 
-	if err := a.Backuper.Backup(r.Context(), name, rec.OwnerID); err != nil {
+	owner, err := a.lockedWorldOwner(r.Context(), name)
+	if err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	if err := a.Backuper.Backup(r.Context(), name, owner); err != nil {
 		writeLookupError(w, r, err)
 		return
 	}

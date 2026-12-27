@@ -294,7 +294,7 @@ func (p *PGRepo) OwnerBackupStoreBytes(ctx context.Context, ownerID string) (int
 
 func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time, unowned bool) ([]ScheduledCandidate, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT s.name, COALESCE(s.owner_id, ''), pt.stored FROM servers s
+		`SELECT s.name, pt.stored FROM servers s
 		 CROSS JOIN LATERAL (
 		   SELECT CASE WHEN t.at <= now() THEN t.at ELSE '-infinity' END AS since
 		   FROM (SELECT COALESCE(s.claimed_at, s.created_at) AS at) t
@@ -319,7 +319,7 @@ func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time
 	var out []ScheduledCandidate
 	for rows.Next() {
 		var c ScheduledCandidate
-		if err := rows.Scan(&c.Name, &c.OwnerID, &c.Stored); err != nil {
+		if err := rows.Scan(&c.Name, &c.Stored); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

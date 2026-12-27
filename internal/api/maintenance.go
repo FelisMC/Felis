@@ -70,6 +70,15 @@ func (a *API) acquireWorld(w http.ResponseWriter, r *http.Request, name, kind, n
 	return release, true
 }
 
+// lockedWorldOwner is for callers that hold the world's lock, which a change of owner takes as well.
+func (a *API) lockedWorldOwner(ctx context.Context, name string) (string, error) {
+	rec, err := a.Repo.ServerByName(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	return rec.OwnerID, nil
+}
+
 // WithFileWorld runs a write of the platform itself under the locks a user's file write takes.
 func (a *API) WithFileWorld(ctx context.Context, name string, write func(context.Context) error) error {
 	info, err := a.Cluster.GetServer(ctx, name)

@@ -900,14 +900,14 @@ func stripFormatting(s string) string {
 
 // backUpRunning falls back to stop-backup-start only without live backup support, for a failed server or while the console stays silent.
 func (a *API) backUpRunning(ctx context.Context, s *Schedule, pos RunPos, info *ServerInfo) error {
-	owner, done, err := a.currentScheduleOwner(ctx, s, pos)
+	_, done, err := a.currentScheduleOwner(ctx, s, pos)
 	if done {
 		return err
 	}
 	if _, _, ok := a.liveBackupParts(); !ok {
 		return a.stopForBackup(ctx, s, pos, info, false)
 	}
-	err = a.startLiveBackup(ctx, s.Server, owner, backupjob.ReasonScheduled)
+	err = a.startLiveBackup(ctx, s.Server, backupjob.ReasonScheduled)
 	if err == nil {
 		log.Printf("api: schedule %d started a backup of %s while it runs", s.ID, s.Server)
 		return a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseBackingUp}, "", "")

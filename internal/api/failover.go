@@ -644,7 +644,7 @@ func (a *API) startReplica(ctx context.Context, every time.Duration) error {
 			start = a.startReplicaLive
 		}
 		var busy *MaintenanceBusyError
-		switch err := start(ctx, c.Name, rec.OwnerID); {
+		switch err := start(ctx, c.Name); {
 		case err == nil:
 		case errors.Is(err, ErrNotRunning), errors.Is(err, ErrNotStopped), errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress), errors.Is(err, errLiveBackupUnavailable):
 			continue
@@ -689,11 +689,11 @@ type ReplicaBackuper interface {
 
 var errNoReplicaSource = errors.New("the world has no volume to copy")
 
-func (a *API) startReplicaLive(ctx context.Context, name, owner string) error {
-	return a.startLiveBackup(ctx, name, owner, backupjob.ReasonReplica)
+func (a *API) startReplicaLive(ctx context.Context, name string) error {
+	return a.startLiveBackup(ctx, name, backupjob.ReasonReplica)
 }
 
-func (a *API) startReplicaAtRest(ctx context.Context, name, owner string) error {
+func (a *API) startReplicaAtRest(ctx context.Context, name string) error {
 	b, ok := a.Backuper.(ReplicaBackuper)
 	if !ok {
 		return errNoReplicaSource
@@ -710,5 +710,9 @@ func (a *API) startReplicaAtRest(ctx context.Context, name, owner string) error 
 		return err
 	}
 	defer a.releaseMaintenance(ctx, name, lock)
+	owner, err := a.lockedWorldOwner(ctx, name)
+	if err != nil {
+		return err
+	}
 	return b.BackupReplica(ctx, name, owner)
 }

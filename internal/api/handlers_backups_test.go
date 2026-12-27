@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,6 +288,17 @@ func TestRestoreBackup(t *testing.T) {
 		}
 		if len(cl.ensured) != 1 || cl.ensured[0] != "survival" || restorer.calls != 1 {
 			t.Fatalf("volumes created %v, restores %d: want survival's volume, then one restore", cl.ensured, restorer.calls)
+		}
+	})
+
+	t.Run("an earlier restore is recorded before the next one replaces its Job", func(t *testing.T) {
+		api, repo, _, restorer := mk()
+		api.JobStatus = &fakeJobStatus{jobs: []AsyncJob{{Kind: "restore", Server: "survival", State: string(JobStateSucceeded), RestoreRef: "ref-earlier"}}}
+		restorer.err = otherRestore{}
+		api.External = staticExternal{p: owner}
+		w := do(api.ExternalHandler(), "POST", path, "", nil)
+		if w.Code != http.StatusConflict || !slices.Equal(repo.restored, []string{"survival<-ref-earlier"}) {
+			t.Fatalf("code = %d body %s, recorded restores %v; want 409 and the one from ref-earlier", w.Code, w.Body.String(), repo.restored)
 		}
 	})
 
