@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,6 +70,11 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 
 	if halfRestored(*worldsRoot) {
 		return refuseHalfRestored(*reason, *server, stdout, stderr)
+	}
+	// Recorded, an empty world would push out an older backup that holds one.
+	if *reason == backupjob.ReasonScheduled && emptyWorld(*worldsRoot) {
+		fmt.Fprintf(stdout, "felis backup: the world of %s holds no files, so there is nothing to back up\n", *server)
+		return 0
 	}
 
 	// The world PVC is mounted at worldsRoot, so the resolver returns it for any target.
@@ -211,6 +217,11 @@ func refuseHalfRestored(reason, server string, stdout, stderr io.Writer) int {
 func halfRestored(worldsRoot string) bool {
 	_, err := os.Lstat(filepath.Join(worldsRoot, backup.IncompleteRestoreMarker))
 	return err == nil
+}
+
+func emptyWorld(worldsRoot string) bool {
+	entries, err := os.ReadDir(worldsRoot)
+	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() != "lost+found" })
 }
 
 func halfRestoredError(server string) error {

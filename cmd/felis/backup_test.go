@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,37 @@ func TestCopyOfARunningServerIsNotRecordedUnconfirmed(t *testing.T) {
 	}
 }
 
+// backupOnTheNode runs felis backup with a database that never answers.
+func backupOnTheNode(t *testing.T, world, archives, reason string, stdout, stderr io.Writer) int {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "felis.toml")
+	toml := fmt.Sprintf("[database]\nurl = \"postgres://felis@127.0.0.1:1/felis\"\n[archive]\nstore = \"tarLocal\"\nlocal_path = %q\n", archives)
+	if err := os.WriteFile(cfg, []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cmdBackup([]string{"--config", cfg, "--server", "survival", "--worlds-root", world, "--reason", reason}, stdout, stderr)
+}
+
+func TestAnEmptyWorldPushesOutNoOlderBackup(t *testing.T) {
+	world := t.TempDir()
+	if err := os.Mkdir(filepath.Join(world, "lost+found"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !emptyWorld(world) {
+		t.Fatal("the volume of a server that never started counts as a world")
+	}
+	var stdout, stderr bytes.Buffer
+	if exit := backupOnTheNode(t, world, t.TempDir(), backupjob.ReasonScheduled, &stdout, &stderr); exit != 0 || !strings.Contains(stdout.String(), "nothing to back up") {
+		t.Fatalf("the scheduled backup of an empty world = %d, stdout %q, stderr %q; want it skipped", exit, &stdout, &stderr)
+	}
+	if err := os.WriteFile(filepath.Join(world, "level.dat"), []byte("world"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if emptyWorld(world) {
+		t.Fatal("a world with files counts as empty, so it would never be backed up")
+	}
+}
+
 func TestHalfRestoredWorldIsNotBackedUpOnTheNode(t *testing.T) {
 	for _, tc := range []struct {
 		reason         string
@@ -65,14 +97,8 @@ func TestHalfRestoredWorldIsNotBackedUpOnTheNode(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			cfg := filepath.Join(t.TempDir(), "felis.toml")
-			toml := fmt.Sprintf("[database]\nurl = \"postgres://felis@127.0.0.1:1/felis\"\n[archive]\nstore = \"tarLocal\"\nlocal_path = %q\n", archives)
-			if err := os.WriteFile(cfg, []byte(toml), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
 			var stdout, stderr bytes.Buffer
-			exit := cmdBackup([]string{"--config", cfg, "--server", "survival", "--worlds-root", world, "--reason", tc.reason}, &stdout, &stderr)
+			exit := backupOnTheNode(t, world, archives, tc.reason, &stdout, &stderr)
 			if exit != tc.exit || !strings.Contains(stdout.String(), tc.stdout) || !strings.Contains(stderr.String(), tc.stderr) {
 				t.Fatalf("cmdBackup = %d, stdout %q, stderr %q; want exit %d naming %q", exit, &stdout, &stderr, tc.exit, tc.stdout+tc.stderr)
 			}
