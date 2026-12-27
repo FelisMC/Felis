@@ -3704,8 +3704,17 @@
     "package": "cmd/felis",
     "test": "TestCleanupWaitsForARunningRebuild",
     "file": "cmd/felis/incluster_offsite.go",
-    "old": "const longestRebuild = 48 * time.Hour",
-    "new": "const longestRebuild = 24 * time.Hour"
+    "old": "nodecontrol.Timeout(nodecontrol.ActionRestoreHost) - time.Hour",
+    "new": "nodecontrol.Timeout(nodecontrol.ActionRestoreHost) - 25*time.Hour"
+  },
+  {
+    "name": "TestCleanupWaitsForARunningRebuild in actions.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestCleanupWaitsForARunningRebuild",
+    "file": "internal/nodecontrol/actions.go",
+    "old": "ActionRestoreHost: {blocking: true, confirm: true, timeout: 49 * time.Hour,",
+    "new": "ActionRestoreHost: {blocking: true, confirm: true, timeout: 12 * time.Hour,"
   },
   {
     "name": "TestCleanupWaitsForARunningRebuild in reaper.go (2)",
@@ -4469,8 +4478,62 @@
     "package": "cmd/felis",
     "test": "TestARepeatedRebuildSparesServersUsedSinceTheFirstRun",
     "file": "cmd/felis/restorehost.go",
-    "old": "if !st.Done[stepServers] || !st.LeftAt.IsZero() {",
-    "new": "if !st.Done[stepServers] {"
+    "old": "if !st.Done[stepDatabase] || !st.LeftAt.IsZero() {",
+    "new": "if !st.Done[stepDatabase] {"
+  },
+  {
+    "name": "TestARepeatedRebuildSparesServersUsedSinceTheFirstRun in restorehost.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestARepeatedRebuildSparesServersUsedSinceTheFirstRun",
+    "file": "cmd/felis/restorehost.go",
+    "old": "if !st.Done[stepDatabase] || !st.LeftAt.IsZero() {",
+    "new": "if !st.Done[stepServers] || !st.LeftAt.IsZero() {"
+  },
+  {
+    "name": "TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost in pg_backups.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost",
+    "file": "internal/api/pg_backups.go",
+    "old": "jsonb_typeof(p.value) = 'number'), b.seq)",
+    "new": "jsonb_typeof(p.value) = 'boolean'), b.seq)"
+  },
+  {
+    "name": "TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost in settle.sql",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "v_newest := 'coalesce(max(seq), 0)';",
+    "new": "v_newest := 'coalesce(max(seq), 0) + 10';"
+  },
+  {
+    "name": "TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost in settle.sql (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "v_newest text := 'count(*)';",
+    "new": "v_newest text := 'count(*) - 1';"
+  },
+  {
+    "name": "TestInternalRestoreRebuildsAWorld in handlers_backups.go (copy of the new host)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestInternalRestoreRebuildsAWorld",
+    "file": "internal/api/handlers_backups.go",
+    "old": "a.Repo.WorldCopyForRebuild(r.Context(), name)",
+    "new": "a.Repo.LatestWorldCopy(r.Context(), name)"
+  },
+  {
+    "name": "TestAnEmptyWorldPushesOutNoOlderBackup in backup.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAnEmptyWorldPushesOutNoOlderBackup",
+    "file": "cmd/felis/backup.go",
+    "old": "return e.Name() != \"lost+found\"",
+    "new": "return e.Name() != \"level.dat\""
   },
   {
     "name": "TestRebuildRestoresAWorldOnceItsServerStops in restorehost.go (6)",
