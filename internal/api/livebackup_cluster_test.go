@@ -137,11 +137,18 @@ func TestAcquireLiveBackupAdmitsOnlyARunningFreeServer(t *testing.T) {
 		t.Errorf("freeze = %+v", f)
 	}
 	ann, _ := annotations(t, c)
-	if ann[maintenance.Annotation] != maintenance.LockValue(maintenance.KindBackup, lockNow) || ann[v1alpha1.AnnotationLiveBackup] == "" {
+	if ann[v1alpha1.AnnotationLiveBackup] == "" {
 		t.Fatalf("annotations = %v", ann)
 	}
 	if _, err := k.AcquireLiveBackup(ctx, "survival"); err == nil {
 		t.Error("a second live backup was admitted beside the first")
+	}
+	for _, passed := range []time.Duration{0, 15*time.Second + liveFlushTimeout} {
+		k.now = func() time.Time { return lockNow.Add(passed) }
+		var busy *MaintenanceBusyError
+		if _, err := k.AcquireMaintenance(ctx, "survival", maintenance.KindAssignment); !errors.As(err, &busy) || busy.Kind != maintenance.KindBackup {
+			t.Errorf("a change of owner %s after a backup began to save the world: %v, want it refused", passed, err)
+		}
 	}
 
 	for name, objs := range map[string][]client.Object{

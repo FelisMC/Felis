@@ -110,7 +110,7 @@ func (k *K8sCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFr
 		if ms.Annotations == nil {
 			ms.Annotations = map[string]string{}
 		}
-		ms.Annotations[maintenance.Annotation] = maintenance.LockValue(maintenance.KindBackup, k.clock())
+		ms.Annotations[maintenance.Annotation] = maintenance.LockValue(maintenance.KindBackup, k.clock().Add(liveUnrecordedGrace-maintenance.Grace))
 		ms.Annotations[v1alpha1.AnnotationLiveBackup] = string(raw)
 		return k.c.Patch(ctx, &ms, patch)
 	})

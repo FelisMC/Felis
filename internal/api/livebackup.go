@@ -21,10 +21,9 @@ import (
 
 const liveFreezeCap = 5 * time.Minute
 
-// liveFlushTimeout leaves save-off and the creation of the Job time before the world lock runs out.
-const liveFlushTimeout = maintenance.Grace - 30*time.Second
+const liveFlushTimeout = 2 * time.Minute
 
-// liveUnrecordedGrace outlasts save-off, the flush and the creation of the Job.
+// liveUnrecordedGrace, which is also how long the world lock lasts, outlasts save-off, the flush and the creation of the Job.
 const liveUnrecordedGrace = liveFlushTimeout + time.Minute
 
 // liveAnswerTimeout is as long as Minecraft by default lets a tick stall before it ends the game.
