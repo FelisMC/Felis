@@ -40,8 +40,10 @@ const (
 
 // K8sRunner gives file Jobs no Kubernetes credentials.
 type K8sRunner struct {
-	cs                kubernetes.Interface
-	Browser           *Browser
+	cs      kubernetes.Interface
+	Browser *Browser
+	// Admit is asked right before the Job of a write is created, because a backup or restore may have started since the request was checked.
+	Admit             func(ctx context.Context, server string) error
 	MaxAsyncPerServer int
 	MaxAsyncGlobal    int
 	MaxSyncPerServer  int
@@ -435,6 +437,11 @@ func (k *K8sRunner) createJob(ctx context.Context, p JobParams) (*batchv1.Job, e
 		k.asyncMu.Lock()
 		defer k.asyncMu.Unlock()
 		if err := k.checkAsyncJobs(ctx, p.Namespace, p.Server); err != nil {
+			return nil, err
+		}
+	}
+	if k.Admit != nil && mutates(p.Op) {
+		if err := k.Admit(ctx, p.Server); err != nil {
 			return nil, err
 		}
 	}

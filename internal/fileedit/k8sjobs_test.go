@@ -2,6 +2,7 @@ package fileedit
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -51,6 +52,29 @@ func TestRunWaitsForABusyServersSlot(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestAWriteIsRefusedOnceTheWorldIsHeld(t *testing.T) {
+	held := errors.New("a restore holds the world")
+	for op, refused := range map[string]bool{OpWrite: true, OpUpload: true, OpDelete: true, OpRead: false} {
+		p := testParams(op)
+		cs := fake.NewSimpleClientset()
+		k := NewK8sRunner(cs)
+		k.Admit = func(_ context.Context, server string) error {
+			if server != p.Server {
+				t.Errorf("asked about server %q, want %q", server, p.Server)
+			}
+			return held
+		}
+		_, err := k.createJob(context.Background(), p)
+		jobs, listErr := cs.BatchV1().Jobs(p.Namespace).List(context.Background(), metav1.ListOptions{})
+		if listErr != nil {
+			t.Fatal(listErr)
+		}
+		if errors.Is(err, held) != refused || (len(jobs.Items) == 0) != refused {
+			t.Errorf("%s on a held world: %v, %d Jobs; want refused %v", op, err, len(jobs.Items), refused)
+		}
+	}
 }
 
 func TestADeletionReportedAsFailedDoesNotRunLater(t *testing.T) {

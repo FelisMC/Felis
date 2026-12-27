@@ -436,6 +436,7 @@ func newAPIFileEditor(
 	fileBrowser := &fileedit.Browser{BaseURL: internalAPIBaseURL()}
 	runner := fileedit.NewK8sRunner(clientset)
 	runner.Browser = fileBrowser
+	runner.Admit = api.NewK8sCluster(cl, cfg.K8s.Namespace).CheckFileAccess
 	fileStage := &fileedit.Stage{Dir: fileStagingDir()}
 	if err := fileStage.Sweep(); err != nil {
 		fmt.Fprintf(stderr, "felis api: %v — file uploads return 503\n", err)

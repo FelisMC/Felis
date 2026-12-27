@@ -638,8 +638,10 @@ func writeFileEditError(w http.ResponseWriter, r *http.Request, err error) {
 // fileEditError returns unrecognized executor errors unchanged, because writeError hides their text.
 func fileEditError(err error) error {
 	switch {
-	case errors.Is(err, fileedit.ErrNotFound):
+	case errors.Is(err, fileedit.ErrNotFound), errors.Is(err, ErrNotFound):
 		return newError(http.StatusNotFound, "not_found", "%s", err.Error())
+	case errors.Is(err, ErrMaintenanceInProgress):
+		return maintenanceError(err, "")
 	case errors.Is(err, fileedit.ErrBadPath):
 		return newError(http.StatusBadRequest, "bad_path", "%s", err.Error())
 	case errors.Is(err, fileedit.ErrProtected):
