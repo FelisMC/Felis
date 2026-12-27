@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -163,6 +164,43 @@ func TestDBRestoreOntoANewHostTakesTheWorldsOfTheLostHost(t *testing.T) {
 	r.check(t, map[string]string{
 		`SELECT count(*) FROM world_backups WHERE id = 'bk-new-host' AND status = 'present' AND expires_at > now() + interval '6 days'`: "1",
 	})
+}
+
+func TestARebuildKnowsTheOwnersBeforeAndAfterIt(t *testing.T) {
+	r := newRestoreRig(t)
+	r.seed(t)
+	r.exec(t, r.url, `INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb) VALUES ('free-smp', 500, 1024, 2048)`)
+	bundle := r.backup(t)
+	r.exec(t, r.url,
+		`UPDATE servers SET owner_id = (SELECT id FROM users WHERE username = 'bob') WHERE name = 'alice-smp'`,
+		`UPDATE servers SET owner_id = NULL, protected = true WHERE name = 'bob-smp'`)
+	check := func(when string, want map[string]string) {
+		t.Helper()
+		r.with(t, r.url, func(d *store.PostgresDriver) {
+			owners, err := dbbackup.WorldOwners(context.Background(), d.DB())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"alice", "bob"} {
+				var id string
+				if err := d.DB().QueryRow(`SELECT id FROM users WHERE username = $1`, name).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				for server, owner := range owners {
+					if owner == id {
+						owners[server] = name
+					}
+				}
+			}
+			if !maps.Equal(owners, want) {
+				t.Errorf("owners %s the rebuild = %v, want %v", when, owners, want)
+			}
+		})
+	}
+
+	check("before", map[string]string{"alice-smp": "bob", "bob-smp": dbbackup.Unclaimable, "free-smp": ""})
+	r.mustRestore(t, bundle, ontoANewHost)
+	check("after", map[string]string{"alice-smp": "alice", "bob-smp": "bob", "free-smp": ""})
 }
 
 func TestARepeatedRebuildTakesNoWorldMadeOnTheNewHost(t *testing.T) {

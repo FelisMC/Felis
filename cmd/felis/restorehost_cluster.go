@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/reaper"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -214,8 +216,57 @@ func (c *clusterRestoreRunner) applyServers(ctx context.Context, list []byte) er
 	return nil
 }
 
-func (c *clusterRestoreRunner) serverCount(ctx context.Context) (int, error) {
-	return countServers(ctx, c.cfg.Database.URL)
+func (c *clusterRestoreRunner) serverCount(ctx context.Context) (n int, err error) {
+	err = askDatabase(ctx, c.cfg.Database.URL, func(ctx context.Context, db *sql.DB) error {
+		return db.QueryRowContext(ctx, `SELECT count(*) FROM servers WHERE deleted_at IS NULL`).Scan(&n)
+	})
+	return n, err
+}
+
+func (c *clusterRestoreRunner) worldOwners(ctx context.Context) (owners map[string]string, err error) {
+	err = askDatabase(ctx, c.cfg.Database.URL, func(ctx context.Context, db *sql.DB) error {
+		owners, err = dbbackup.WorldOwners(ctx, db)
+		return err
+	})
+	return owners, err
+}
+
+func (c *clusterRestoreRunner) removeForeignWorlds(ctx context.Context, before, now map[string]string) error {
+	for _, server := range foreignWorlds(before, now) {
+		if err := c.removeWorld(ctx, server); err != nil {
+			return fmt.Errorf("%s: %w", server, err)
+		}
+	}
+	return nil
+}
+
+// removeWorld repeats a failed deletion for up to kubeOutage, since the platform starts again when the rebuild fails.
+func (c *clusterRestoreRunner) removeWorld(ctx context.Context, server string) error {
+	start := time.Now()
+	for {
+		err := c.deleteWorldVolumes(ctx, server)
+		if err == nil || time.Since(start) >= kubeOutage {
+			return err
+		}
+		if err := waitCtx(ctx, 5*time.Second); err != nil {
+			return err
+		}
+	}
+}
+
+func (c *clusterRestoreRunner) deleteWorldVolumes(ctx context.Context, server string) error {
+	worlds := reaper.NewK8sCluster(c.cl, c.cfg.K8s.Namespace)
+	claims, err := worlds.WorldVolumes(ctx, server)
+	if err != nil {
+		return err
+	}
+	for _, claim := range claims {
+		if err := worlds.DeletePVC(ctx, claim); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.stdout, "  %s: removed the world of its earlier owner (volume %s)\n", server, claim)
+	}
+	return nil
 }
 
 func (c *clusterRestoreRunner) restoreWorld(ctx context.Context, server string, unlessUsedSince, stoppedBy time.Time) (string, error) {

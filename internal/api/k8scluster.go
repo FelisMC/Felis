@@ -955,6 +955,9 @@ func (k *K8sCluster) EnsureWorldVolume(ctx context.Context, name string) error {
 	}
 	var pvc corev1.PersistentVolumeClaim
 	err := k.c.Get(ctx, types.NamespacedName{Namespace: k.namespace, Name: ms.WorldPVC()}, &pvc)
+	if err == nil && pvc.DeletionTimestamp != nil {
+		return fmt.Errorf("volume %s is still being removed: %w", pvc.Name, ErrNotStopped)
+	}
 	if err == nil {
 		return nil
 	}

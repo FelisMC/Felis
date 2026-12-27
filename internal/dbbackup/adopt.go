@@ -26,6 +26,28 @@ func LiveServers(ctx context.Context, db *sql.DB) (map[string]bool, error) {
 	return names, rows.Err()
 }
 
+// Unclaimable is the owner WorldOwners gives a server that only the platform Owner can hand over.
+const Unclaimable = "protected"
+
+// WorldOwners maps each server to its owner, Unclaimable or "" without one.
+func WorldOwners(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx,
+		`SELECT name, COALESCE(owner_id, CASE WHEN protected THEN $1 ELSE '' END) FROM servers WHERE deleted_at IS NULL`, Unclaimable)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	owners := map[string]string{}
+	for rows.Next() {
+		var name, owner string
+		if err := rows.Scan(&name, &owner); err != nil {
+			return nil, err
+		}
+		owners[name] = owner
+	}
+	return owners, rows.Err()
+}
+
 // ForgetReplacedServers marks rows deleted, once after a backup replaced a damaged database, whose name a server created since the backup has taken.
 func ForgetReplacedServers(ctx context.Context, db *sql.DB, created map[string]time.Time) ([]string, error) {
 	tx, err := db.BeginTx(ctx, nil)

@@ -216,7 +216,7 @@ subjects:
     name: felis-offsite-restore
     namespace: {{ .Release.Namespace }}
 ---
-# The rebuild recreates the servers the bundle lists and waits for each world's restore Job.
+# The rebuild recreates the servers the bundle lists, removes the worlds of those that changed hands and waits for each world's restore Job.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -227,10 +227,13 @@ metadata:
 rules:
   - apiGroups: ["felis.lolicon.best"]
     resources: ["minecraftservers"]
-    verbs: ["get", "create", "patch"]
+    verbs: ["get", "list", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "delete"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["list"]
+    verbs: ["list", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

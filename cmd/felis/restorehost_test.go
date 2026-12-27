@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/maintenance"
@@ -84,6 +86,63 @@ func TestAResumedRebuildFetchesTheImagesAgain(t *testing.T) {
 				t.Fatalf("images are fetched again = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestARebuildRemovesOnlyTheWorldsOfServersThatChangedHands(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	builder := fake.NewClientBuilder().WithScheme(scheme)
+	for server, claims := range map[string][]string{
+		"moved": {"world-moved-0", "world-moved-m1"}, "same": {"world-same-0"}, "guarded": {"world-guarded-0"}, "free": {"world-free-0"}, "new": {"world-new-0"},
+	} {
+		for _, claim := range claims {
+			builder.WithObjects(&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+				Namespace: "minecraft", Name: claim, Labels: map[string]string{maintenance.LabelServer: server},
+			}})
+		}
+	}
+	r := &clusterRestoreRunner{cfg: &config.Config{}, cl: builder.Build(), stdout: io.Discard}
+	r.cfg.K8s.Namespace = "minecraft"
+
+	before := map[string]string{"moved": "ann", "same": "ann", "guarded": "ann", "free": "ann", "gone": "ann"}
+	now := map[string]string{"moved": "ben", "same": "ann", "guarded": dbbackup.Unclaimable, "free": "", "new": "ben"}
+	if err := r.removeForeignWorlds(t.Context(), before, now); err != nil {
+		t.Fatal(err)
+	}
+	var left corev1.PersistentVolumeClaimList
+	if err := r.cl.List(t.Context(), &left); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, claim := range left.Items {
+		names = append(names, claim.Name)
+	}
+	slices.Sort(names)
+	if want := []string{"world-guarded-0", "world-new-0", "world-same-0"}; !slices.Equal(names, want) {
+		t.Fatalf("volumes left = %v, want %v", names, want)
+	}
+}
+
+func TestANewRebuildStillKnowsWhoseWorldsAnUnfinishedOneLeft(t *testing.T) {
+	dir, st := t.TempDir(), newRestoreState()
+	st.Task, st.Bundle, st.WorldOwners = "first", "a.tar", map[string]string{"survival": "ann"}
+	st.Done[stepFetchDB], st.Done[stepDatabase] = true, true
+
+	o := restoreOptions{dir: dir, task: "second", bundle: "b.tar", force: true}
+	if err := admitRebuild(t.Context(), &clusterRestoreRunner{stdout: io.Discard}, o, st); err != nil {
+		t.Fatal(err)
+	}
+	st, err := loadRestoreState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Done[stepDatabase] || st.WorldOwners["survival"] != "ann" {
+		t.Fatalf("after starting over: database restored = %v, owner of the world = %q; want false and ann", st.Done[stepDatabase], st.WorldOwners["survival"])
 	}
 }
 

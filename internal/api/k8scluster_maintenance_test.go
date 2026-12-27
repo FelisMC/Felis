@@ -10,6 +10,7 @@ import (
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/restore"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -104,6 +105,34 @@ func TestAnAssignmentHoldsTheWorldOfAServerThatIsUp(t *testing.T) {
 		if _, err := k.AcquireMaintenance(ctx, "survival", maintenance.KindAssignment); !errors.Is(err, ErrMaintenanceInProgress) {
 			t.Errorf("assignment during a %s: %v, want ErrMaintenanceInProgress", name, err)
 		}
+	}
+}
+
+func TestAWorldWaitsForTheRemovalOfTheOldVolume(t *testing.T) {
+	ctx := context.Background()
+	volume := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+		Name: "world-survival-0", Namespace: "minecraft", Finalizers: []string{"kubernetes.io/pvc-protection"},
+	}}
+	k, c := lockCluster(t, stoppedServer(), volume)
+	if err := c.Delete(ctx, volume); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.EnsureWorldVolume(ctx, "survival"); !errors.Is(err, ErrNotStopped) {
+		t.Fatalf("a volume that is being removed: %v, want ErrNotStopped", err)
+	}
+
+	if err := c.Get(ctx, client.ObjectKeyFromObject(volume), volume); err != nil {
+		t.Fatal(err)
+	}
+	volume.Finalizers = nil
+	if err := c.Update(ctx, volume); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.EnsureWorldVolume(ctx, "survival"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(volume), &corev1.PersistentVolumeClaim{}); err != nil {
+		t.Fatalf("the new volume: %v", err)
 	}
 }
 

@@ -3,16 +3,19 @@ package main
 import (
 	"archive/tar"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +41,7 @@ const (
 	stepImages        = "images"
 	stepUploads       = "uploads"
 	stepDatabase      = "database"
+	stepOldWorlds     = "old_worlds"
 	stepStart         = "start"
 	stepServers       = "servers"
 	stepWorlds        = "worlds"
@@ -60,6 +64,8 @@ type restoreState struct {
 	Done   map[string]bool `json:"done"`
 	// Replacing is the task that began to replace the database.
 	Replacing string `json:"replacing,omitempty"`
+	// WorldOwners maps each server to the owner of its world on this host, until the worlds of servers that changed hands are removed.
+	WorldOwners map[string]string `json:"world_owners,omitempty"`
 	// Incomplete maps a done fetch to its report of the copies that are missing or damaged in the bucket.
 	Incomplete map[string]string `json:"incomplete,omitempty"`
 	// Restored maps each server to the backup it came back from ("none" without one), and Failed to why it did not.
@@ -157,7 +163,9 @@ func admitRebuild(ctx context.Context, r *clusterRestoreRunner, o restoreOptions
 		}
 	}
 	if over {
+		owners := st.WorldOwners
 		*st = *newRestoreState()
+		st.WorldOwners = owners
 	}
 	// A retried pod may find the servers its predecessor restored.
 	if !st.Done[stepDatabase] && !o.force && st.Replacing != o.task {
@@ -246,11 +254,31 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 		return err
 	}
 	if err := step(stepDatabase, "restoring the database", func() error {
+		noted := st.WorldOwners
 		st.Replacing = o.task
+		st.noteWorldOwners(ctx, r)
 		if err := st.save(o.dir); err != nil {
 			return err
 		}
-		return r.restoreDatabase(ctx, bundle)
+		if err := r.restoreDatabase(ctx, bundle); err != nil {
+			// Servers can change hands before the next run, which reads the owners again.
+			st.WorldOwners = noted
+			return errors.Join(err, st.save(o.dir))
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := step(stepOldWorlds, "removing the worlds of servers that changed hands", func() error {
+		now, err := r.worldOwners(ctx)
+		if err != nil {
+			return fmt.Errorf("read the owners in the restored database: %w", err)
+		}
+		if err := r.removeForeignWorlds(ctx, st.WorldOwners, now); err != nil {
+			return err
+		}
+		st.WorldOwners = nil
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -284,6 +312,30 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 			"To fetch them again, start the rebuild with %s as the database backup", st.Bundle)
 	}
 	return nil
+}
+
+// noteWorldOwners records whose worlds this host holds; what an unfinished run recorded stays, since the database may be replaced already.
+func (st *restoreState) noteWorldOwners(ctx context.Context, r *clusterRestoreRunner) {
+	owners, err := r.worldOwners(ctx)
+	if err != nil {
+		fmt.Fprintf(r.stdout, "the owners of this host's servers are unknown, so a server without a backup of its present owner keeps the world it has here: %v\n", err)
+		return
+	}
+	maps.Copy(owners, st.WorldOwners)
+	st.WorldOwners = owners
+}
+
+// foreignWorlds names the servers that belong to another owner now than their worlds did before.
+func foreignWorlds(before, now map[string]string) []string {
+	var names []string
+	for name, owner := range before {
+		present, known := now[name]
+		if known && present != owner && present != dbbackup.Unclaimable {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // fetchRebuildBundle brings the wanted bundle into o.dir and checks it while nothing is replaced yet.
@@ -501,6 +553,7 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 			"fetch the newest database bundle from the bucket (or -bundle <name>)",
 			"push the user images back into the registry and put the submission uploads back",
 			"restore the database over this fresh install's and migrate it",
+			"remove the worlds on this host whose servers belong to another owner in that database",
 			"bring the user servers back, stopped",
 			"fetch the world archives and restore each server's newest backup",
 			"with -take-over, make this host the one that writes the bucket",
@@ -547,17 +600,15 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string) {
 	}
 }
 
-func countServers(ctx context.Context, url string) (int, error) {
+func askDatabase(ctx context.Context, url string, ask func(context.Context, *sql.DB) error) error {
 	ctx, cancel := context.WithTimeout(ctx, podDBWindow+10*time.Second)
 	defer cancel()
 	drv, err := store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, nil)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer drv.Close()
-	var n int
-	err = drv.DB().QueryRowContext(ctx, `SELECT count(*) FROM servers WHERE deleted_at IS NULL`).Scan(&n)
-	return n, err
+	return ask(ctx, drv.DB())
 }
 
 var errServerNotStopped = errors.New("felis-operator has not stopped the server yet")
