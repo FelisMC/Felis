@@ -1113,7 +1113,7 @@ components:
         reason: { type: string, description: Why the backup was taken; the same values as in BackupView. }
     FailoverServer:
       type: object
-      required: [name, desiredState, backup, onlyOlder, operation]
+      required: [name, desiredState, backup, onlyOlder, retiring, operation]
       properties:
         name: { type: string }
         desiredState: { type: string }
@@ -1121,6 +1121,7 @@ components:
           anyOf: [{ $ref: '#/components/schemas/FailoverBackup' }, { type: 'null' }]
           description: The newest intact copy of the world as it is now, which a failover would restore; null when there is none. After a restore, this is the restored backup until a newer copy exists.
         onlyOlder: { type: boolean, description: True when backup is null because only backups older than the last restore are left. }
+        retiring: { type: boolean, description: "True when the server is being given up or deleted: it stays on the lost node until its world can be archived, and backup is null." }
         operation:
           anyOf: [{ $ref: '#/components/schemas/WorldMigration' }, { type: 'null' }]
           description: The migration or failover the server has underway; null when none.
@@ -1139,7 +1140,7 @@ components:
       required: [name, reason]
       properties:
         name: { type: string }
-        reason: { type: string, enum: [no_backup, only_older_backups, unknown_server, failed] }
+        reason: { type: string, enum: [no_backup, only_older_backups, retiring, unknown_server, failed] }
         error: { type: string }
     FailoverResult:
       type: object
@@ -4699,7 +4700,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: already_owner, server_retiring, quota_exceeded without allow_over_quota, conflict when expected_owner_id no longer owns the server, or maintenance_in_progress while a restore or backup of the server is pending or running or another operation holds its stopped world.
+          description: already_owner, server_retiring, quota_exceeded without allow_over_quota, conflict when expected_owner_id no longer owns the server, or maintenance_in_progress while a restore of the server is pending or a backup, restore, file change or another operation holds its world.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -8768,7 +8769,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: A restore running on the backup's server may be reading it (restore_in_progress).
+          description: A restore, migration or failover that has not ended needs the backup (restore_in_progress).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

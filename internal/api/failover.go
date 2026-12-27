@@ -129,11 +129,13 @@ type FailoverBackup struct {
 }
 
 type FailoverServer struct {
-	Name         string                 `json:"name"`
-	DesiredState string                 `json:"desiredState"`
-	Backup       *FailoverBackup        `json:"backup"`
-	OnlyOlder    bool                   `json:"onlyOlder"`
-	Operation    *distributed.Operation `json:"operation"`
+	Name         string          `json:"name"`
+	DesiredState string          `json:"desiredState"`
+	Backup       *FailoverBackup `json:"backup"`
+	OnlyOlder    bool            `json:"onlyOlder"`
+	// Retiring servers stay on the lost node, because their removal deletes the volume that may hold more than the backup.
+	Retiring  bool                   `json:"retiring"`
+	Operation *distributed.Operation `json:"operation"`
 }
 
 type FailoverPlan struct {
@@ -175,16 +177,27 @@ func (a *API) failoverPlanBase(ctx context.Context, node string) (FailoverPlan, 
 	return plan, err
 }
 
-// latestFailoverBackup returns no backup when there is none to restore; onlyOlder says that older ones of a replaced world are left.
-func (a *API) latestFailoverBackup(ctx context.Context, serverName string) (backup *FailoverBackup, onlyOlder bool, err error) {
-	b, err := a.Repo.LatestWorldCopy(ctx, serverName)
+// failoverServer says what a failover would restore for a server on the lost node.
+func (a *API) failoverServer(ctx context.Context, p distributed.PlacedServer) (FailoverServer, error) {
+	s := FailoverServer{Name: p.Name, DesiredState: p.DesiredState, Operation: p.Operation}
+	rec, err := a.Repo.ServerByName(ctx, p.Name)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return s, err
+	}
+	if rec.leaving() {
+		s.Retiring = true
+		return s, nil
+	}
+	b, err := a.Repo.LatestWorldCopy(ctx, p.Name)
 	if errors.Is(err, ErrNotFound) {
-		return nil, errors.Is(err, errOnlyReplacedCopies), nil
+		s.OnlyOlder = errors.Is(err, errOnlyReplacedCopies)
+		return s, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return s, err
 	}
-	return &FailoverBackup{ID: b.ID, CreatedAt: b.CreatedAt, SizeBytes: b.SizeBytes, Reason: b.Reason}, false, nil
+	s.Backup = &FailoverBackup{ID: b.ID, CreatedAt: b.CreatedAt, SizeBytes: b.SizeBytes, Reason: b.Reason}
+	return s, nil
 }
 
 func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
@@ -207,14 +220,12 @@ func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, p := range placed {
-		backup, onlyOlder, err := a.latestFailoverBackup(r.Context(), p.Name)
+		s, err := a.failoverServer(r.Context(), p)
 		if err != nil {
 			writeError(w, r, err)
 			return
 		}
-		plan.Servers = append(plan.Servers, FailoverServer{
-			Name: p.Name, DesiredState: p.DesiredState, Operation: p.Operation, Backup: backup, OnlyOlder: onlyOlder,
-		})
+		plan.Servers = append(plan.Servers, s)
 	}
 	writeJSON(w, http.StatusOK, plan)
 }
@@ -345,6 +356,9 @@ func (a *API) beginServerFailover(ctx context.Context, name, node, target string
 	}
 	if err != nil {
 		return skip("failed", fmt.Errorf("read the server: %w", err))
+	}
+	if rec.leaving() {
+		return skip("retiring", nil)
 	}
 	b, err := a.Repo.LatestWorldCopy(ctx, name)
 	switch {
@@ -568,11 +582,11 @@ func (a *API) failOverLost(ctx context.Context, node string, loss distributed.Lo
 		if abandoned || (p.Operation != nil && p.Operation.Kind == distributed.KindFailover) {
 			continue
 		}
-		b, _, err := a.latestFailoverBackup(ctx, p.Name)
+		s, err := a.failoverServer(ctx, p)
 		if err != nil {
 			return err
 		}
-		if b != nil && a.mayBegin(p.Name, loss) {
+		if s.Backup != nil && a.mayBegin(p.Name, loss) {
 			due = append(due, p)
 		}
 	}

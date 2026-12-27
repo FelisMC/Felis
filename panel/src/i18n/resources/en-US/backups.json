@@ -104,7 +104,7 @@
   "delete_archive_warning": "This backup is an archive created during world reclamation or server release. After deletion, world data without another recoverable copy cannot be restored.",
   "delete_only_warning": "This is the server’s only current backup.",
   "delete_confirm_yes": "Delete backup",
-  "delete_restore_busy": "A restoration task may be reading this backup. Wait for restoration to complete before deleting it.",
+  "delete_restore_busy": "An unfinished restoration, migration, or failover needs this backup. Delete it once that has ended.",
   "deleted": "Backup deleted.",
   "delete_gone": "The backup no longer exists. The list has been refreshed.",
   "archives_title": "Archives",

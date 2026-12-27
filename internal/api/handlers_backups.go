@@ -87,17 +87,15 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if a.JobStatus != nil {
-		jobs, err := a.JobStatus.RestoreJobs(r.Context())
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if restoreMayRead(jobs, backup) {
-			writeError(w, r, newError(http.StatusConflict, "restore_in_progress",
-				"a restore is reading this backup; delete it once the restore finishes"))
-			return
-		}
+	needed, err := a.neededByRestore(r.Context(), backup)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if needed {
+		writeError(w, r, newError(http.StatusConflict, "restore_in_progress",
+			"a restore, migration or failover needs this backup; delete it once that has finished"))
+		return
 	}
 	if err := a.Repo.ExpireBackup(r.Context(), backup.ID, a.now()); err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -138,6 +136,19 @@ func (a *API) authorizeBackupDelete(ctx context.Context, p *Principal, backup *B
 		return errNoBackup
 	}
 	return nil
+}
+
+func (a *API) neededByRestore(ctx context.Context, b *BackupRecord) (bool, error) {
+	if a.JobStatus != nil {
+		jobs, err := a.JobStatus.RestoreJobs(ctx)
+		if err != nil || restoreMayRead(jobs, b) {
+			return true, err
+		}
+	}
+	if a.Distribution == nil {
+		return false, nil
+	}
+	return a.Distribution.NeedsArchive(ctx, b.BackupRef)
 }
 
 // restoreMayRead includes unfinished restores of this backup and safety snapshots awaiting its restoration, on any server.

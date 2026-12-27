@@ -1406,6 +1406,8 @@ export interface FailoverServer {
   backup: FailoverBackup | null;
   /** No backup can be used because only ones older than the last restore are left. */
   onlyOlder: boolean;
+  /** The server is being given up or deleted and stays on the lost node. */
+  retiring: boolean;
   operation: WorldMigration | null;
 }
 
@@ -1421,7 +1423,7 @@ export interface FailoverPlan {
 
 export interface FailoverSkip {
   name: string;
-  reason: "no_backup" | "only_older_backups" | "unknown_server" | "failed";
+  reason: "no_backup" | "only_older_backups" | "retiring" | "unknown_server" | "failed";
   error?: string;
 }
 

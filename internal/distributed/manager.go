@@ -462,20 +462,32 @@ type RemoteArchiver struct {
 	Manager *Manager
 }
 
-// Retain a migration safety archive until its persistent lock is released.
-func (a *RemoteArchiver) Delete(ctx context.Context, ref backup.ArchiveRef) error {
+// NeedsArchive reports whether a migration or failover that has not ended restores from the archive ref.
+func (m *Manager) NeedsArchive(ctx context.Context, ref string) (bool, error) {
 	var servers v1alpha1.MinecraftServerList
-	if err := a.Manager.Client.List(ctx, &servers, client.InNamespace(a.Manager.Namespace)); err != nil {
-		return err
+	if err := m.Client.List(ctx, &servers, client.InNamespace(m.Namespace)); err != nil {
+		return false, err
 	}
 	for i := range servers.Items {
 		op, err := readOperation(&servers.Items[i])
 		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
+			return false, err
 		}
-		if err == nil && !op.Settled() && op.Backup.Ref == string(ref) {
-			return fmt.Errorf("%w and still needs this archive", ErrBusy)
+		if err == nil && !op.Settled() && op.Backup.Ref == ref {
+			return true, nil
 		}
+	}
+	return false, nil
+}
+
+// Retain a migration safety archive until its persistent lock is released.
+func (a *RemoteArchiver) Delete(ctx context.Context, ref backup.ArchiveRef) error {
+	needed, err := a.Manager.NeedsArchive(ctx, string(ref))
+	if err != nil {
+		return err
+	}
+	if needed {
+		return fmt.Errorf("%w and still needs this archive", ErrBusy)
 	}
 	return a.TarLocal.Delete(ctx, ref)
 }

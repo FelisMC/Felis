@@ -28,6 +28,7 @@ type Distribution interface {
 	FailoverTarget(context.Context) (string, error)
 	LostNodes(context.Context) (map[string]distributed.Loss, bool, error)
 	ReplicaCandidates(context.Context) ([]distributed.ReplicaCandidate, error)
+	NeedsArchive(ctx context.Context, ref string) (bool, error)
 }
 
 func (a *API) distributedReady(w http.ResponseWriter, r *http.Request) bool {

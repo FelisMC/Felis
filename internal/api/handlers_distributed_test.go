@@ -27,6 +27,7 @@ type fakeDistribution struct {
 	controllerUp bool
 	failTarget   string
 	replicas     []distributed.ReplicaCandidate
+	needed       string
 }
 
 type fakeFailover struct {
@@ -103,6 +104,10 @@ func (d *fakeDistribution) FailoverTarget(context.Context) (string, error) {
 
 func (d *fakeDistribution) LostNodes(context.Context) (map[string]distributed.Loss, bool, error) {
 	return d.lost, d.controllerUp, nil
+}
+
+func (d *fakeDistribution) NeedsArchive(_ context.Context, ref string) (bool, error) {
+	return ref == d.needed, nil
 }
 
 func (d *fakeDistribution) ReplicaCandidates(context.Context) ([]distributed.ReplicaCandidate, error) {

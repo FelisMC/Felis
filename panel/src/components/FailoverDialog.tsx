@@ -97,6 +97,7 @@ export function FailoverDialog({ node, open, onOpenChange, controllers, onChange
         </p>
       );
     }
+    if (s.retiring) return <p className="text-muted-foreground">{t("failover_retiring")}</p>;
     return (
       <p className="text-amber-700 dark:text-amber-300">
         {t(s.onlyOlder ? "failover_only_older_backups" : "failover_no_backup")}

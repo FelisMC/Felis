@@ -97,6 +97,39 @@ func TestAutomaticFailoverLeavesNodesThatWentOfflineTogether(t *testing.T) {
 	}
 }
 
+func TestAServerBeingRemovedStaysOnTheLostNode(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	repo := newFakeRepo()
+	repo.byName["survival"] = &ServerRecord{Name: "survival", Subdomain: "survival", OwnerID: "u-owner", Retire: &RetireState{RequestedAt: start}}
+	repo.backups = []fakeBackup{{view: BackupView{ID: "b1", ServerName: "survival", FormerOwner: "u-owner", Status: "present", CreatedAt: start.Add(-time.Hour)}, ref: "ref-b1"}}
+	repo.settings[failoverPolicyKey] = []byte(`{"automatic":true,"afterMinutes":10,"replicaMinutes":0}`)
+	dist := &fakeDistribution{
+		lost: map[string]distributed.Loss{"w1": {Since: start}}, controllerUp: true, failTarget: "b",
+		placed: map[string][]distributed.PlacedServer{"w1": {{Name: "survival", DesiredState: "Stopped"}}},
+	}
+	now := start
+	a := newTestAPI(repo, newFakeCluster())
+	a.Distribution = dist
+	a.Now = func() time.Time { return now }
+	for _, after := range []time.Duration{0, 10 * time.Minute} {
+		now = start.Add(after)
+		if err := a.FailoverTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(dist.begun) != 0 {
+		t.Fatalf("an automatic failover replaced the world still to be archived: %+v", dist.begun)
+	}
+
+	res, err := a.failOver(context.Background(), "w1", "b", AuditEntry{Actor: "u-owner"}, dist.placed["w1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dist.begun) != 0 || len(res.Skipped) != 1 || res.Skipped[0].Reason != "retiring" {
+		t.Fatalf("manual failover = %+v, begun %+v; want the server skipped as retiring", res, dist.begun)
+	}
+}
+
 type fakeReplicaBackuper struct {
 	fakeBackuper
 	owners []string

@@ -639,6 +639,19 @@ func TestDeleteBackup(t *testing.T) {
 		})
 	}
 
+	t.Run("a failover that has not ended keeps its backup", func(t *testing.T) {
+		api, repo := mk(owner)
+		dist := &fakeDistribution{needed: "ref-bk1"}
+		api.Distribution = dist
+		if w := del(api, "bk1"); w.Code != http.StatusConflict || decodeErr(t, w) != "restore_in_progress" || status(repo, "bk1") != "present" {
+			t.Fatalf("code = %d body %s, bk1 %s; want 409 and the backup kept", w.Code, w.Body.String(), status(repo, "bk1"))
+		}
+		dist.needed = "ref-bk2"
+		if w := del(api, "bk1"); w.Code != http.StatusOK || status(repo, "bk1") != "expired" {
+			t.Fatalf("after the failover: code = %d body %s, bk1 %s", w.Code, w.Body.String(), status(repo, "bk1"))
+		}
+	})
+
 	t.Run("deleted by someone else after the lookup -> 404, not audited", func(t *testing.T) {
 		api, repo := mk(owner)
 		api.Repo = expireFails{repo, ErrNotFound}

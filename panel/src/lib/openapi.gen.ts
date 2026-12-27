@@ -4930,6 +4930,8 @@ export interface components {
             backup: components["schemas"]["FailoverBackup"] | null;
             /** @description True when backup is null because only backups older than the last restore are left. */
             onlyOlder: boolean;
+            /** @description True when the server is being given up or deleted: it stays on the lost node until its world can be archived, and backup is null. */
+            retiring: boolean;
             /** @description The migration or failover the server has underway; null when none. */
             operation: components["schemas"]["WorldMigration"] | null;
         };
@@ -4947,7 +4949,7 @@ export interface components {
         FailoverSkip: {
             name: string;
             /** @enum {string} */
-            reason: "no_backup" | "only_older_backups" | "unknown_server" | "failed";
+            reason: "no_backup" | "only_older_backups" | "retiring" | "unknown_server" | "failed";
             error?: string;
         };
         FailoverResult: {
@@ -8328,7 +8330,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description already_owner, server_retiring, quota_exceeded without allow_over_quota, conflict when expected_owner_id no longer owns the server, or maintenance_in_progress while a restore or backup of the server is pending or running or another operation holds its stopped world. */
+            /** @description already_owner, server_retiring, quota_exceeded without allow_over_quota, conflict when expected_owner_id no longer owns the server, or maintenance_in_progress while a restore of the server is pending or a backup, restore, file change or another operation holds its world. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12617,7 +12619,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A restore running on the backup's server may be reading it (restore_in_progress). */
+            /** @description A restore, migration or failover that has not ended needs the backup (restore_in_progress). */
             409: {
                 headers: {
                     [name: string]: unknown;
