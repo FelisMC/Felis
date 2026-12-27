@@ -151,10 +151,11 @@ func (s *PGStore) ReleaseWorld(ctx context.Context, name string, at time.Time, c
 	if err := clearPorts(owner); err != nil {
 		return err
 	}
+	// The date in restored_at keeps RecordRestore from recording a restore that the former owner made.
 	const q = `WITH released AS (
 		UPDATE servers
 		SET owner_id = NULL, last_active_at = $2, warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL,
-		    restored_backup_id = NULL, restored_at = NULL, tags = '{}',
+		    restored_backup_id = NULL, restored_at = now(), tags = '{}',
 		    retire_requested_at = CASE WHEN retire_delete THEN retire_requested_at END,
 		    removal_started_at = CASE WHEN retire_delete THEN removal_started_at END
 		WHERE name = $1 AND deleted_at IS NULL RETURNING name),
