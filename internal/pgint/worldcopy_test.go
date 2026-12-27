@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/api"
+	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/reaper"
 	"felis.lolicon.best/internal/store"
 )
@@ -458,6 +459,52 @@ func TestABackupIsEitherHeldOrDeleted(t *testing.T) {
 	if err != nil || !deleted {
 		t.Fatalf("DeleteBackup of a free backup = (%v, %v), want it deleted", deleted, err)
 	}
+}
+
+func TestADeletedBackupWaitsForTheRestoreThatReadsIt(t *testing.T) {
+	ctx := context.Background()
+	st := reaper.NewPGStore(db)
+	sfx := suffix(t)
+	owner := newUser(t, "user", "awaited")
+	name := "awaited-" + sfx
+	seedOwnedServer(t, name, owner.ID, false)
+
+	now := mustNow()
+	id := "bk-awaited-" + sfx
+	seedWorldCopy(t, id, name, owner.ID, "manual", now.Add(-time.Hour), now.Add(-time.Minute))
+	mustExec(t, `UPDATE world_backups SET offsite_at = now() WHERE id = $1`, id)
+	if err := repo.HoldBackup(ctx, id, now.Add(time.Hour)); err != nil {
+		t.Fatalf("HoldBackup: %v", err)
+	}
+	if err := repo.ExpireBackup(ctx, id, now); err != nil {
+		t.Fatalf("ExpireBackup: %v", err)
+	}
+
+	check := func(want bool) {
+		t.Helper()
+		expired, err := st.ListExpiredBackups(ctx, now)
+		if err != nil {
+			t.Fatalf("ListExpiredBackups: %v", err)
+		}
+		if got := slices.ContainsFunc(expired, func(b reaper.StoredBackup) bool { return b.ID == id }); got != want {
+			t.Errorf("up for deletion = %v, want %v", got, want)
+		}
+		refs, err := offsite.PGCatalog{DB: db}.ExpiredRefs(ctx, now)
+		if err != nil {
+			t.Fatalf("ExpiredRefs: %v", err)
+		}
+		if got := slices.Contains(refs, "/archives/"+id+".tar.gz"); got != want {
+			t.Errorf("its off-site copy is up for deletion = %v, want %v", got, want)
+		}
+		removed := false
+		deleted, err := st.DeleteBackup(ctx, id, now, func() error { removed = true; return nil })
+		if err != nil || deleted != want || removed != want {
+			t.Errorf("DeleteBackup = (%v, %v), archive removed %v; want %v", deleted, err, removed, want)
+		}
+	}
+	check(false)
+	mustExec(t, `UPDATE world_backups SET held_until = now() - interval '1 minute' WHERE id = $1`, id)
+	check(true)
 }
 
 func TestNewestReplicaOutlivesItsRetention(t *testing.T) {

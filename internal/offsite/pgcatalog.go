@@ -77,9 +77,11 @@ func (c PGCatalog) unmark(ctx context.Context, q string, args ...any) (int64, er
 	return res.RowsAffected()
 }
 
+// ExpiredRefs leaves out archives that an accepted restore still has to read.
 func (c PGCatalog) ExpiredRefs(ctx context.Context, now time.Time) ([]string, error) {
 	return c.refs(ctx, `SELECT backup_ref FROM world_backups
-		WHERE status IN ('deleted', 'expired') AND expires_at < $1 AND offsite_at IS NOT NULL`, now)
+		WHERE status IN ('deleted', 'expired') AND expires_at < $1 AND offsite_at IS NOT NULL
+		  AND (held_until IS NULL OR held_until <= now())`, now)
 }
 
 func (c PGCatalog) refs(ctx context.Context, q string, args ...any) ([]string, error) {

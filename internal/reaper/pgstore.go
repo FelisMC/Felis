@@ -314,8 +314,11 @@ func (s *PGStore) EvictableBackups(ctx context.Context) ([]StoredBackup, error) 
 	return s.queryBackups(ctx, q)
 }
 
-// notHeld leaves out backups that an accepted restore still has to read, and the one a world was restored from until a newer copy exists.
-const notHeld = `(b.held_until IS NULL OR b.held_until <= now()) AND NOT EXISTS (
+// notAwaited leaves out backups that an accepted restore still has to read.
+const notAwaited = `(b.held_until IS NULL OR b.held_until <= now())`
+
+// notHeld also leaves out the backup a world was restored from until a newer copy exists.
+const notHeld = notAwaited + ` AND NOT EXISTS (
 	  SELECT 1 FROM servers s WHERE s.restored_backup_id = b.id AND s.deleted_at IS NULL AND b.corrupt_at IS NULL
 	    AND NOT EXISTS (SELECT 1 FROM world_backups n WHERE n.server_name = s.name
 	      AND n.status = 'present' AND n.corrupt_at IS NULL
@@ -339,7 +342,7 @@ func (s *PGStore) ListExpiredBackups(ctx context.Context, now time.Time) ([]Stor
 		    AND NOT EXISTS (SELECT 1 FROM world_backups n WHERE n.server_name = b.server_name
 		      AND n.former_owner IS NOT DISTINCT FROM b.former_owner AND n.status = 'present'
 		      AND n.corrupt_at IS NULL AND n.seq > b.seq AND (b.created_at > now() OR n.created_at > b.created_at))))
-		  OR status = 'expired'
+		  OR (status = 'expired' AND ` + notAwaited + `)
 		ORDER BY expires_at ASC`
 	return s.queryBackups(ctx, q, now)
 }
@@ -410,7 +413,7 @@ func (s *PGStore) DeleteBackup(ctx context.Context, id string, at time.Time, rem
 		return false, err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE world_backups b SET status = 'deleted', deleted_at = $2
-		WHERE b.id = $1 AND (b.status = 'expired' OR (b.status = 'present' AND `+notHeld+`))`, id, at)
+		WHERE b.id = $1 AND ((b.status = 'expired' AND `+notAwaited+`) OR (b.status = 'present' AND `+notHeld+`))`, id, at)
 	if err != nil {
 		return false, err
 	}
