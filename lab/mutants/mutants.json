@@ -518,8 +518,8 @@
     "package": "internal/pgint",
     "test": "TestRetentionSparesABackupARestoreStillNeeds",
     "file": "internal/reaper/pgstore.go",
-    "old": "(b.held_until IS NULL OR b.held_until <= now()) AND NOT EXISTS (",
-    "new": "NOT EXISTS ("
+    "old": "const notHeld = notAwaited + ` AND NOT EXISTS (",
+    "new": "const notHeld = `NOT EXISTS ("
   },
   {
     "name": "last replica of a world expires",
@@ -1373,8 +1373,8 @@
     "package": "internal/pgint",
     "test": "TestABackupIsEitherHeldOrDeleted",
     "file": "internal/reaper/pgstore.go",
-    "old": "(b.status = 'expired' OR (b.status = 'present' AND `+notHeld+`))`, id, at)",
-    "new": "(b.status = 'expired' OR b.status = 'present')`, id, at)"
+    "old": "(b.status = 'present' AND `+notHeld+`))`, id, at)",
+    "new": "b.status = 'present')`, id, at)"
   },
   {
     "name": "TestBackupReadBack in pgstore.go",
@@ -1544,8 +1544,8 @@
     "package": "cmd/felis",
     "test": "TestRebuildRestoresAWorldOnceItsServerStops",
     "file": "cmd/felis/restorehost.go",
-    "old": "for errors.Is(err, errServerNotStopped) && time.Now().Before(stoppedBy) {",
-    "new": "if errors.Is(err, errServerNotStopped) && time.Now().Before(stoppedBy) {"
+    "old": "for notStarted(err) && time.Now().Before(stoppedBy) {",
+    "new": "if notStarted(err) && time.Now().Before(stoppedBy) {"
   },
   {
     "name": "TestRebuildRestoresAWorldOnceItsServerStops in restorehost.go (2)",
@@ -4264,5 +4264,140 @@
     "file": "internal/backupjob/confirm.go",
     "old": "AND value ? $2)",
     "new": "AND value ? $2 AND updated_at IS NOT NULL)"
+  },
+  {
+    "name": "TestRebuildRestoresAWorldOnceItsServerStops in restorehost.go (4)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestRebuildRestoresAWorldOnceItsServerStops",
+    "file": "cmd/felis/restorehost.go",
+    "old": "errors.As(err, &conn) && conn.Op == \"dial\"",
+    "new": "errors.As(err, &conn) && conn.Op == \"none\""
+  },
+  {
+    "name": "TestRebuildRestoresAWorldOnceItsServerStops in restorehost.go (5)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestRebuildRestoresAWorldOnceItsServerStops",
+    "file": "cmd/felis/restorehost.go",
+    "old": "errors.As(err, &conn) && conn.Op == \"dial\"",
+    "new": "errors.As(err, &conn)"
+  },
+  {
+    "name": "TestADeletedBackupWaitsForTheRestoreThatReadsIt in pgstore.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestADeletedBackupWaitsForTheRestoreThatReadsIt",
+    "file": "internal/reaper/pgstore.go",
+    "old": "(status = 'expired' AND ` + notAwaited + `)",
+    "new": "(status = 'expired')"
+  },
+  {
+    "name": "TestADeletedBackupWaitsForTheRestoreThatReadsIt in pgstore.go (2)",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestADeletedBackupWaitsForTheRestoreThatReadsIt",
+    "file": "internal/reaper/pgstore.go",
+    "old": "(b.status = 'expired' AND `+notAwaited+`)",
+    "new": "b.status = 'expired'"
+  },
+  {
+    "name": "TestADeletedBackupWaitsForTheRestoreThatReadsIt in pgcatalog.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestADeletedBackupWaitsForTheRestoreThatReadsIt",
+    "file": "internal/offsite/pgcatalog.go",
+    "old": "AND (held_until IS NULL OR held_until <= now())`, now)",
+    "new": "`, now)"
+  },
+  {
+    "name": "TestABackupBelongsToTheOwnerOfTheLockedWorld in livebackup.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestABackupBelongsToTheOwnerOfTheLockedWorld",
+    "file": "internal/api/livebackup.go",
+    "old": "owner, err := a.lockedWorldOwner(ctx, name)",
+    "new": "owner, err := \"owner1\", error(nil)"
+  },
+  {
+    "name": "TestABackupBelongsToTheOwnerOfTheLockedWorld in scheduledbackups.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestABackupBelongsToTheOwnerOfTheLockedWorld",
+    "file": "internal/api/scheduledbackups.go",
+    "old": "owner, err := s.API.lockedWorldOwner(ctx, c.Name)",
+    "new": "owner, err := \"owner1\", error(nil)"
+  },
+  {
+    "name": "TestABackupBelongsToTheOwnerOfTheLockedWorld in failover.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestABackupBelongsToTheOwnerOfTheLockedWorld",
+    "file": "internal/api/failover.go",
+    "old": "owner, err := a.lockedWorldOwner(ctx, name)",
+    "new": "owner, err := \"owner1\", error(nil)"
+  },
+  {
+    "name": "TestABackupBelongsToTheOwnerOfTheLockedWorld in handlers_backups.go",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestABackupBelongsToTheOwnerOfTheLockedWorld",
+    "file": "internal/api/handlers_backups.go",
+    "old": "owner, err := a.lockedWorldOwner(r.Context(), name)",
+    "new": "owner, err := \"owner1\", error(nil)"
+  },
+  {
+    "name": "TestRestoreBackup in handlers_backups.go (earlier restore)",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestRestoreBackup",
+    "file": "internal/api/handlers_backups.go",
+    "old": "\tif err := a.RecordRestores(r.Context()); err != nil {\n\t\twriteError(w, r, err)\n\t\treturn\n\t}\n\tif !a.holdBackup(",
+    "new": "\tif !a.holdBackup("
+  },
+  {
+    "name": "TestARestoreStopsAtTheReserve in tarlocal.go",
+    "kind": "go",
+    "package": "internal/backup",
+    "test": "TestARestoreStopsAtTheReserve",
+    "file": "internal/backup/tarlocal.go",
+    "old": "io.Copy(room.Writer(out), io.LimitReader(",
+    "new": "io.Copy(out, io.LimitReader("
+  },
+  {
+    "name": "TestAResumedRebuildFetchesTheImagesAgain in restorehost.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAResumedRebuildFetchesTheImagesAgain",
+    "file": "cmd/felis/restorehost.go",
+    "old": "\tif !st.Done[stepServers] {\n\t\tdelete(st.Done, stepImages)",
+    "new": "\tif false {\n\t\tdelete(st.Done, stepImages)"
+  },
+  {
+    "name": "TestAResumedRebuildFetchesTheImagesAgain in restorehost.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestAResumedRebuildFetchesTheImagesAgain",
+    "file": "cmd/felis/restorehost.go",
+    "old": "\tif !st.Done[stepServers] {\n\t\tdelete(st.Done, stepImages)",
+    "new": "\tif true {\n\t\tdelete(st.Done, stepImages)"
+  },
+  {
+    "name": "TestADatabaseRestoreWaitsForTheControlPlaneToStop in incluster_db.go",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestADatabaseRestoreWaitsForTheControlPlaneToStop",
+    "file": "cmd/felis/incluster_db.go",
+    "old": "p.Status.Phase != corev1.PodFailed && p.Status.Phase != corev1.PodSucceeded",
+    "new": "p.Status.Phase != corev1.PodSucceeded"
+  },
+  {
+    "name": "TestADatabaseRestoreWaitsForTheControlPlaneToStop in incluster_db.go (2)",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestADatabaseRestoreWaitsForTheControlPlaneToStop",
+    "file": "cmd/felis/incluster_db.go",
+    "old": "if err == nil && !slices.ContainsFunc(pods.Items, unfinishedPod) {",
+    "new": "if err == nil {"
   }
 ]
