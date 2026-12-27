@@ -283,8 +283,8 @@ func (c *inClusterNodeControl) mirrorRebuiltTools(ctx context.Context, out io.Wr
 	fmt.Fprintln(out, "custom images: a Job is copying the build tools into the registry")
 }
 
-// longestRebuild ends a rebuild Job whose pod never starts; each of its three pods stops by itself after 12 hours.
-const longestRebuild = 48 * time.Hour
+// longestRebuild ends a rebuild Job while felis-api still keeps the servers stopped for it; each of its three pods stops by itself after 12 hours.
+var longestRebuild = nodecontrol.Timeout(nodecontrol.ActionRestoreHost) - time.Hour
 
 // rebuildJob runs restore-host as felis-offsite-restore; the felis-api-jobs policy admits its flags only in this order.
 func (c *inClusterNodeControl) rebuildJob(ctx context.Context, taskID string, p map[string]string) (*batchv1.Job, error) {

@@ -186,7 +186,7 @@ func TestARepeatedRebuildSparesServersUsedSinceTheFirstRun(t *testing.T) {
 	r := &clusterRestoreRunner{cfg: &config.Config{}, cl: restoreJob(t, batchv1.JobComplete), ns: "felis"}
 	r.cfg.K8s.Namespace = "minecraft"
 	dir, st := t.TempDir(), newRestoreState()
-	st.Servers, st.Done[stepServers] = []string{"survival"}, true
+	st.Servers, st.Done[stepDatabase], st.Done[stepStart] = []string{"survival"}, true, true
 
 	if err := restoreAllServerWorlds(t.Context(), r, dir, st, io.Discard); err != nil || restores.query != "" {
 		t.Fatalf("first run: %v, query %q; want no condition", err, restores.query)

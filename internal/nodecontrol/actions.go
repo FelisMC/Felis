@@ -113,7 +113,7 @@ var actions = map[Action]action{
 	ActionOffsiteConfigure: {timeout: 10 * time.Minute, params: []string{"endpoint", "bucket", "region", "prefix", "dbKeep"},
 		secrets: []string{"accessKey", "secretKey", "key"}, check: checkOffsite},
 	ActionOffsiteDisable: {confirm: true, timeout: 5 * time.Minute},
-	ActionRestoreHost: {blocking: true, confirm: true, timeout: 12 * time.Hour, params: []string{"bundle", "takeOver", "force"},
+	ActionRestoreHost: {blocking: true, confirm: true, timeout: 49 * time.Hour, params: []string{"bundle", "takeOver", "force"},
 		check: checkRestoreHost},
 
 	ActionBackupNow: {timeout: 6 * time.Hour, params: []string{"stop", "servers", "all"},

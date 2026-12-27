@@ -66,7 +66,7 @@ type restoreState struct {
 	Servers  []string          `json:"servers,omitempty"`
 	Restored map[string]string `json:"restored,omitempty"`
 	Failed   map[string]string `json:"failed,omitempty"`
-	// LeftAt is when a run first ended after it brought the servers back.
+	// LeftAt is when a run first ended after it replaced the database.
 	LeftAt time.Time `json:"left_at,omitzero"`
 }
 
@@ -117,7 +117,7 @@ func (st *restoreState) save(dir string) error {
 
 // leave records the end of an unfinished run, from which on people can use the servers it brought back.
 func (st *restoreState) leave(dir string) error {
-	if !st.Done[stepServers] || !st.LeftAt.IsZero() {
+	if !st.Done[stepDatabase] || !st.LeftAt.IsZero() {
 		return nil
 	}
 	st.LeftAt = time.Now()
