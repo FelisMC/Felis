@@ -1,7 +1,9 @@
 package backup
 
 import (
+	"bytes"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -16,6 +18,29 @@ func TestADownloadDoesNotFillTheDisk(t *testing.T) {
 	}
 	if err := CheckDownloadRoom(dir, 0); err != nil {
 		t.Fatalf("a download of unknown size: %v", err)
+	}
+}
+
+func TestARestoreStopsAtTheReserve(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	own := func(*os.Root, string) error { return nil }
+	for _, tc := range []struct {
+		name string
+		room *Reserve
+		want error
+	}{
+		{"others filled the disk meanwhile", &Reserve{Dir: root.Name(), MinFree: 1}, ErrNoRoom},
+		{"the world does not grow", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := readTarGz(t.Context(), bytes.NewReader(storedArchive(t)), root, 0, tc.room, own); !errors.Is(err, tc.want) {
+				t.Fatalf("extraction = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }
 

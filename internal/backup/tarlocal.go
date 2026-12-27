@@ -320,6 +320,10 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	if err := checkRestoreRoom(dstDir, growth.peak); err != nil {
 		return err
 	}
+	var room *Reserve
+	if growth.peak > 0 {
+		room = &Reserve{Dir: dstDir, MinFree: restoreReserve}
+	}
 
 	f, err := os.Open(string(ref))
 	if err != nil {
@@ -334,7 +338,7 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	if err := markRestoreIncomplete(root, dstDir); err != nil {
 		return err
 	}
-	keep, dirs, err := readTarGz(ctx, f, root, maxBytes, own)
+	keep, dirs, err := readTarGz(ctx, f, root, maxBytes, room, own)
 	if err != nil {
 		return err
 	}
@@ -568,7 +572,7 @@ func ensureRootDir(root *os.Root, rel string, own func(*os.Root, string) error) 
 	return nil
 }
 
-func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, remaining *int64, maxBytes int64, own func(*os.Root, string) error) error {
+func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, remaining *int64, maxBytes int64, room *Reserve, own func(*os.Root, string) error) error {
 	if err := ensureRootDir(root, path.Dir(rel), own); err != nil {
 		return err
 	}
@@ -581,7 +585,7 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(out, io.LimitReader(tr, limitPlusOne(*remaining)))
+	n, err := io.Copy(room.Writer(out), io.LimitReader(tr, limitPlusOne(*remaining)))
 	if err != nil {
 		out.Close()
 		return err
@@ -612,7 +616,7 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 }
 
 // readTarGz returns an incomplete keep-set on failure; never prune from it, and apply directory metadata only after extraction.
-func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, own func(*os.Root, string) error) (map[string]struct{}, []dirMeta, error) {
+func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, room *Reserve, own func(*os.Root, string) error) (map[string]struct{}, []dirMeta, error) {
 	if maxBytes <= 0 {
 		maxBytes = MaxArchiveBytes
 	}
@@ -663,7 +667,7 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, 
 			if rel == "." {
 				return nil, nil, fmt.Errorf("backup: archive regular entry targets root: %q", hdr.Name)
 			}
-			if err := extractTarReg(root, rel, hdr, tr, &remaining, maxBytes, own); err != nil {
+			if err := extractTarReg(root, rel, hdr, tr, &remaining, maxBytes, room, own); err != nil {
 				return nil, nil, err
 			}
 			rememberKept(keep, rel)

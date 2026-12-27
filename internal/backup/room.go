@@ -13,7 +13,10 @@ import (
 // MinFreeAfter protects node headroom on the disk shared by archives, worlds and the database.
 const MinFreeAfter = 0.10
 
-var ErrNoRoom = errors.New("backup: not enough free disk for the archive")
+// restoreReserve stops a restore that other writers left without room, above the 5% at which k3s evicts pods.
+const restoreReserve = 0.07
+
+var ErrNoRoom = errors.New("backup: not enough free disk")
 
 // CheckRoom uses uncompressed world size as a conservative bound and measures the nearest existing archive parent.
 func CheckRoom(archiveDir, srcDir string, minFree float64) error {
@@ -74,7 +77,13 @@ type Reserve struct {
 	unchecked int64
 }
 
-func (r *Reserve) Writer(w io.Writer) io.Writer { return reservedWriter{r, w} }
+// Writer returns w itself for a nil Reserve.
+func (r *Reserve) Writer(w io.Writer) io.Writer {
+	if r == nil {
+		return w
+	}
+	return reservedWriter{r, w}
+}
 
 type reservedWriter struct {
 	reserve *Reserve
