@@ -65,7 +65,7 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	if err != nil {
 		return err
 	}
-	reason := "manual"
+	reason := backupjob.ReasonManual
 	if p.Scheduled {
 		reason = backupjob.ReasonScheduled
 	}
@@ -80,6 +80,10 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	job, t, secretName, token, err := m.uploadJob(p.Server, world.Claim, world.Node, p.JobName, halfRestored)
 	if err != nil {
 		return err
+	}
+	if backupjob.SkipsEmptyWorld(reason) {
+		upload := &job.Spec.Template.Spec.Containers[0]
+		upload.Args = append(upload.Args, "--skip-empty")
 	}
 	if p.Deadline > 0 {
 		job.Spec.ActiveDeadlineSeconds = new(int64(p.Deadline / time.Second))
@@ -416,7 +420,7 @@ func (m *Manager) recordUpload(ctx context.Context, job *batchv1.Job, p pendingB
 	if err != nil {
 		return fmt.Errorf("backup %s awaits durable receipt: %w", job.Name, err)
 	}
-	if rec.Declined && p.Reason == backupjob.ReasonPreRestore {
+	if rec.Declined {
 		return nil
 	}
 	if rec.Ref != p.Ticket.Ref || rec.SHA256 == "" || rec.Size <= 0 || rec.Size > p.Ticket.Limit {

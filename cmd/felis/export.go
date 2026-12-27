@@ -45,6 +45,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 	path := fs.String("path", "", "files only: the file or folder to send, relative to the world root")
 	rawArchive := fs.Bool("archive-raw", false, "internal archive transfer: preserve the complete world")
 	unfinished := fs.String("half-restored", string(worldexport.HalfRestoredRefuse), "archive-raw only: refuse, skip or keep a world whose last restore never finished")
+	skipEmpty := fs.Bool("skip-empty", false, "archive-raw only: store no archive of a world that holds no files")
 	dir := fs.Bool("dir", false, "files only: the path is a folder, sent as a zip")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -67,10 +68,14 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 		}
 		err = exportBackup(ctx, *target, token, *ref, *backupRoot, *sum, stdout)
 	case worldexport.ModeWorld:
-		if *rawArchive {
-			err = exportArchive(ctx, *target, token, *worldsRoot, *server, worldexport.HalfRestored(*unfinished), stdout)
-		} else {
+		switch {
+		case !*rawArchive:
 			err = exportWorld(ctx, *target, token, *worldsRoot, stdout)
+		case *skipEmpty && emptyWorld(*worldsRoot):
+			fmt.Fprintf(stdout, "felis export: the world of %s holds no files, so no archive is stored\n", *server)
+			err = declineArchive(ctx, *target, token, "empty")
+		default:
+			err = exportArchive(ctx, *target, token, *worldsRoot, *server, worldexport.HalfRestored(*unfinished), stdout)
 		}
 	case worldexport.ModeFiles:
 		if *path == "" && len(selected) == 0 {
@@ -149,7 +154,7 @@ func exportArchive(ctx context.Context, target, token, root, server string, unfi
 		switch unfinished {
 		case worldexport.HalfRestoredKeep:
 		case worldexport.HalfRestoredSkip:
-			return declineArchive(ctx, target, token)
+			return declineArchive(ctx, target, token, "half-restored")
 		default:
 			return halfRestoredError(server)
 		}
@@ -180,12 +185,12 @@ func reportSkipped(stdout io.Writer, n int) {
 	}
 }
 
-func declineArchive(ctx context.Context, target, token string) error {
+func declineArchive(ctx context.Context, target, token, why string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set(worldexport.DeclinedHeader, "half-restored")
+	req.Header.Set(worldexport.DeclinedHeader, why)
 	return sendExport(req, token)
 }
 

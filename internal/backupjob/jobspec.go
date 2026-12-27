@@ -27,6 +27,7 @@ const (
 	annotationRestoreBackupID = "felis.lolicon.best/restore-backup-id"
 	annotationRestoreSHA256   = "felis.lolicon.best/restore-sha256"
 
+	ReasonManual     = "manual"
 	ReasonPreRestore = "pre_restore"
 	ReasonScheduled  = "scheduled"
 	ReasonReplica    = "replica"
@@ -44,6 +45,9 @@ const (
 	liveMountPath   = "/live"
 	felisBinaryPath = "/usr/local/bin/felis"
 )
+
+// SkipsEmptyWorld keeps copies without a world from pushing out the older backups that hold one.
+func SkipsEmptyWorld(reason string) bool { return reason == ReasonManual || reason == ReasonScheduled }
 
 type JobParams struct {
 	Server string

@@ -18,7 +18,17 @@ import (
 
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/backupjob"
+	"felis.lolicon.best/internal/distributed"
+	"felis.lolicon.best/internal/maintenance"
+	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/worldexport"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestHalfRestoredWorldIsNotArchivedAsANormalBackup(t *testing.T) {
@@ -98,6 +108,77 @@ func TestArchiveServiceLearnsWhatTheArchiveLeavesOut(t *testing.T) {
 	}
 	if receipt, err := client.Receipt(ctx, ticket.ID); err != nil || receipt.SkippedEntries != 2 {
 		t.Fatalf("Receipt = (%+v, %v), want 2 skipped entries", receipt, err)
+	}
+}
+
+func TestAnUploadedEmptyWorldPushesOutNoOlderBackup(t *testing.T) {
+	const ns = "minecraft"
+	ctx := context.Background()
+	for _, tc := range []struct {
+		what         string
+		scheduled    bool
+		replica      bool
+		file         string
+		wantRecorded bool
+	}{
+		{what: "a manual backup of an empty world"},
+		{what: "a scheduled backup of an empty world", scheduled: true},
+		{what: "a failover copy of an empty world", replica: true, wantRecorded: true},
+		{what: "a scheduled backup of a played world", scheduled: true, file: "level.dat", wantRecorded: true},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			world, archives := t.TempDir(), t.TempDir()
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(world, tc.file), []byte("world"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			key := strings.Repeat("k", 32)
+			srv := httptest.NewServer(&archivetransfer.Server{Root: archives, Key: key})
+			defer srv.Close()
+			recorded := false
+			m := &distributed.Manager{
+				Client: fake.NewClientBuilder().WithScheme(clientgoscheme.Scheme).Build(), Namespace: ns, Image: "felis:test", Controller: "main",
+				Archive: archivetransfer.Client{URL: srv.URL, Root: archives, Key: key},
+				Resolve: func(context.Context, string) (placement.World, error) {
+					return placement.World{Claim: "world-survival-0", Node: "worker"}, nil
+				},
+				Record: func(context.Context, distributed.Backup) error { recorded = true; return nil },
+			}
+			if err := m.CreateBackupJob(ctx, backupjob.JobParams{Server: "survival", JobName: "backup-survival-1", Scheduled: tc.scheduled, Replica: tc.replica}); err != nil {
+				t.Fatal(err)
+			}
+			var job batchv1.Job
+			if err := m.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: "backup-survival-1"}, &job); err != nil {
+				t.Fatal(err)
+			}
+			upload := job.Spec.Template.Spec.Containers[0]
+			var token corev1.Secret
+			if err := m.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: upload.Env[0].ValueFrom.SecretKeyRef.Name}, &token); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(worldexport.TokenEnv, string(token.Data[worldexport.TokenSecretKey]))
+			var stdout, stderr bytes.Buffer
+			if exit := cmdExport(append(upload.Args, "--worlds-root", world), &stdout, &stderr); exit != 0 {
+				t.Fatalf("felis export = %d, stdout %q, stderr %q", exit, &stdout, &stderr)
+			}
+			job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+			if err := m.Client.Status().Update(ctx, &job); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.SettleBackups(ctx); err != nil {
+				t.Fatalf("SettleBackups: %v", err)
+			}
+			if recorded != tc.wantRecorded {
+				t.Fatalf("recorded = %v, want %v", recorded, tc.wantRecorded)
+			}
+			if err := m.Client.Get(ctx, client.ObjectKeyFromObject(&job), &job); err != nil {
+				t.Fatal(err)
+			}
+			if _, holdsTheWorld := job.Labels[maintenance.LabelArchivePending]; holdsTheWorld {
+				t.Fatal("the finished upload still holds the world")
+			}
+		})
 	}
 }
 

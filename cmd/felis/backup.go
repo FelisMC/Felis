@@ -31,7 +31,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	server := fs.String("server", "", "server name whose world is being backed up")
 	formerOwner := fs.String("former-owner", "", "owner recorded on the backup row (empty for an unowned server)")
 	worldsRoot := fs.String("worlds-root", "/world", "mount path of the world PVC being archived")
-	reason := fs.String("reason", reasonManual, "world_backups reason: manual, pre_restore for the safety snapshot in front of a restore, migration for the copy taken when a server moves to another node, scheduled for felis-api's daily restore point, or replica for the frequent copy of a world on a worker")
+	reason := fs.String("reason", backupjob.ReasonManual, "world_backups reason: manual, pre_restore for the safety snapshot in front of a restore, migration for the copy taken when a server moves to another node, scheduled for felis-api's daily restore point, or replica for the frequent copy of a world on a worker")
 	protect := fs.String("protect", "", "backup id the prune must keep (the one a chained restore extracts)")
 	id := fs.String("id", "", "backup id to record (default: a random one)")
 	awaitConfirmed := fs.Bool("await-confirmation", false, "record the backup only once felis-api has confirmed that --id is an intact copy of a running server's world")
@@ -71,8 +71,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	if halfRestored(*worldsRoot) {
 		return refuseHalfRestored(*reason, *server, stdout, stderr)
 	}
-	// Recorded, an empty world would push out an older backup that holds one.
-	if *reason == backupjob.ReasonScheduled && emptyWorld(*worldsRoot) {
+	if backupjob.SkipsEmptyWorld(*reason) && emptyWorld(*worldsRoot) {
 		fmt.Fprintf(stdout, "felis backup: the world of %s holds no files, so there is nothing to back up\n", *server)
 		return 0
 	}
@@ -229,7 +228,6 @@ func halfRestoredError(server string) error {
 }
 
 const (
-	reasonManual   = "manual"
 	preRestoreKeep = 3 // safety snapshots, and copies made for a node move, kept per server
 	// replicaKeep and replicaRetention bound a worker's frequent world copies; only the newest matter to a failover.
 	replicaKeep      = 2
@@ -239,7 +237,7 @@ const (
 // backupPolicy returns the keep count and retention for a backup reason; ok is false for a reason this command does not record.
 func backupPolicy(reason string, rcfg reaper.Config) (keep int, retention time.Duration, ok bool) {
 	switch reason {
-	case reasonManual:
+	case backupjob.ReasonManual:
 		return rcfg.ManualKeep, rcfg.ManualRetention, true
 	case backupjob.ReasonPreRestore, backupjob.ReasonMigration:
 		return preRestoreKeep, rcfg.ManualRetention, true

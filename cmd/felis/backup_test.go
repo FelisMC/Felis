@@ -66,9 +66,11 @@ func TestAnEmptyWorldPushesOutNoOlderBackup(t *testing.T) {
 	if !emptyWorld(world) {
 		t.Fatal("the volume of a server that never started counts as a world")
 	}
-	var stdout, stderr bytes.Buffer
-	if exit := backupOnTheNode(t, world, t.TempDir(), backupjob.ReasonScheduled, &stdout, &stderr); exit != 0 || !strings.Contains(stdout.String(), "nothing to back up") {
-		t.Fatalf("the scheduled backup of an empty world = %d, stdout %q, stderr %q; want it skipped", exit, &stdout, &stderr)
+	for _, reason := range []string{backupjob.ReasonManual, backupjob.ReasonScheduled} {
+		var stdout, stderr bytes.Buffer
+		if exit := backupOnTheNode(t, world, t.TempDir(), reason, &stdout, &stderr); exit != 0 || !strings.Contains(stdout.String(), "nothing to back up") {
+			t.Fatalf("the %s backup of an empty world = %d, stdout %q, stderr %q; want it skipped", reason, exit, &stdout, &stderr)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(world, "level.dat"), []byte("world"), 0o644); err != nil {
 		t.Fatal(err)
@@ -84,7 +86,7 @@ func TestHalfRestoredWorldIsNotBackedUpOnTheNode(t *testing.T) {
 		exit           int
 		stdout, stderr string
 	}{
-		{reason: reasonManual, exit: 1, stderr: backup.IncompleteRestoreMarker},
+		{reason: backupjob.ReasonManual, exit: 1, stderr: backup.IncompleteRestoreMarker},
 		{reason: backupjob.ReasonScheduled, exit: 1, stderr: backup.IncompleteRestoreMarker},
 		{reason: backupjob.ReasonReplica, exit: 1, stderr: backup.IncompleteRestoreMarker},
 		{reason: backupjob.ReasonMigration, exit: 1, stderr: backup.IncompleteRestoreMarker},
