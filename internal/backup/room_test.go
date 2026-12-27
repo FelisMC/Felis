@@ -1,6 +1,23 @@
 package backup
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
+
+func TestADownloadDoesNotFillTheDisk(t *testing.T) {
+	dir := t.TempDir()
+	avail, _, err := diskSpace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckDownloadRoom(dir, int64(avail)); !errors.Is(err, ErrNoRoom) {
+		t.Fatalf("a download as large as the free space: %v, want ErrNoRoom", err)
+	}
+	if err := CheckDownloadRoom(dir, 0); err != nil {
+		t.Fatalf("a download of unknown size: %v", err)
+	}
+}
 
 func TestRestoreLeavesATenthOfTheDiskFree(t *testing.T) {
 	const gb = 1_000_000_000

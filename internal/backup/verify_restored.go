@@ -9,14 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
-func VerifyRestored(ctx context.Context, ref, world string) error {
-	root, err := os.OpenRoot(world)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
+func verifyRestored(ctx context.Context, ref string, world *os.Root) error {
 	f, err := os.Open(ref)
 	if err != nil {
 		return err
@@ -42,7 +38,11 @@ func VerifyRestored(ctx context.Context, ref, world string) error {
 		if h.Typeflag != tar.TypeReg {
 			continue
 		}
-		dst, err := root.Open(h.Name)
+		rel, err := cleanTarRel(h.Name)
+		if err != nil {
+			return err
+		}
+		dst, err := world.Open(filepath.FromSlash(rel))
 		if err != nil {
 			return err
 		}

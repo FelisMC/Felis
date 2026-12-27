@@ -48,6 +48,8 @@ type TarLocal struct {
 	MinFree float64
 	// Own, when set, receives every file and directory a restore writes, by its path inside the target root.
 	Own func(root *os.Root, name string) error
+	// ReadBack compares every restored file with the archive before the world may start.
+	ReadBack bool
 }
 
 func (t *TarLocal) maxRestoreBytes() int64 {
@@ -347,6 +349,11 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	// The marker may only disappear once the restored files would survive a power cut.
 	if err := syncFilesystem(root); err != nil {
 		return fmt.Errorf("backup: sync restored world: %w", err)
+	}
+	if t.ReadBack {
+		if err := verifyRestored(ctx, string(ref), root); err != nil {
+			return fmt.Errorf("backup: read the restored world back: %w", err)
+		}
 	}
 	if archivedHalfRestored {
 		return nil

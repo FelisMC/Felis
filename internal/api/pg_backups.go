@@ -192,10 +192,14 @@ func (p *PGRepo) WorldChangedAt(ctx context.Context, serverName string) (time.Ti
 	return at.Time, err
 }
 
+// replacedSeq is the newest backup of server s whose world the restore at $3 replaced; a backup dated in the future counts as one because a clock was wrong.
+const replacedSeq = `COALESCE((SELECT max(n.seq) FROM world_backups n
+	WHERE n.server_name = s.name AND (n.created_at < $3 OR n.created_at > now())), 0)`
+
 // RecordRestore also accepts a restore that ended by now when the stored date lies in the future because a clock was wrong.
 func (p *PGRepo) RecordRestore(ctx context.Context, serverName, backupRef string, at time.Time) error {
 	_, err := p.db.ExecContext(ctx,
-		`UPDATE servers s SET restored_backup_id = b.id, restored_at = $3, world_seq = `+newestSeq+` FROM world_backups b
+		`UPDATE servers s SET restored_backup_id = b.id, restored_at = $3, world_seq = `+replacedSeq+` FROM world_backups b
 		 WHERE s.name = $1 AND s.deleted_at IS NULL AND b.backup_ref = $2
 		   AND ($3 > COALESCE(s.restored_at, s.claimed_at, s.created_at)
 		     OR ($3 <= now() AND COALESCE(s.restored_at, s.claimed_at, s.created_at) > now()))

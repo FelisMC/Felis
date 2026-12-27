@@ -77,6 +77,7 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 		Resolve: func(string) (string, error) {
 			return *worldsRoot, nil
 		},
+		ReadBack: *source != "",
 	}
 	if *gameOwner {
 		archiver.Own = func(root *os.Root, name string) error {
@@ -91,12 +92,6 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 			return api.ExitCorruptArchive
 		}
 		return 1
-	}
-	if *source != "" {
-		if err := backup.VerifyRestored(ctx, *ref, *worldsRoot); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
 	}
 	fmt.Fprintf(stdout, "felis restore: server=%s restored from %s into %s\n", *server, *ref, *worldsRoot)
 	return 0

@@ -145,30 +145,32 @@ func checkRestoreRoom(dir string, need int64) error {
 
 // restoreFits keeps MinFreeAfter of the disk free and always allows a restore that takes no additional space.
 func restoreFits(need, avail, total uint64) error {
-	if need == 0 {
+	if need == 0 || roomFor(need, avail, total) {
 		return nil
 	}
-	floor := uint64(float64(total) * MinFreeAfter)
-	if avail < need || avail-need < floor {
-		return fmt.Errorf("backup: not enough free disk to restore: the world needs %s more and %s is free of %s, which would leave less than %.0f%% free; nothing was changed",
-			byteSize(need), byteSize(avail), byteSize(total), MinFreeAfter*100)
-	}
-	return nil
+	return fmt.Errorf("backup: not enough free disk to restore: the world needs %s more and %s is free of %s, which would leave less than %.0f%% free; nothing was changed",
+		byteSize(need), byteSize(avail), byteSize(total), MinFreeAfter*100)
 }
 
-// CheckDownloadRoom refuses a download that is larger than the free space; a size of zero or less is unknown and passes.
+func roomFor(need, avail, total uint64) bool {
+	return avail >= need && avail-need >= uint64(float64(total)*MinFreeAfter)
+}
+
+// CheckDownloadRoom refuses a download that would leave less than MinFreeAfter of the disk free; a size of zero or less is unknown and passes.
 func CheckDownloadRoom(dir string, size int64) error {
 	if size <= 0 {
 		return nil
 	}
-	avail, _, err := diskSpace(dir)
+	avail, total, err := diskSpace(dir)
 	if err != nil {
 		return err
 	}
-	if uint64(size) > avail {
-		return fmt.Errorf("%w: it takes %s and %s is free", ErrNoRoom, byteSize(uint64(size)), byteSize(avail))
+	need := uint64(size)
+	if roomFor(need, avail, total) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: it takes %s and %s is free of %s, which would leave less than %.0f%% free",
+		ErrNoRoom, byteSize(need), byteSize(avail), byteSize(total), MinFreeAfter*100)
 }
 
 // treeSize leaves out files that disappear during the walk and stops counting above maxArchiveEntries.

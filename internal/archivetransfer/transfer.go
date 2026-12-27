@@ -531,7 +531,8 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("archive download: %s", resp.Status)
 	}
-	if err := backup.CheckDownloadRoom(filepath.Dir(dest), resp.ContentLength); err != nil {
+	dir := filepath.Dir(dest)
+	if err := backup.CheckDownloadRoom(dir, resp.ContentLength); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -539,7 +540,8 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 		return err
 	}
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(resp.Body, limit+1))
+	room := &backup.Reserve{Dir: dir, MinFree: backup.MinFreeAfter}
+	n, err := io.Copy(io.MultiWriter(room.Writer(f), hash), io.LimitReader(resp.Body, limit+1))
 	sum := hex.EncodeToString(hash.Sum(nil))
 	switch {
 	case err != nil:

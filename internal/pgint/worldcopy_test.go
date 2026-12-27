@@ -80,6 +80,27 @@ func TestABackupRecordedAfterARestoreStillShowsTheReplacedWorld(t *testing.T) {
 	}
 }
 
+func TestABackupMadeBeforeItsRestoreWasRecordedIsTheNewest(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	owner := newUser(t, "user", "soon")
+	name := "soon-" + sfx
+	seedOwnedServer(t, name, owner.ID, false)
+	now := mustNow()
+	mustExec(t, `UPDATE servers SET created_at = $2 WHERE name = $1`, name, now.Add(-48*time.Hour))
+	expires := now.Add(30 * reaper.Day)
+	wanted, played := "bk-wanted-"+sfx, "bk-played-"+sfx
+	seedWorldCopy(t, wanted, name, owner.ID, "manual", now.Add(-24*time.Hour), expires)
+	seedWorldCopy(t, "bk-griefed-"+sfx, name, owner.ID, "scheduled", now.Add(-time.Hour), expires)
+	seedWorldCopy(t, played, name, owner.ID, "manual", now.Add(-time.Minute), expires)
+	if err := repo.RecordRestore(ctx, name, "/archives/"+wanted+".tar.gz", now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := repo.LatestWorldCopy(ctx, name); err != nil || b.ID != played {
+		t.Fatalf("LatestWorldCopy = (%+v, %v), want %s", b, err, played)
+	}
+}
+
 func TestARestoreCountsAfterTheClockWasCorrected(t *testing.T) {
 	ctx := context.Background()
 	sfx := suffix(t)
