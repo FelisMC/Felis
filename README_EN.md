@@ -48,7 +48,7 @@ Felis is a self-hosted Minecraft server hosting platform. A single install comma
 ## How it works
 
 - **Servers**: each Minecraft server runs in k3s as a Kubernetes resource, with its world and server software on its own data volume. Admins create servers for users to claim, and users with a quota can create their own; users link their game identity, then manage their own servers.
-- **Players**: players connect to the game proxy, authenticate in the login space and then enter the target server. When the target is asleep, Felis wakes it and the player waits in the lobby.
+- **Players**: players connect to the game proxy, which verifies the account and sends them to the target server. If the platform requires a panel account link, players without one complete it in the login space first. When the target is asleep, Felis wakes it and the player waits in the login space or the lobby.
 - **Data**: accounts, server ownership, quotas and the backup index are stored in PostgreSQL running in k3s. World backups are kept in the cluster's archive store and can be synced to an off-site bucket.
 - **Host**: the `felis` command and a few systemd services take care of database backups, the watchdog, off-site sync and host operations. Host operations started in the panel are run by a root service on the host with the matching command.
 
