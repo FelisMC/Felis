@@ -138,7 +138,7 @@ func resolveIncludeBuildTools(ctx context.Context, mode string, cfg *config.Conf
 }
 
 func mirroredTools() []build.Tool {
-	return append(append([]build.Tool{}, build.Tools...), build.RuntimeImages...)
+	return append(append([]build.Tool{}, build.RuntimeImages...), build.Tools...)
 }
 
 func toolNames() string {

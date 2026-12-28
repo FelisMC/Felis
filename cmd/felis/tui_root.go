@@ -116,6 +116,7 @@ func (m *rootModel) handleHaltResult(msg pickResultMsg[haltOutcome]) (tea.Model,
 		m.result.haltNamespace = msg.outcome.namespace
 		m.result.haltAlreadyStopped = msg.outcome.alreadyStopped
 		m.result.haltSystemServer = msg.outcome.system
+		m.result.haltWakes = msg.outcome.wakes
 		if msg.outcome.auditErr != nil {
 			m.result.haltAuditWarning = msg.outcome.auditErr.Error()
 		}

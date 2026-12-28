@@ -132,7 +132,7 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		return reportReaperRun(sum, stdout, stderr)
 	}
 	r.Cluster = reaper.NewK8sCluster(cl, cfg.K8s.Namespace)
-	r.Warner = newReaperWarner(ctx, drv.DB(), cfg.SMTP, stderr)
+	r.Warner = newReaperWarner(ctx, drv.DB(), cfg.SMTP, rcfg.Retention, stderr)
 	if remote, ok := archiver.(*distributed.RemoteArchiver); ok {
 		r.Locate = func(ctx context.Context, server string) error {
 			_, err := remote.Manager.Resolve(ctx, server)
@@ -212,7 +212,7 @@ func buildReaperArchiver(ctx context.Context, cfg *config.Config, worldsRoot str
 	return &distributed.RemoteArchiver{TarLocal: local, Manager: m}, nil
 }
 
-func newReaperWarner(ctx context.Context, db *sql.DB, smtp config.SMTPConfig, stderr io.Writer) reaper.Warner {
+func newReaperWarner(ctx context.Context, db *sql.DB, smtp config.SMTPConfig, retention time.Duration, stderr io.Writer) reaper.Warner {
 	// Without SMTP, leave warnings unstamped so configuring mail later still sends them.
 	notifier := reaperNotifier(ctx, db, smtp, stderr)
 	if notifier == nil {
@@ -228,7 +228,8 @@ func newReaperWarner(ctx context.Context, db *sql.DB, smtp config.SMTPConfig, st
 			}
 			return email, err
 		},
-		notifier: notifier,
+		notifier:  notifier,
+		retention: retention,
 	}
 }
 
@@ -260,6 +261,7 @@ func reportReaperRun(sum reaper.Summary, stdout, stderr io.Writer) int {
 type mailWarner struct {
 	lookupEmail func(ctx context.Context, ownerID string) (string, error)
 	notifier    noticeNotifier
+	retention   time.Duration // how long the released world's archive is kept
 }
 
 // noticeNotifier is the part of mail.SMTP the warner needs.
@@ -273,16 +275,22 @@ func (w *mailWarner) Warn(ctx context.Context, ownerID, server string, remaining
 		return fmt.Errorf("resolve owner email: %w", err)
 	}
 	zh, en := remainingText(remaining)
-	subject := fmt.Sprintf("Felis: 服务器 %s 将在约 %s后回收 · server reaped in about %s", server, zh, en)
+	keptZH, keptEN := remainingText(w.retention)
+	subject := fmt.Sprintf("Felis: 服务器 %s 将在约 %s后释放 · server released in about %s", server, zh, en)
 	body := fmt.Sprintf(
-		"Felis 世界回收提醒 / world-reaper notice\r\n"+
+		"Felis 服务器释放提醒 / server release notice\r\n"+
 			"\r\n"+
 			"服务器 / Server: %s\r\n"+
-			"距回收 / Time left: 约 %s / about %s\r\n"+
+			"距释放 / Time left: 约 %s / about %s\r\n"+
 			"\r\n"+
-			"闲置的服务器会先自动备份，再释放世界；有人加入游戏即可重置倒计时。\r\n"+
-			"Idle servers are backed up and then released; any join resets the countdown.\r\n",
-		server, zh, en)
+			"这台服务器长期无人加入。到期后，世界会归档，服务器随即释放，可由其他用户认领。"+
+			"归档保留 %s，可在面板的「归档」页面恢复到你名下的服务器。\r\n"+
+			"要保留这台服务器，请在到期前让任意玩家加入一次，倒计时会重新开始。\r\n"+
+			"\r\n"+
+			"No player has joined this server for a long time. When the time is up, its world is archived and the server is released, so other users can claim it. "+
+			"The archive is kept for %s and can be restored to a server you own on the panel's Archives page.\r\n"+
+			"To keep the server, have any player join it before then; the countdown starts again.\r\n",
+		server, zh, en, keptZH, keptEN)
 	return w.notifier.SendNotice(ctx, email, subject, body)
 }
 

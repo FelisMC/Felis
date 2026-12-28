@@ -221,14 +221,13 @@ func hostRESTConfig() (*rest.Config, error) {
 }
 
 type systemServerOutcome struct {
-	name         string
-	created      bool
-	updated      bool
-	available    bool
-	desiredState v1alpha1.DesiredState
-	skipped      string // why the service was skipped (image unset / already exists)
-	err          error
-	changes      []string // converge only: the fields this pass filled
+	name      string
+	created   bool
+	updated   bool
+	available bool
+	skipped   string // why the service was skipped (image unset / already exists)
+	err       error
+	changes   []string // converge only: the fields this pass filled
 }
 
 type systemServerPlan struct {
@@ -332,7 +331,7 @@ func ensureOneSystemServer(ctx context.Context, cl client.Client, namespace stri
 		}
 		return systemServerOutcome{name: p.name, available: true, skipped: "already exists"}
 	}
-	return systemServerOutcome{name: p.name, created: true, available: true, desiredState: ms.Spec.DesiredState}
+	return systemServerOutcome{name: p.name, created: true, available: true}
 }
 
 // derivedSystemEnv is refreshed on every setup rerun, so a root-domain change reaches the login gate.
@@ -413,7 +412,7 @@ func convergeSystemServers(ctx context.Context, cl client.Client, namespace stri
 				outcomes = append(outcomes, systemServerOutcome{name: p.name, err: err})
 				continue
 			}
-			outcomes = append(outcomes, systemServerOutcome{name: p.name, created: true, available: true, desiredState: desired.Spec.DesiredState})
+			outcomes = append(outcomes, systemServerOutcome{name: p.name, created: true, available: true})
 			continue
 		case err != nil:
 			outcomes = append(outcomes, systemServerOutcome{name: p.name, err: err})

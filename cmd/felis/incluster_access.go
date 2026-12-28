@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -105,7 +106,8 @@ func (c *inClusterNodeControl) awaitTunnel(ctx context.Context, out io.Writer) e
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("the tunnel connector did not connect to Cloudflare within 2 minutes, so the access method stays as it was; check the tunnel token and that the cluster reaches Cloudflare on port 7844")
+			return nodecontrol.Failure{Code: nodecontrol.FailureTunnelNotConnected, Err: errors.New("the tunnel connector did not connect to Cloudflare within 2 minutes; " +
+				"check the tunnel token and that the cluster reaches Cloudflare on port 7844")}
 		case <-time.After(tunnelPoll):
 		}
 	}

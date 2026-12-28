@@ -21,6 +21,7 @@ import (
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/operator"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/randid"
@@ -80,10 +81,10 @@ func (c *inClusterNodeControl) rotateCallerToken(ctx context.Context, ct naming.
 	case "ops":
 		// felis-api restarts once the task ends.
 	case "velocity":
-		return c.restartProxy(ctx, out)
+		return afterChange(c.restartProxy(ctx, out))
 	case "limbo":
 		if err := c.restartLoginSpace(ctx); err != nil {
-			return fmt.Errorf("restart the login space: %w", err)
+			return afterChange(fmt.Errorf("restart the login space: %w", err))
 		}
 		fmt.Fprintln(out, "The login space restarts on the new token.")
 	case "build":
@@ -104,7 +105,7 @@ func (c *inClusterNodeControl) patchReplicatedSecret(ctx context.Context, replic
 	if replicaNS == "" || replicaNS == c.controlNS {
 		return nil
 	}
-	return c.patchSecret(ctx, replicaNS, name, data, out)
+	return afterChange(c.patchSecret(ctx, replicaNS, name, data, out))
 }
 
 func (c *inClusterNodeControl) rotateRegistryAuth(ctx context.Context, out io.Writer) error {
@@ -116,7 +117,7 @@ func (c *inClusterNodeControl) rotateRegistryAuth(ctx context.Context, out io.Wr
 		return err
 	}
 	if err := c.restartWorkload(ctx, registryDeployment); err != nil {
-		return fmt.Errorf("restart the registry: %w", err)
+		return afterChange(fmt.Errorf("restart the registry: %w", err))
 	}
 	fmt.Fprintln(out, "The registry restarts on the new tokens; a build pushing its image at this moment can be started again.")
 	return nil
@@ -135,14 +136,14 @@ func (c *inClusterNodeControl) rotateForwardingSecret(ctx context.Context, out i
 	for i := range restart {
 		p := &restart[i]
 		if err := c.cl.Delete(ctx, p, client.Preconditions{UID: &p.UID}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-			return fmt.Errorf("restart %s: %w", p.Labels[v1alpha1.LabelServer], err)
+			return afterChange(fmt.Errorf("restart %s: %w", p.Labels[v1alpha1.LabelServer], err))
 		}
 	}
 	fmt.Fprintf(out, "%d servers restart on the new secret.\n", len(restart))
 	if len(held) > 0 {
 		fmt.Fprintf(out, "Left running because a backup, restore or file write holds the world: %s. Players cannot join until it restarts: stop and start it in the panel once that finishes.\n", strings.Join(held, ", "))
 	}
-	return c.restartProxy(ctx, out)
+	return afterChange(c.restartProxy(ctx, out))
 }
 
 // rotateDBPassword changes felis-api's own role password, then the felis.toml copies that carry it.
@@ -184,7 +185,9 @@ func (c *inClusterNodeControl) rotateDBPassword(ctx context.Context, out io.Writ
 		if alterErr == nil && hasOld {
 			alterErr = c.setRolePassword(ctx, role, old)
 		}
-		return fmt.Errorf("the new password does not work; within a minute felis-api checks which password PostgreSQL accepts and keeps that one: %w", errors.Join(alterErr, loginErr))
+		refused := fmt.Errorf("the new password does not work; within a minute felis-api checks which password PostgreSQL accepts and keeps that one: %w",
+			errors.Join(alterErr, loginErr))
+		return outcomeError{refused, nodecontrol.OutcomeUnknown}
 	}
 	if _, err := c.settleDBPassword(ctx, out); err != nil {
 		return savedError{fmt.Errorf("PostgreSQL has the new password, and felis-api finishes storing it after its restart: %w", err)}

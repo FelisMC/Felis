@@ -37,6 +37,10 @@ func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	if err := migrationArgsError(args[0], *name, *target, *id, fs.NArg()); err != nil {
+		fmt.Fprintf(stderr, "felis server-migrate %s: %v\n", args[0], err)
+		return 2
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	m, err := podMigrationManager(*cfgPath)
@@ -51,16 +55,40 @@ func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	op, code, err := runMigrationAction(ctx, m, args[0], *name, *target, *id, *cfgPath, stderr)
+	op, err := runMigrationAction(ctx, m, args[0], *name, *target, *id, *cfgPath, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return code
+		return 1
 	}
 	if err := json.NewEncoder(stdout).Encode(op); err != nil {
 		fmt.Fprintf(stderr, "felis server-migrate: encode output: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// migrationArgsError says what a migration command lacks; extra counts its positional arguments, which it never takes.
+func migrationArgsError(action, name, target, id string, extra int) error {
+	switch action {
+	case "start":
+		if name == "" || target == "" || extra > 0 {
+			return errors.New("name the server and the target node: sudo felis server-migrate start -name <server> -target-node <node>")
+		}
+	case "status":
+		if name == "" || extra > 0 {
+			return errors.New("name the server: sudo felis server-migrate status -name <server>")
+		}
+	case "retry", "abort":
+		if name == "" || extra > 0 {
+			return fmt.Errorf("name the server and the operation: sudo felis server-migrate %s -name <server> -id <id>", action)
+		}
+		if id == "" {
+			return fmt.Errorf("give the operation with -id <id>; sudo felis server-migrate status -name %s shows it", name)
+		}
+	default:
+		return errors.New("unknown verb; use start, status, retry or abort")
+	}
+	return nil
 }
 
 // podMigrationManager builds the manager felis-api runs, from the configuration and environment of its container.
@@ -78,26 +106,17 @@ func podMigrationManager(cfgPath string) (*distributed.Manager, error) {
 		return nil, err
 	}
 	if m == nil {
-		return nil, errors.New("server migration needs the distributed deployment, which this installation does not run")
+		return nil, errors.New("server migration needs multi-node mode: join a worker, then run the install command again on the controller " +
+			"(https://docs.felismc.com/en/guide/distributed#add-workers)")
 	}
 	return m, nil
 }
 
-func runMigrationAction(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, int, error) {
-	switch action {
-	case "status":
-		op, err := m.Migration(ctx, name, id)
-		return op, 1, err
-	case "start":
-	case "retry", "abort":
-		if id == "" {
-			return distributed.Operation{}, 2, fmt.Errorf("%s requires --id", action)
-		}
-	default:
-		return distributed.Operation{}, 2, errors.New("unknown migration operation")
+func runMigrationAction(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, error) {
+	if action == "status" {
+		return m.Migration(ctx, name, id)
 	}
-	op, err := changeMigration(ctx, m, action, name, target, id, cfgPath, stderr)
-	return op, 1, err
+	return changeMigration(ctx, m, action, name, target, id, cfgPath, stderr)
 }
 
 func changeMigration(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, error) {

@@ -12,7 +12,8 @@ func newBackupModel(ctx context.Context, namespace, osUser string) *pickModel[ba
 		title:       "Back up a world now",
 		description: "Snapshots a server's world through the live felis-api.",
 		note: "A stopped world is archived as it is. A running one is archived live: the game " +
-			"stops saving while its world is copied, then saves again; players stay on.",
+			"stops saving while its world is copied, then saves again; players stay on. The backup " +
+			"counts as a manual one: a server that already holds its limit of them (5 by default) loses the oldest one.",
 		working: "Requesting backup of",
 		failed:  "Backup could not be started.",
 		empty:   "No servers to back up in namespace " + namespace + ".",

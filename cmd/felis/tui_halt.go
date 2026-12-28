@@ -31,6 +31,9 @@ func newHaltModel(ctx context.Context, store ownerStore, namespace, osUser strin
 			if s.system {
 				effect = s.name + " is a system server: players cannot join while it is stopped."
 			}
+			if s.wakes {
+				effect += " " + haltWakeNote
+			}
 			return huh.NewConfirm().Title("Halt " + s.name + "?").Description(effect).Affirmative("Halt").Negative("Back")
 		},
 		perform: func(ctx context.Context, cl client.Client, name string) (haltOutcome, error) {

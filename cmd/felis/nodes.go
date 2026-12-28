@@ -319,6 +319,13 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile, co
 		fmt.Fprintln(stderr, "node join: the worker joined, but servers cannot start on it until it pulls from the platform registry:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Worker bound to %s and k3s-agent started. Approve this node in the Felis Web panel (Nodes -> Approve).\n", serverURL)
+	fmt.Fprintf(stdout, `This worker joined %s. To finish:
+  1. On the controller, run its install command again, with --dev or --version as before.
+     It turns on multi-node mode and lets this worker pull server images.
+     With --dev it also updates to the latest snapshot; an update disconnects online players.
+  2. In the panel, open Platform settings -> Distributed -> Cluster nodes and approve this worker.
+  3. Delete the token file here and on the controller, if one was used.
+Commands: https://docs.felismc.com/en/guide/distributed#add-worker-steps
+`, serverURL)
 	return 0
 }

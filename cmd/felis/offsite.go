@@ -713,23 +713,23 @@ func printOffsiteList(env *offsiteEnv, stdout, stderr io.Writer) int {
 		total += w.Size
 	}
 	fmt.Fprintf(stdout, "world archives: %d (%s)\n", len(worlds), offsite.HumanBytes(total))
-	if err := printIndexVersions(ctx, env, offsite.ImageIndexes, "registry index", "fetch-images", stdout); err != nil {
+	if err := printIndexVersions(ctx, env, offsite.ImageIndexes, "registry index", stdout); err != nil {
 		fmt.Fprintf(stderr, "felis offsite list: %v\n", err)
 		return 1
 	}
-	if err := printIndexVersions(ctx, env, offsite.UploadIndexes, "uploads index", "fetch-uploads", stdout); err != nil {
+	if err := printIndexVersions(ctx, env, offsite.UploadIndexes, "uploads index", stdout); err != nil {
 		fmt.Fprintf(stderr, "felis offsite list: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func printIndexVersions[T offsite.Index](ctx context.Context, env *offsiteEnv, kind offsite.IndexKind[T], name, restore string, stdout io.Writer) error {
+func printIndexVersions[T offsite.Index](ctx context.Context, env *offsiteEnv, kind offsite.IndexKind[T], name string, stdout io.Writer) error {
 	versions, err := kind.Versions(ctx, env.bucket)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s versions (%d, newest first; restore one with %s -at):\n", name, len(versions), restore)
+	fmt.Fprintf(stdout, "%s versions (%d, newest first; a rebuild restores the one that belongs to the database backup):\n", name, len(versions))
 	for _, v := range slices.Backward(versions) {
 		x, err := kind.Load(ctx, env.bucket, env.key, v)
 		if err != nil {
@@ -743,7 +743,8 @@ func printIndexVersions[T offsite.Index](ctx context.Context, env *offsiteEnv, k
 
 // printDBBundles lists each bundle with what its database held, so a restore can pick one by its contents.
 func printDBBundles(ctx context.Context, b offsite.Bucket, key []byte, bundles []offsite.Object, stdout io.Writer) {
-	fmt.Fprintf(stdout, "database bundles (%d, newest first; restore one with fetch-db):\n", len(bundles))
+	fmt.Fprintf(stdout, "database bundles (%d, newest first; "+
+		"to restore one, enter its name as the database backup under Rebuild from the off-site copy in the panel):\n", len(bundles))
 	for _, o := range bundles {
 		m, err := offsite.PeekDB(ctx, b, key, o.Key)
 		if err != nil {

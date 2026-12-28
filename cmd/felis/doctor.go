@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -11,10 +12,14 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/api"
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/heartbeatsettings"
 	"felis.lolicon.best/internal/mailsettings"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/store"
 	"felis.lolicon.best/internal/watchdog"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -34,7 +39,11 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	return runDoctor(ctx, doctorEnv{now: time.Now(), host: thisNode(), panel: panelSettings, cronJob: podWatchdogCronJob}, stdout)
+	code := runDoctor(ctx, doctorEnv{now: time.Now(), host: thisNode(), panel: panelSettings, cronJob: podWatchdogCronJob}, stdout)
+	if code != 0 {
+		fmt.Fprintln(stdout, "The Web panel shows this report in Chinese or English: Maintenance & Backups → Diagnostics → Health check")
+	}
+	return code
 }
 
 type doctorEnv struct {
@@ -355,8 +364,9 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 		r.skip["alerts"] = doctorText{en: "the panel's mail settings could not be read", zh: "无法读取面板中的邮件服务设置"}
 	case cfg.SMTP.Host == "" && relay == nil:
 		r.skip["alerts"] = doctorText{
-			en: "no mail relay is configured, so the watchdog logs its alerts and mails no one; set one in the Web panel (Platform settings → Mail delivery)",
-			zh: "未配置邮件服务，看门狗只在日志中记录告警，不发送邮件；可在面板「平台设置 → 邮件服务」中配置",
+			en: "no mail relay is configured, so the watchdog logs its alerts and mails no one; " +
+				"set one in the Web panel (Platform settings → Notifications and retention → Mail delivery)",
+			zh: "未配置邮件服务，看门狗只在日志中记录告警，不发送邮件；可在面板「平台设置 → 通知与保留 → 邮件服务」中配置",
 		}
 	case ownersErr == nil && len(owners) == 0:
 		r.add("alerts/recipients", watchdog.Warning, doctorText{
@@ -385,6 +395,55 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 		return
 	}
 	noteQuietWindow(ctx, cl, w, env.now, r)
+	checkStoppedLoginSpace(ctx, cfg, cl, r)
+}
+
+// checkStoppedLoginSpace warns when the login space is stopped on purpose although the player entry policy needs it.
+func checkStoppedLoginSpace(ctx context.Context, cfg *config.Config, cl client.Client, r *doctorReport) {
+	var login v1alpha1.MinecraftServer
+	key := client.ObjectKey{Namespace: cmp.Or(cfg.K8s.Namespace, platform.DefaultMinecraftNamespace), Name: naming.SystemLoginServer}
+	if err := cl.Get(ctx, key, &login); err != nil {
+		if !apierrors.IsNotFound(err) {
+			r.note(fmt.Sprintf("the login space did not read: %v", err), fmt.Sprintf("无法读取登录空间的状态：%v", err))
+		}
+		return
+	}
+	if login.Spec.DesiredState == v1alpha1.DesiredRunning {
+		return
+	}
+	needed, err := loginSpaceNeeded(ctx, cfg)
+	if err != nil {
+		r.note(fmt.Sprintf("the login space is stopped, and the player entry policy did not read: %v", err),
+			fmt.Sprintf("登录空间已停止，且无法读取玩家进入策略：%v", err))
+		return
+	}
+	if !needed {
+		return
+	}
+	r.add("system-server/"+naming.SystemLoginServer, watchdog.Warning, doctorText{
+		en: "the login space is stopped: players who have to sign in or wait there cannot join",
+		zh: "登录空间已停止，需要登录或等待的玩家无法进入",
+	}, doctorText{
+		en: "start it in the panel under Admin → Login & lobby (Login space when the lobby is off)",
+		zh: "在面板「管理 → 登录与大厅」（未启用大厅时为「登录空间」）中启动登录空间",
+	})
+}
+
+func loginSpaceNeeded(ctx context.Context, cfg *config.Config) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	drv, err := store.Open(ctx, cfg.Database.URL)
+	if err != nil {
+		return false, err
+	}
+	defer drv.Close()
+	a := &api.API{
+		Repo:                   api.NewPGRepo(drv.DB()),
+		NoLobby:                cfg.Velocity.LobbyImage == "",
+		LobbyDisabledByDefault: !cfg.Velocity.DefaultUseLobby(),
+		DefaultMode:            cfg.Features.EffectiveMode(),
+	}
+	return a.LoginSpaceNeeded(ctx)
 }
 
 func noteHeartbeat(set bool, readErr error, r *doctorReport) {
@@ -395,9 +454,9 @@ func noteHeartbeat(set bool, readErr error, r *doctorReport) {
 			"无法读取面板中的心跳设置，本报告不能说明是否已设置心跳地址")
 	default:
 		r.note("no heartbeat URL is set: a cluster that goes down entirely, or a watchdog that stops running, alerts no one. "+
-			"Set one in the panel (Platform settings → Monitoring heartbeat) (https://docs.felismc.com/en/operations/monitoring#heartbeat)",
+			"Set one in the panel (Platform settings → Notifications and retention → Monitoring heartbeat) (https://docs.felismc.com/en/operations/monitoring#heartbeat)",
 			"未设置心跳地址：整个集群宕机或看门狗停止运行时，不会发出任何告警。"+
-				"可在面板「平台设置 → 监控心跳」中设置（https://docs.felismc.com/operations/monitoring#heartbeat）")
+				"可在面板「平台设置 → 通知与保留 → 监控心跳」中设置（https://docs.felismc.com/operations/monitoring#heartbeat）")
 	}
 }
 
@@ -457,7 +516,7 @@ func printDoctorReport(stdout io.Writer, r doctorReport) int {
 		fmt.Fprintln(stdout, "no problems found")
 		return 0
 	}
-	fmt.Fprintf(stdout, "%d problem(s): %d critical, %d warning(s)\n", critical+warning, critical, warning)
+	fmt.Fprintf(stdout, "checks finished: %d problem(s): %d critical, %d warning(s)\n", critical+warning, critical, warning)
 	return 1
 }
 

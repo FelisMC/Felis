@@ -21,6 +21,7 @@ type haltableServer struct {
 	name   string
 	phase  string
 	system bool
+	wakes  bool // a joining player starts it again after a stop
 }
 
 // haltOutcome is printed again after the TUI's alternate screen closes.
@@ -29,6 +30,7 @@ type haltOutcome struct {
 	namespace      string
 	alreadyStopped bool
 	system         bool  // login/lobby — halting these takes the auth front door down
+	wakes          bool  // a joining player starts it again
 	auditErr       error // non-nil if the accountability row could not be written
 	scheduleErr    error // non-nil if a scheduled run in progress could not be called off
 }
@@ -50,6 +52,7 @@ func listServersForHalt(ctx context.Context, cl client.Client, namespace string)
 			name:   ms.Name,
 			phase:  phase,
 			system: isSystemServer(ms.Name),
+			wakes:  joinWakes(ms),
 		})
 	}
 	return out, nil
@@ -68,7 +71,7 @@ func haltServer(ctx context.Context, cl client.Client, namespace, name string) (
 		}
 		return haltOutcome{}, fmt.Errorf("get server %q: %w", name, err)
 	}
-	out := haltOutcome{name: name, namespace: namespace, system: isSystemServer(name)}
+	out := haltOutcome{name: name, namespace: namespace, system: isSystemServer(name), wakes: joinWakes(&ms)}
 	if ms.Spec.DesiredState == v1alpha1.DesiredStopped {
 		out.alreadyStopped = true
 		return out, nil
@@ -84,6 +87,13 @@ func haltServer(ctx context.Context, cl client.Client, namespace, name string) (
 // Warn before stopping system servers; recovery access still permits the operation.
 func isSystemServer(name string) bool {
 	return name == naming.SystemLoginServer || name == naming.SystemLobbyServer
+}
+
+const haltWakeNote = `Players who join can start it again. With the autostart policy "Owner only", set in the panel, only its owner, collaborators and admins can.`
+
+func joinWakes(ms *v1alpha1.MinecraftServer) bool {
+	policy := ms.Spec.AutostartPolicy
+	return !isSystemServer(ms.Name) && (policy == v1alpha1.AutostartPublic || policy == v1alpha1.AutostartAllowlist)
 }
 
 // performHalt goes on when the database fails; accountable is the OS user who escalated to root, as attribution only.

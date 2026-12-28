@@ -126,6 +126,7 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 	}
 	// The alt screen vanishes on exit; reprint the outcome and setup URL to the normal screen.
 	if res.provisioned {
+		reset := !res.isOperator && res.mode != modeBootstrap
 		if res.isOperator {
 			// Adding an Operator does not enable local auth.
 			fmt.Fprintf(stdout, "\nfelis break-glass: Operator account %q provisioned.\n", res.username)
@@ -139,10 +140,16 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 		if res.setupTokenURL != "" {
 			printHostsEntry(res.setupTokenURL, stdout)
 			printPrivateAddress(res.setupTokenURL, stdout)
-			fmt.Fprintf(stdout, "Open this one-time sign-in link within %d minutes, then add a passkey, an authenticator app or an email:\n\n    %s\n\n", int(setupTokenTTL.Minutes()), res.setupTokenURL)
+			next := "add a passkey, an authenticator app or an email"
+			if reset {
+				next = "set up an authenticator app or a password"
+			}
+			fmt.Fprintf(stdout, "Open this one-time sign-in link within %d minutes, then %s:\n\n    %s\n\n", int(setupTokenTTL.Minutes()), next, res.setupTokenURL)
 		}
-		if !res.isOperator && res.mode != modeBootstrap {
+		if reset {
 			fmt.Fprintln(stdout, "The Owner's password and authenticator app were removed; set them up again after signing in. All sessions, API keys and remembered devices of the Owner were revoked.")
+			fmt.Fprintln(stdout, "Passkeys are kept, and an email code cannot sign in while one remains. If the device that holds a passkey is lost,")
+			fmt.Fprintln(stdout, "set up an authenticator app or a password first, then delete that passkey on the Account page.")
 		}
 		if res.auditWarning != "" {
 			fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %s\n", res.auditWarning)
@@ -167,7 +174,12 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 		if res.haltScheduleWarning != "" {
 			fmt.Fprintf(stdout, "WARNING: a scheduled run in progress may start %q again: %s\n", res.haltServer, res.haltScheduleWarning)
 		}
-		fmt.Fprintf(stdout, "Restart it from the panel, or set the MinecraftServer's spec.desiredState back to Running.\n")
+		if res.haltWakes {
+			fmt.Fprintln(stdout, haltWakeNote)
+		}
+		fmt.Fprintln(stdout, "Restart it from the panel, or run:")
+		fmt.Fprintf(stdout, "\n    sudo k3s kubectl -n %s patch minecraftserver %s --type merge -p '{\"spec\":{\"desiredState\":\"Running\"}}'\n\n",
+			res.haltNamespace, res.haltServer)
 	}
 	if res.backedUp {
 		fmt.Fprintf(stdout, "\nfelis break-glass: backup of %q started (status: %s).\n", res.backupServer, res.backupStatus)
@@ -414,6 +426,7 @@ type breakGlassResult struct {
 	haltNamespace       string
 	haltAlreadyStopped  bool
 	haltSystemServer    bool
+	haltWakes           bool
 	haltAuditWarning    string
 	haltScheduleWarning string
 

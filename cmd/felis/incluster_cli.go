@@ -137,8 +137,16 @@ func runInPod(prog string, req nodecontrol.Request, stdout, stderr io.Writer) in
 	return p.run(ctx, prog, req, stdout, stderr)
 }
 
+const failoverSteps = "To bring its user servers back on another node, open Platform settings -> Distributed -> Cluster nodes in the panel and select Fail over.\n" +
+	"This restores their latest backups; progress after the backup is lost."
+
 // nodeInPod runs the node operations felis-api carries out itself; the controller host's felis command covers the rest.
 func nodeInPod(args []string, stdout, stderr io.Writer) int {
+	if args[0] == "join" {
+		fmt.Fprintln(stderr, "felis node join: run this on the worker host, after installing the worker software there; "+
+			"on the controller, sudo felis node token creates its token and prints both commands")
+		return 2
+	}
 	fs := flag.NewFlagSet("node "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "node name")
@@ -158,12 +166,19 @@ func nodeInPod(args []string, stdout, stderr io.Writer) int {
 		return runInPod("felis node approve", nodecontrol.Request{Action: nodecontrol.ActionApprove, Name: *name, SSHTarget: *name, ConfirmMaintenance: true}, stdout, stderr)
 	case "fence":
 		if !*yes {
-			fmt.Fprintf(stdout, "Fencing %s takes it out of service and releases the servers it held, so they can start on another node.\nNothing was changed. To apply: sudo felis node fence -yes -name %s\n", *name, *name)
+			fmt.Fprintf(stdout, "Fencing %s takes it out of service and releases its pods. User servers stay bound to it.\n%s\n"+
+				"Fail over fences the node by itself, so it does not need this command first.\n"+
+				"Nothing was changed. To apply: sudo felis node fence -yes -name %s\n", *name, failoverSteps, *name)
 			return 0
 		}
-		return runInPod("felis node fence", nodecontrol.Request{Action: nodecontrol.ActionFence, Name: *name, ConfirmMaintenance: true}, stdout, stderr)
+		code := runInPod("felis node fence", nodecontrol.Request{Action: nodecontrol.ActionFence, Name: *name, ConfirmMaintenance: true}, stdout, stderr)
+		if code == 0 {
+			fmt.Fprintln(stdout, failoverSteps)
+		}
+		return code
 	}
-	fmt.Fprintln(stderr, "felis node: this cluster offers list, token, allow-peer, revoke-peer, approve -name <node> and fence [-yes] -name <node>")
+	fmt.Fprintln(stderr, "felis node: this cluster offers list, token, allow-peer, revoke-peer, allow-controller, revoke-controller, "+
+		"approve -name <node> and fence [-yes] -name <node>")
 	return 2
 }
 

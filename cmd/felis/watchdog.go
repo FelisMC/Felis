@@ -124,7 +124,7 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 	}
 	if w.alertsConfigMap != "" && cl != nil {
 		usage := watchdog.MeasureHost(splitList(w.diskPaths), "/proc/meminfo", now)
-		if err := publishWatchdogRun(ctx, cl, w.controlNS, w.alertsConfigMap, state.Alerts, usage); err != nil {
+		if err := publishWatchdogRun(ctx, cl, w.controlNS, w.alertsConfigMap, state.Settled(now), usage); err != nil {
 			fmt.Fprintf(stderr, "felis watchdog: leave the alerts and host figures for the panel: %v\n", err)
 		}
 	}

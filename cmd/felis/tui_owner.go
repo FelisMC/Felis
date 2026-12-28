@@ -429,7 +429,7 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 	}
 	emailHint := "optional"
 	if m.operation != bgAddOperator && (m.mode == modeRecovery || m.mode == modeRootOverride) {
-		desc += "\n\nAn existing Owner loses the password, the authenticator app, all sessions, API keys and remembered devices, and receives a one-time sign-in link."
+		desc += "\n\nAn existing Owner loses the password, the authenticator app, all sessions, API keys and remembered devices, and receives a one-time sign-in link. Passkeys are kept."
 		emailHint = "leave empty to keep the current address"
 	}
 	if m.operation == bgAddOperator {
@@ -512,7 +512,8 @@ func (m *ownerModel) doneView() string {
 			box.WriteString(tuiPassword.Render(line) + "\n")
 		}
 		box.WriteString("\n")
-		box.WriteString(tuiWarn.Render("Open this URL to complete passwordless login setup. It is shown only once."))
+		box.WriteString(tuiWarn.Render("Press Enter to leave this screen; the link is then printed on one line.\n" +
+			fmt.Sprintf("Copy it from there. It works once, within %d minutes.", int(setupTokenTTL.Minutes()))))
 	}
 	if m.auditWarning != "" {
 		box.WriteString("\n\n" + tuiWarn.Render("Audit warning: "+m.auditWarning))

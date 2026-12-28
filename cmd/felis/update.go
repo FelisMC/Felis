@@ -82,7 +82,16 @@ var updateTargets = []updateTarget{
 	},
 }
 
-const clusterUpgradeHint = "This is a cluster installation: to upgrade, run the install command again on the controller host (https://docs.felismc.com/en/operations/upgrade#update)."
+const installCommand = "curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash"
+
+func clusterUpgradeHint() string {
+	command := installCommand
+	if _, dev := devBuildCommit(version); dev {
+		command += " -s -- --dev"
+	}
+	return "This is a cluster installation. To upgrade, run this command on the controller host, with any other options used at installation:\n\n" +
+		"  " + command + "\n\nUpgrade steps: https://docs.felismc.com/en/operations/upgrade#update"
+}
 
 // cmdUpdate only checks; --record stores the check for the panel, so the daily CronJob never upgrades anything.
 func cmdUpdate(args []string, stdout, stderr io.Writer) int {
@@ -112,7 +121,7 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		return runUpdateWindowCheck(fs, *cfgPath, stderr)
 	}
 	if *apply {
-		fmt.Fprintln(stderr, "felis update: "+clusterUpgradeHint)
+		fmt.Fprintln(stderr, "felis update: "+clusterUpgradeHint())
 		return 2
 	}
 	selected := collectSelectedUpdateTargets(flags, *all)
@@ -125,7 +134,7 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if !*record {
-		fmt.Fprintln(stdout, clusterUpgradeHint)
+		fmt.Fprintln(stdout, clusterUpgradeHint())
 	}
 	return 0
 }

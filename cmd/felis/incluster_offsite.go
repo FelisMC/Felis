@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/platform"
 
+	"github.com/minio/minio-go/v7"
 	batchv1 "k8s.io/api/batch/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -57,7 +59,7 @@ func (c *inClusterNodeControl) offsiteTask(ctx context.Context, req nodecontrol.
 		if err := c.runOffsiteJob(ctx, "take-over", task.ID, out); err != nil {
 			return err
 		}
-		return c.startOffsiteSync(ctx, task.ID, out)
+		return afterChange(c.startOffsiteSync(ctx, task.ID, out))
 	case nodecontrol.ActionOffsiteConfigure:
 		return c.configureOffsite(ctx, req, stage, out)
 	case nodecontrol.ActionOffsiteDisable:
@@ -215,13 +217,40 @@ func checkOffsiteTarget(ctx context.Context, target config.OffsiteConfig, data m
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if err := env.bucket.Check(ctx); err != nil {
-		return "", err
+		return "", bucketFailure(err)
 	}
 	verdict, err := keyVerdict(ctx, env.bucket, env.key)
 	if err != nil {
-		return "", err
+		return "", bucketFailure(err)
 	}
-	return verdict, offsite.ProbeWrite(ctx, env.bucket)
+	return verdict, bucketFailure(offsite.ProbeWrite(ctx, env.bucket))
+}
+
+// bucketFailure names the cause of a refused storage target when the error tells it.
+func bucketFailure(err error) error {
+	if errors.Is(err, offsite.ErrKeyMismatch) {
+		return nodecontrol.Failure{Code: nodecontrol.FailureBucketKeyMismatch, Err: err}
+	}
+	if errors.Is(err, offsite.ErrNoBucket) {
+		return nodecontrol.Failure{Code: nodecontrol.FailureBucketMissing, Err: err}
+	}
+	if resp, ok := errors.AsType[minio.ErrorResponse](err); ok {
+		return refusedByBucket(resp.Code, err)
+	}
+	if _, ok := errors.AsType[net.Error](err); ok {
+		return nodecontrol.Failure{Code: nodecontrol.FailureBucketUnreachable, Err: err}
+	}
+	return err
+}
+
+func refusedByBucket(code string, err error) error {
+	switch code {
+	case "NoSuchBucket":
+		return nodecontrol.Failure{Code: nodecontrol.FailureBucketMissing, Err: err}
+	case "AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId":
+		return nodecontrol.Failure{Code: nodecontrol.FailureBucketDenied, Err: err}
+	}
+	return err
 }
 
 // disableOffsite drops [offsite]; Secret felis-offsite stays, since it holds the key the copies already in the bucket are sealed with.

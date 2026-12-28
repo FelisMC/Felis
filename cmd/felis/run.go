@@ -116,6 +116,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if fn, ok := commands[cmd]; ok {
 		return fn(rest, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "felis: unknown command %q\n\n%s", cmd, usage)
+	fmt.Fprintf(stderr, "felis: unknown command %q\nRun \"felis help\" to list the commands.\n", cmd)
 	return 2
 }

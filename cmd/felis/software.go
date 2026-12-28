@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,6 +36,9 @@ const (
 
 	fabricEarlySendEnv = "FABRIC_PROXY_HACK_EARLY_SEND"
 )
+
+// whitelistKey finds white-list with every separator the properties format allows.
+var whitelistKey = regexp.MustCompile(`(?m)^[ \t\f]*white-list[ \t\f=:]`)
 
 // readSoftwareSpec decodes the spec the operator passes in FELIS_SOFTWARE.
 func readSoftwareSpec() (software.Spec, error) {
@@ -270,12 +274,11 @@ func writeServerSettings(dataDir, rconPort, rconPassword string) error {
 	}
 	path := filepath.Join(dataDir, "server.properties")
 	content, err := os.ReadFile(path)
-	fresh := errors.Is(err, os.ErrNotExist)
-	if err != nil && !fresh {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	if fresh {
-		// Disable vanilla's new-file whitelist by default; preserve owner changes on subsequent starts.
+	if !whitelistKey.Match(content) {
+		// Vanilla 26.3 and later turn the whitelist on when the key is missing.
 		content = upsertProperty(content, "white-list", "false")
 	}
 	content = upsertProperty(content, "server-port", strconv.Itoa(gamePort))

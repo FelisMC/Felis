@@ -116,7 +116,7 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		// Freeze and thaw Jobs run in the control namespace, whose admission allows the host access they need.
 		HibernateNamespace: os.Getenv("FELIS_CONTROL_NAMESPACE"),
 		EndedLog:           operator.EndedLog(clientset),
-		ScratchFull:        operator.ScratchFull(clientset),
+		EvictionReason:     operator.EvictionReason(clientset),
 	}
 	if os.Getenv("FELIS_DISTRIBUTED") == "true" {
 		r.Nodes = mgr.GetAPIReader()

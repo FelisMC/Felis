@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,7 +30,8 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
-	newLink := fs.Bool("new-link", false, "mint a fresh one-time Web setup URL even if an Owner already exists")
+	newLink := fs.Bool("new-link", false, "mint a fresh one-time Web setup URL, or fail when the Owner already has a sign-in method")
+	proxySettings := fs.Bool("proxy-settings", false, "print the settings for a Velocity proxy that runs on another host, then exit")
 	publicHost := fs.String("public-host", "", "IP address for the printed setup link when no domain is set")
 	osUser := fs.String("os-user", accountableOSUser(), "host account the audit log names; the felis command on the host passes the account that ran sudo")
 	if err := fs.Parse(args); err != nil {
@@ -37,6 +39,9 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 		return 2
+	}
+	if *proxySettings {
+		return cmdProxySettings(*cfgPath, stdout, stderr)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -100,11 +105,11 @@ func privateHost(link string) string {
 }
 
 func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser string, adminExists, newLink bool, stdout io.Writer) error {
-	if adminExists && !newLink {
+	out, err := performSetupOwner(ctx, repo, panelURL, osUser)
+	if errors.Is(err, api.ErrConflict) && !newLink {
 		printConfiguredPanel(panelURL, stdout)
 		return nil
 	}
-	out, err := performSetupOwner(ctx, repo, panelURL, osUser)
 	if errors.Is(err, api.ErrConflict) {
 		return fmt.Errorf("the Owner %q already has a sign-in method, so no setup link was created; if it no longer works, run sudo felis break-glass and reset the Owner", out.ownerUsername)
 	}
@@ -122,6 +127,10 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 		fmt.Fprintln(stdout, "The panel uses a self-signed certificate; accept the browser warning on the first visit.")
 	}
 	printPrivateAddress(out.setupTokenURL, stdout)
+	if adminExists {
+		fmt.Fprintln(stdout, "此前未使用的设置链接已失效。")
+		fmt.Fprintln(stdout, "Earlier unused setup links no longer work.")
+	}
 	minutes := int(setupTokenTTL.Minutes())
 	fmt.Fprintf(stdout, "\n请在 %d 分钟内打开以下一次性链接，为所有者账户 %q 设置登录方式：\n", minutes, out.ownerUsername)
 	fmt.Fprintf(stdout, "Open this one-time link within %d minutes to set up sign-in for the Owner account %q:\n\n    %s\n\n", minutes, out.ownerUsername, out.setupTokenURL)
@@ -129,13 +138,8 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 }
 
 func printConfiguredPanel(panelURL string, stdout io.Writer) {
-	fmt.Fprintln(stdout, "\n所有者账户已存在，原有设置保持不变。")
-	fmt.Fprintln(stdout, "felis setup: Owner account is already configured.")
-	fmt.Fprintln(stdout, "尚未设置登录方式时执行 sudo felis setup-link -new-link，无法登录时执行 sudo felis break-glass。")
-	fmt.Fprintln(stdout, "Run sudo felis setup-link -new-link if no sign-in method is set up yet, or sudo felis break-glass if you are locked out.")
-	if panelURL == "" {
-		return
-	}
+	fmt.Fprintln(stdout, "\n所有者账户已设置登录方式，原有设置保持不变。无法登录时执行 sudo felis break-glass。")
+	fmt.Fprintln(stdout, "felis setup: Owner account is already configured. If you are locked out, run sudo felis break-glass.")
 	printPrivateAddress(panelURL, stdout)
 	fmt.Fprintf(stdout, "\n面板地址：\nPanel address:\n\n    %s\n\n", panelURL)
 }
@@ -191,30 +195,35 @@ func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writ
 	if buildNS == "" {
 		buildNS = platform.DefaultBuildNamespace
 	}
-	secretOutcomes := provisionSecretReplicas(ctx, cl, controlNS, cfg.K8s.Namespace, buildNS)
-	outcomes := ensureSystemServers(ctx, cl, cfg.K8s.Namespace, systemImagesFrom(cfg.Velocity), apiBaseURL, cfg.Server.RootDomain, defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname))
-	outcomes = append(secretOutcomes, outcomes...)
-	fmt.Fprintln(out, "\nfelis setup: login/lobby system servers (always-on, reaper-exempt):")
-	for _, o := range outcomes {
-		switch {
-		case o.err != nil:
-			fmt.Fprintf(out, "  - %s: ERROR %v\n", o.name, o.err)
-		case o.created && o.desiredState != "":
-			fmt.Fprintf(out, "  - %s: created (DesiredState=%s)\n", o.name, o.desiredState)
-		case o.created:
-			fmt.Fprintf(out, "  - %s: created\n", o.name)
-		case o.updated:
-			fmt.Fprintf(out, "  - %s: refreshed from the control namespace\n", o.name)
-		default:
-			fmt.Fprintf(out, "  - %s: skipped (%s)\n", o.name, o.skipped)
-		}
+	secrets := provisionSecretReplicas(ctx, cl, controlNS, cfg.K8s.Namespace, buildNS)
+	panelHostname := defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname)
+	servers := ensureSystemServers(ctx, cl, cfg.K8s.Namespace, systemImagesFrom(cfg.Velocity), apiBaseURL, cfg.Server.RootDomain, panelHostname)
+	problems := slices.Concat(
+		slices.DeleteFunc(secrets, func(o systemServerOutcome) bool { return o.available }),
+		slices.DeleteFunc(servers, func(o systemServerOutcome) bool { return o.err == nil }))
+	if len(problems) == 0 {
+		return
 	}
-	printVelocityWiringGuidance(out, cfg.Server.RootDomain, cfg.Velocity.LobbyImage == "", !cfg.Velocity.DefaultUseLobby())
+	fmt.Fprintln(out, "\n登录空间和大厅未能全部就绪，请处理以下问题后重新执行 sudo felis setup-link：")
+	fmt.Fprintln(out, "felis setup: the login space and the lobby are not fully set up. Resolve the following, then run sudo felis setup-link again:")
+	_ = writeOutcomes(out, problems)
+}
+
+// cmdProxySettings needs only the configuration, so it neither opens the database nor creates a setup link.
+func cmdProxySettings(cfgPath string, stdout, stderr io.Writer) int {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis setup: load config: %v\n", err)
+		return 1
+	}
+	applyGameImageEnv(&cfg.Velocity, os.Getenv)
+	printVelocityWiringGuidance(stdout, cfg.Server.RootDomain, cfg.Velocity.LobbyImage == "", !cfg.Velocity.DefaultUseLobby())
+	return 0
 }
 
 // The static proxy fallback names only login; login and lobby register dynamically, so every connection authenticates first.
 func printVelocityWiringGuidance(out io.Writer, rootDomain string, noLobby, lobbyDisabled bool) {
-	fmt.Fprintln(out, "\nfelis setup: Velocity login topology (bootstrap configured the host proxy automatically):")
+	fmt.Fprintln(out, "felis setup: Velocity login topology (the installer configured the proxy on this host):")
 	fmt.Fprintln(out, "  If Velocity runs on another host, mirror these settings there:")
 	fmt.Fprintln(out, "  1. Set the DEFAULT landing server to \"login\" so every fresh connection hits the")
 	fmt.Fprintln(out, "     auth gate first (try = [\"login\"] under [servers], and the default forced-host).")

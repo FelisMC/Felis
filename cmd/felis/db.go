@@ -35,6 +35,8 @@ const dbUsage = `usage:
   felis db list    [-dir dir]
   felis db check   [-dir dir] [-max-age 26h]
   felis db audit-export [-config path] [-since date] [-until date] [-out file]
+
+On the controller host, "sudo felis db recover" lists the backups and replaces a damaged database with one of them.
 `
 
 // defaultKeep is the bundles kept per label; manual bundles are never pruned.
@@ -250,6 +252,15 @@ func resolveBundle(dir, arg string) string {
 	return filepath.Join(dir, arg)
 }
 
+// findBundle resolves arg and explains a bare name whose directory this Pod does not mount.
+func findBundle(dir, arg string) (string, error) {
+	bundle := resolveBundle(dir, arg)
+	if bundle == arg {
+		return bundle, nil
+	}
+	return bundle, requireBundleDir(dir)
+}
+
 func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
 	yes := fs.Bool("yes", false, "replace the database's contents (required)")
@@ -265,7 +276,11 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 		fmt.Fprint(stderr, dbUsage)
 		return 2
 	}
-	bundle := resolveBundle(*dir, arg)
+	bundle, err := findBundle(*dir, arg)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis db restore: %v\n", err)
+		return 1
+	}
 	m, err := dbbackup.Verify(bundle)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db restore: %v\n", err)
@@ -337,7 +352,11 @@ func dbVerify(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		fmt.Fprint(stderr, dbUsage)
 		return 2
 	}
-	bundle := resolveBundle(*dir, arg)
+	bundle, err := findBundle(*dir, arg)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis db verify: %v\n", err)
+		return 1
+	}
 	m, err := dbbackup.Verify(bundle)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db verify: %v\n", err)
@@ -381,7 +400,9 @@ func orUnknown(s string) string {
 func requireBundleDir(dir string) error {
 	_, err := os.Stat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s does not exist here: the backups are on the felis-backups volume, which only the backup Jobs mount; the panel lists them under Maintenance & Backups → Backups", dir)
+		return fmt.Errorf("%s does not exist here: the backups are on the felis-backups volume, which only the backup Jobs mount.\n"+
+			"The panel lists and restores them under Maintenance & Backups → Backups.\n"+
+			"If the database is damaged and the panel does not open, run on the host: sudo felis db recover", dir)
 	}
 	return err
 }
@@ -599,6 +620,10 @@ func dbDelete(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	if arg == "" {
 		fmt.Fprint(stderr, dbUsage)
 		return 2
+	}
+	if err := requireBundleDir(*dir); err != nil {
+		fmt.Fprintf(stderr, "felis db delete: %v\n", err)
+		return 1
 	}
 	err := dbbackup.Delete(*dir, arg)
 	gone := *record && errors.Is(err, dbbackup.ErrNoBundle)

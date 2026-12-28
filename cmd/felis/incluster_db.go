@@ -135,7 +135,7 @@ func (c *inClusterNodeControl) runJob(ctx context.Context, job *batchv1.Job, out
 		return err
 	}
 	if !completed {
-		return fmt.Errorf("the %s Job failed; the log above says why", job.Name)
+		return nodecontrol.Failure{Code: nodecontrol.FailureJobFailed, Err: fmt.Errorf("the %s Job failed; the task log says why", job.Name)}
 	}
 	return nil
 }
@@ -148,7 +148,7 @@ func (c *inClusterNodeControl) waitJob(ctx context.Context, name string) (bool, 
 		var job batchv1.Job
 		err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: name}, &job)
 		if apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("the %s Job is gone", name)
+			return false, outcomeError{fmt.Errorf("the %s Job is gone", name), nodecontrol.OutcomeUnknown}
 		}
 		for _, cond := range job.Status.Conditions {
 			if cond.Status == corev1.ConditionTrue && (cond.Type == batchv1.JobComplete || cond.Type == batchv1.JobFailed) {
@@ -157,7 +157,7 @@ func (c *inClusterNodeControl) waitJob(ctx context.Context, name string) (bool, 
 		}
 		select {
 		case <-ctx.Done():
-			return false, fmt.Errorf("the %s Job did not finish in time: %w", name, ctx.Err())
+			return false, outcomeError{fmt.Errorf("the %s Job did not finish in time: %w", name, ctx.Err()), nodecontrol.OutcomeUnknown}
 		case <-tick.C:
 		}
 	}
@@ -219,7 +219,8 @@ func (c *inClusterNodeControl) awaitKeptJob(ctx context.Context, id, name string
 	t, err := (clusterTasks{cl: c.cl, ns: c.controlNS}).await(ctx, id)
 	if err != nil || t.State == nodecontrol.TaskStateRunning {
 		c.copyJobLog(ctx, name, out)
-		return fmt.Errorf("the %s Job ended without recording its outcome; check that felis-api and felis-operator run again", name)
+		unrecorded := fmt.Errorf("the %s Job ended without recording its outcome; check that felis-api and felis-operator run again", name)
+		return outcomeError{unrecorded, nodecontrol.OutcomeUnknown}
 	}
 	io.WriteString(out, t.Log)
 	if t.Request.Action == nodecontrol.ActionRestoreHost {
@@ -308,10 +309,27 @@ func (k clusterTasks) finish(ctx context.Context, id string, taskErr error, log 
 func finishTask(t *nodecontrol.Task, err error, log string, now time.Time) {
 	t.FinishedAt, t.Log = &now, log
 	if err != nil {
-		t.State, t.Error = nodecontrol.TaskStateFailed, err.Error()
+		t.State, t.Error, t.Outcome = nodecontrol.TaskStateFailed, err.Error(), taskOutcome(err)
+		if failure, ok := errors.AsType[nodecontrol.Failure](err); ok {
+			t.ErrorCode = failure.Code
+		}
 		return
 	}
 	t.State, t.Stage = nodecontrol.TaskStateSucceeded, "complete"
+}
+
+// taskOutcome is empty when no marker says what the failure left behind.
+func taskOutcome(err error) nodecontrol.TaskOutcome {
+	if marked, ok := errors.AsType[outcomeError](err); ok {
+		return marked.outcome
+	}
+	switch {
+	case errors.Is(err, errTaskCut), errors.Is(err, errConfigUnknown), errors.Is(err, errNotUndone):
+		return nodecontrol.OutcomeUnknown
+	case configSaved(err):
+		return nodecontrol.OutcomeSaved
+	}
+	return ""
 }
 
 // dbRestoreCluster is the restore Job the panel starts on a Helm install; it records the outcome in the panel's task and always starts the control plane again.

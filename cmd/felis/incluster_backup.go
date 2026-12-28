@@ -52,7 +52,7 @@ func (c *inClusterNodeControl) backUpWorlds(ctx context.Context, req nodecontrol
 	}
 	stage("backup")
 	if r.run(ctx, names, req.Params["stop"] == "true") != 0 {
-		return errors.New("not every world was backed up; the log lists each server")
+		return nodecontrol.Failure{Code: nodecontrol.FailureWorldsIncomplete, Err: errors.New("not every world was backed up; the log lists each server")}
 	}
 	return nil
 }

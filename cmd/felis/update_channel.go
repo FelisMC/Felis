@@ -29,7 +29,7 @@ func channelTopology() []updater.Spec {
 	return slices.DeleteFunc(updater.Topology(), func(s updater.Spec) bool { return s.Name != "felis-api" })
 }
 
-// mainCheck places a development build's commit against the newest commit on main.
+// mainCheck places a development build's commit against the newest published snapshot of main.
 type mainCheck struct {
 	commit, head string
 	err          error
@@ -40,7 +40,7 @@ func checkMain(ctx context.Context, commit string) mainCheck {
 	if err != nil {
 		return mainCheck{commit: commit, err: err}
 	}
-	head, err := repo.Head(ctx, "main")
+	head, err := repo.PublishedSnapshot(ctx)
 	return mainCheck{commit: commit, head: head, err: err}
 }
 
@@ -48,7 +48,7 @@ func (c mainCheck) moved() bool {
 	return c.err == nil && !strings.HasPrefix(c.head, c.commit)
 }
 
-// status is the felis-api line a development build records for the panel; Latest is main's full SHA.
+// status is the felis-api line a development build records for the panel; Latest is the snapshot's full SHA.
 func (c mainCheck) status(stamp string) updates.ComponentStatus {
 	cs := updates.ComponentStatus{Name: "felis-api", Current: stamp, State: updates.StateCurrent, Selector: "panel"}
 	switch {
@@ -63,14 +63,14 @@ func (c mainCheck) status(stamp string) updates.ComponentStatus {
 func (c mainCheck) render(stamp string) string {
 	switch {
 	case c.err != nil:
-		return fmt.Sprintf("%-13s newest main commit undiscoverable: %v\n", "felis-api", c.err)
+		return fmt.Sprintf("%-13s newest published snapshot undiscoverable: %v\n", "felis-api", c.err)
 	case c.moved():
 		head := c.head
 		if len(head) > 12 {
 			head = head[:12]
 		}
-		return fmt.Sprintf("%-13s %s -> main %s  newer commits on main (development build)\n", "felis-api", stamp, head)
+		return fmt.Sprintf("%-13s %s -> main %s  newer development snapshot published\n", "felis-api", stamp, head)
 	default:
-		return fmt.Sprintf("%-13s %s  up to date with main (development build)\n", "felis-api", stamp)
+		return fmt.Sprintf("%-13s %s  up to date with the newest development snapshot\n", "felis-api", stamp)
 	}
 }

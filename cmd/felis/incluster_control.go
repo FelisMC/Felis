@@ -275,7 +275,7 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 	}
 	// The restart replaces this pod, so the result is kept before it.
 	if restartErr := c.restartAPI(ctx, req.Action); restartErr != nil {
-		c.finish(ctx, id, errors.Join(err, restartErr), log.String())
+		c.finish(ctx, id, savedError{errors.Join(err, restartErr)}, log.String())
 	}
 }
 
@@ -645,8 +645,35 @@ func configSaved(err error) bool {
 	return saved
 }
 
+// outcomeError marks what a failure left behind without asking for a restart of felis-api.
+type outcomeError struct {
+	error
+	outcome nodecontrol.TaskOutcome
+}
+
+func (e outcomeError) Unwrap() error { return e.error }
+
+// afterChange marks the failure of a step that follows a change already stored.
+func afterChange(err error) error {
+	if err == nil {
+		return nil
+	}
+	return outcomeError{err, nodecontrol.OutcomeSaved}
+}
+
 // errConfigUnknown marks a write of Secret felis-config that may or may not have been stored.
 var errConfigUnknown = errors.New("it could not be read whether the new configuration was saved")
+
+// errNotUndone marks a refused change whose previous settings are not back yet; settleChanges tries again.
+var errNotUndone = errors.New("the previous settings are not back yet; felis-api tries again every minute")
+
+// undone returns the failure of a change together with the failure to undo it, if any.
+func undone(err, undoErr error) error {
+	if undoErr == nil {
+		return err
+	}
+	return errors.Join(err, errNotUndone, undoErr)
+}
 
 func (c *inClusterNodeControl) saveClusterConfig(ctx context.Context, sec *corev1.Secret, cfg *config.Config) error {
 	raw, err := c.writeConfigSecret(ctx, sec, cfg)
@@ -873,7 +900,7 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 	if err != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		return errors.Join(err, c.restoreConnection(ctx))
+		return undone(err, c.restoreConnection(ctx))
 	}
 	if _, err := c.finishConnection(ctx, out); err != nil {
 		return savedError{fmt.Errorf("the access method is saved, and felis-api repeats the steps after that every minute until they succeed: %w", err)}
@@ -1376,7 +1403,7 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 		ak, sk := req.Secrets["accessKey"], req.Secrets["secretKey"]
 		fmt.Fprintf(out, "Checking %s at %s\n", base, s3.Endpoint)
 		if err := c.checkS3(ctx, submit.S3StoreConfig{Base: base, Endpoint: s3.Endpoint, Region: s3.Region, AccessKey: ak, SecretKey: sk}); err != nil {
-			return err
+			return bucketFailure(err)
 		}
 		keys = map[string][]byte{
 			platform.UploadsS3SecretAccessKey: []byte(ak),
@@ -1404,10 +1431,12 @@ func (c *inClusterNodeControl) noWaitingUploads(ctx context.Context) error {
 		return fmt.Errorf("count the uploads that are still needed: %w", err)
 	}
 	if reviews > 0 {
-		return fmt.Errorf("%d uploads still wait for review and would stay in the current storage; decide on them first, then change the storage", reviews)
+		return nodecontrol.Failure{Code: nodecontrol.FailureUploadsWaiting, Err: fmt.Errorf(
+			"%d uploads still wait for review and would stay in the current storage; decide on them first, then change the storage", reviews)}
 	}
 	if builds > 0 {
-		return fmt.Errorf("%d builds still use uploads in the current storage; wait for them to end or cancel them, then change the storage", builds)
+		return nodecontrol.Failure{Code: nodecontrol.FailureBuildsRunning, Err: fmt.Errorf(
+			"%d builds still use uploads in the current storage; wait for them to end or cancel them, then change the storage", builds)}
 	}
 	return nil
 }
@@ -1431,7 +1460,7 @@ func (c *inClusterNodeControl) saveTarget(ctx context.Context, sec *corev1.Secre
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	_, undoErr := c.restoreKeys(ctx, name)
-	return errors.Join(err, undoErr)
+	return undone(err, undoErr)
 }
 
 // replaceKeys records the credentials in Secret name in felis-config before it stores the new ones.
@@ -1543,7 +1572,7 @@ func (c *inClusterNodeControl) checkDomain(ctx context.Context, out io.Writer) e
 	add := func(status checkStatus, surface, format string, a ...any) {
 		checks = append(checks, domainCheck{status, surface, fmt.Sprintf(format, a...)})
 	}
-	h := domainHost{cl: c.cl, controlNS: c.controlNS, lookupHost: c.lookupHost}
+	h := domainHost{cl: c.cl, controlNS: c.controlNS, lookupHost: c.lookupHost, direct: cfg.Auth.DirectAccess(), publicIP: controllerPublicIP()}
 	h.checkConfigSecrets(ctx, cfg.K8s.Namespace, want, add)
 	if c.cfg != nil {
 		live := configuredNames(c.cfg)
@@ -1556,8 +1585,13 @@ func (c *inClusterNodeControl) checkDomain(ctx context.Context, out io.Writer) e
 	h.checkLoginGate(ctx, cfg.K8s.Namespace, want, add)
 	checkVelocityLink(ctx, c.cl, c.controlNS, want, add)
 	h.checkDNS(ctx, want, add)
-	if failed := writeDomainChecks(out, checks); failed > 0 {
+	failed, warned := writeDomainChecks(out, checks)
+	if failed > 0 {
 		return fmt.Errorf("%d check(s) failed; each FAIL line in the log says what is behind", failed)
+	}
+	if warned > 0 {
+		fmt.Fprintf(out, "No check failed; %d item(s) need attention, see the warn lines above.\n", warned)
+		return nil
 	}
 	fmt.Fprintln(out, "Every check passed.")
 	return nil

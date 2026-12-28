@@ -15,14 +15,18 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/netip"
+	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/netguard"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
 
@@ -177,17 +181,53 @@ type domainHost struct {
 	cl         client.Client
 	controlNS  string
 	lookupHost func(ctx context.Context, host string) ([]string, error)
+	// direct reports that browsers reach the panel on the host's own port.
+	direct   bool
+	publicIP netip.Addr
+}
+
+func consoleURL(auth config.AuthConfig, host string) string {
+	if port := panelLinkPort(auth); port != 0 {
+		host = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	return "https://" + host
+}
+
+// domainPlan is what `felis domain set` prints before it changes anything.
+func domainPlan(cfg *config.Config, root string) string {
+	panel, admin := naming.MovedConsoleHosts(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname, root)
+	ipNote := "; the host's IP address no longer opens the admin console"
+	if strings.HasSuffix(root, ".nip.io") || strings.HasSuffix(root, ".sslip.io") {
+		ipNote = ""
+	}
+	return strings.Join([]string{
+		"Moving the installation to " + root + " restarts felis-api and then the game proxy, which disconnects every player. " +
+			"Every user signs in again, and passkeys registered for the old panel hostname stop working.",
+		"Servers move to <subdomain>." + root + " and their old addresses stop working. Players who join by IP address or by " + root +
+			" reach the default server or the lobby; with several servers, no lobby and no default destination, they are refused.",
+		"Afterwards the panel is at " + consoleURL(cfg.Auth, panel) + " and the admin console at " + consoleURL(cfg.Auth, admin) + ipNote + ".",
+		"Before applying: add DNS records (or tunnel hostnames) for " + strings.Join([]string{root, "*." + root, panel, admin}, ", ") +
+			", and make sure you can sign in with TOTP, a password or an email code. This command checks neither.",
+		"If you cannot get in afterwards: sudo felis domain set -yes " + cmp.Or(cfg.Server.RootDomain, "<public IP>.nip.io") + ", or sudo felis break-glass.",
+		"Nothing was changed. To apply: sudo felis domain set -yes " + root,
+	}, "\n")
 }
 
 func domainInPod(sub, root string, yes bool, stdout, stderr io.Writer) int {
-	switch {
-	case sub == "check":
+	if sub == "check" {
 		return runInPod("felis domain check", nodecontrol.Request{Action: nodecontrol.ActionDomainCheck}, stdout, stderr)
-	case !yes:
-		fmt.Fprintf(stdout, "Moving the installation to %s restarts felis-api and then the game proxy, which disconnects every player. Every user signs in again, and passkeys registered for the old panel hostname stop working.\nNothing was changed. To apply: sudo felis domain set -yes %s\n", root, root)
+	}
+	cfg, err := config.Load(defaultSetupConfigPath)
+	if err != nil {
+		cfg = &config.Config{}
+	}
+	if !yes {
+		fmt.Fprintln(stdout, domainPlan(cfg, root))
 		return 0
 	}
-	fmt.Fprintln(stdout, "felis domain set: felis-api restarts once the change is saved, which can end this command early; run sudo felis domain check when it is back.")
+	_, admin := naming.MovedConsoleHosts(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname, root)
+	fmt.Fprintf(stdout, "felis domain set: the admin console moves to %s. felis-api restarts once the change is saved, "+
+		"which can end this command early; run sudo felis domain check when it is back.\n", consoleURL(cfg.Auth, admin))
 	return runInPod("felis domain set", nodecontrol.Request{Action: nodecontrol.ActionDomainSet, ConfirmMaintenance: true,
 		Params: map[string]string{"domain": root}}, stdout, stderr)
 }
@@ -254,14 +294,17 @@ type domainCheck struct {
 
 type addCheck func(status checkStatus, surface, format string, a ...any)
 
-func writeDomainChecks(out io.Writer, checks []domainCheck) (failed int) {
+func writeDomainChecks(out io.Writer, checks []domainCheck) (failed, warned int) {
 	for _, c := range checks {
 		fmt.Fprintf(out, "  %-4s %s: %s\n", c.status, c.surface, c.detail)
-		if c.status == checkFail {
+		switch c.status {
+		case checkFail:
 			failed++
+		case checkWarn:
+			warned++
 		}
 	}
-	return failed
+	return failed, warned
 }
 
 func namesDetail(n domainNames) string {
@@ -352,39 +395,97 @@ func (h domainHost) checkLoginGate(ctx context.Context, minecraftNS string, want
 	}
 }
 
-func (h domainHost) checkDNS(ctx context.Context, want domainNames, add addCheck) {
-	hosts := []string{want.root, want.panel, want.admin, dnsProbeLabel + "." + want.root}
+type resolvedName struct {
+	name  string
+	addrs []string
+}
+
+func (h domainHost) resolveNames(ctx context.Context, want domainNames) (found []resolvedName, missing []string) {
+	names := []string{want.root, want.panel, want.admin, "*." + want.root}
 	if want.root == "" {
-		hosts = slices.DeleteFunc([]string{want.panel, want.admin}, func(h string) bool { return h == "" })
+		names = slices.DeleteFunc([]string{want.panel, want.admin}, func(n string) bool { return n == "" })
 	}
-	var missing []string
-	for _, host := range hosts {
+	for _, name := range names {
 		lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err := h.lookupHost(lctx, host)
+		addrs, err := h.lookupHost(lctx, strings.Replace(name, "*", dnsProbeLabel, 1))
 		cancel()
 		if err != nil {
-			if strings.HasPrefix(host, dnsProbeLabel+".") {
-				host = "*." + want.root
-			}
-			missing = append(missing, host)
+			missing = append(missing, name)
+			continue
 		}
+		found = append(found, resolvedName{name, addrs})
 	}
-	if len(missing) > 0 {
-		verb := "does not resolve"
-		if len(missing) > 1 {
-			verb = "do not resolve"
-		}
-		// The admin name is the one a wildcard-only zone misses; say why only then.
-		note := ""
-		if want.root != "" && slices.Contains(missing, want.admin) && !slices.Contains(missing, "*."+want.root) {
-			note = fmt.Sprintf(": the *.%s wildcard does not cover %s, which needs its own record", want.root, want.admin)
-		}
-		add(checkWarn, "DNS", "%s %s from this host%s", strings.Join(missing, ", "), verb, note)
+	return found, missing
+}
+
+func (h domainHost) checkDNS(ctx context.Context, want domainNames, add addCheck) {
+	found, missing := h.resolveNames(ctx, want)
+	if len(found) > 0 {
+		h.checkTargets(want, found, add)
+	}
+	if len(missing) == 0 {
 		return
 	}
-	if want.root == "" {
-		add(checkOK, "DNS", "each name resolves: %s", strings.Join(hosts, ", "))
-		return
+	verb := "does not resolve"
+	if len(missing) > 1 {
+		verb = "do not resolve"
 	}
-	add(checkOK, "DNS", "the root, both hostnames and *.%s resolve", want.root)
+	// The admin name is the one a wildcard-only zone misses; say why only then.
+	note := ""
+	if want.root != "" && slices.Contains(missing, want.admin) && !slices.Contains(missing, "*."+want.root) {
+		note = fmt.Sprintf(": the *.%s wildcard does not cover %s, which needs its own record", want.root, want.admin)
+	}
+	add(checkWarn, "DNS", "%s %s from this host%s", strings.Join(missing, ", "), verb, note)
+}
+
+// checkTargets lists where each name leads and warns about names that cannot reach this host's ports.
+func (h domainHost) checkTargets(want domainNames, found []resolvedName, add addCheck) {
+	var targets, proxied, elsewhere []string
+	for _, n := range found {
+		targets = append(targets, n.name+" -> "+strings.Join(n.addrs, " "))
+		carriesGame := want.root != "" && (n.name == want.root || n.name == "*."+want.root)
+		switch {
+		case (carriesGame || h.direct) && naming.BehindCloudflareProxy(n.addrs):
+			proxied = append(proxied, n.name)
+		case carriesGame && h.pointsElsewhere(n.addrs):
+			elsewhere = append(elsewhere, n.name)
+		}
+	}
+	note := ""
+	if want.root != "" {
+		note = fmt.Sprintf("; players connect only when %s and *.%s lead to this host", want.root, want.root)
+	}
+	add(checkOK, "DNS", "%s%s", strings.Join(targets, ", "), note)
+	if len(proxied) > 0 {
+		add(checkWarn, "DNS", "the Cloudflare proxy is on for %s and forwards neither the game port nor the panel port; set these records to DNS only", strings.Join(proxied, ", "))
+	}
+	if len(elsewhere) > 0 {
+		add(checkWarn, "DNS", "this host's public address is %s, which is not among the addresses of %s; players connect only if that traffic is forwarded here",
+			h.publicIP, strings.Join(elsewhere, ", "))
+	}
+}
+
+// pointsElsewhere reports that addrs are all public and leave out this host's public address.
+func (h domainHost) pointsElsewhere(addrs []string) bool {
+	return h.publicIP.IsValid() && !slices.ContainsFunc(addrs, func(s string) bool {
+		addr := publicAddr(s)
+		return !addr.IsValid() || addr == h.publicIP || addr.Is4() != h.publicIP.Is4()
+	})
+}
+
+// publicAddr parses an address the internet can reach; anything else gives the zero Addr.
+func publicAddr(s string) netip.Addr {
+	addr, err := netip.ParseAddr(strings.TrimSpace(s))
+	if err != nil || netguard.RefusePrivate("", net.JoinHostPort(addr.String(), "0"), nil) != nil {
+		return netip.Addr{}
+	}
+	return addr.Unmap()
+}
+
+// controllerPublicIP is the zero Addr when the address is unknown or private, and with several controllers, where names may lead to any of them.
+func controllerPublicIP() netip.Addr {
+	if os.Getenv("FELIS_CONTROLLER_HA") == "true" {
+		return netip.Addr{}
+	}
+	return publicAddr(os.Getenv("FELIS_PUBLIC_ADDRESS"))
 }

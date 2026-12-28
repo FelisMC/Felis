@@ -87,7 +87,7 @@ func (c *inClusterNodeControl) setProxyHeap(ctx context.Context, xmx string) err
 	if err := c.setHostSetting(ctx, hostSettingsXmxKey, xmx); err != nil {
 		return err
 	}
-	return c.restartWorkload(ctx, platform.VelocityName)
+	return afterChange(c.restartWorkload(ctx, platform.VelocityName))
 }
 
 func (c *inClusterNodeControl) setHostSetting(ctx context.Context, key, value string) error {
