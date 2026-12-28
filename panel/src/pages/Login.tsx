@@ -13,6 +13,7 @@ import { STATUS_POLL_FAST_MS, useAsync, usePolling } from "@/lib/hooks";
 import { requestAssertion } from "@/lib/passkey";
 import type { ApiError, PlatformMode } from "@/lib/types";
 import { opLoginDeadline, useOpLoginPoll } from "@/lib/opLoginPoll";
+import { LoginHelp } from "./login/LoginHelp";
 import { LoginMainPanel } from "./login/LoginMainPanel";
 import { LoginOpPanel } from "./login/LoginOpPanel";
 import { BindLinkedNotice, LoginBindForm, LoginPasswordForm, LoginTOTPForm } from "./login/LoginSecondaryPanels";
@@ -26,12 +27,15 @@ export function Login() {
   const { t } = useTranslation("auth");
   const { name } = useBranding();
   const [searchParams] = useSearchParams();
-  const next = loginReturnPath(searchParams.get("next"));
+  const returnPath = loginReturnPath(searchParams.get("next"));
+  const bindLink = searchParams.get("tab") === "bind";
+  // Whoever signs in without the code from the game link still has to enter it on the Account page.
+  const next = bindLink ? "/account?code=1" : returnPath;
   const locationState = useLocation().state as { sessionEnded?: boolean; teamModeBlocked?: boolean } | null;
   const sessionEnded = locationState?.sessionEnded === true;
   const teamModeBlocked = locationState?.teamModeBlocked === true;
 
-  const [activeTab, setActiveTab] = useState<"main" | "bind" | "op" | "totp" | "password">("main");
+  const [activeTab, setActiveTab] = useState<"main" | "bind" | "op" | "totp" | "password">(bindLink ? "bind" : "main");
   const [totpCode, setTotpCode] = useState("");
   const [ownerPassword, setOwnerPassword] = useState("");
   const [email, setEmail] = useState("");
@@ -101,7 +105,10 @@ export function Login() {
       </AuthLayout>
     );
   }
-  if (signedIn) return <Navigate to={next} replace />;
+  if (signedIn) {
+    const redeemed = activeTab === "bind" && submitting;
+    return <Navigate to={redeemed ? returnPath : next} replace />;
+  }
   if (ownerBound === false) {
     // Binding the Owner enables local sign-in, which the first read of the methods found disabled.
     const onBound = () => {
@@ -125,10 +132,11 @@ export function Login() {
         return;
       }
       await refresh();
-      navigate(next, { replace: true });
+      navigate(returnPath, { replace: true });
     } catch (err) {
-      setError(humanizeError(err));
-      setStaffLinkUnproven(errorCode(err) === "staff_link_unconfirmed");
+      const reason = errorCode(err);
+      setError(reason === "invalid_code" ? t("bind_code_invalid") : humanizeError(err));
+      setStaffLinkUnproven(reason === "staff_link_unconfirmed");
       setSubmitting(false);
     }
   }
@@ -373,6 +381,7 @@ export function Login() {
               bindCode={bindCode}
               onBindCodeChange={changeBindCode}
               joinAddr={joinAddr}
+              teamMode={teamMode}
               submitting={submitting}
               error={error}
               onNotStaff={staffLinkUnproven ? () => void redeemBindCode(true) : undefined}
@@ -407,6 +416,7 @@ export function Login() {
           )}
         </CardContent>
       </Card>
+      <LoginHelp />
     </AuthLayout>
   );
 }

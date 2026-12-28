@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ConfigBanner } from "@/components/RuntimeStatus";
 import { BrandLogo } from "@/components/BrandLogo";
 import { PoweredBy } from "@/components/PoweredBy";
+import { LangToggle } from "@/components/shell/ShellParts";
 import { useBranding, useDocumentTitle } from "@/lib/branding";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,9 @@ export function AuthLayout({
           className="pointer-events-none fixed inset-0 h-full w-full object-cover"
         />
       )}
+      <div className="absolute right-4 top-4 z-10">
+        <LangToggle />
+      </div>
       <div className="relative flex flex-1 items-center justify-center">
         <div
           className={cn(

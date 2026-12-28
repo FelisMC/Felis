@@ -20,9 +20,11 @@ function AccountField({ id, value, onChange, disabled }: {
       <Label htmlFor={id}>{t("totp_login_identifier")}</Label>
       <Input
         id={id}
+        name="username"
+        autoComplete="username"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="owner"
+        placeholder={t("account_placeholder")}
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
@@ -133,6 +135,7 @@ export function LoginPasswordForm({
           onChange={(e) => onOwnerPasswordChange(e.target.value)}
           disabled={submitting}
         />
+        <p className="text-[11px] leading-normal text-muted-foreground">{t("password_login_owner_only")}</p>
       </div>
       <SubmitAndBack
         error={error}
@@ -164,6 +167,7 @@ export function LoginBindForm({
   bindCode,
   onBindCodeChange,
   joinAddr,
+  teamMode,
   submitting,
   error,
   onNotStaff,
@@ -173,6 +177,7 @@ export function LoginBindForm({
   bindCode: string;
   onBindCodeChange: (value: string) => void;
   joinAddr: string;
+  teamMode: boolean;
   submitting: boolean;
   error: string | null;
   onNotStaff?: () => void;
@@ -200,6 +205,8 @@ export function LoginBindForm({
           {t(joinAddr ? "bind_hint" : "bind_hint_no_address")}
         </p>
         {joinAddr && <CopyAddress address={joinAddr} className="flex" />}
+        {teamMode && <p className="text-[11px] leading-normal text-muted-foreground/80">{t("bind_team_hint")}</p>}
+        <p className="text-[11px] leading-normal text-muted-foreground/80">{t("bind_staff_hint")}</p>
       </div>
       <InlineError message={error} />
       {onNotStaff && (

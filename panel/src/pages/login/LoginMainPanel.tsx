@@ -98,7 +98,9 @@ export function LoginMainPanel({
             <Fingerprint />
             {t("passkey_btn")}
           </Button>
-          <p className="text-xs leading-relaxed text-muted-foreground">{t("op_methods_hint")}</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t(emailEnabled ? "op_methods_hint" : "op_methods_hint_no_email")}
+          </p>
           <OrDivider />
         </div>
       )}
@@ -135,7 +137,10 @@ export function LoginMainPanel({
             </div>
             {otpSent && (
               <div className="mt-1 flex items-start justify-between gap-2">
-                <p className="text-[11px] leading-normal text-emerald-600 dark:text-emerald-400">{t("otp_sent")}</p>
+                <div className="space-y-1 text-[11px] leading-normal text-muted-foreground">
+                  <p>{t("otp_sent")}</p>
+                  {!isOpHost && <p>{t("otp_sent_first_time")}</p>}
+                </div>
                 <Button variant="link" size="sm" className="h-auto shrink-0 p-0" onClick={onChangeEmail} disabled={submitting}>
                   {t("setup_change_email")}
                 </Button>

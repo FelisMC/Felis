@@ -1,6 +1,7 @@
 import { useState, type SubmitEvent } from "react";
 import { AlertTriangle, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { api, humanizeError, isNotFound } from "@/lib/api";
 import { serverNow } from "@/lib/clock";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync, useClipboard } from "@/lib/hooks";
+import { useTier } from "@/lib/tier";
 import type { APIToken, CreatedAPIToken } from "@/lib/types";
 import {
   Dialog,
@@ -40,6 +42,7 @@ function expiresAt(expiry: Expiry): string {
 
 export function AccountAPITokensCard({ version }: { version: number }) {
   const { t, i18n } = useTranslation("account");
+  const { isOwner } = useTier();
   const tokens = useAsync(() => api.listAPITokens(), [version]);
   const [creating, setCreating] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<APIToken | null>(null);
@@ -85,7 +88,14 @@ export function AccountAPITokensCard({ version }: { version: number }) {
       <CardContent className="space-y-4 text-sm">
         <p className="text-muted-foreground">{t("api_tokens_desc")}</p>
         {data && !data.enabled && (
-          <p className="rounded-md border bg-muted/40 p-3 text-muted-foreground">{t("api_tokens_off")}</p>
+          <p className="rounded-md border bg-muted/40 p-3 text-muted-foreground">
+            {t(isOwner ? "api_tokens_off_owner" : "api_tokens_off")}{" "}
+            {isOwner && (
+              <Link to="/admin/platform?tab=access" className="font-medium text-primary hover:underline">
+                {t("open_platform_settings")}
+              </Link>
+            )}
+          </p>
         )}
         {message && <MessageLine kind="success" message={message} />}
         {(() => {

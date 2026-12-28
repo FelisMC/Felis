@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from "react-router";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
+import { taskErrorText } from "@/components/hostTask.utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, isNotFound } from "@/lib/api";
@@ -41,7 +42,7 @@ export function ConsoleMoved() {
   const taskId = params.get("task");
   const back = params.get("from") === "setup" ? "/setup?step=access" : "/admin/platform?tab=access";
   const [target, setTarget] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ title: string; text: string } | null>(null);
   const silent = useRef(0);
   const lost = useRef(0);
 
@@ -66,15 +67,18 @@ export function ConsoleMoved() {
       // This address stops answering admin requests once the change applies.
       lost.current = isNotFound(e) ? lost.current + 1 : 0;
     }
-    if (task && isJobFailed(task.state)) {
-      setFailure(task.error || t("node_control_state_failed"));
+    const saved = task?.outcome === "saved";
+    if (task && isJobFailed(task.state) && !saved) {
+      const title = task.outcome === "unknown" ? "console_moved_unknown_title" : "console_moved_failed_title";
+      setFailure({ title: t(title), text: taskErrorText(t, task) || t("node_control_state_failed") });
       return;
     }
     if (lost.current >= LOST_AFTER) {
-      setFailure(t("console_moved_unknown"));
+      setFailure({ title: t("console_moved_unknown_title"), text: t("console_moved_unknown") });
       return;
     }
-    const closed = silent.current >= CLOSED_AFTER || (task !== null && isJobSucceeded(task.state));
+    const applied = saved || (task !== null && isJobSucceeded(task.state));
+    const closed = silent.current >= CLOSED_AFTER || applied;
     if (endsSilent && closed) setTarget(url);
     else if (task) setTarget(null);
   }, [address, closesAddress, taskId, t]);
@@ -86,14 +90,14 @@ export function ConsoleMoved() {
 
   if (failure) {
     return (
-      <AuthLayout title={t("console_moved_failed_title")}>
+      <AuthLayout title={failure.title}>
         <Card>
           <CardContent className="space-y-4 pt-6 text-sm">
             <p role="alert" className="text-muted-foreground">
-              {failure}
+              {failure.text}
             </p>
             <Button asChild variant="outline" className="w-full">
-              <Link to={back}>{t("console_moved_back")}</Link>
+              <Link to={back} state={{ failedTask: taskId }}>{t("console_moved_back")}</Link>
             </Button>
           </CardContent>
         </Card>

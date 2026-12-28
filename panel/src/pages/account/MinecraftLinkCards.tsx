@@ -1,5 +1,5 @@
 import { useState, type SubmitEvent } from "react";
-import { CheckCircle2, Trash2, Search, Loader2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Trash2, Search, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
@@ -16,6 +16,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { entryAddress } from "@/lib/config";
 import { CopyAddress } from "@/components/CopyAddress";
 
+const LINK_SOURCE_KEYS: Readonly<Record<string, string>> = {
+  mojang: "staff_source_mojang",
+  thirdparty: "link_source_thirdparty",
+};
+
 export function LinkedState({
   uuid,
   links,
@@ -30,13 +35,17 @@ export function LinkedState({
   onRequestUnlink: (mcUUID: string) => void;
 }) {
   const { t, i18n } = useTranslation("account");
+  const confirmed = links.filter((link) => link.confirmed).length;
+  const unconfirmed = staff && links.length > 0 && confirmed === 0;
+  const recognized = links.length > 0 && confirmed === links.length;
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 font-medium text-foreground">
-        <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-        {t("linked_title")}
+        {unconfirmed ? <AlertTriangle className="h-4 w-4 text-amber-500" /> : <CheckCircle2 className="h-4 w-4 text-emerald-500" />}
+        {t(unconfirmed ? "linked_unconfirmed_title" : "linked_title")}
       </div>
-      <p className="text-muted-foreground">{t(staff ? "staff_linked_desc" : "linked_desc")}</p>
+      {!staff && <p className="text-muted-foreground">{t("linked_desc")}</p>}
+      {staff && recognized && <p className="text-muted-foreground">{t("staff_linked_desc")}</p>}
       {links.length > 0 ? (
         <>
           <ul className="space-y-2">
@@ -46,12 +55,13 @@ export function LinkedState({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 px-3 py-2"
               >
                 <div className="min-w-0 space-y-0.5">
+                  {link.player_name && <div className="truncate font-medium text-foreground">{link.player_name}</div>}
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                       {link.mc_uuid}
                     </code>
                     <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
-                      {link.auth_source}
+                      {LINK_SOURCE_KEYS[link.auth_source] ? t(LINK_SOURCE_KEYS[link.auth_source]) : link.auth_source}
                     </span>
                     {!link.confirmed && (
                       <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-200">

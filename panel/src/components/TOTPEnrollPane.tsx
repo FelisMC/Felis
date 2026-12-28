@@ -1,5 +1,5 @@
 import { type SubmitEvent, useEffect, useState } from "react";
-import { Copy } from "lucide-react";
+import { Copy, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,8 +54,9 @@ export function TOTPEnrollPane({
       try {
         await api.totpEnrollFinish(code.trim());
       } catch (err) {
-        await afterFailure(errorCode(err));
-        throw err;
+        const reason = errorCode(err);
+        await afterFailure(reason);
+        throw reason === "invalid_totp_code" ? new Error(t("setup_totp_code_mismatch")) : err;
       }
       setPending(null);
       await onEnrolled();
@@ -78,9 +79,15 @@ export function TOTPEnrollPane({
       <div className="space-y-2 rounded-md bg-muted/50 p-3.5">
         <p className="text-xs font-medium text-foreground">{t("setup_totp_secret_label")}</p>
         <div className="flex flex-wrap items-center gap-2">
-          <code className="min-w-0 flex-1 break-all rounded bg-background px-2.5 py-1.5 font-mono text-xs">
+          <code className="min-w-0 flex-1 break-all rounded bg-background px-2.5 py-1.5 font-mono text-xs pointer-coarse:basis-full">
             {pending.secret}
           </code>
+          <Button asChild variant="outline" size="sm" className="hidden pointer-coarse:inline-flex">
+            <a href={pending.otpauth_uri}>
+              <Smartphone />
+              {t("setup_totp_open_app")}
+            </a>
+          </Button>
           <TotpQrButton uri={pending.otpauth_uri} secret={pending.secret} />
           <Button type="button" variant="outline" size="sm" onClick={() => void clipboard.copy(pending.secret)}>
             <Copy />

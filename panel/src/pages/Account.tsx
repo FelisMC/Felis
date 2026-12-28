@@ -1,13 +1,15 @@
 import { useState, type SubmitEvent } from "react";
 import { Link2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
+import { AdminConsoleNotice } from "@/components/AdminConsole";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, Loading } from "@/components/States";
 import { Callout } from "@/components/ui/callout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync, useConfig } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import { AccountAPITokensCard } from "@/pages/AccountAPITokens";
@@ -40,6 +42,8 @@ export function Account() {
   // Keep the verification response UUID locally because later status reads omit it.
   const [verifiedUUID, setVerifiedUUID] = useState<string | null>(null);
   const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
+  // The sign-in page adds ?code=1 when a binding code from the game is still unused.
+  const codeWaiting = useSearchParams()[0].has("code") && verifiedUUID === null;
 
   const credentials = passkeys.data?.credentials ?? [];
   const passkeyAvailable = identity?.passkey_available !== false;
@@ -54,6 +58,7 @@ export function Account() {
   const keepLastPasskey = mustKeepLastPasskey(methods);
   const links = myLinks.data?.links ?? [];
   const linked = verifiedUUID !== null || links.length > 0 || status.data?.linked === true;
+  const confirmPending = identity?.is_admin === true && links.some((link) => !link.confirmed);
   const keepLastLink = mustKeepLastLink(identity, links, methods);
   const methodsKnown = [status, myLinks, passkeys, totp, ownerPassword].every((read) => read.data);
   const locksOut = methodsKnown && !linked && lacksSignInMethod(methods);
@@ -75,7 +80,7 @@ export function Account() {
       setCode("");
       reloadLinks();
     } catch (err) {
-      setError(humanizeError(err));
+      setError(errorCode(err) === "invalid_code" ? t("auth:bind_code_invalid") : humanizeError(err));
       reloadLinks();
     } finally {
       setSubmitting(false);
@@ -131,6 +136,7 @@ export function Account() {
     <>
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
 
+      {cfg?.nano && <AdminConsoleNotice />}
       {locksOut && <Callout tone="warning">{t("no_sign_in_method")}</Callout>}
 
       {identity && <ProfileCard identity={identity} collaborators={cfg?.nano === false} />}
@@ -144,12 +150,19 @@ export function Account() {
         <CardContent className="text-sm">
           {renderLink()}
           {identity?.is_admin && !linked && (
-            <details className="group mt-4 open:space-y-3">
+            <details className="group mt-4 open:space-y-3" open={codeWaiting}>
               <DisclosureSummary>{t("staff_code_alternative")}</DisclosureSummary>
               {codeForm}
             </details>
           )}
-          {identity?.is_admin && links.some((link) => !link.confirmed) && (
+          {links.length > 0 && !confirmPending && (
+            <details className="group mt-4 border-t border-border pt-4 open:space-y-3" open={codeWaiting}>
+              <DisclosureSummary>{t("link_another")}</DisclosureSummary>
+              <p className="text-muted-foreground">{t("link_another_desc")}</p>
+              {codeForm}
+            </details>
+          )}
+          {confirmPending && (
             <div className="mt-4 space-y-3 border-t border-border pt-4">
               <p className="text-muted-foreground">{t("staff_confirm_link_desc")}</p>
               {codeForm}
@@ -175,6 +188,7 @@ export function Account() {
       />
 
       <AuthFactorsCard
+        username={identity?.username ?? ""}
         isOwner={isOwner}
         totp={totp}
         ownerPassword={ownerPassword}
@@ -198,7 +212,9 @@ export function Account() {
         open={pendingUnlink !== null}
         onOpenChange={() => setPendingUnlink(null)}
         title={t("unlink_title")}
-        description={pendingUnlink && t("unlink_desc", { uuid: pendingUnlink })}
+        description={
+          pendingUnlink && t(identity?.username === pendingUnlink ? "unlink_desc_renames" : "unlink_desc", { uuid: pendingUnlink })
+        }
         confirmLabel={t("unlink_confirm")}
         confirmDisabled={keepLastLink}
         onConfirm={unlink}

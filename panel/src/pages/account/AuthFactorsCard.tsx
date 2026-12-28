@@ -14,11 +14,13 @@ import type { AsyncState } from "@/lib/hooks";
 type FactorState = AsyncState<{ enabled: boolean }>;
 
 export function AuthFactorsCard({
+  username,
   isOwner,
   totp,
   ownerPassword,
   onSessionsInvalidated,
 }: {
+  username: string;
   isOwner: boolean;
   totp: FactorState;
   ownerPassword: FactorState;
@@ -90,6 +92,7 @@ export function AuthFactorsCard({
                 {t("auth:setup_password_title")}
               </h3>
               <OwnerPasswordForm
+                username={username}
                 enabled={ownerPassword.data.enabled}
                 canRemove
                 onChanged={() => {

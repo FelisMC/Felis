@@ -1,11 +1,15 @@
 import { useEffect, useState, type SubmitEvent } from "react";
 import { CheckCircle2, Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { InlineError } from "@/components/MessageLine";
+import { ResendCodeButton } from "@/components/ResendCodeButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, humanizeError } from "@/lib/api";
+import { useResendCooldown } from "@/lib/hooks";
+import { useTier } from "@/lib/tier";
 import { cn } from "@/lib/utils";
 import { StepBadge } from "./MinecraftLinkCards";
 
@@ -36,6 +40,8 @@ export function EmailCard({
   const [sentEmailAddress, setSentEmailAddress] = useState("");
   const [initializedEmail, setInitializedEmail] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
+  const resend = useResendCooldown();
+  const { isOwner } = useTier();
   const verified = !!identity?.email_verified && !changingEmail;
 
   useEffect(() => {
@@ -45,16 +51,21 @@ export function EmailCard({
     }
   }, [identity, initializedEmail]);
 
-  async function sendEmailOtp(e: SubmitEvent) {
+  function requestCode(e: SubmitEvent) {
     e.preventDefault();
-    const trimmed = emailInput.trim();
-    if (!trimmed || emailSending) return;
+    void sendCode(emailInput.trim());
+  }
+
+  async function sendCode(address: string) {
+    if (!address || emailSending || resend.seconds > 0) return;
     setEmailSending(true);
     setEmailError(null);
     try {
-      await api.emailStart(trimmed);
+      await api.emailStart(address);
       setEmailSent(true);
-      setSentEmailAddress(trimmed);
+      setSentEmailAddress(address);
+      setOtpCodeInput("");
+      resend.start();
     } catch (err) {
       setEmailError(humanizeError(err));
     } finally {
@@ -100,6 +111,12 @@ export function EmailCard({
     }
   }
 
+  function sendLabel(): string {
+    if (emailSending) return t("sending_code");
+    if (resend.seconds > 0) return t("email_resend_wait", { seconds: resend.seconds });
+    return t("send_code");
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -127,7 +144,16 @@ export function EmailCard({
             </div>
           </div>
         )}
-        {!mailAvailable && <p className={cn("text-muted-foreground", verified && "mt-3")}>{t("email_mail_unavailable")}</p>}
+        {!mailAvailable && (
+          <p className={cn("text-muted-foreground", verified && "mt-3")}>
+            {t(isOwner ? "email_mail_unavailable_owner" : "email_mail_unavailable")}{" "}
+            {isOwner && (
+              <Link to="/admin/platform?tab=notices" className="font-medium text-primary hover:underline">
+                {t("open_platform_settings")}
+              </Link>
+            )}
+          </p>
+        )}
         {!verified && mailAvailable && (
           <ol className="space-y-4">
             <li className="flex gap-3">
@@ -136,7 +162,7 @@ export function EmailCard({
                 <p className="font-medium text-foreground">{t("email_step1")}</p>
                 <p className="text-muted-foreground">{t(changingEmail ? "email_change_desc" : "email_step1_desc")}</p>
                 {!emailSent ? (
-                  <form onSubmit={sendEmailOtp} className="flex gap-2 max-w-md">
+                  <form onSubmit={requestCode} className="flex gap-2 max-w-md">
                     <Input
                       type="email"
                       placeholder="user@example.com"
@@ -146,8 +172,8 @@ export function EmailCard({
                       required
                       className="max-w-[18rem]"
                     />
-                    <Button type="submit" disabled={emailSending || !emailInput}>
-                      {emailSending ? t("sending_code") : t("send_code")}
+                    <Button type="submit" disabled={emailSending || resend.seconds > 0 || !emailInput}>
+                      {sendLabel()}
                     </Button>
                     {changingEmail && (
                       <Button type="button" variant="outline" onClick={cancelChangeEmail} disabled={emailSending}>
@@ -156,10 +182,26 @@ export function EmailCard({
                     )}
                   </form>
                 ) : (
-                  <div className="flex items-center gap-2 text-emerald-600 font-medium dark:text-emerald-400">
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>{t("email_otp_sent")} ({sentEmailAddress})</span>
-                    <Button variant="link" size="sm" onClick={() => setEmailSent(false)} className="h-auto p-0 font-normal">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="flex items-center gap-2 text-emerald-600 font-medium dark:text-emerald-400">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      {t("email_otp_sent")} ({sentEmailAddress})
+                    </span>
+                    <ResendCodeButton
+                      variant="link"
+                      size="sm"
+                      seconds={resend.seconds}
+                      disabled={emailSending}
+                      onClick={() => void sendCode(sentEmailAddress)}
+                      className="h-auto p-0 font-normal"
+                    />
+                    <Button
+                      variant="link"
+                      size="sm"
+                      disabled={emailSending}
+                      onClick={() => setEmailSent(false)}
+                      className="h-auto p-0 font-normal"
+                    >
                       {t("change_email")}
                     </Button>
                   </div>

@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CopyButton } from "@/components/CopyButton";
 import { ErrorState, Loading, RefreshError } from "@/components/States";
 import { InlineError, MessageLine } from "@/components/MessageLine";
+import { ResendCodeButton } from "@/components/ResendCodeButton";
 import { api } from "@/lib/api";
-import { useAsync, useAsyncAction, usePolling } from "@/lib/hooks";
+import { useAsync, useAsyncAction, usePolling, useResendCooldown } from "@/lib/hooks";
 import { requestAssertion } from "@/lib/passkey";
 
 interface ConfirmMethods {
@@ -101,9 +103,12 @@ export function MigrationCard({ userId, ...methods }: ConfirmMethods & { userId?
         {issued && state === "code_issued" && (
           <div className="space-y-2">
             <p className="font-medium text-foreground">{t("migration_code_title")}</p>
-            <code className="block w-fit rounded bg-muted px-3 py-2 font-mono text-base tracking-[0.2em] text-foreground select-all">
-              {issued.code}
-            </code>
+            <div className="flex items-center gap-2">
+              <code className="rounded bg-muted px-3 py-2 font-mono text-base tracking-[0.2em] text-foreground select-all">
+                {issued.code}
+              </code>
+              <CopyButton text={issued.code} label={t("common:copy")} />
+            </div>
             <p className="text-xs text-muted-foreground">
               {t("migration_code_desc")} ({new Date(issued.expires_at).toLocaleString()})
             </p>
@@ -111,10 +116,13 @@ export function MigrationCard({ userId, ...methods }: ConfirmMethods & { userId?
         )}
 
         {state === "code_issued" && !issued && (
-          <p className="text-muted-foreground">
-            {t("migration_code_pending")}{" "}
-            {mig.data?.code_expires_at && `(${new Date(mig.data.code_expires_at).toLocaleString()})`}
-          </p>
+          <div className="space-y-1 text-muted-foreground">
+            <p>
+              {t("migration_code_pending")}{" "}
+              {mig.data?.code_expires_at && `(${new Date(mig.data.code_expires_at).toLocaleString()})`}
+            </p>
+            <p>{t("migration_code_lost")}</p>
+          </div>
         )}
 
         <InlineError message={message?.text} />
@@ -190,20 +198,28 @@ function PasskeyConfirm({ onConfirmed }: { onConfirmed: () => void }) {
 function MailConfirm({ onConfirmed }: { onConfirmed: () => void }) {
   const { t } = useTranslation("account");
   const { run, busy, message } = useAsyncAction();
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState(0);
+  const resend = useResendCooldown();
 
   async function send() {
     await api.migrateConfirmOTPStart();
-    setSent(true);
+    setSent((count) => count + 1);
+    resend.start();
   }
 
-  if (sent) return <CodeForm label={t("email_otp_sent")} verify={api.migrateConfirmOTPVerify} onConfirmed={onConfirmed} />;
   return (
     <div className="space-y-2">
-      <Button size="sm" variant="outline" onClick={() => void run(send)} disabled={busy}>
-        <Mail />
-        {busy ? t("sending_code") : t("migration_confirm_otp_btn")}
-      </Button>
+      {sent > 0 ? (
+        <>
+          <CodeForm key={sent} label={t("email_otp_sent")} verify={api.migrateConfirmOTPVerify} onConfirmed={onConfirmed} />
+          <ResendCodeButton size="sm" variant="outline" seconds={resend.seconds} disabled={busy} onClick={() => void run(send)} />
+        </>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => void run(send)} disabled={busy}>
+          <Mail />
+          {busy ? t("sending_code") : t("migration_confirm_otp_btn")}
+        </Button>
+      )}
       <InlineError message={message?.text} />
     </div>
   );
