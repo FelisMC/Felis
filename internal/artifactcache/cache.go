@@ -63,6 +63,8 @@ const (
 	DefaultSlotWait     = 10 * time.Second
 	// DefaultTimeout is the limit for transfers that keep moving; DefaultIdleTimeout ends stalled ones.
 	DefaultTimeout = 2 * time.Hour
+	// DefaultAbandonAfter lets a retried start rejoin its download before the slot is freed.
+	DefaultAbandonAfter = 10 * time.Minute
 )
 
 type Cache struct {
@@ -74,7 +76,9 @@ type Cache struct {
 	Upstream  *http.Client
 	UserAgent string
 	// IdleTimeout defaults to DefaultIdleTimeout.
-	IdleTimeout  time.Duration
+	IdleTimeout time.Duration
+	// AbandonAfter defaults to DefaultAbandonAfter.
+	AbandonAfter time.Duration
 	SlotWait     time.Duration
 	MaxPerSource int
 	Log          *slog.Logger
@@ -99,6 +103,8 @@ type call struct {
 	err     error
 	waiters int
 	cancel  context.CancelFunc
+	// abandon cancels a download nobody waits for; guarded by Cache.mu like waiters.
+	abandon *time.Timer
 }
 
 func (c *Cache) Init() error {
@@ -343,14 +349,30 @@ func (c *Cache) waitCall(ctx context.Context, cl *call) (string, error) {
 	case <-cl.done:
 		return cl.sum, cl.err
 	case <-ctx.Done():
+		c.leaveCall(cl)
+		return "", ctx.Err()
+	}
+}
+
+// leaveCall drops one waiter and cancels the download once nobody has waited for AbandonAfter.
+func (c *Cache) leaveCall(cl *call) {
+	after := c.AbandonAfter
+	if after <= 0 {
+		after = DefaultAbandonAfter
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cl.waiters--
+	if cl.waiters > 0 {
+		return
+	}
+	cl.abandon = time.AfterFunc(after, func() {
 		c.mu.Lock()
-		cl.waiters--
+		defer c.mu.Unlock()
 		if cl.waiters == 0 {
 			cl.cancel()
 		}
-		c.mu.Unlock()
-		return "", ctx.Err()
-	}
+	})
 }
 
 // Deduplicate concurrent downloads for the same digest.
@@ -364,6 +386,9 @@ func (c *Cache) download(ctx context.Context, source, src string, d software.Dig
 	c.mu.Lock()
 	if cl, ok := c.calls[key]; ok {
 		cl.waiters++
+		if cl.abandon != nil {
+			cl.abandon.Stop()
+		}
 		c.mu.Unlock()
 		return c.waitCall(ctx, cl)
 	}

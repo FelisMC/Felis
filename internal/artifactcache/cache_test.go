@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -81,10 +82,35 @@ func newCache(t *testing.T, o *origin) (*Cache, http.Handler) {
 }
 
 func fetchVia(h http.Handler, src, algo, digest string) *httptest.ResponseRecorder {
+	return fetchCtx(context.Background(), h, src, algo, digest)
+}
+
+func fetchCtx(ctx context.Context, h http.Handler, src, algo, digest string) *httptest.ResponseRecorder {
 	q := url.Values{"url": {src}, "algo": {algo}, "digest": {digest}}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/fetch?"+q.Encode(), nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/fetch?"+q.Encode(), nil).WithContext(ctx))
 	return w
+}
+
+// interruptedFetch asks the cache for a file and disconnects once the download host has the request.
+func interruptedFetch(t *testing.T, o *origin, h http.Handler, path, digest string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fetchCtx(ctx, h, o.srv.URL+path, software.SHA256, digest)
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for o.count(path) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the download of %s never started", path)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
 }
 
 func errCode(t *testing.T, w *httptest.ResponseRecorder) string {
@@ -132,6 +158,60 @@ func TestCacheDownloadsEachFileOnce(t *testing.T) {
 	}
 	if got := results[len(results)-1].Header().Get("X-Felis-Cache"); got != "hit" {
 		t.Errorf("later request X-Felis-Cache = %q, want hit", got)
+	}
+}
+
+func TestRetriedStartRejoinsItsInterruptedDownload(t *testing.T) {
+	o := newOrigin(t)
+	body := []byte("paper-1.21.4-232.jar contents")
+	src := o.put("/paper.jar", body)
+	_, h := newCache(t, o)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	o.mu.Lock()
+	o.gate = gate
+	o.mu.Unlock()
+
+	interruptedFetch(t, o, h, "/paper.jar", sha256Of(body))
+	retried := make(chan *httptest.ResponseRecorder, 1)
+	go func() { retried <- fetchVia(h, src, software.SHA256, sha256Of(body)) }()
+	time.Sleep(100 * time.Millisecond)
+	release()
+
+	if w := <-retried; w.Code != http.StatusOK || w.Body.String() != string(body) {
+		t.Fatalf("retry = %d %q, want the file", w.Code, w.Body.String())
+	}
+	if n := o.count("/paper.jar"); n != 1 {
+		t.Errorf("upstream served the file %d times, want the first download to continue", n)
+	}
+}
+
+func TestAbandonedDownloadsFreeTheirSlots(t *testing.T) {
+	o := newOrigin(t)
+	gate := make(chan struct{})
+	// Opens after the cache directory is removed, so no held download writes into it meanwhile.
+	t.Cleanup(func() { close(gate) })
+	c, h := newCache(t, o)
+	c.AbandonAfter = 50 * time.Millisecond
+	c.SlotWait = 5 * time.Second
+	c.MaxPerSource = DefaultParallel + 1
+	o.mu.Lock()
+	o.gate = gate
+	o.mu.Unlock()
+
+	for i := range DefaultParallel {
+		path := fmt.Sprintf("/abandoned-%d.jar", i)
+		o.put(path, []byte(path))
+		interruptedFetch(t, o, h, path, sha256Of([]byte(path)))
+	}
+	o.mu.Lock()
+	o.gate = nil
+	o.mu.Unlock()
+
+	body := []byte("wanted")
+	if w := fetchVia(h, o.put("/wanted.jar", body), software.SHA256, sha256Of(body)); w.Code != http.StatusOK {
+		t.Fatalf("download after %d abandoned ones = %d %s, want 200", DefaultParallel, w.Code, w.Body.String())
 	}
 }
 

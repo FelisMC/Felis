@@ -39,24 +39,33 @@ func NewFelisRepo(repoURL string) (FelisRepo, error) {
 	return FelisRepo{github: newGitHub(), repo: repo}, nil
 }
 
-// Head returns the full lowercase SHA of the newest commit on branch.
-func (r FelisRepo) Head(ctx context.Context, branch string) (string, error) {
-	resp, err := r.github.get(ctx, "/repos/"+r.repo+"/commits/"+url.PathEscape(branch), "application/vnd.github+json")
+// publishedSnapshotQuery selects the newest successful publish of main; containers.yml pushes the images and the chart.
+const publishedSnapshotQuery = "/actions/workflows/containers.yml/runs?branch=main&event=push&status=success&per_page=1"
+
+// PublishedSnapshot returns the full lowercase SHA of the newest commit on main whose images and chart are published.
+func (r FelisRepo) PublishedSnapshot(ctx context.Context) (string, error) {
+	resp, err := r.github.get(ctx, "/repos/"+r.repo+publishedSnapshotQuery, "application/vnd.github+json")
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("github: read the newest commit on %q: HTTP %d", branch, resp.StatusCode)
+		return "", fmt.Errorf("github: read the newest published snapshot: HTTP %d", resp.StatusCode)
 	}
-	var commit struct {
-		SHA string `json:"sha"`
+	var published struct {
+		Runs []struct {
+			SHA string `json:"head_sha"`
+		} `json:"workflow_runs"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&commit); err != nil {
-		return "", fmt.Errorf("github: decode commit: %w", err)
+	if err := json.NewDecoder(resp.Body).Decode(&published); err != nil {
+		return "", fmt.Errorf("github: decode workflow runs: %w", err)
 	}
-	if _, err := hex.DecodeString(commit.SHA); err != nil || len(commit.SHA) != 40 {
-		return "", fmt.Errorf("github: %q did not resolve to a full commit SHA", branch)
+	if len(published.Runs) == 0 {
+		return "", fmt.Errorf("github: %s has no published snapshot", r.repo)
 	}
-	return strings.ToLower(commit.SHA), nil
+	sha := published.Runs[0].SHA
+	if _, err := hex.DecodeString(sha); err != nil || len(sha) != 40 {
+		return "", fmt.Errorf("github: the newest published snapshot has no full commit SHA")
+	}
+	return strings.ToLower(sha), nil
 }

@@ -71,14 +71,24 @@ func NewS3ContextStore(cfg S3StoreConfig) (*S3ContextStore, error) {
 		return nil, fmt.Errorf("submit: s3 endpoint: %w", err)
 	}
 	client, err := minio.New(host, &minio.Options{
-		Creds:  credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
-		Secure: secure,
-		Region: cfg.Region,
+		Creds:        credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+		Secure:       secure,
+		Region:       cfg.Region,
+		BucketLookup: bucketLookup(host),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("submit: s3 client: %w", err)
 	}
 	return &S3ContextStore{client: minioStoreClient{client}, bucket: bucket, prefix: prefix}, nil
+}
+
+// bucketLookup puts the bucket name in the host for Tencent Cloud COS, which refuses it in the path.
+func bucketLookup(host string) minio.BucketLookupType {
+	name, _, _ := strings.Cut(host, ":")
+	if strings.HasSuffix(name, ".myqcloud.com") {
+		return minio.BucketLookupDNS
+	}
+	return minio.BucketLookupAuto
 }
 
 func CheckS3Access(ctx context.Context, cfg S3StoreConfig) error {
@@ -112,7 +122,7 @@ func (s *S3ContextStore) checkAccess(ctx context.Context) error {
 func (s *S3ContextStore) accessError(action string, err error) error {
 	switch minio.ToErrorResponse(err).Code {
 	case "NoSuchBucket":
-		return fmt.Errorf("submit: bucket %q not found", s.bucket)
+		return fmt.Errorf("submit: bucket %q not found: %w", s.bucket, err)
 	case "AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId":
 		return fmt.Errorf("submit: the s3 credentials cannot %s bucket %q: %w", action, s.bucket, err)
 	default:

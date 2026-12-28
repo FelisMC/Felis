@@ -47,10 +47,10 @@ func (c Config) ToolRefs() []string {
 
 // Mirror digest-pinned Java runtimes alongside tools; protect mirror repositories from pruning.
 var RuntimeImages = []Tool{
-	{Name: "runtime-java8", Source: "docker.io/library/eclipse-temurin:8-jre@sha256:cba57bb506447fab0e462a01b9ef71b511a0c5cd182c5b05834702daa23cebff", Mirror: "mirror/eclipse-temurin:8-jre"},
-	{Name: "runtime-java17", Source: "docker.io/library/eclipse-temurin:17-jre@sha256:7b3f930567d8ba7b2abb76dda6a57a4ee8d626e561358e59913dd10a86284acf", Mirror: "mirror/eclipse-temurin:17-jre"},
-	{Name: "runtime-java21", Source: "docker.io/library/eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b", Mirror: "mirror/eclipse-temurin:21-jre"},
 	{Name: "runtime-java25", Source: "docker.io/library/eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a", Mirror: "mirror/eclipse-temurin:25-jre"},
+	{Name: "runtime-java21", Source: "docker.io/library/eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b", Mirror: "mirror/eclipse-temurin:21-jre"},
+	{Name: "runtime-java17", Source: "docker.io/library/eclipse-temurin:17-jre@sha256:7b3f930567d8ba7b2abb76dda6a57a4ee8d626e561358e59913dd10a86284acf", Mirror: "mirror/eclipse-temurin:17-jre"},
+	{Name: "runtime-java8", Source: "docker.io/library/eclipse-temurin:8-jre@sha256:cba57bb506447fab0e462a01b9ef71b511a0c5cd182c5b05834702daa23cebff", Mirror: "mirror/eclipse-temurin:8-jre"},
 }
 
 // RuntimeImageRef is the platform registry reference of the runtime image for a Java major version, or "" if none.

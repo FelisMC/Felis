@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -101,7 +102,7 @@ type NotFoundError struct{ What string }
 
 func (e *NotFoundError) Error() string { return "software: " + e.What + " not found" }
 
-// get shares concurrent requests for the same URL and serves fresh cached responses.
+// get shares concurrent requests for the same URL and serves cached responses while they are fresh or the upstream fails.
 func (r *Resolver) get(ctx context.Context, url string) ([]byte, error) {
 	r.mu.Lock()
 	if r.CacheTTL > 0 {
@@ -136,6 +137,12 @@ func (r *Resolver) get(ctx context.Context, url string) ([]byte, error) {
 			r.cache = map[string]cachedBody{}
 		}
 		r.cache[url] = cachedBody{body: call.body, at: time.Now()}
+	}
+	var upstream *UpstreamError
+	if stale, ok := r.cache[url]; ok && errors.As(call.err, &upstream) {
+		// The expired copy is served for another minute before the next attempt.
+		r.cache[url] = cachedBody{body: stale.body, at: time.Now().Add(time.Minute - r.CacheTTL)}
+		call.body, call.err = stale.body, nil
 	}
 	r.mu.Unlock()
 	close(call.done)

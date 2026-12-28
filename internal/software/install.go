@@ -218,7 +218,11 @@ func (in *Installer) ensure(ctx context.Context, f File) error {
 	if f.Content != "" {
 		return os.WriteFile(dest, []byte(f.Content), 0o644)
 	}
-	in.logf("felis install-server: fetching %s", f.Path)
+	size := ""
+	if f.Size >= 1<<20 {
+		size = fmt.Sprintf(" (%d MB)", f.Size>>20)
+	}
+	in.logf("felis install-server: fetching %s%s", f.Path, size)
 	if err := in.Fetch.Fetch(ctx, f, dest); err != nil {
 		return fmt.Errorf("software: fetch %s: %w", f.Path, err)
 	}
