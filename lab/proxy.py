@@ -20,20 +20,28 @@ def relay(a, b):
             (b if one is a else a).sendall(data)
 
 
+def request(client):
+    head = b""
+    while b"\r\n\r\n" not in head and len(head) < 65536:
+        data = client.recv(4096)
+        if not data:
+            return None
+        head += data
+    lines = head.decode("latin-1").split("\r\n")
+    method, target = lines[0].split()[:2]
+    return method, target, {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+
+
 def serve(client):
     with client:
-        head = b""
-        while b"\r\n\r\n" not in head and len(head) < 65536:
-            data = client.recv(4096)
-            if not data:
-                return
-            head += data
-        lines = head.decode("latin-1").split("\r\n")
-        method, target = lines[0].split()[:2]
-        headers = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
-        if key and headers.get("proxy-authorization") != key:
+        while asked := request(client):
+            method, target, headers = asked
+            if not key or headers.get("proxy-authorization") == key:
+                break
             log.write(f"DENIED {target}\n")
-            return client.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic\r\nContent-Length: 0\r\n\r\n")
+            client.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"lab\"\r\nContent-Length: 0\r\n\r\n")
+        else:
+            return
         if method != "CONNECT":
             log.write(f"REFUSED {method} {target}\n")
             return client.sendall(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")

@@ -32,6 +32,8 @@ copy_uses() { [ "$(root "$h" 'k3s kubectl -n felis get secret felis-build-tools-
 started_at() { root "$h" 'systemctl show -p ActiveEnterTimestampMonotonic k3s'; }
 game_pod() { root "$h" 'k3s kubectl -n minecraft get pod alpha-0 -o jsonpath="{.metadata.uid} {.status.containerStatuses[*].restartCount}"'; }
 asked_for() { sort "$OUT/$1" | uniq -c; grep -qx "$2" "$OUT/$1"; }
+# answered LOG: every host that was first asked without the password was then reached with it.
+answered() { ! sed -n 's/^DENIED \(.*\):[0-9]*$/\1/p' "$OUT/$1" | sort -u | grep -vxF -f <(grep -v ' ' "$OUT/$1"); }
 
 machine "$h" "$1" 11 8192 4 60G
 prepare_host "$h"
@@ -58,7 +60,7 @@ check "only root reads the file with the password" private_file
 check "k3s reaches private networks and itself directly" direct_kept
 check "the copy of the Java runtimes gets the proxy" copy_uses "$first"
 check "the images came through the proxy" asked_for proxy-first.log registry-1.docker.io
-check "nothing was asked without the password" refused grep DENIED "$OUT/proxy-first.log"
+check "every host was reached with the password" answered proxy-first.log
 check "the panel answers" panel_up 300
 check "all pods healthy" settled "$h" 420
 check "first run" first_run install-1

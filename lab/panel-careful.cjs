@@ -576,8 +576,9 @@ async function carefulSchedules(browser, desk) {
       await desk.see({ key: "schedules:deleted", vars });
       await label(second, box).fill("Too late");
       await save(second, box);
-      await second.see("schedules:conflict_gone", { within: box });
-      ok((await label(second, box).inputValue()) === "Too late", "the typed name is gone");
+      const fresh = await second.dialog("schedules:create_title");
+      await second.see("schedules:conflict_gone", { within: fresh });
+      ok((await label(second, fresh).inputValue()) === "Too late", "the typed name is gone");
       ok((await stored()) === "", `the deleted schedule is back as ${await stored()}`);
     });
   });
