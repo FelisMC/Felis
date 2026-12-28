@@ -19,7 +19,6 @@ interface ServerResourcesFieldsProps {
   memory: string;
   storage: string;
   autostartPolicy: AutostartPolicy;
-  teamMode: boolean;
   memoryLeft: number;
   storageLeft: number;
   freeBytes: number | null;
@@ -67,7 +66,6 @@ export function ServerResourcesFields({
   memory,
   storage,
   autostartPolicy,
-  teamMode,
   memoryLeft,
   storageLeft,
   freeBytes,
@@ -81,7 +79,7 @@ export function ServerResourcesFields({
   onPolicyChange,
 }: ServerResourcesFieldsProps) {
   const { t } = useTranslation("servers");
-  const policies = policyOptions(t, teamMode);
+  const policies = policyOptions(t);
 
   function memoryHintText(): string {
     if (memoryIssue === "invalid") return t("create_server_memory_invalid");
@@ -137,7 +135,7 @@ export function ServerResourcesFields({
       <div className="grid gap-2">
         <Label htmlFor="create-server-policy">{t("create_server_policy")}</Label>
         <Select value={autostartPolicy} onValueChange={(v) => onPolicyChange(v as AutostartPolicy)}>
-          <SelectTrigger id="create-server-policy">
+          <SelectTrigger id="create-server-policy" aria-describedby="create-server-policy-hint">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -148,6 +146,12 @@ export function ServerResourcesFields({
             ))}
           </SelectContent>
         </Select>
+        <p id="create-server-policy-hint" className="text-xs text-muted-foreground">
+          {t(autostartPolicy === "ownerOnly" ? "create_server_policy_hint_owner" : "create_server_policy_hint")}
+          {autostartPolicy === "allowlist" && (
+            <span className="mt-1 block">{t("create_server_policy_hint_allowlist")}</span>
+          )}
+        </p>
       </div>
     </>
   );

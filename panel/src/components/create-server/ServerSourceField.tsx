@@ -40,8 +40,9 @@ export function ServerSourceField({
   onImageChange,
   onRetryImages,
 }: ServerSourceFieldProps) {
-  const { t } = useTranslation("servers");
+  const { t, i18n } = useTranslation("servers");
   const useSoftware = !canUseImages || source === "software";
+  const modpackSteps = `https://docs.felismc.com${i18n.language.startsWith("zh") ? "" : "/en"}/guide/plugins#modpacks`;
 
   function imagePlaceholder(): string {
     if (imagesLoading) return t("create_server_image_loading");
@@ -64,14 +65,23 @@ export function ServerSourceField({
       )}
 
       {useSoftware ? (
-        <SoftwarePicker
-          idPrefix="cs-sw"
-          value={software}
-          onChange={onSoftwareChange}
-          disabled={disabled}
-          jarFile={jarFile}
-          onJarFile={onJarFileChange}
-        />
+        <>
+          <SoftwarePicker
+            idPrefix="cs-sw"
+            value={software}
+            onChange={onSoftwareChange}
+            disabled={disabled}
+            jarFile={jarFile}
+            onJarFile={onJarFileChange}
+            recommended="paper"
+          />
+          <p className="text-xs text-muted-foreground">
+            {t("create_server_modpack_hint")}{" "}
+            <a href={modpackSteps} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline">
+              {t("create_server_modpack_link")}
+            </a>
+          </p>
+        </>
       ) : (
         <div className="grid gap-2">
           <Label htmlFor="create-server-image">{t("create_server_image")}</Label>

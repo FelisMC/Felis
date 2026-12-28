@@ -173,7 +173,7 @@ export function computeResourceState({
   );
   const freeBytes = free.length === 0 ? null : Math.max(...free.map((n) => n.bytes));
   const freeMB = freeBytes === null ? Infinity : freeBytes / 2 ** 20;
-  const roomGiB = Math.min(freeMB, memoryLeft) / 1024;
+  const roomGiB = Math.min(freeMB, memoryLeft, selfQuota?.suggestedMemoryMb ?? Infinity) / 1024;
   const defaultMemory = Math.max(
     1,
     Math.min(MEMORY_DEFAULT_GIB, Math.floor(roomGiB / MEMORY_STEP_GIB) * MEMORY_STEP_GIB),
@@ -241,14 +241,20 @@ export function resolveOwnerId(
   return owner === "me" ? selfUserId : otherUserId;
 }
 
+/** formatUsedGiB shows a usage in MB and its cap, when there is one, in GiB with at most one decimal. */
+function formatUsedGiB(usedMB: number, limitMB: number | null | undefined): string {
+  const gib = (mb: number) => String(Math.round((mb / 1024) * 10) / 10);
+  return limitMB == null ? `${gib(usedMB)} GiB` : `${gib(usedMB)} / ${gib(limitMB)} GiB`;
+}
+
 export function formatSelfQuotaSummary(
   limits: NonNullable<ServerQuota["limits"]>,
   quotaUsage: ServerQuota["usage"],
-): { servers: string | number; memory: string; cpu?: string } {
+): { servers: string | number; memory: string; storage: string; cpu?: string } {
   return {
     servers: limits.max_servers != null ? `${quotaUsage.servers} / ${limits.max_servers}` : quotaUsage.servers,
-    memory:
-      limits.max_memory_mb != null ? `${quotaUsage.memory_mb} / ${limits.max_memory_mb} MB` : `${quotaUsage.memory_mb} MB`,
+    memory: formatUsedGiB(quotaUsage.memory_mb, limits.max_memory_mb),
+    storage: formatUsedGiB(quotaUsage.storage_mb, limits.max_storage_gb == null ? null : limits.max_storage_gb * 1024),
     ...(limits.max_cpu_milli != null && {
       cpu: `${formatCores(quotaUsage.cpu_milli)} / ${formatCores(limits.max_cpu_milli)}`,
     }),

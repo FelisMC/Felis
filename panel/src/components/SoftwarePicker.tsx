@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { RetryNote } from "@/components/RetryNote";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -18,6 +19,7 @@ import {
   SOFTWARE_TYPES,
   type SoftwareChoice,
   WITH_BUILDS,
+  forgeClientsBlocked,
 } from "@/components/software.utils";
 
 interface Props {
@@ -30,9 +32,13 @@ interface Props {
   onJarFile?: (file: File | null) => void;
   /** The server whose files are listed for a jar already there. */
   jarServer?: string;
+  /** The type marked as the usual choice. */
+  recommended?: SoftwareType;
 }
 
-export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, jarFile = null, onJarFile, jarServer }: Props) {
+export function SoftwarePicker({
+  value, onChange, idPrefix, disabled = false, jarFile = null, onJarFile, jarServer, recommended,
+}: Props) {
   const { t } = useTranslation("servers");
   const [unstable, setUnstable] = useState(false);
   const type = value.type;
@@ -86,6 +92,8 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
         <div role="radiogroup" aria-labelledby={`${idPrefix}-type-label`} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {SOFTWARE_TYPES.map((st) => {
             const checked = type === st;
+            const describedBy = [`${idPrefix}-type-${st}-desc`];
+            if (recommended === st) describedBy.unshift(`${idPrefix}-type-recommended`);
             return (
               <button
                 key={st}
@@ -93,7 +101,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
                 role="radio"
                 aria-checked={checked}
                 aria-labelledby={`${idPrefix}-type-${st}`}
-                aria-describedby={`${idPrefix}-type-${st}-desc`}
+                aria-describedby={describedBy.join(" ")}
                 disabled={disabled}
                 onClick={() => pickType(st)}
                 className={cn(
@@ -102,7 +110,10 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
                   checked ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border hover:border-primary/40 hover:bg-accent",
                 )}
               >
-                <span id={`${idPrefix}-type-${st}`} className="text-sm font-medium">{t(`software_type_${st}`)}</span>
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span id={`${idPrefix}-type-${st}`} className="text-sm font-medium">{t(`software_type_${st}`)}</span>
+                  {recommended === st && <Badge id={`${idPrefix}-type-recommended`} className="py-0">{t("software_type_recommended")}</Badge>}
+                </span>
                 <span id={`${idPrefix}-type-${st}-desc`} className="text-[11px] leading-snug text-muted-foreground">{t(`software_type_${st}_desc`)}</span>
               </button>
             );
@@ -196,6 +207,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
               ))}
             </SelectContent>
           </Select>
+          {type === "custom" && <p className="text-xs text-muted-foreground">{t("software_java_custom_hint")}</p>}
           {info && (
             <p className={cn("text-xs", info.java ? "text-muted-foreground" : "text-destructive")}>
               {t(info.java ? "software_java_requirement" : "software_java_unavailable", { version: info.requiredJava })}
@@ -204,6 +216,12 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
         </div>
       )}
 
+      {forgeClientsBlocked(type, value.minecraftVersion) && (
+        <p role="note" className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+          {t("software_forge_modded_clients")}
+        </p>
+      )}
       {versioned && info && (
         info.forwarding === "velocity" ? (
           <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
@@ -213,7 +231,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
         ) : (
           <p role="note" className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
             <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-            {t("software_forwarding_none")}
+            {t(type === "vanilla" ? "software_forwarding_none_vanilla" : "software_forwarding_none")}
           </p>
         )
       )}

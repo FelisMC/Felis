@@ -76,6 +76,7 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
 
   const replaces = !!file && jars.some((j) => j.name === path);
   const pathInvalid = (!!path || !!file) && !jarPathValid(path.trim());
+  const installer = /installer/i.test(file?.name ?? path.split("/").at(-1) ?? "");
 
   function renderExistingJars() {
     if (listing.loading && !listing.data) {
@@ -240,6 +241,8 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
       {mode === "path" && (
         <JarPath idPrefix={idPrefix} path={path} onPath={onPath} invalid={pathInvalid} disabled={disabled} hint={t("software_jar_path_hint")} />
       )}
+
+      {installer && <p role="note" className="text-xs text-amber-700 dark:text-amber-300">{t("software_jar_installer")}</p>}
 
       <p className="text-xs text-muted-foreground">{t("software_identity_none_custom")}</p>
     </div>

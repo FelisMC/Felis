@@ -299,7 +299,7 @@ export function CreateServerDialog({ cfg, onOutcomeUnknown, onOpenChange, self, 
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
+        className="sm:max-w-2xl"
         onEscapeKeyDown={(e) => { if (submitting) e.preventDefault(); }}
       >
         <DialogHeader>
@@ -378,7 +378,6 @@ export function CreateServerDialog({ cfg, onOutcomeUnknown, onOpenChange, self, 
             memory={resources.memory}
             storage={form.storage}
             autostartPolicy={form.autostartPolicy}
-            teamMode={teamMode}
             memoryLeft={resources.memoryLeft}
             storageLeft={resources.storageLeft}
             freeBytes={resources.freeBytes}
