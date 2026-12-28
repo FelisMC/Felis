@@ -193,6 +193,7 @@ func message(from, to, code string, now time.Time) []byte {
 	b.WriteString("\r\n")
 	b.WriteString("    " + code + "\r\n")
 	b.WriteString("\r\n")
+	b.WriteString("The code is valid for 10 minutes. / 验证码 10 分钟内有效。\r\n")
 	b.WriteString("If you didn't request this, ignore this message. / 若非本人操作，请忽略此邮件。\r\n")
 	return []byte(b.String())
 }

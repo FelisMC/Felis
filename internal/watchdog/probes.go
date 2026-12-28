@@ -279,8 +279,8 @@ func serverFinding(ms *v1alpha1.MinecraftServer, ns string) *Finding {
 		}
 		if role == naming.SystemLoginServer {
 			f.Severity = Critical
-			f.Summary = fmt.Sprintf("登录门 %s 处于 %s（应为 Running），玩家无法进服%s", ms.Name, phase, why)
-			f.SummaryEN = fmt.Sprintf("login gate %s is %s, not Running: players cannot join%s", ms.Name, phase, why)
+			f.Summary = fmt.Sprintf("登录空间 %s 处于 %s（应为 Running），玩家无法进服%s", ms.Name, phase, why)
+			f.SummaryEN = fmt.Sprintf("login space %s is %s, not Running: players cannot join%s", ms.Name, phase, why)
 		}
 		return f
 	}
@@ -291,7 +291,8 @@ func serverFinding(ms *v1alpha1.MinecraftServer, ns string) *Finding {
 		Key: "server-failed/" + ms.Name, Severity: Warning, For: failedServerFor,
 		Summary:   fmt.Sprintf("服务器 %s 启动失败（Failed）%s", ms.Name, why),
 		SummaryEN: fmt.Sprintf("server %s is Failed%s", ms.Name, why),
-		Hint:      fmt.Sprintf("sudo k3s kubectl -n %s describe minecraftserver %s; https://docs.felismc.com/en/operations/troubleshooting#server-failed", ns, ms.Name),
+		HintZH:    "在面板中打开该服务器的「控制台」，查看日志并排除原因后选择「重试启动」；https://docs.felismc.com/operations/troubleshooting#server-failed",
+		Hint:      "open the server's Console in the panel, read its log, fix the cause, then select Retry start; https://docs.felismc.com/en/operations/troubleshooting#server-failed",
 	}
 }
 
@@ -462,15 +463,32 @@ func nodeFindings(n *corev1.Node) (out []Finding, unknown []string) {
 		case pressure && c.Status == corev1.ConditionUnknown:
 			unknown = append(unknown, "node/"+n.Name+"/"+string(c.Type))
 		case pressure && c.Status == corev1.ConditionTrue:
-			out = append(out, Finding{
-				Key: "node/" + n.Name + "/" + string(c.Type), Severity: Critical, For: nodePressureFor,
-				Summary:   fmt.Sprintf("节点 %s 报告 %s，kubelet 正在驱逐 Pod", n.Name, c.Type),
-				SummaryEN: fmt.Sprintf("node %s reports %s: the kubelet is evicting pods", n.Name, c.Type),
-				Hint:      "https://docs.felismc.com/en/operations/storage#disk-full",
-			})
+			out = append(out, pressureFinding(n.Name, c.Type))
 		}
 	}
 	return out, unknown
+}
+
+func pressureFinding(node string, kind corev1.NodeConditionType) Finding {
+	f := Finding{Key: "node/" + node + "/" + string(kind), Severity: Critical, For: nodePressureFor}
+	switch kind {
+	case corev1.NodeMemoryPressure:
+		f.Summary = fmt.Sprintf("节点 %s 内存不足，系统可能终止部分服务器（%s）", node, kind)
+		f.SummaryEN = fmt.Sprintf("node %s is short of memory and may end some servers (%s)", node, kind)
+		f.HintZH = "请停止空闲的服务器，或降低服务器的内存配置（https://docs.felismc.com/guide/server-problems#host-memory）"
+		f.Hint = "stop idle servers or lower their memory (https://docs.felismc.com/en/guide/server-problems#host-memory)"
+	case corev1.NodePIDPressure:
+		f.Summary = fmt.Sprintf("节点 %s 的进程数接近上限，系统可能终止部分服务器（%s）", node, kind)
+		f.SummaryEN = fmt.Sprintf("node %s is close to its process limit and may end some servers (%s)", node, kind)
+		f.HintZH = "请停止部分服务器，并检查该节点上进程数异常的其他程序"
+		f.Hint = "stop some servers and look for other programs on that node with unusually many processes"
+	default:
+		f.Summary = fmt.Sprintf("节点 %s 磁盘空间不足，系统可能终止部分服务器（%s）", node, kind)
+		f.SummaryEN = fmt.Sprintf("node %s is short of disk space and may end some servers (%s)", node, kind)
+		f.HintZH = "请释放磁盘空间（https://docs.felismc.com/operations/storage#disk-full）"
+		f.Hint = "free disk space (https://docs.felismc.com/en/operations/storage#disk-full)"
+	}
+	return f
 }
 
 // k3sUnit is the systemd unit k3s runs under on n.
@@ -565,7 +583,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	if err != nil {
 		return &Finding{
 			Key: "offsite", Severity: Warning, For: backupFor,
-			Summary:   fmt.Sprintf("无法读取异地备份状态 %s", statusFile),
+			Summary:   fmt.Sprintf("无法读取异地副本状态 %s", statusFile),
 			SummaryEN: fmt.Sprintf("cannot read the off-site copy status %s: %v", statusFile, err),
 			Hint:      hint,
 			HintZH:    hintZH,
@@ -574,7 +592,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	if st != nil && st.KeyMismatch {
 		return &Finding{
 			Key: "offsite", Severity: Warning, For: backupFor,
-			Summary:   "异地备份已停止：桶里的对象是用另一把密钥加密的，本机不往桶里写入也不清理任何对象（" + st.LastError + "）",
+			Summary:   "异地副本已停止：桶里的对象是用另一把密钥加密的，本机不往桶里写入也不清理任何对象（" + st.LastError + "）",
 			SummaryEN: "the off-site copy has stopped: the bucket's objects are sealed with another key, and this host writes and prunes nothing there (" + st.LastError + ")",
 			Hint:      "check the key on the Web panel's off-site copy card, then enter the key the bucket was written with (https://docs.felismc.com/en/operations/offsite#offsite-key)",
 			HintZH:    "在面板的异地副本卡片中检查密钥，并填写写入该存储桶时使用的密钥（https://docs.felismc.com/operations/offsite#offsite-key）",
@@ -583,7 +601,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	if st != nil && st.Displaced && st.Writer != nil {
 		return &Finding{
 			Key: "offsite", Severity: Warning, For: backupFor,
-			Summary:   fmt.Sprintf("异地备份已停止：主机 %s（id %s）接管了异地备份桶，本机不再往桶里写入", st.Writer.Host, st.Writer.HostID),
+			Summary:   fmt.Sprintf("异地副本已停止：主机 %s（id %s）接管了异地副本的存储桶，本机不再往桶里写入", st.Writer.Host, st.Writer.HostID),
 			SummaryEN: fmt.Sprintf("the off-site copy has stopped: %s took the bucket over, and this host copies nothing there any more", st.Writer),
 			Hint:      "if that host is a rehearsal machine, take the bucket back on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/offsite#take-over)",
 			HintZH:    "该主机仅用于演练时，请在面板的异地副本卡片中重新接管存储桶（https://docs.felismc.com/operations/offsite#take-over）",
@@ -598,7 +616,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 		}
 		return &Finding{
 			Key: "offsite", Severity: Warning, For: backupFor,
-			Summary:   "本机是从另一台主机的备份建起来的，不往异地备份桶写入：" + who,
+			Summary:   "本机是从另一台主机的备份建起来的，不往异地副本的存储桶写入：" + who,
 			SummaryEN: "this host was built from another host's backup and copies nothing into the off-site bucket: " + whoEN,
 			Hint:      "once this host replaces that one for good, take the bucket over on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/offsite#take-over)",
 			HintZH:    "本机正式取代该主机后，请在面板的异地副本卡片中接管存储桶（https://docs.felismc.com/operations/offsite#take-over）",
@@ -610,7 +628,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	}
 	f := &Finding{
 		Key: "offsite", Severity: Warning, For: offsite.StaleAfter,
-		Summary:   "异地备份从未成功同步过，世界归档、数据库备份、用户镜像与上传的整合包只在本机",
+		Summary:   "异地副本从未成功同步过，世界归档、数据库备份、用户镜像与上传的整合包只在本机",
 		SummaryEN: "the off-site copy has never completed; world archives, database bundles, user images and uploaded modpacks exist on this machine only",
 		Hint:      hint,
 		HintZH:    hintZH,
@@ -618,12 +636,12 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	switch {
 	case ahead:
 		when := st.LastSuccess.UTC().Format("2006-01-02 15:04 UTC")
-		f.Summary = fmt.Sprintf("异地备份上次成功同步的时间记录为 %s，晚于当前系统时间，此后没有新的成功同步", when)
+		f.Summary = fmt.Sprintf("异地副本上次成功同步的时间记录为 %s，晚于当前系统时间，此后没有新的成功同步", when)
 		f.SummaryEN = fmt.Sprintf("the last completed off-site copy is dated %s, ahead of the clock, and none has completed since", when)
 	case st != nil && !st.LastSuccess.IsZero():
 		age := roundHours(now.Sub(st.LastSuccess))
 		f.For = backupFor
-		f.Summary = fmt.Sprintf("异地备份已有 %s 没有成功同步", age)
+		f.Summary = fmt.Sprintf("异地副本已有 %s 没有成功同步", age)
 		f.SummaryEN = fmt.Sprintf("the off-site copy last completed %s ago", age)
 	}
 	if st != nil && st.LastError != "" {
@@ -797,8 +815,8 @@ func diskSpaceFinding(d DiskUsage) *Finding {
 	}
 	if free < diskCriticalRatio {
 		f.Severity, f.For = Critical, diskCriticalFor
-		f.Summary += "：若世界备份保存在该文件系统，则无法创建新的备份；低于 5% 时 kubelet 会驱逐游戏服务器"
-		f.SummaryEN += ": if the world backups are on this filesystem, new ones are refused; below 5% the kubelet evicts game servers"
+		f.Summary += "：若世界备份保存在该文件系统，则无法创建新的备份；低于 5% 时系统会停止游戏服务器以保护主机"
+		f.SummaryEN += ": if the world backups are on this filesystem, new ones are refused; below 5% the system stops game servers to protect the host"
 	}
 	return f
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -90,6 +91,13 @@ func (s *State) Open(now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// Settled returns the alerts that were mailed or have lasted their For.
+func (s *State) Settled(now time.Time) map[string]*Alert {
+	settled := maps.Clone(s.Alerts)
+	maps.DeleteFunc(settled, func(_ string, a *Alert) bool { return a.Notified.IsZero() && !a.due(now) })
+	return settled
 }
 
 func (a *Alert) due(now time.Time) bool { return now.Sub(a.FirstSeen) >= a.For }
@@ -232,6 +240,20 @@ func sortAlerts(l []Alert) {
 	})
 }
 
+const (
+	docsEN = "https://docs.felismc.com/en/"
+	docsZH = "https://docs.felismc.com/"
+)
+
+// mailHints gives a hint without a Chinese text a line that links to the Chinese documentation.
+func mailHints(f Finding) []string {
+	zh := f.HintZH
+	if zh == "" && strings.Contains(f.Hint, docsEN) {
+		zh = strings.ReplaceAll(f.Hint, docsEN, docsZH)
+	}
+	return []string{zh, f.Hint}
+}
+
 func (p Plan) Message(host string, now time.Time) (subject, body string) {
 	var parts, partsEN []string
 	if n := len(p.Firing) + len(p.Reminders); n > 0 {
@@ -262,7 +284,7 @@ func (p Plan) Message(host string, now time.Time) (subject, body string) {
 			if since {
 				fmt.Fprintf(&b, "    自 / since %s\r\n", a.FirstSeen.UTC().Format("2006-01-02 15:04 UTC"))
 			}
-			for _, hint := range []string{a.HintZH, a.Hint} {
+			for _, hint := range mailHints(a.Finding) {
 				if hint != "" {
 					fmt.Fprintf(&b, "    → %s\r\n", hint)
 				}
@@ -278,6 +300,8 @@ func (p Plan) Message(host string, now time.Time) (subject, body string) {
 			fmt.Fprintf(&b, "  [%s] %s / %s\r\n", a.Severity, a.Summary, a.SummaryEN)
 		}
 	}
+	b.WriteString("\r\n在面板「维护与备份」的「主机状态」中可以查看当前告警。\r\n" +
+		"Open alerts are listed under Host status on the panel's Maintenance & Backups page.\r\n")
 	logs := fmt.Sprintf("sudo k3s kubectl -n %s logs -l app.kubernetes.io/component=watchdog --tail 40", platform.ControlNamespace())
 	fmt.Fprintf(&b, "\r\n在主控上运行 `%s` 查看最近一次巡检的全部检查结果。\r\nRun `%s` on the controller for every check of the latest run.\r\n", logs, logs)
 	return subject, b.String()
