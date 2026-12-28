@@ -6,9 +6,11 @@ api=/api/v1/servers
 
 # prints WANT COMMAND... succeeds when the output has a line that matches the pattern.
 prints() {
-  local want="$1"
+  local want="$1" got
   shift
-  on "$h" "$@" 2>&1 | tee /dev/stderr | grep -qE -- "$want"
+  got="$(on "$h" "$@" 2>&1)"
+  printf '%s\n' "$got"
+  grep -qE -- "$want" <<< "$got"
 }
 
 registries() {
@@ -23,7 +25,7 @@ admin_works() { panel_up 300 && signed_in 180 && felis api main GET /api/v1/user
 runtime_copy() {
   local job
   job="$(on "$h" 'sudo felis mirror-build-tools -only runtime-java25' | tee /dev/stderr | sed -n 's|^job.batch/\(.*\) created$|\1|p')"
-  [ -n "$job" ] && prints . "sudo k3s kubectl -n felis logs -f job/$job"
+  [ -n "$job" ] && within 30 prints . "sudo k3s kubectl -n felis logs -f job/$job"
 }
 
 allow_database() {
@@ -96,7 +98,7 @@ check "everything is ready again" settled "$h" 420
 check "the server kept running" same_pod "$before"
 
 say "looking things up"
-check "the log of the runtime copy" prints . 'sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=build-tools --tail=50'
+check "the log of the runtime copy" within 60 prints . 'sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=build-tools --tail=50'
 check "copy a runtime again and follow its log" runtime_copy
 check "the state of a server" prints '^Name: +alpha$' 'sudo k3s kubectl -n minecraft describe minecraftserver alpha'
 check "the token for servers with mods" prints '^[A-Za-z0-9_-]{20,}$' "sudo k3s kubectl -n felis get secret felis-mod-token -o jsonpath='{.data.token}' | base64 -d"
@@ -118,7 +120,8 @@ check "administration is refused at the address" refused felis api main GET /api
 on "$h" "sudo felis domain set -yes $(ip_of "$h").nip.io"
 sleep 10
 check "administration works at the address again" admin_works
-check "the command names the new domain" prints "Checking against root $(ip_of "$h").nip.io," 'sudo felis domain check'
+sleep 45
+check "a minute later every part uses the new domain" on "$h" 'sudo felis domain check'
 
 say "fetching a world after k3s was removed"
 check "uninstall --remove-k3s --yes" uninstall_felis "$h" uninstall "--remove-k3s --yes"
@@ -128,7 +131,7 @@ check "install again" install_felis "$h" install-2
 check "the panel answers" panel_up 420
 check "first run" first_run install-2
 check "a server of the same version" felis mksrv alpha paper 26.3 2Gi
-check "upload the archive" python3 "$HERE/software.py" upload alpha alpha.tar.gz "$LAB/alpha.tar.gz"
+check "upload the archive" python3 "$HERE/software.py" upload_parts alpha alpha.tar.gz "$LAB/alpha.tar.gz"
 check "extract it" unpacked
 check "the files are back" felis expect alpha marker.txt "$MARKER"
 check "start it" awake alpha 600

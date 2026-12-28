@@ -266,6 +266,27 @@ def upload(name, path, file):
         sys.exit("the server stored something else")
 
 
+def upload_parts(name, path, file):
+    """Sends a file over the 64 MiB of one request the way the panel does."""
+    with open(file, "rb") as f:
+        data = f.read()
+    url = f"{base(name)}/files/uploads"
+    session = must("POST", f"{url}?path={urllib.parse.quote(path)}", {"size": len(data)}, patience=180)
+    size = session["part_max_bytes"]
+    for offset in range(0, len(data), size):
+        part = data[offset:offset + size]
+        digest = base64.b64encode(hashlib.sha256(part).digest()).decode()
+        must("PUT", f"{url}/{session['id']}?offset={offset}", part, {"Content-Type": "application/octet-stream", "Content-Digest": f"sha-256=:{digest}:"})
+    op = must("POST", f"{url}/{session['id']}/commit", {"overwrite": True}, patience=60)["op"]
+    end = time.time() + 180
+    while op["state"] == "running" and time.time() < end:
+        time.sleep(2)
+        op = next(o for o in must("GET", f"{base(name)}/files/ops")["ops"] if o["id"] == op["id"])
+    print(f"{len(data)} bytes", op)
+    if op["state"] != "succeeded":
+        sys.exit("the file did not land")
+
+
 def latest_log(name):
     print(read(name, "logs/latest.log").decode(errors="replace"))
 
@@ -1069,7 +1090,7 @@ def undo(name, player, kind, action, target, value="", world="", refusable=""):
 
 
 commands = {f.__name__: f for f in (
-    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, crashed_and_back, ended, folder, upload, latest_log, log_has, log_lacks, operators,
+    selftest, accounts, listen, policy, newest, unfinished, offers, build, make, switch, unconfirmed, up, running, down, stays_stopped, crashed_and_back, ended, folder, upload, upload_parts, latest_log, log_has, log_lacks, operators,
     backup, restore, run, typed, mark, marked, answers, protocol, listed, enter, refused, chat_key, bungeecord, identity, change, ban_needs_stop, ban_in_game,
     grant, visible, undo, entries)}
 if __name__ == "__main__":
