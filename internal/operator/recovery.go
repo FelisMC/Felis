@@ -133,6 +133,7 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 			r.event(server, corev1.EventTypeNormal, "ProcessExited", "the server process exited with code 0; stopping the server")
 			return true, r.stopFor(ctx, server, v1alpha1.StopExited)
 		case clean && end.restart && !end.hung:
+			r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventRestarted})
 			r.event(server, corev1.EventTypeNormal, "ProcessRestarted", "the server process ended itself to restart")
 			return false, r.patchStatus(ctx, server)
 		case end.hung:
@@ -142,7 +143,7 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 
 	if game != nil && game.LastTerminationState.Terminated != nil {
 		t := game.LastTerminationState.Terminated
-		crash.Reason, crash.ExitCode, crash.Message = cmp.Or(crash.Reason, t.Reason), t.ExitCode, t.Message
+		crash.Reason, crash.ExitCode, crash.Message = cmp.Or(crash.Reason, exitReason(t)), t.ExitCode, t.Message
 		if !t.FinishedAt.IsZero() {
 			crash.At = t.FinishedAt
 		}
@@ -154,37 +155,70 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	return false, r.patchStatus(ctx, server)
 }
 
-// ScratchFull reports whether the kubelet evicted a pod for the size of its files outside the volume.
-func ScratchFull(cs kubernetes.Interface) func(ctx context.Context, namespace, podUID string) (bool, error) {
-	return func(ctx context.Context, namespace, podUID string) (bool, error) {
+// javaOutOfMemoryExit is the exit code of -XX:+ExitOnOutOfMemoryError.
+const javaOutOfMemoryExit = 3
+
+// exitReason is the container's termination reason, or CrashHeapExhausted when Java ended itself for a full heap.
+func exitReason(t *corev1.ContainerStateTerminated) string {
+	heapFull := strings.Contains(t.Message, "java.lang.OutOfMemoryError: Java heap space") ||
+		strings.Contains(t.Message, "java.lang.OutOfMemoryError: GC overhead limit exceeded")
+	if t.ExitCode == javaOutOfMemoryExit && heapFull {
+		return v1alpha1.CrashHeapExhausted
+	}
+	return t.Reason
+}
+
+// EvictionReason tells why the kubelet evicted a pod: CrashScratchFull, ReasonNodeMemory, ReasonNodeDisk, or nothing for any other end.
+func EvictionReason(cs kubernetes.Interface) func(ctx context.Context, namespace, podUID string) (string, error) {
+	return func(ctx context.Context, namespace, podUID string) (string, error) {
 		evictions, err := cs.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
 			FieldSelector: fields.Set{"involvedObject.uid": podUID, "reason": "Evicted"}.String(),
 		})
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		return slices.ContainsFunc(evictions.Items, func(e corev1.Event) bool {
-			return strings.Contains(e.Message, "ephemeral storage limit") || strings.Contains(e.Message, "ephemeral local storage usage exceeds")
-		}), nil
+		for _, e := range evictions.Items {
+			if reason := evictionReason(e.Message); reason != "" {
+				return reason, nil
+			}
+		}
+		return "", nil
 	}
 }
 
-// observeEviction counts a server whose previous pod was evicted for the size of its files outside the volume as crashed.
+func evictionReason(message string) string {
+	switch {
+	case strings.Contains(message, "ephemeral storage limit"), strings.Contains(message, "ephemeral local storage usage exceeds"):
+		return v1alpha1.CrashScratchFull
+	case strings.Contains(message, "low on resource: memory"):
+		return v1alpha1.ReasonNodeMemory
+	case strings.Contains(message, "low on resource: ephemeral-storage"), strings.Contains(message, "low on resource: inodes"):
+		return v1alpha1.ReasonNodeDisk
+	}
+	return ""
+}
+
+// observeEviction records why the previous pod was evicted, and counts files outside the volume that grew too large as a crash.
 func (r *Reconciler) observeEviction(ctx context.Context, server *v1alpha1.MinecraftServer, prev v1alpha1.RunStatus) (stopping bool, err error) {
-	if r.ScratchFull == nil || prev.PodUID == "" || prev.PodUID == server.Status.Run.PodUID {
+	if r.EvictionReason == nil || prev.PodUID == "" || prev.PodUID == server.Status.Run.PodUID {
 		return false, nil
 	}
-	full, err := r.ScratchFull(ctx, server.Namespace, prev.PodUID)
+	reason, err := r.EvictionReason(ctx, server.Namespace, prev.PodUID)
 	if err != nil {
 		log.FromContext(ctx).Info("could not read why the previous pod ended", "error", err.Error())
 		return false, nil
 	}
-	if !full {
+	switch reason {
+	case "":
 		return false, nil
-	}
-	crash := v1alpha1.CrashRecord{At: r.now(), Reason: v1alpha1.CrashScratchFull}
-	if reason := r.noteCrash(server, crash, 1, "the server was evicted for the size of its files outside the volume"); reason != "" {
-		return true, r.stopFor(ctx, server, reason)
+	case v1alpha1.CrashScratchFull:
+		crash := v1alpha1.CrashRecord{At: r.now(), Reason: reason}
+		if stop := r.noteCrash(server, crash, 1, "the server was evicted for the size of its files outside the volume"); stop != "" {
+			return true, r.stopFor(ctx, server, stop)
+		}
+	default:
+		r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventEvicted, Reason: reason})
+		r.event(server, corev1.EventTypeWarning, v1alpha1.EventEvicted, "the host ran short of resources and evicted the server; starting it again")
 	}
 	return false, r.patchStatus(ctx, server)
 }
@@ -370,8 +404,11 @@ func (r *Reconciler) noteLifecycle(server *v1alpha1.MinecraftServer, prev stored
 		r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventHibernated})
 	case phase == v1alpha1.PhaseRunning && last != v1alpha1.EventStarted:
 		ev := v1alpha1.ServerEvent{Type: v1alpha1.EventStarted}
-		if last == v1alpha1.EventHibernated {
+		switch last {
+		case v1alpha1.EventHibernated:
 			ev.Reason = v1alpha1.ReasonWoke
+		case v1alpha1.EventRestarted:
+			ev.Reason = v1alpha1.ReasonRestarted
 		}
 		r.addEvent(server, ev)
 	case phase == v1alpha1.PhaseStopped && prev.phase != "" && last != v1alpha1.EventStopped:

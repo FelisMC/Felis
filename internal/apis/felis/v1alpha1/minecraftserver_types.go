@@ -461,6 +461,8 @@ const (
 	CrashUnresponsive = "Unresponsive"
 	// CrashScratchFull is the reason of a server that was ended for the size of its files outside the world volume.
 	CrashScratchFull = "ScratchFull"
+	// CrashHeapExhausted is the reason of a server whose Java ended itself because its heap was full.
+	CrashHeapExhausted = "HeapExhausted"
 )
 
 type CrashRecord struct {
@@ -479,6 +481,9 @@ const (
 	EventHostRestarted = "HostRestarted"
 	EventStartFailed   = "StartFailed"
 	EventHibernated    = "Hibernated"
+	EventRestarted     = "Restarted"
+	// EventEvicted is a server ended by a shortage on its host; the operator starts it again.
+	EventEvicted = "Evicted"
 )
 
 // Lifecycle event reasons of a hibernation that did not end in a resumed process.
@@ -486,6 +491,13 @@ const (
 	ReasonWoke            = "Woke"
 	ReasonWakeFailed      = "WakeFailed"
 	ReasonHibernationLost = "HibernationLost"
+)
+
+const (
+	// ReasonRestarted is the reason of a Started event that completes a restart.
+	ReasonRestarted  = "Restarted"
+	ReasonNodeMemory = "NodeMemory"
+	ReasonNodeDisk   = "NodeDisk"
 )
 
 const MaxServerEvents = 20

@@ -169,6 +169,7 @@ func (r *Reconciler) takeRestartRequest(ctx context.Context, server *v1alpha1.Mi
 		reason, message := "StartRetried", "start requested again after it failed; recreated the pod"
 		if explicit {
 			reason, message = "RestartRequested", "restart requested; recreated the pod"
+			r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventRestarted})
 		}
 		r.markStarting(server, reason, message)
 		if err := r.patchStatus(ctx, server); err != nil {
