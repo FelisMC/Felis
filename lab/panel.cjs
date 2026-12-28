@@ -728,20 +728,36 @@ async function wizard(browser) {
   const mode = () => desk.api("GET", "/api/v1/settings/features").then(({ json }) => json.mode);
   const titled = (id) => desk.page.getByRole("heading", { level: 2, name: desk.words.exact(`auth:setup_wizard_${id}`) });
   const next = async (id) => {
-    await desk.click("button", "auth:setup_wizard_next");
+    await desk.click("button", ["auth:setup_wizard_continue_optional", "auth:setup_wizard_next"]);
     await titled(id).waitFor({ timeout: 10000 });
   };
   const desk = await Desk.open(browser, { tag: "wizard" });
 
   const done = await section("setup wizard", async () => {
-    await need(desk, "the link the installer prints opens the setup wizard", async () => {
+    await need(desk, "the link the installer prints opens the setup wizard at the sign-in step", async () => {
       await desk.go(link.replace(BASE, ""), "auth:setup_title");
-      await titled("access").waitFor();
+      await titled("auth").waitFor();
       ok(!desk.page.url().includes("token"), "the one-time token stays in the address bar");
-      await fit(desk, "auth:setup_wizard_access");
+      await fit(desk, "auth:setup_wizard_auth");
     });
     await step(desk, "the wizard cannot be finished before the Owner can sign in again", async () => {
       ok(await desk.find("button", "auth:setup_wizard_finish").isDisabled(), "the finish button can be clicked");
+    });
+    await need(desk, "wizard, sign-in step: two different passwords are refused, a password makes the wizard finishable", async () => {
+      await desk.click("tab", "auth:setup_password_title", { loose: true });
+      await fit(desk, "auth:setup_wizard_auth");
+      await desk.field("auth:setup_password_input").fill(PASSWORD);
+      await desk.field("auth:setup_password_confirm").fill(`${PASSWORD}x`);
+      await desk.see("auth:setup_password_mismatch");
+      ok(await desk.find("button", "auth:setup_password_submit").isDisabled(), "two different passwords can be submitted");
+      await desk.field("auth:setup_password_confirm").fill(PASSWORD);
+      await desk.click("button", "auth:setup_password_submit");
+      await desk.see("auth:setup_password_enabled_desc");
+      await until(() => desk.find("button", "auth:setup_wizard_finish").isEnabled(), 10, "the finish button becoming available");
+    });
+    await need(desk, "wizard, access step", async () => {
+      await next("access");
+      await fit(desk, "auth:setup_wizard_access");
     });
     await need(desk, "wizard, storage step", async () => {
       await next("storage");
@@ -762,29 +778,18 @@ async function wizard(browser) {
     await need(desk, "wizard, mail step: leaving with unapplied input asks first and keeps the input", async () => {
       await next("mail");
       await fit(desk, "auth:setup_wizard_mail");
+      await desk.click("radio", "auth:setup_mail_enable_label", { loose: true });
       await desk.page.fill("#setup-mail-host", "mail.lab.example");
-      await desk.click("button", "auth:setup_wizard_next");
+      await fit(desk, "auth:setup_wizard_unsaved");
+      await desk.click("button", "auth:setup_wizard_prev");
       await desk.confirm("auth:setup_unapplied_title", "auth:setup_unapplied_back");
       ok((await desk.page.inputValue("#setup-mail-host")) === "mail.lab.example", "the typed mail server is gone");
       await desk.click("radio", "auth:setup_mail_skip_label", { loose: true });
-      await desk.see("auth:setup_mail_skipped_notice");
-    });
-    await need(desk, "wizard, sign-in step: two different passwords are refused, a password makes the wizard finishable", async () => {
-      await next("auth");
-      await desk.click("tab", "auth:setup_password_title", { loose: true });
-      await fit(desk, "auth:setup_wizard_auth");
-      await desk.field("auth:setup_password_input").fill(PASSWORD);
-      await desk.field("auth:setup_password_confirm").fill(`${PASSWORD}x`);
-      await desk.see("auth:setup_password_mismatch");
-      ok(await desk.find("button", "auth:setup_password_submit").isDisabled(), "two different passwords can be submitted");
-      await desk.field("auth:setup_password_confirm").fill(PASSWORD);
-      await desk.click("button", "auth:setup_password_submit");
-      await desk.see("auth:setup_password_enabled_desc");
-      await until(() => desk.find("button", "auth:setup_wizard_finish").isEnabled(), 10, "the finish button becoming available");
+      await desk.page.locator("#setup-mail-host").waitFor({ state: "hidden" });
     });
     await step(desk, "a reload keeps the wizard and the saved mode", async () => {
       await desk.page.reload({ waitUntil: "domcontentloaded" });
-      await titled("access").waitFor();
+      await titled("auth").waitFor();
       await desk.click("button", "auth:setup_wizard_mode");
       await titled("mode").waitFor();
       const community = desk.find("radio", "admin:features_mode_community", { loose: true });
@@ -792,14 +797,14 @@ async function wizard(browser) {
     });
     await step(desk, "every wizard step reads well in English at both widths", async () => {
       await desk.speak("en");
-      await titled("access").waitFor();
-      await fit(desk, "auth:setup_wizard_access");
-      for (const id of ["storage", "mode", "mail", "auth"]) {
+      await titled("auth").waitFor();
+      await fit(desk, "auth:setup_wizard_auth");
+      for (const id of ["access", "storage", "mode", "mail"]) {
         await next(id);
         await fit(desk, `auth:setup_wizard_${id}`);
       }
       await desk.speak("zh");
-      await titled("access").waitFor();
+      await titled("auth").waitFor();
     });
     await need(desk, "the last click opens the dashboard", async () => {
       await desk.click("button", "auth:setup_wizard_finish");
@@ -885,7 +890,7 @@ async function saveSettings(desk) {
 
 async function flowCreate(desk) {
   return section("create and start a server", async () => {
-    await need(desk, "Owner creates a Paper server by clicking and finds it in the list", async () => {
+    await need(desk, "Owner creates a Paper server by clicking and arrives at its page", async () => {
       await desk.go("/servers");
       await desk.click("button", "servers:create_server_btn");
       const box = await desk.dialog("servers:create_server_title");
@@ -898,12 +903,9 @@ async function flowCreate(desk) {
       await fit(desk, "servers:create_server_title");
       await desk.click("button", "servers:create_server_submit", { within: box, secs: 90 });
       await box.waitFor({ state: "hidden", timeout: 60000 });
-      await desk.see(/^Flow One$/);
-      await desk.page.locator(`a[href="/servers/${FLOW}"]`).filter({ visible: true }).first().click();
       await desk.arrive(`/servers/${FLOW}`);
     });
-    await need(desk, "a click on start brings the server up", async () => {
-      await power(desk, "wake");
+    await need(desk, "the new server starts by itself", async () => {
       await desk.see("servers:phase_running", { secs: 900 });
       await desk.reach(FLOW, "Running", 60);
       ok((await desk.api("PATCH", `/api/v1/servers/${FLOW}`, { idleStopSeconds: 0 })).status < 300, "the idle stop could not be switched off");
@@ -1306,10 +1308,12 @@ async function flowEnd(browser, desk) {
       await until(async () => /\d+\.\d+/.test(await box.locator("#cs-sw-version").innerText()), 90, "the dialog offering a Minecraft version");
       await box.locator("#create-server-memory").fill("1");
       await box.locator("#create-server-storage").fill("2");
+      await uma.field("servers:create_server_start", box).uncheck();
       await box.locator('label:has(a[href*="MinecraftEULA"]) input[type=checkbox]').check();
       await fit(uma, "servers:self_create_title");
       await uma.click("button", "servers:create_server_submit", { within: box, secs: 90 });
       await box.waitFor({ state: "hidden", timeout: 60000 });
+      await uma.arrive("/servers/uma-own");
       await uma.go("/servers", /^Uma Own$/);
     });
     const given = created && (await step(uma, "she gives it up by typing its name", () => retire(uma, "uma-own", "release")));

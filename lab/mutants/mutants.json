@@ -1,5 +1,23 @@
 [
   {
+    "name": "an automatic name lost to a simultaneous creation is tried again",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestSimultaneousCreationsGetDifferentAutomaticNames",
+    "file": "internal/api/selfservice.go",
+    "old": "case \"already_exists\", \"world_volume_exists\":\n\t\treturn true",
+    "new": "case \"world_volume_exists\":\n\t\treturn true"
+  },
+  {
+    "name": "an automatic name takes over a recorded server",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAutomaticNameLeavesARecordedServerToItsOwner",
+    "file": "internal/api/selfservice.go",
+    "old": "if _, used := recorded[name]; used {",
+    "new": "if _, used := recorded[name]; used && false {"
+  },
+  {
     "name": "half-restored world is archived as a normal backup",
     "kind": "go",
     "package": "cmd/felis",
