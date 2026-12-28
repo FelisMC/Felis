@@ -209,8 +209,8 @@ export function ServersPage() {
             >
               <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
             </Button>
-            {isAdmin && cfg && <CreateServerDialog cfg={cfg} onCreated={reload} />}
-            {selfCreate && cfg && <CreateServerDialog cfg={cfg} self={{ quota: selfCreate }} onCreated={reloadAll} />}
+            {isAdmin && cfg && <CreateServerDialog cfg={cfg} onOutcomeUnknown={reload} />}
+            {selfCreate && cfg && <CreateServerDialog cfg={cfg} self={{ quota: selfCreate }} onOutcomeUnknown={reloadAll} />}
           </div>
         }
       />

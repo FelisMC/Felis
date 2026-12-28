@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -125,5 +126,57 @@ func TestLostCreateAnswerKeepsTheOwnersServer(t *testing.T) {
 		if (err != nil) != (readErr != nil) {
 			t.Errorf("read error %v: create reported %v", readErr, err)
 		}
+	}
+}
+
+// rivalRepo lets another creation finish after the first one has checked its name and before it reserves it.
+type rivalRepo struct {
+	*fakeRepo
+	rival func()
+}
+
+func (r *rivalRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error) {
+	if rival := r.rival; rival != nil {
+		r.rival = nil
+		rival()
+	}
+	return r.fakeRepo.SeedOwnedServer(ctx, name, subdomain, userID, res)
+}
+
+func TestSimultaneousCreationsGetDifferentAutomaticNames(t *testing.T) {
+	repo := &rivalRepo{fakeRepo: newFakeRepo()}
+	repo.linked["u1"] = true
+	repo.settings[selfServiceQuotaKey] = []byte(`{"enabled":true}`)
+	a := newTestAPI(repo, newFakeCluster())
+	a.Software, a.RuntimeRegistry = struct{ SoftwareCatalog }{}, "registry.test:5000"
+	a.External = staticExternal{p: &Principal{UserID: "u1", Role: "user"}}
+	create := func() string {
+		w := do(a.ExternalHandler(), "POST", "/api/v1/me/servers",
+			`{"displayName":"生存服","software":{"type":"custom","jar":"server.jar"},"memory":"2Gi","storage":"10Gi","acceptEula":true}`, jsonHeader)
+		if w.Code != http.StatusCreated {
+			t.Errorf("creation answered %d: %s", w.Code, w.Body)
+		}
+		var created struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &created)
+		return created.Name
+	}
+
+	var rival string
+	repo.rival = func() { rival = create() }
+	if first := create(); rival != "server-1" || first != "server-2" {
+		t.Errorf("the creations were named %q and %q, want server-1 and server-2", rival, first)
+	}
+}
+
+func TestAutomaticNameLeavesARecordedServerToItsOwner(t *testing.T) {
+	repo := newFakeRepo()
+	repo.owners["server-1"] = ServerOwnership{OwnerID: "u2"}
+	a := newTestAPI(repo, newFakeCluster())
+
+	name, _, err := a.reserveServerName(t.Context(), "", "", func(string, string) error { return nil })
+	if err != nil || name != "server-2" {
+		t.Errorf("the new server was named %q (%v), want server-2: server-1 belongs to another account", name, err)
 	}
 }

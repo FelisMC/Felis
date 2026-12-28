@@ -34,7 +34,7 @@ Felis 是一个自托管的 Minecraft 服务器托管平台。一条安装命令
 
 ## 特性
 
-- **一条命令部署**：安装器在修改主机之前检查内存、磁盘、端口与网络，随后安装 k3s、数据库、控制面与游戏代理；设置向导引导选择面板访问方式与存储，并创建首位所有者。
+- **一条命令部署**：安装器先检查系统、端口与已有的软件，随后安装 k3s、数据库、控制面与游戏代理；在浏览器中打开设置链接，为所有者设置登录方式后即可使用，域名、存储与邮件等设置均为可选。
 - **按需启停**：玩家连接时自动唤醒目标服务器，启动期间在大厅等待，服务器就绪后自动传送；无人在线的服务器按设定时长休眠，释放内存。
 - **Web 控制面板**：在浏览器中管理控制台（RCON）、白名单、封禁、OP 与 LuckPerms 权限；文件管理支持分片上传、下载与导入世界；计划任务可定时执行命令、重启、启停或备份，并提前在游戏内提醒玩家。
 - **玩家接入**：所有玩家经由同一个 Velocity 游戏代理进入，支持 Mojang 正版与第三方 Yggdrasil 认证源；登录空间负责身份验证与账户关联，正式大厅提供服务器菜单，玩家进入策略可在面板中配置。
@@ -58,26 +58,27 @@ Felis 是一个自托管的 Minecraft 服务器托管平台。一条安装命令
 
 - 64 位 Linux 主机（`x86_64` 或 `aarch64`），使用 systemd，具有 root 权限；
 - 支持 CentOS Stream 9、RHEL 9、Rocky Linux 9、AlmaLinux 9、Fedora、Ubuntu、Debian 12、openSUSE 与 Arch Linux；参考平台为 CentOS Stream 9 与 Ubuntu 24.04 LTS；
-- 至少 2 vCPU、4 GB 内存（另加 2 GB 交换空间）与 40 GB 磁盘，可承载约 20 名同时在线玩家。
+- 至少 2 vCPU、4 GB 内存与 40 GB 磁盘，可承载约 20 名同时在线玩家；主机没有交换空间时，由安装器创建；
+- 在云服务商的安全组中放行 25565/tcp（游戏）与 30443/tcp（面板）。域名为可选项，没有域名时使用主机的 IP 地址。
 
 完整要求见[环境要求](https://docs.felismc.com/guide/requirements)。
 
 **安装**
 
-在主控主机执行（开发通道加 `--dev`，若同时接受 [Minecraft EULA](https://aka.ms/MinecraftEULA) 并启用大厅服务器则加 `--accept-eula`）：
+1. 在主机上执行安装命令：
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
-```
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
+   ```
 
-安装完成后会自动注册 `felis` 命令并打印一次性 Web `/setup` 链接，在浏览器中完成域名、访问方式（直连 / Cloudflare Tunnel / 反向代理）、邮件与存储配置。需要接入工作节点时，在节点主机安装运行环境后绑定主控：
+   附加 `--accept-eula` 表示同意 [Minecraft EULA](https://aka.ms/MinecraftEULA)，并在安装时启用正式大厅。未指定时大厅停用，可在面板中启用。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
-sudo felis node join
-```
+2. 安装完成后，终端的最后一行为设置链接，30 分钟内有效，只能使用一次。在浏览器中打开该链接，为所有者设置登录方式。域名、访问方式、存储与邮件等其余设置均为可选，也可以稍后在「平台设置」中修改。
+3. 在面板中创建服务器。服务器创建后随即启动，状态变为「运行中」后，在 Minecraft 中添加面板显示的地址并加入；未设置域名时，该地址为主机的 IP 地址。
 
-完整部署说明见 [charts/felis/README.md](charts/felis/README.md) 与[安装](https://docs.felismc.com/guide/deployment)。
+从准备主机到加入游戏的完整步骤见[快速开始](https://docs.felismc.com/guide/quick-start)，安装选项见[安装](https://docs.felismc.com/guide/deployment)与 [charts/felis/README.md](charts/felis/README.md)。
+
+需要增加机器运行游戏服务器时，见[接入工作节点](https://docs.felismc.com/guide/distributed#add-workers)。
 
 ## 文档
 

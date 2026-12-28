@@ -334,11 +334,14 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		accessRole := effectiveAccessRole(access)
+		entry := a.readBareEntry(r.Context())
 		if accessRole == AccessRoleNone {
 			info = publicServerInfo(info)
+			info.Entry = entry.withoutAddress().to(name)
 		} else {
 			joined := *info
 			joined.AccessRole = accessRole
+			joined.Entry = entry.to(name)
 			if rec != nil {
 				joined.Protected = rec.Protected
 				joined.Retiring, joined.Tags = rec.Retire, rec.Tags
@@ -434,6 +437,7 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 		for _, s := range infos {
 			byName[s.Name] = s
 		}
+		entry := a.readBareEntry(r.Context())
 		for i := range servers {
 			info, ok := byName[servers[i].Name]
 			if !ok {
@@ -445,10 +449,12 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 			v.PlayerCountUnknown = info.PlayerCountUnknown
 			v.DisplayName = info.DisplayName
 			v.DiskFull = info.DiskFull
+			v.Entry = entry.withoutAddress().to(v.Name)
 			if info.Phase != "" {
 				v.Phase = info.Phase
 			}
 			if v.Owned || v.AccessRole != AccessRoleNone {
+				v.Entry = entry.to(v.Name)
 				info = a.usageInfo(info)
 				v.CPU, v.Memory = info.CPU, info.Memory
 				v.CPUMilli, v.MemoryBytes = info.CPUMilli, info.MemoryBytes
@@ -497,12 +503,14 @@ func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
 			log.Printf("api: fleet collaborator roles (request_id=%s): %v", requestIDFromContext(r.Context()), err)
 		}
 	}
+	entry := a.readBareEntry(r.Context())
 	views := make([]fleetServerView, 0, len(servers))
 	for _, s := range servers {
 		if !caps.ServerVisibleInLists(s.Name) {
 			continue
 		}
 		s = a.usageInfo(s)
+		s.Entry = entry.to(s.Name)
 		o, known := owners[s.Name]
 		system := naming.IsSystemServer(s.Name)
 		s.Retiring, s.Tags = o.Retire, tags[s.Name]
@@ -566,16 +574,23 @@ type resourceRequest struct {
 	MemoryRequest string `json:"memoryRequest,omitempty"`
 }
 
+// parseServerCreateIdentity accepts an empty name next to a display name, and an empty subdomain; reserveServerName fills both in.
 func parseServerCreateIdentity(name, subdomain, rawDisplayName string) (string, error) {
-	if err := naming.ValidateNewServerName(name); err != nil {
-		return "", newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err)
-	}
-	if err := naming.ValidateNewServerName(subdomain); err != nil {
-		return "", newError(http.StatusBadRequest, "bad_subdomain", "invalid subdomain: %v", err)
-	}
 	displayName, err := naming.CleanDisplayName(rawDisplayName)
 	if err != nil {
 		return "", newError(http.StatusBadRequest, "bad_display_name", "invalid display name: %v", err)
+	}
+	if name != "" || displayName == "" {
+		err = naming.ValidateNewServerName(name)
+	}
+	if err != nil {
+		return "", newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err)
+	}
+	if subdomain != "" {
+		err = naming.ValidateNewServerName(subdomain)
+	}
+	if err != nil {
+		return "", newError(http.StatusBadRequest, "bad_subdomain", "invalid subdomain: %v", err)
 	}
 	return displayName, nil
 }
@@ -595,18 +610,7 @@ func (a *API) resolveCreateServerImage(ctx context.Context, body createServerReq
 	return image, sw, err
 }
 
-func (a *API) seedAndAssignServer(w http.ResponseWriter, r *http.Request, body createServerRequest, res ResourceSpec) ([]QuotaExcess, bool) {
-	switch err := a.Repo.SeedServer(r.Context(), body.Name, body.Subdomain, res.CPUMilli, res.MemoryMB, res.StorageMB); {
-	case errors.Is(err, ErrServerExists):
-		writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
-		return nil, false
-	case errors.Is(err, ErrConflict):
-		writeError(w, r, newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", body.Subdomain))
-		return nil, false
-	case err != nil:
-		writeError(w, r, err)
-		return nil, false
-	}
+func (a *API) assignSeededServer(w http.ResponseWriter, r *http.Request, body createServerRequest, res ResourceSpec) ([]QuotaExcess, bool) {
 	if body.OwnerID == "" {
 		return nil, true
 	}
@@ -716,10 +720,6 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.checkNewServerName(r.Context(), body.Name, body.Subdomain); err != nil {
-		writeError(w, r, err)
-		return
-	}
 
 	res := ResourceSpec{
 		CPUMilli:  quantityToMilli(resources.Limits[corev1.ResourceCPU]),
@@ -730,7 +730,14 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := detachedCleanupCtx(r.Context())
 	defer cancel()
 	r = r.WithContext(ctx)
-	over, ok := a.seedAndAssignServer(w, r, body, res)
+	body.Name, body.Subdomain, err = a.reserveServerName(ctx, body.Name, body.Subdomain, func(name, subdomain string) error {
+		return a.Repo.SeedServer(ctx, name, subdomain, res.CPUMilli, res.MemoryMB, res.StorageMB)
+	})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	over, ok := a.assignSeededServer(w, r, body, res)
 	if !ok {
 		return
 	}

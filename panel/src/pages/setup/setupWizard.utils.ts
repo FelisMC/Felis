@@ -1,7 +1,7 @@
 import type { SetupState } from "@/lib/api";
 import { DNS_NAME_RE } from "@/pages/admin/platform/hostConfig.utils";
 
-export type WizardStepId = "access" | "storage" | "mode" | "mail" | "auth";
+export type WizardStepId = "auth" | "access" | "storage" | "mode" | "mail";
 
 export interface WizardStepDef {
   id: WizardStepId;
@@ -9,24 +9,31 @@ export interface WizardStepDef {
 }
 
 export const FULL_STEPS: WizardStepDef[] = [
+  { id: "auth", required: true },
   { id: "access", required: false },
   { id: "storage", required: false },
   { id: "mode", required: false },
   { id: "mail", required: false },
-  { id: "auth", required: true },
 ];
 
 export const NANO_STEPS: WizardStepDef[] = [
-  { id: "mail", required: false },
   { id: "auth", required: true },
+  { id: "mail", required: false },
 ];
+
+const IP_HOST_RE = /^(\d+\.){3}\d+$|^\[/;
 
 // Steps without a checkable outcome never show a tick.
 export function completedSteps(state: SetupState): Partial<Record<WizardStepId, boolean>> {
   return { mail: state.mail_available, auth: !state.setup_required };
 }
 
-/** setupTextKey picks the variant of a text that names a wizard step: only the Owner has steps, and Felis-nano has other ones. */
+/** passkeyUsable reports whether this page can register a passkey: browsers refuse one at an IP address, even when the platform has a domain. */
+export function passkeyUsable(state: SetupState): boolean {
+  return state.passkey_available !== false && !IP_HOST_RE.test(window.location.hostname);
+}
+
+/** setupTextKey picks the variant of a text for the account and edition: only the Owner can change the domain, and Felis-nano sets it in a file. */
 export function setupTextKey(key: string, role: string, nano: boolean): string {
   if (role !== "owner") return `${key}_user`;
   return nano ? `${key}_nano` : key;
@@ -38,5 +45,5 @@ export function safeNewAdminURL(adminHost: string, mode: string | undefined): st
   if (!DNS_NAME_RE.test(host) || !currentHost || host === currentHost || mode === "local") {
     return null;
   }
-  return `https://${host}/setup`;
+  return `https://${host}/`;
 }

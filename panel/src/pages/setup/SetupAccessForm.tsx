@@ -139,6 +139,8 @@ export function SetupAccessForm({
 
   return (
     <div className="space-y-4">
+      <Callout tone="info">{t("auth:setup_access_ip_only")}</Callout>
+
       {!canSignInElsewhere && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5">
           <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{t("auth:setup_access_sign_in_first")}</p>
@@ -162,12 +164,17 @@ export function SetupAccessForm({
               key={opt}
               active={conn !== undefined && mode === opt}
               title={t(`admin:access_mode_${opt}`)}
-              description={t(`admin:access_mode_${opt}_hint`, { namespace: overview.data?.namespace ?? DEFAULT_NAMESPACE })}
+              description={t(`auth:setup_access_${opt}_desc`)}
               disabled={locked}
               onSelect={() => chooseMode(opt)}
             />
           ))}
         </div>
+        {(mode !== "local" || currentMode !== "local") && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t(`admin:access_mode_${mode}_hint`, { namespace: overview.data?.namespace ?? DEFAULT_NAMESPACE })}
+          </p>
+        )}
         {mode === "cloudflare" && (
           <div className="space-y-1.5">
             <Label htmlFor="access-tunnel-token">{t("admin:access_tunnel_token")}</Label>
@@ -308,6 +315,7 @@ export function SetupAccessForm({
         description={[
           confirm === "domain" ? t(domainKeys.body, { domain }) : t("admin:access_confirm"),
           move && t("admin:console_move_note", { host: move.address }),
+          move && t("auth:setup_access_move_note", { name: state.username }),
           move?.opensPort && t("admin:console_move_port", { port: move.opensPort }),
         ]
           .filter(Boolean)

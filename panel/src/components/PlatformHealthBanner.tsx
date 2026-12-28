@@ -25,7 +25,7 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
   const disk = [...data.disks].sort((a, b) => a.available / a.total - b.available / b.total)[0];
   const diskFree = disk ? disk.available / disk.total : 1;
   const offsite = offsiteBadge(data.offsite);
-  const offsiteBad = !data.offsite.configured || offsite.variant === "destructive";
+  const offsiteBad = offsite.variant === "destructive";
   const open = data.alerts.filter((a) => !a.ignored).length;
   const calmText = data.alertsError ? t("host_alerts_unreadable", { error: data.alertsError }) : t("host_alerts_none");
   const items = [

@@ -35,24 +35,20 @@ export function SetupMailForm({
     <div className="space-y-5">
       <div role="radiogroup" className="grid gap-3 md:grid-cols-2">
         <SetupOptionCard
-          active={!skipped}
-          title={t("setup_mail_enable_label")}
-          description={t("setup_mail_enable_desc")}
-          onSelect={() => onSkipChange(false)}
-        />
-        <SetupOptionCard
           active={skipped}
           title={t("setup_mail_skip_label")}
           description={t(nano ? "setup_mail_skip_desc_nano" : "setup_mail_skip_desc")}
           onSelect={() => onSkipChange(true)}
         />
+        <SetupOptionCard
+          active={!skipped}
+          title={t("setup_mail_enable_label")}
+          description={t("setup_mail_enable_desc")}
+          onSelect={() => onSkipChange(false)}
+        />
       </div>
 
-      {skipped ? (
-        <p className="rounded-md border border-border/80 bg-muted/25 px-3.5 py-3 text-xs leading-relaxed text-muted-foreground">
-          {t("setup_mail_skipped_notice")}
-        </p>
-      ) : (
+      {!skipped && (
         <div className="space-y-4 border-t border-border/70 pt-5">
           {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
           <MailFields idPrefix="setup-mail" form={form} />

@@ -1,24 +1,20 @@
 import { useState, type SubmitEvent } from "react";
-import { Loader2, Mail, Fingerprint } from "lucide-react";
+import { Loader2, Fingerprint } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorCode, humanizeError } from "@/lib/api";
-import { useConfig } from "@/lib/hooks";
 import { isPasskeyRefusal, requestAttestation } from "@/lib/passkey";
 import { InlineError } from "@/components/MessageLine";
-import { setupTextKey } from "./setupWizard.utils";
 
 // With a mail relay, a verified email completes setup on its own, so a self-signed certificate cannot block it.
 export function EmailVerifyStep({
   initialEmail,
   onVerified,
-  compact = false,
 }: {
   initialEmail: string | null;
   onVerified: () => Promise<void>;
-  compact?: boolean;
 }) {
   const { t } = useTranslation("auth");
   const [email, setEmail] = useState(initialEmail ?? "");
@@ -63,14 +59,7 @@ export function EmailVerifyStep({
 
   return (
     <div className="space-y-4">
-      {!compact && (
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <Mail className="h-4 w-4 text-primary" /> {t("setup_verify_step")}
-        </div>
-      )}
-      <p className={compact ? "text-xs leading-relaxed text-muted-foreground" : "text-sm text-muted-foreground"}>
-        {t("setup_verify_desc")}
-      </p>
+      <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_verify_desc")}</p>
       {sentTo === null ? (
         <form onSubmit={send} className="space-y-3">
           <div className="space-y-2">
@@ -91,7 +80,7 @@ export function EmailVerifyStep({
             />
           </div>
           <InlineError message={error} />
-          <Button type="submit" className={compact ? undefined : "w-full"} disabled={busy || !email.trim()}>
+          <Button type="submit" disabled={busy || !email.trim()}>
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             {t("setup_send_code")}
           </Button>
@@ -114,11 +103,11 @@ export function EmailVerifyStep({
           </div>
           <InlineError message={error} />
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" className={compact ? undefined : "w-full"} disabled={busy || !code.trim()}>
+            <Button type="submit" disabled={busy || !code.trim()}>
               {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               {t("setup_verify_submit")}
             </Button>
-            <Button type="button" variant="ghost" className={compact ? undefined : "w-full"} disabled={busy} onClick={() => setSentTo(null)}>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => setSentTo(null)}>
               {t("setup_change_email")}
             </Button>
           </div>
@@ -128,17 +117,9 @@ export function EmailVerifyStep({
   );
 }
 
-export function PasskeyStep({
-  role,
-  onEnrolled,
-  compact = false,
-}: {
-  role: string;
-  onEnrolled: () => Promise<void>;
-  compact?: boolean;
-}) {
+export function PasskeyStep({ role, onEnrolled }: { role: string; onEnrolled: () => Promise<void> }) {
   const { t } = useTranslation("auth");
-  const refusal = setupTextKey("setup_passkey_refused", role, Boolean(useConfig()?.nano));
+  const refusal = role === "owner" ? "setup_passkey_refused" : "setup_passkey_refused_user";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -159,33 +140,24 @@ export function PasskeyStep({
   }
 
   return (
-    <div className={compact ? "flex flex-1 flex-col justify-between gap-3" : "space-y-4"}>
+    <div className="space-y-3">
       <div className="space-y-2">
-        {!compact && (
-          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <Fingerprint className="h-4 w-4 text-primary" /> {t("setup_passkey_step")}
-          </div>
-        )}
-        <p className={compact ? "text-xs leading-relaxed text-muted-foreground" : "text-sm text-muted-foreground"}>
-          {t("setup_passkey_desc")}
-        </p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_passkey_desc")}</p>
         <InlineError message={error} />
       </div>
-      <div>
-        <Button className={compact ? "gap-2" : "w-full gap-2"} onClick={enroll} disabled={busy}>
-          {busy ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t("setup_registering")}
-            </>
-          ) : (
-            <>
-              <Fingerprint className="h-4 w-4" />
-              {t("setup_create_passkey")}
-            </>
-          )}
-        </Button>
-      </div>
+      <Button className="gap-2" onClick={enroll} disabled={busy}>
+        {busy ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("setup_registering")}
+          </>
+        ) : (
+          <>
+            <Fingerprint className="h-4 w-4" />
+            {t("setup_create_passkey")}
+          </>
+        )}
+      </Button>
     </div>
   );
 }

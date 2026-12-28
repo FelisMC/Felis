@@ -101,15 +101,7 @@ func privateHost(link string) string {
 
 func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser string, adminExists, newLink bool, stdout io.Writer) error {
 	if adminExists && !newLink {
-		fmt.Fprintln(stdout, "felis setup: Owner account is already configured.")
-		if panelURL != "" {
-			fmt.Fprintf(stdout, "Web panel: %s\n", panelURL)
-		}
-		if host := privateHost(panelURL); host != "" {
-			fmt.Fprintf(stdout, "The address %s is private. If the panel must be reachable from outside this network, rerun the installer with --public-ip <public IP>.\n", host)
-		}
-		fmt.Fprintln(stdout, "Manage domain, Cloudflare Tunnel, mail, storage and backups in the Web panel (Platform settings).")
-		fmt.Fprintln(stdout, "Need a fresh setup link? Run: sudo felis setup-link -new-link (or sudo felis break-glass if locked out).")
+		printConfiguredPanel(panelURL, stdout)
 		return nil
 	}
 	out, err := performSetupOwner(ctx, repo, panelURL, osUser)
@@ -119,18 +111,42 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "\nfelis setup: Owner account %q ready for Web onboarding.\n", out.ownerUsername)
-	fmt.Fprintf(stdout, "Open this one-time URL within %s to configure Felis and set up Owner sign-in on the Web:\n\n    %s\n\n", setupTokenTTL, out.setupTokenURL)
-	printHostsEntry(out.setupTokenURL, stdout)
-	if host := privateHost(out.setupTokenURL); host != "" {
-		fmt.Fprintf(stdout, "The address %s is private. From outside this network, open the link with this host's public IP address instead, or run: sudo felis setup-link -new-link -public-host <public IP>\n", host)
-		fmt.Fprintln(stdout, "To use that address in every link, rerun the installer with --public-ip <public IP>.")
-	}
-	fmt.Fprintln(stdout, "The local HTTPS certificate is self-signed; accept the browser warning on first visit.")
+	fmt.Fprintln(stdout)
 	if out.auditErr != nil {
 		fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %v\n", out.auditErr)
 	}
+	printHostsEntry(out.setupTokenURL, stdout)
+	// A link without a port goes through a reverse proxy or tunnel, which has a trusted certificate.
+	if u, err := url.Parse(out.setupTokenURL); err == nil && u.Port() != "" {
+		fmt.Fprintln(stdout, "面板使用自签名证书，首次打开时浏览器会显示安全警告，请选择继续访问。")
+		fmt.Fprintln(stdout, "The panel uses a self-signed certificate; accept the browser warning on the first visit.")
+	}
+	printPrivateAddress(out.setupTokenURL, stdout)
+	minutes := int(setupTokenTTL.Minutes())
+	fmt.Fprintf(stdout, "\n请在 %d 分钟内打开以下一次性链接，为所有者账户 %q 设置登录方式：\n", minutes, out.ownerUsername)
+	fmt.Fprintf(stdout, "Open this one-time link within %d minutes to set up sign-in for the Owner account %q:\n\n    %s\n\n", minutes, out.ownerUsername, out.setupTokenURL)
 	return nil
+}
+
+func printConfiguredPanel(panelURL string, stdout io.Writer) {
+	fmt.Fprintln(stdout, "\n所有者账户已存在，原有设置保持不变。")
+	fmt.Fprintln(stdout, "felis setup: Owner account is already configured.")
+	fmt.Fprintln(stdout, "尚未设置登录方式时执行 sudo felis setup-link -new-link，无法登录时执行 sudo felis break-glass。")
+	fmt.Fprintln(stdout, "Run sudo felis setup-link -new-link if no sign-in method is set up yet, or sudo felis break-glass if you are locked out.")
+	if panelURL == "" {
+		return
+	}
+	printPrivateAddress(panelURL, stdout)
+	fmt.Fprintf(stdout, "\n面板地址：\nPanel address:\n\n    %s\n\n", panelURL)
+}
+
+func printPrivateAddress(link string, stdout io.Writer) {
+	host := privateHost(link)
+	if host == "" {
+		return
+	}
+	fmt.Fprintf(stdout, "%s 是内网地址，从外部网络访问时，请将其替换为主机的公网 IP。以 --public-ip <公网 IP> 重新运行安装命令后，始终显示公网 IP。\n", host)
+	fmt.Fprintf(stdout, "%s is private; from outside this network, use the public IP of this host. To always show that one, rerun the installer with --public-ip <public IP>.\n", host)
 }
 
 // printHostsEntry says how to open a link whose name DNS does not answer, since the administration refuses the bare IP address.
@@ -139,7 +155,8 @@ func printHostsEntry(link string, stdout io.Writer) {
 	if entry == "" {
 		return
 	}
-	fmt.Fprintf(stdout, "If DNS for that hostname is unavailable, add this line to the hosts file of the computer you browse from, then open the link above:\n\n    %s\n\n", entry)
+	fmt.Fprintln(stdout, "链接中的域名尚未解析时，请先将以下一行加入浏览所用电脑的 hosts 文件，再打开链接：")
+	fmt.Fprintf(stdout, "If the domain in the link does not resolve yet, add this line to the hosts file of the computer you browse from, then open the link:\n\n    %s\n\n", entry)
 }
 
 // hostsEntry is empty for a link by address and for one that goes through a reverse proxy or tunnel.

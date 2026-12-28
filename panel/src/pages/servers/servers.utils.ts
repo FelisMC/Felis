@@ -13,6 +13,7 @@ import type {
   Phase,
   RetireState,
   ServerDiskUsage,
+  ServerEntry,
 } from "@/lib/types";
 
 export const PHASES: Phase[] = [
@@ -55,6 +56,7 @@ export interface UnifiedServer {
   nodeName?: string;
   name: string;
   subdomain: string;
+  entry?: ServerEntry;
   displayName?: string;
   phase: Phase;
   ready: boolean;
@@ -160,6 +162,7 @@ function toBaseServer(
     name: s.name,
     displayName: s.displayName,
     subdomain: s.subdomain,
+    entry: s.entry,
     phase,
     ready,
     desiredState: s.desiredState,

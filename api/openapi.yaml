@@ -1267,6 +1267,26 @@ components:
         nodePort: { type: integer, format: int32, description: Allocated external port; absent until the configuration is confirmed. }
         address: { type: string, description: "Direct node IP and external port, with IPv6 brackets when needed; absent when unavailable." }
 
+    ServerEntry:
+      type: object
+      description: >-
+        How players reach the server through the bare address of the host. Absent when
+        the platform has a root domain, for system servers, for a server the bare address
+        does not lead to, and while the player entry policy cannot be read.
+      required: [via]
+      properties:
+        via:
+          type: string
+          enum: [direct, lobby]
+          description: >-
+            direct: the bare address leads to this server. lobby: it leads to the lobby,
+            where players go on to this server.
+        address:
+          type: string
+          description: >-
+            The configured public IP address of the host, without a port. Absent when none is
+            configured, and for a caller who neither owns nor collaborates on the server and is not staff.
+
     ServerDiskUsage:
       type: object
       description: Last known number of allocated world-volume bytes; available while stopped and private to the server owner, its collaborators and administrators.
@@ -1312,6 +1332,7 @@ components:
           items: { $ref: '#/components/schemas/ServerExtraPort' }
           description: Additional ports; private to the server owner, its collaborators and administrators.
         extraPortsPending: { type: boolean, description: The requested additional-port configuration is not yet confirmed as applied. }
+        entry: { $ref: '#/components/schemas/ServerEntry' }
         disk: { $ref: '#/components/schemas/ServerDiskUsage' }
         diskFull: { type: boolean, description: 'Startup is blocked by the disk quota. A successful fresh sample below the quota releases the block; after three failed scans in a row, a last known usage below 90% of the quota also releases it.' }
         startup: { $ref: '#/components/schemas/StartupStatus', description: Private runtime and startup diagnostics for authorized server managers. }
@@ -1701,6 +1722,7 @@ components:
           items: { $ref: '#/components/schemas/ServerExtraPort' }
           description: Additional ports; only on rows the caller owns or collaborates on.
         extraPortsPending: { type: boolean, description: The requested additional-port configuration is not yet confirmed as applied; only on rows the caller owns or collaborates on. }
+        entry: { $ref: '#/components/schemas/ServerEntry' }
         disk: { $ref: '#/components/schemas/ServerDiskUsage' }
         diskFull: { type: boolean, description: 'Startup is blocked by the disk quota. A successful fresh sample below the quota releases the block; after three failed scans in a row, a last known usage below 90% of the quota also releases it.' }
         cpu: { type: string, description: CPU limit; only on rows the caller owns or collaborates on. }
@@ -3183,11 +3205,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name, subdomain, memory, storage]
+              required: [memory, storage]
               properties:
                 nodeName: { type: string, description: Required approved worker in distributed mode; administrator only. }
-                name: { type: string }
-                subdomain: { type: string }
+                name: { type: string, description: "May be omitted or empty when displayName is given; the server then takes the first free name server-1, server-2 and so on." }
+                subdomain: { type: string, description: "The final name when omitted or empty." }
                 displayName:
                   type: string
                   maxLength: 64
@@ -3222,8 +3244,8 @@ paths:
                 type: object
                 required: [name, subdomain, desiredState]
                 properties:
-                  name: { type: string }
-                  subdomain: { type: string }
+                  name: { type: string, description: "The final name, assigned or given." }
+                  subdomain: { type: string, description: "The final subdomain, assigned or given." }
                   desiredState: { type: string, const: Stopped }
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -5786,7 +5808,7 @@ paths:
       description: >-
         Anyone signed in may ask. The owner, collaborators and staff get the whole projection;
         anyone else gets what the game's own server list shows: name, subdomain,
-        displayName, phase, ready, playersOnline and playersMax.
+        displayName, phase, ready, playersOnline, playersMax and entry without its address.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -7034,10 +7056,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name, subdomain, software, memory, storage, acceptEula]
+              required: [software, memory, storage, acceptEula]
               properties:
-                name: { type: string }
-                subdomain: { type: string }
+                name: { type: string, description: "May be omitted or empty when displayName is given; the server then takes the first free name server-1, server-2 and so on." }
+                subdomain: { type: string, description: "The final name when omitted or empty." }
                 displayName: { type: string, maxLength: 64 }
                 software: { $ref: '#/components/schemas/SoftwareRequest' }
                 memory: { type: string, description: "The memory limit, a Kubernetes quantity of at least 768Mi such as 4Gi (400 bad_request otherwise)." }
@@ -7054,8 +7076,8 @@ paths:
                 type: object
                 required: [name, subdomain, desiredState]
                 properties:
-                  name: { type: string }
-                  subdomain: { type: string }
+                  name: { type: string, description: "The final name, assigned or given." }
+                  subdomain: { type: string, description: "The final subdomain, assigned or given." }
                   desiredState: { type: string, const: Stopped }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }

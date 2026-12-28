@@ -2785,6 +2785,8 @@ func (c *fakeCluster) GetBySubdomain(_ context.Context, s string) (*ServerInfo, 
 	return nil, ErrNotFound
 }
 
+func (c *fakeCluster) PublicIP() string { return "" }
+
 func (c *fakeCluster) ListServers(_ context.Context) ([]ServerInfo, error) {
 	if c.listErr != nil {
 		return nil, c.listErr

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { MessageLine } from "@/components/MessageLine";
 import { overviewErrorText } from "@/pages/admin/platform/hostConfig.utils";
 import { api, type SetupState } from "@/lib/api";
@@ -18,9 +18,9 @@ import { useStepLeave } from "./useStepLeave";
 function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
-  const [mailSkipped, setMailSkipped] = useState(false);
+  const [mailSkipped, setMailSkipped] = useState(!state.mail_available);
   const activeStep = NANO_STEPS[index].id;
-  const { reportDirty, leaveStep, leaveWizard, pending, stay } = useStepLeave(activeStep);
+  const { reportDirty, activeDirty, leaveStep, leaveWizard, pending, stay } = useStepLeave(activeStep);
 
   function goTo(next: number) {
     if (next !== index) leaveStep(() => setIndex(next));
@@ -33,6 +33,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         activeIndex={index}
         state={state}
         blocked={false}
+        unsaved={activeDirty}
         showSettingsButton={false}
         onSelect={goTo}
         onPrev={() => goTo(Math.max(0, index - 1))}
@@ -40,6 +41,9 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         onFinish={() => leaveWizard(() => navigate("/", { replace: true }))}
         onSettings={() => leaveWizard(() => navigate("/", { replace: true }))}
       >
+        <StepPanel active={activeStep === "auth"}>
+          <SetupAuthCard state={state} onUpdated={onStateUpdated} onDirty={reportDirty} />
+        </StepPanel>
         <StepPanel active={activeStep === "mail"}>
           <SetupMailForm
             skipped={mailSkipped}
@@ -47,9 +51,6 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
             onSaved={() => void onStateUpdated()}
             onDirty={reportDirty}
           />
-        </StepPanel>
-        <StepPanel active={activeStep === "auth"}>
-          <SetupAuthCard state={state} onUpdated={onStateUpdated} onDirty={reportDirty} />
         </StepPanel>
       </SetupShell>
       <UnappliedChangesDialog pending={pending} onStay={stay} />
@@ -59,10 +60,11 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
 
 function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
   const navigate = useNavigate();
-  const [index, setIndex] = useState(0);
-  const [mailSkipped, setMailSkipped] = useState(false);
+  const [searchParams] = useSearchParams();
+  const [index, setIndex] = useState(() => Math.max(0, FULL_STEPS.findIndex((step) => step.id === searchParams.get("step"))));
+  const [mailSkipped, setMailSkipped] = useState(!state.mail_available);
   const activeStep = FULL_STEPS[index].id;
-  const { reportDirty, leaveStep, leaveWizard, pending, stay } = useStepLeave(activeStep);
+  const { reportDirty, activeDirty, leaveStep, leaveWizard, pending, stay } = useStepLeave(activeStep);
 
   const overview = useAsync(api.hostOverview, []);
   const overviewError = overviewErrorText(overview);
@@ -103,6 +105,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         activeIndex={index}
         state={state}
         blocked={blocked}
+        unsaved={activeDirty}
         showSettingsButton
         banner={<BlockingBanner activeTask={activeTask} disconnected={disconnected} newAdminURL={newAdminURL} />}
         onSelect={goTo}
@@ -116,6 +119,10 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
             <MessageLine kind="error" message={overviewError} />
           </div>
         )}
+
+        <StepPanel active={activeStep === "auth"}>
+          <SetupAuthCard state={state} onUpdated={onStateUpdated} onDirty={reportDirty} />
+        </StepPanel>
 
         <StepPanel active={activeStep === "access"}>
           <SetupAccessForm
@@ -141,10 +148,6 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
             onSaved={() => void onStateUpdated()}
             onDirty={reportDirty}
           />
-        </StepPanel>
-
-        <StepPanel active={activeStep === "auth"}>
-          <SetupAuthCard state={state} onUpdated={onStateUpdated} onDirty={reportDirty} />
         </StepPanel>
       </SetupShell>
       <UnappliedChangesDialog pending={pending} onStay={stay} />

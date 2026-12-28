@@ -65,7 +65,7 @@ export function Dashboard() {
           self={quota.data ? { quota: quota.data } : undefined}
           triggerLabel={t("empty_onboarding_cta")}
           onOpenChange={setCreating}
-          onCreated={() => {
+          onOutcomeUnknown={() => {
             servers.reload();
             quota.reload();
           }}

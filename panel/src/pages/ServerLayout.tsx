@@ -5,7 +5,6 @@ import { Activity, Archive, ArrowLeft, CalendarClock, FolderOpen, Lock, Puzzle, 
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { BackLink } from "@/components/BackLink";
-import { CopyAddress } from "@/components/CopyAddress";
 import { softwareSummary } from "@/components/server-config/config.utils";
 import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
@@ -21,7 +20,6 @@ import { Button } from "@/components/ui/button";
 import { api, humanizeError } from "@/lib/api";
 import { isDisabledLobbyServer } from "@/lib/capabilities";
 import { useCapabilities } from "@/lib/features";
-import { joinAddress } from "@/lib/config";
 import { AccessRoles, isServerTransient } from "@/lib/domain";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { canManageRole, canOperateRole, isReadonlyRole, type EffectiveAccessRole } from "@/lib/ownership";
@@ -30,6 +28,7 @@ import { useTier } from "@/lib/tier";
 import type { ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
+import { HeaderAddress } from "./servers/JoinAddress";
 
 /** ServerContext is what every tab of one server shares: its polled status and who may manage it. */
 export interface ServerContext {
@@ -279,7 +278,7 @@ export function ServerLayout() {
         title={data.displayName || data.name}
         subtitle={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {cfg && <CopyAddress address={joinAddress(data.subdomain, cfg)} />}
+            {cfg && <HeaderAddress server={data} cfg={cfg} isOwner={isOwner} />}
             {facts.map((fact) => <span key={String(fact)} className="text-xs">{fact}</span>)}
           </div>
         }

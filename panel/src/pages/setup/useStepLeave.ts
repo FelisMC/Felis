@@ -14,6 +14,7 @@ export interface PendingLeave {
 export function useStepLeave(active: WizardStepId) {
   const [dirtySteps, setDirtySteps] = useState<WizardStepId[]>([]);
   const [pending, setPending] = useState<PendingLeave | null>(null);
+  const activeDirty = dirtySteps.includes(active);
   useUnsavedGuard(dirtySteps.length > 0);
 
   const reportDirty = useCallback<ReportDirty>((step, dirty) => {
@@ -24,7 +25,7 @@ export function useStepLeave(active: WizardStepId) {
   }, []);
 
   function leaveStep(go: () => void) {
-    if (dirtySteps.includes(active)) setPending({ steps: [active], leavesWizard: false, go });
+    if (activeDirty) setPending({ steps: [active], leavesWizard: false, go });
     else go();
   }
 
@@ -33,5 +34,5 @@ export function useStepLeave(active: WizardStepId) {
     else go();
   }
 
-  return { reportDirty, leaveStep, leaveWizard, pending, stay: () => setPending(null) };
+  return { reportDirty, activeDirty, leaveStep, leaveWizard, pending, stay: () => setPending(null) };
 }

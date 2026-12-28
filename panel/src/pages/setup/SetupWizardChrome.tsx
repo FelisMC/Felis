@@ -157,7 +157,12 @@ function TopStepper({
                 </Badge>
               )}
             </button>
-            {i < steps.length - 1 && (
+            {required && (
+              <span className="mx-1 border-l border-border pl-2.5 text-[11px] text-muted-foreground">
+                {t("setup_wizard_optional_tag")}
+              </span>
+            )}
+            {!required && i < steps.length - 1 && (
               <ChevronRight className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground/50 sm:block" aria-hidden="true" />
             )}
           </Fragment>
@@ -172,6 +177,7 @@ export function SetupShell({
   activeIndex,
   state,
   blocked,
+  unsaved,
   showSettingsButton,
   banner,
   onSelect,
@@ -185,6 +191,7 @@ export function SetupShell({
   activeIndex: number;
   state: SetupState;
   blocked: boolean;
+  unsaved: boolean;
   showSettingsButton: boolean;
   banner?: ReactNode;
   onSelect: (index: number) => void;
@@ -196,9 +203,10 @@ export function SetupShell({
 }) {
   const { t } = useTranslation("auth");
   const { notice } = useBranding();
-  const activeStep = steps[activeIndex].id;
+  const { id: activeStep, required } = steps[activeIndex];
   const isFirst = activeIndex === 0;
   const isLast = activeIndex === steps.length - 1;
+  const hasHint = unsaved || state.setup_required;
   const title = t("setup_title");
   useDocumentTitle(title);
 
@@ -216,17 +224,12 @@ export function SetupShell({
             <span aria-hidden="true" className="text-xs text-muted-foreground/60">·</span>
             <span className="text-xs text-muted-foreground">{t("setup_welcome", { name: state.username })}</span>
           </div>
-          <div className="flex items-center gap-2">
-            {showSettingsButton && !state.setup_required && (
-              <Button variant="outline" size="sm" disabled={blocked} onClick={onSettings}>
-                <Settings2 />
-                {t("setup_goto_settings")}
-              </Button>
-            )}
-            <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
-              {t("setup_wizard_finish")}
+          {showSettingsButton && !state.setup_required && (
+            <Button variant="outline" size="sm" disabled={blocked} onClick={onSettings}>
+              <Settings2 />
+              {t("setup_goto_settings")}
             </Button>
-          </div>
+          )}
         </div>
         <div className="border-t border-border/60 bg-muted/15">
           <TopStepper
@@ -248,40 +251,53 @@ export function SetupShell({
 
       <main className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-5 py-4 lg:px-8 lg:py-5">
         <div className="mb-4 shrink-0 space-y-1 border-b border-border/70 pb-3">
-          <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            {t(`setup_wizard_${activeStep}`)}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-semibold tracking-tight text-foreground">
+              {t(`setup_wizard_${activeStep}`)}
+            </h2>
+            {!required && <Badge variant="muted">{t("setup_wizard_optional_tag")}</Badge>}
+          </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t(`setup_step_desc_${activeStep}`)}
           </p>
-          {state.setup_required && activeStep !== "auth" && (
-            <p className="text-[11px] text-muted-foreground">{t("setup_wizard_header_pending")}</p>
-          )}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">{children}</div>
 
-        <footer className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3">
-          <div>
-            {!isFirst && (
-              <Button variant="outline" size="sm" disabled={blocked} onClick={onPrev}>
-                <ArrowLeft />
-                {t("setup_wizard_prev")}
-              </Button>
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            <PoweredBy className="text-[11px]" />
-            {isLast ? (
-              <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
+        <footer className="mt-4 shrink-0 space-y-2.5 border-t border-border/70 pt-3">
+          {hasHint && (
+            <div id="setup-footer-hint" className="space-y-1 text-right text-xs leading-relaxed">
+              {unsaved && <p className="text-amber-700 dark:text-amber-300">{t("setup_wizard_unsaved")}</p>}
+              {state.setup_required && <p className="text-muted-foreground">{t("setup_wizard_needs_sign_in")}</p>}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              {!isFirst && (
+                <Button variant="outline" size="sm" disabled={blocked} onClick={onPrev}>
+                  <ArrowLeft />
+                  {t("setup_wizard_prev")}
+                </Button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <PoweredBy className="text-[11px]" />
+              {!isLast && (
+                <Button variant="outline" size="sm" disabled={blocked} onClick={onNext}>
+                  {t(required ? "setup_wizard_continue_optional" : "setup_wizard_next")}
+                  <ArrowRight />
+                </Button>
+              )}
+              <Button
+                variant={unsaved ? "outline" : "default"}
+                size="sm"
+                disabled={blocked || state.setup_required}
+                aria-describedby={hasHint ? "setup-footer-hint" : undefined}
+                onClick={onFinish}
+              >
                 {t("setup_wizard_finish")}
               </Button>
-            ) : (
-              <Button size="sm" disabled={blocked} onClick={onNext}>
-                {t("setup_wizard_next")}
-                <ArrowRight />
-              </Button>
-            )}
+            </div>
           </div>
         </footer>
       </main>

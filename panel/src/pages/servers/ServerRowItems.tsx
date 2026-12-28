@@ -2,11 +2,11 @@ import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
 import { PhaseBadge } from "@/components/PhaseBadge";
 import { shownPhase, startFailure } from "@/components/phase.utils";
-import { CopyAddress } from "@/components/CopyAddress";
-import { joinAddress, type RuntimeConfig } from "@/lib/config";
+import type { RuntimeConfig } from "@/lib/config";
 import { formatAbsolute } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
+import { JoinAddress } from "./JoinAddress";
 import { policyLabelKey, type UnifiedServer } from "./servers.utils";
 import { ServerActions } from "./ServerRowActions";
 import {
@@ -50,7 +50,6 @@ export function ServerRow({
   onChanged: () => void;
 }) {
   const { t } = useTranslation("ops");
-  const address = server.subdomain ? joinAddress(server.subdomain, cfg) : "";
 
   const cpu = cpuUsage(t, server.cpuMilli, server.cpu);
   const mem = memoryUsage(server.memoryBytes, server.memory);
@@ -66,15 +65,14 @@ export function ServerRow({
           <ProtectedChip active={server.protected} />
           <TagChips tags={server.tags} inline />
         </div>
-        {address && (
-          <CopyAddress
-            address={address}
-            className={cn(
-              "mt-0.5 flex-nowrap",
-              isAdmin ? "max-w-52 xl:max-w-68 2xl:max-w-[24rem]" : "max-w-[24rem]",
-            )}
-          />
-        )}
+        <JoinAddress
+          server={server}
+          cfg={cfg}
+          className={cn(
+            "mt-0.5 flex-nowrap",
+            isAdmin ? "max-w-52 xl:max-w-68 2xl:max-w-[24rem]" : "max-w-[24rem]",
+          )}
+        />
       </td>
       <td className="whitespace-nowrap px-2.5 py-2.5 text-left align-middle 2xl:px-3">
         <PhaseBadge phase={shownPhase(server)} failure={startFailure(server)} autoRestarts={server.autoRestarts} />
@@ -146,7 +144,6 @@ export function ServerMobileCard({
   onChanged: () => void;
 }) {
   const { t } = useTranslation("ops");
-  const address = server.subdomain ? joinAddress(server.subdomain, cfg) : "";
 
   return (
     <li className="flex min-w-0">
@@ -166,7 +163,7 @@ export function ServerMobileCard({
             <TagChips tags={server.tags} />
             <RemovalNote at={server.removalAt} />
             {/* Full-width join address avoids sharing horizontal space with the phase badge. */}
-            {address && <CopyAddress address={address} className="flex" />}
+            <JoinAddress server={server} cfg={cfg} />
           </div>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
             {isAdmin && !teamMode && (

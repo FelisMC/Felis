@@ -183,7 +183,7 @@ export function Setup() {
   }
 
   return (
-    <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })}>
+    <AuthLayout title={t("setup_account_title")} subtitle={t("setup_account_welcome", { name: state.username })}>
       <SetupAuthCard state={state} onUpdated={reload} />
     </AuthLayout>
   );

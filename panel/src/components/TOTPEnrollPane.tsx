@@ -66,7 +66,7 @@ export function TOTPEnrollPane({
     return (
       <div className="space-y-2">
         <InlineError message={message?.text} />
-        <Button type="button" variant="outline" loading={busy} onClick={() => void begin()}>
+        <Button type="button" variant={beginLabel ? "outline" : "default"} loading={busy} onClick={() => void begin()}>
           {beginLabel ?? t("setup_totp_begin")}
         </Button>
       </div>

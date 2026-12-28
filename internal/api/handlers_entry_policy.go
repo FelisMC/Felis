@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -166,6 +167,67 @@ func (a *API) impliedEntryTarget(ctx context.Context, p entryPolicy) (string, er
 		return "", err
 	}
 	return impliedEntryServer(servers, owners, a.RootDomain), nil
+}
+
+type EntryVia string
+
+const (
+	EntryViaDirect EntryVia = "direct"
+	EntryViaLobby  EntryVia = "lobby"
+)
+
+// ServerEntry says how players reach a server through the bare address of the host.
+type ServerEntry struct {
+	Via EntryVia `json:"via"`
+	// Address is an IP without a port, empty when it is unknown or hidden from the viewer.
+	Address string `json:"address,omitempty"`
+}
+
+// bareEntry is where the bare address of the host leads; the zero value leads to no server.
+type bareEntry struct {
+	lobby   bool
+	server  string
+	address string
+}
+
+func (e bareEntry) withoutAddress() bareEntry {
+	e.address = ""
+	return e
+}
+
+func (e bareEntry) to(name string) *ServerEntry {
+	switch {
+	case naming.IsSystemServer(name):
+		return nil
+	case e.lobby:
+		return &ServerEntry{Via: EntryViaLobby, Address: e.address}
+	case e.server == name:
+		return &ServerEntry{Via: EntryViaDirect, Address: e.address}
+	}
+	return nil
+}
+
+// readBareEntry returns the zero value when a root domain gives every server its own address, or when the policy cannot be read.
+func (a *API) readBareEntry(ctx context.Context) bareEntry {
+	if a.RootDomain != "" {
+		return bareEntry{}
+	}
+	view, _, err := a.readEntryPolicy(ctx)
+	if err != nil {
+		log.Printf("api: server entry policy (request_id=%s): %v", requestIDFromContext(ctx), err)
+		return bareEntry{}
+	}
+	implied, err := a.impliedEntryTarget(ctx, view.entryPolicy)
+	if err != nil {
+		log.Printf("api: implied entry server (request_id=%s): %v", requestIDFromContext(ctx), err)
+		return bareEntry{}
+	}
+	server := cmp.Or(view.DefaultServer, implied)
+	return bareEntry{
+		lobby:   view.Mode == string(EntryModeLobby) || view.UseLobby && server == "",
+		server:  server,
+		address: a.Cluster.PublicIP(),
+	}
 }
 
 func (a *API) handleGetEntryPolicy(w http.ResponseWriter, r *http.Request) {

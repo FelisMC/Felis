@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { RetryNote } from "@/components/RetryNote";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { EulaCheckbox } from "@/components/SoftwarePicker";
+import { useToast } from "@/components/Toaster";
 import { entryOf } from "@/components/image.utils";
-import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/software.utils";
+import type { SoftwareChoice } from "@/components/software.utils";
 import { uploadFile } from "@/components/files/uploadFile";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
@@ -17,38 +17,48 @@ import { formatBytes } from "@/lib/format";
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { isDistributedConfig } from "@/lib/capabilities";
 import type { RuntimeConfig } from "@/lib/config";
-import { deriveServerSlug, serverNameIssue } from "@/lib/naming";
+import { deriveServerSlug } from "@/lib/naming";
 import { useTier } from "@/lib/tier";
 import type { AutostartPolicy, ServerQuota } from "@/lib/types";
 import { InlineError } from "@/components/MessageLine";
-import { UserPicker, type AssignUser } from "@/components/AssignServerDialog";
+import type { AssignUser } from "@/components/AssignServerDialog";
 import { ServerIdentityFields } from "./create-server/ServerIdentityFields";
+import { ServerNodeField } from "./create-server/ServerNodeField";
+import { ServerOwnerField } from "./create-server/ServerOwnerField";
 import { ServerResourcesFields } from "./create-server/ServerResourcesFields";
 import { ServerSourceField } from "./create-server/ServerSourceField";
+import { StartCheckbox } from "./create-server/StartCheckbox";
 import {
   buildAdminServerPayload,
   buildMyServerPayload,
   computeResourceState,
   createInitialForm,
+  DEFAULT_SOFTWARE,
   defaultPolicy,
   formatSelfQuotaSummary,
   createFormBlocker,
+  refusedField,
   resolveDialogDescKey,
   resolveOwnerId,
   type CreateServerForm,
   type OwnerChoice,
+  type RefusedIdentity,
 } from "./create-server/createServer.utils";
 
 interface Props {
   cfg: RuntimeConfig;
-  onCreated: () => void;
+  /** Called when no answer to a create arrived, so the page rereads its servers. */
+  onOutcomeUnknown: () => void;
   onOpenChange?: (open: boolean) => void;
   self?: { quota: ServerQuota };
   triggerLabel?: string;
 }
 
-export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, triggerLabel }: Props) {
+/** CreateServerDialog creates a server, then opens its page. */
+export function CreateServerDialog({ cfg, onOutcomeUnknown, onOpenChange, self, triggerLabel }: Props) {
   const { t } = useTranslation("servers");
+  const navigate = useNavigate();
+  const toast = useToast();
   const { features, loaded, reload: reloadFeatures } = useFeatures();
   const teamMode = features.mode === "team";
   const staff = !self;
@@ -74,20 +84,34 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   const [memoryTouched, setMemoryTouched] = useState(false);
   const [owner, setOwner] = useState<OwnerChoice>("me");
   const [ownerUser, setOwnerUser] = useState<AssignUser | null>(null);
-  const [software, setSoftware] = useState<SoftwareChoice>(EMPTY_SOFTWARE);
+  const [software, setSoftware] = useState<SoftwareChoice>(DEFAULT_SOFTWARE);
   const [eula, setEula] = useState(false);
+  const [start, setStart] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<RefusedIdentity | null>(null);
+  // Another attempt could create a second server until the person has checked the list.
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [jarFile, setJarFile] = useState<File | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<number | null>(null);
+  const [destination, setDestination] = useState<string | null>(null);
   const upload = useRef<AbortController | null>(null);
 
   // Leaving the page stops the jar upload.
   useEffect(() => () => upload.current?.abort(), []);
 
-  // The proposed policy follows the runtime mode until one is chosen.
-  const form = policyTouched ? draft : { ...draft, autostartPolicy: defaultPolicy(!staff, teamMode) };
+  // An effect, so that the upload guard is released before the page changes.
+  useEffect(() => {
+    if (destination) navigate(`/servers/${destination}`);
+  }, [destination, navigate]);
+
+  // The proposed policy follows the runtime mode until one is chosen, and the only worker needs no choice.
+  const form: CreateServerForm = {
+    ...draft,
+    nodeName: draft.nodeName || (workers.length === 1 ? workers[0].name : ""),
+    autostartPolicy: policyTouched ? draft.autostartPolicy : defaultPolicy(!staff, teamMode),
+  };
 
   function set<K extends keyof CreateServerForm>(k: K, v: CreateServerForm[K]) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -95,17 +119,22 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   }
 
   function changeTitle(value: string) {
-    const derived = deriveServerSlug(value);
-    if (value.trim() !== "" && !slugTouched && (derived === "" || serverNameIssue(derived) === "reserved")) {
-      setShowSlugFields(true);
-    }
-    setForm((f) => ({
-      ...f,
-      displayName: value,
-      name: slugTouched ? f.name : derived,
-      subdomain: subTouched ? f.subdomain : derived,
-    }));
+    setForm((f) => {
+      const name = slugTouched ? f.name : deriveServerSlug(value);
+      return { ...f, displayName: value, name, subdomain: subTouched ? f.subdomain : name };
+    });
     setError(null);
+  }
+
+  function changeName(value: string) {
+    setSlugTouched(value !== "");
+    setForm((f) => ({ ...f, name: value, subdomain: subTouched ? f.subdomain : value }));
+    setError(null);
+  }
+
+  function changeSubdomain(value: string) {
+    setSubTouched(value !== "");
+    set("subdomain", value);
   }
 
   function reset() {
@@ -122,33 +151,41 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
     setPolicyTouched(false);
     setOwner("me");
     setOwnerUser(null);
-    setSoftware(EMPTY_SOFTWARE);
+    setSoftware(DEFAULT_SOFTWARE);
     setEula(false);
+    setStart(true);
     setJarFile(null);
     setCreated(null);
   }
 
+  /** Leaves onOpenChange out: a page that unmounts the dialog on it would cancel the navigation. */
+  function openServer(name: string) {
+    setOpen(false);
+    setSubmitting(false);
+    setUploaded(null);
+    reset();
+    setDestination(name);
+  }
+
   function openChange(next: boolean) {
     if (!next && submitting && !created) return;
+    if (!next && created) {
+      upload.current?.abort();
+      openServer(created);
+      return;
+    }
     setOpen(next);
     onOpenChange?.(next);
-    if (next) {
-      setError(null);
-      if (!canUseImages && source !== "software") setSource("software");
-    } else if (created) {
-      upload.current?.abort();
-      setSubmitting(false);
-      setUploaded(null);
-      reset();
-      onCreated();
-    }
+    if (!next) return;
+    setError(null);
+    setRefused(null);
+    setOutcomeUnknown(false);
+    if (!canUseImages && source !== "software") setSource("software");
   }
 
   const useSoftware = !canUseImages || source === "software";
   const enabledImages = (images.data ?? []).filter((i) => i.enabled);
   const image = entryOf(form.image, enabledImages.map((i) => i.image_ref)) ? form.image : "";
-  const nameIssue = serverNameIssue(form.name);
-  const subdomainIssue = serverNameIssue(form.subdomain);
 
   const resources = computeResourceState({
     cpuInput: form.cpu,
@@ -163,7 +200,9 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   });
 
   const ownerId = resolveOwnerId(showOwner, owner, identity?.user_id, ownerUser?.id);
-  const uploadJar = useSoftware && software.type === "custom" && !!jarFile;
+  const customJar = useSoftware && software.type === "custom";
+  const uploadJar = customJar && !!jarFile;
+  const jarMissing = customJar && !jarFile;
   useUnsavedGuard(submitting && uploadJar, "upload");
   const blocker = createFormBlocker({
     form,
@@ -179,19 +218,17 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
     ownerUserPresent: !!ownerUser,
     resources,
   });
-  const canSubmit = !submitting && (!!created || (modeKnown && blocker === null && !resources.hostTooSmall));
+  const canSubmit = !submitting && !outcomeUnknown && (!!created || (modeKnown && blocker === null));
 
   async function submit() {
     const controller = new AbortController();
     upload.current = controller;
     setSubmitting(true);
     setError(null);
+    setRefused(null);
     let name = created;
     try {
-      if (!name) {
-        await createServer();
-        name = form.name;
-      }
+      name ??= (await createServer()).name;
       if (uploadJar && jarFile && !controller.signal.aborted) {
         setCreated(name);
         setUploaded(0);
@@ -202,14 +239,13 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
         });
       }
       if (controller.signal.aborted) return;
-      setOpen(false);
-      onOpenChange?.(false);
-      reset();
-      onCreated();
+      if (start && !jarMissing) await startServer(name);
+      if (controller.signal.aborted) return;
+      openServer(name);
     } catch (e) {
       if (controller.signal.aborted) return;
-      if (!name && errorCode(e) === "request_outcome_unknown") onCreated();
-      setError(name ? t("create_server_upload_failed", { error: humanizeError(e) }) : humanizeError(e));
+      if (name) setError(t("create_server_upload_failed", { error: humanizeError(e) }));
+      else showCreateError(e);
     } finally {
       if (!controller.signal.aborted) {
         setSubmitting(false);
@@ -218,23 +254,41 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
     }
   }
 
-  async function createServer() {
-    if (self) {
-      await api.createMyServer(buildMyServerPayload(form, software, resources, eula));
-    } else {
-      await api.createServer(
-        buildAdminServerPayload({ form, distributed, useSoftware, software, image, eula, ownerId, resources }),
-      );
+  function createServer() {
+    if (self) return api.createMyServer(buildMyServerPayload(form, software, resources, eula));
+    return api.createServer(buildAdminServerPayload({ form, distributed, useSoftware, software, image, eula, ownerId, resources }));
+  }
+
+  /** A refused start leaves a created server, so its reason is shown over the server's page. */
+  async function startServer(name: string) {
+    try {
+      await api.wake(name);
+    } catch (e) {
+      toast.error(t("create_server_start_failed", { error: humanizeError(e) }));
     }
+  }
+
+  function showCreateError(e: unknown) {
+    const code = errorCode(e);
+    // A gateway's error page hides whether the platform finished the creation.
+    if (code === "request_outcome_unknown" || code === "upstream_unavailable") {
+      setOutcomeUnknown(true);
+      onOutcomeUnknown();
+      return;
+    }
+    const field = refusedField(code);
+    if (!field) {
+      setError(humanizeError(e));
+      return;
+    }
+    setRefused({ field, value: form[field], message: humanizeError(e) });
+    setShowSlugFields(true);
   }
 
   const quotaFull = !!self && !self.quota.canCreate;
   const quotaSummary = self && resources.limits && resources.quotaUsage
     ? formatSelfQuotaSummary(resources.limits, resources.quotaUsage)
     : null;
-  const ownerMeLabel = identity?.email
-    ? t("create_server_owner_me_named", { account: identity.email })
-    : t("create_server_owner_me");
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
@@ -273,25 +327,12 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
             displayName={form.displayName}
             name={form.name}
             subdomain={form.subdomain}
-            nameIssue={nameIssue}
-            subdomainIssue={subdomainIssue}
+            refused={refused}
             slugEditorOpen={showSlugFields}
             onChangeTitle={changeTitle}
-            onTitleBlur={() => {
-              if (form.displayName.trim() !== "" && (nameIssue !== null || subdomainIssue !== null)) {
-                setShowSlugFields(true);
-              }
-            }}
             onToggleSlugEditor={() => setShowSlugFields((v) => !v)}
-            onChangeName={(v) => {
-              setSlugTouched(true);
-              setForm((f) => ({ ...f, name: v, subdomain: subTouched ? f.subdomain : v }));
-              setError(null);
-            }}
-            onChangeSubdomain={(v) => {
-              setSubTouched(true);
-              set("subdomain", v);
-            }}
+            onChangeName={changeName}
+            onChangeSubdomain={changeSubdomain}
           />
 
           <ServerSourceField
@@ -312,43 +353,24 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
           />
 
           {showOwner && (
-            <div className="grid gap-2">
-              <Label htmlFor="cs-owner">{t("create_server_owner")}</Label>
-              <Select value={owner} onValueChange={(v) => { setOwner(v as OwnerChoice); setError(null); }}>
-                <SelectTrigger id="cs-owner" aria-describedby="cs-owner-hint"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="me">{ownerMeLabel}</SelectItem>
-                  {isOwner && <SelectItem value="other">{t("create_server_owner_other")}</SelectItem>}
-                  <SelectItem value="none">{t("create_server_owner_none")}</SelectItem>
-                </SelectContent>
-              </Select>
-              {owner === "other" && (
-                <UserPicker
-                  exclude={identity?.email}
-                  picked={ownerUser}
-                  onPick={(u) => { setOwnerUser(u); setError(null); }}
-                />
-              )}
-              <p id="cs-owner-hint" className="text-xs text-muted-foreground">
-                {t(owner === "none" ? "create_server_owner_none_hint" : "create_server_owner_hint")}
-              </p>
-            </div>
+            <ServerOwnerField
+              account={identity?.email}
+              canAssignOthers={isOwner}
+              owner={owner}
+              ownerUser={ownerUser}
+              onOwnerChange={(v) => { setOwner(v); setError(null); }}
+              onOwnerUserChange={(u) => { setOwnerUser(u); setError(null); }}
+            />
           )}
 
           {staff && distributed && (
-            <div className="grid gap-2">
-              <Label htmlFor="cs-node">{t("node")}</Label>
-              <Select value={form.nodeName} onValueChange={(v) => set("nodeName", v)}>
-                <SelectTrigger id="cs-node"><SelectValue placeholder={t("node_choose")} /></SelectTrigger>
-                <SelectContent>
-                  {workers.map((n) => <SelectItem key={n.name} value={n.name}>{n.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              {!!nodes.error && <InlineError message={humanizeError(nodes.error)} />}
-              {!nodes.loading && !nodes.error && workers.length === 0 && (
-                <p className="text-xs text-muted-foreground">{t("node_none")}</p>
-              )}
-            </div>
+            <ServerNodeField
+              nodeName={form.nodeName}
+              workers={workers}
+              loading={nodes.loading}
+              error={nodes.error}
+              onChange={(v) => set("nodeName", v)}
+            />
           )}
 
           <ServerResourcesFields
@@ -370,6 +392,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
             onPolicyChange={(v: AutostartPolicy) => { setPolicyTouched(true); set("autostartPolicy", v); }}
           />
 
+          <StartCheckbox checked={start} jarMissing={jarMissing} onChange={setStart} />
           {useSoftware && <EulaCheckbox checked={eula} onChange={(v) => { setEula(v); setError(null); }} />}
 
           {uploaded !== null && jarFile && (
@@ -377,7 +400,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
               {t("create_server_uploading", { sent: formatBytes(uploaded), total: formatBytes(jarFile.size) })}
             </p>
           )}
-          <InlineError message={error} />
+          <InlineError message={outcomeUnknown ? t("create_server_outcome_unknown") : error} />
         </fieldset>
 
         {!created && blocker && <p className="text-right text-xs text-muted-foreground">{t(blocker)}</p>}

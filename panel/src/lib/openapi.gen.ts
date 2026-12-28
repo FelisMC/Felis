@@ -1152,7 +1152,7 @@ export interface paths {
         };
         /**
          * Status of a server; the full record for its owner, collaborators and staff.
-         * @description Anyone signed in may ask. The owner, collaborators and staff get the whole projection; anyone else gets what the game's own server list shows: name, subdomain, displayName, phase, ready, playersOnline and playersMax.
+         * @description Anyone signed in may ask. The owner, collaborators and staff get the whole projection; anyone else gets what the game's own server list shows: name, subdomain, displayName, phase, ready, playersOnline, playersMax and entry without its address.
          */
         get: operations["status"];
         put?: never;
@@ -5013,6 +5013,16 @@ export interface components {
             /** @description Direct node IP and external port, with IPv6 brackets when needed; absent when unavailable. */
             address?: string;
         };
+        /** @description How players reach the server through the bare address of the host. Absent when the platform has a root domain, for system servers, for a server the bare address does not lead to, and while the player entry policy cannot be read. */
+        ServerEntry: {
+            /**
+             * @description direct: the bare address leads to this server. lobby: it leads to the lobby, where players go on to this server.
+             * @enum {string}
+             */
+            via: "direct" | "lobby";
+            /** @description The configured public IP address of the host, without a port. Absent when none is configured, and for a caller who neither owns nor collaborates on the server and is not staff. */
+            address?: string;
+        };
         /** @description Last known number of allocated world-volume bytes; available while stopped and private to the server owner, its collaborators and administrators. */
         ServerDiskUsage: {
             /** Format: int64 */
@@ -5040,6 +5050,7 @@ export interface components {
             extraPorts?: components["schemas"]["ServerExtraPort"][];
             /** @description The requested additional-port configuration is not yet confirmed as applied. */
             extraPortsPending?: boolean;
+            entry?: components["schemas"]["ServerEntry"];
             disk?: components["schemas"]["ServerDiskUsage"];
             /** @description Startup is blocked by the disk quota. A successful fresh sample below the quota releases the block; after three failed scans in a row, a last known usage below 90% of the quota also releases it. */
             diskFull?: boolean;
@@ -5347,6 +5358,7 @@ export interface components {
             extraPorts?: components["schemas"]["ServerExtraPort"][];
             /** @description The requested additional-port configuration is not yet confirmed as applied; only on rows the caller owns or collaborates on. */
             extraPortsPending?: boolean;
+            entry?: components["schemas"]["ServerEntry"];
             disk?: components["schemas"]["ServerDiskUsage"];
             /** @description Startup is blocked by the disk quota. A successful fresh sample below the quota releases the block; after three failed scans in a row, a last known usage below 90% of the quota also releases it. */
             diskFull?: boolean;
@@ -6870,8 +6882,10 @@ export interface operations {
                 "application/json": {
                     /** @description Required approved worker in distributed mode; administrator only. */
                     nodeName?: string;
-                    name: string;
-                    subdomain: string;
+                    /** @description May be omitted or empty when displayName is given; the server then takes the first free name server-1, server-2 and so on. */
+                    name?: string;
+                    /** @description The final name when omitted or empty. */
+                    subdomain?: string;
                     /** @description Trimmed; at most 64 characters, all visible ones or spaces (400 bad_display_name otherwise). */
                     displayName?: string;
                     image?: string;
@@ -6903,7 +6917,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The final name, assigned or given. */
                         name: string;
+                        /** @description The final subdomain, assigned or given. */
                         subdomain: string;
                         /** @constant */
                         desiredState: "Stopped";
@@ -10610,8 +10626,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    name: string;
-                    subdomain: string;
+                    /** @description May be omitted or empty when displayName is given; the server then takes the first free name server-1, server-2 and so on. */
+                    name?: string;
+                    /** @description The final name when omitted or empty. */
+                    subdomain?: string;
                     displayName?: string;
                     software: components["schemas"]["SoftwareRequest"];
                     /** @description The memory limit, a Kubernetes quantity of at least 768Mi such as 4Gi (400 bad_request otherwise). */
@@ -10634,7 +10652,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The final name, assigned or given. */
                         name: string;
+                        /** @description The final subdomain, assigned or given. */
                         subdomain: string;
                         /** @constant */
                         desiredState: "Stopped";

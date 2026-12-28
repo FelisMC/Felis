@@ -60,6 +60,14 @@ func nodeAddress(node *corev1.Node, kind corev1.NodeAddressType) string {
 	return ""
 }
 
+func (k *K8sCluster) PublicIP() string {
+	ip := net.ParseIP(k.ExtraPortsPublicIP)
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
+}
+
 func (k *K8sCluster) extraPortAddresses(ctx context.Context, server *v1alpha1.MinecraftServer, info *ServerInfo) {
 	if len(info.ExtraPorts) == 0 || info.ExtraPortsPending {
 		return

@@ -12,6 +12,7 @@ import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
 import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { MyServerView } from "@/lib/types";
+import { JoinAddress } from "../servers/JoinAddress";
 import { playersKnown, rowAccessRole } from "../servers/servers.utils";
 
 type FocusTab = "attention" | "running" | "all";
@@ -157,7 +158,11 @@ export function FleetFocusCard({
                       >
                         {s.displayName || s.name}
                       </Link>
-                      <div className="truncate font-mono text-[10.5px] text-muted-foreground">{joinAddress(s.subdomain, cfg) || s.name}</div>
+                      {joinAddress(s.subdomain, cfg, s.entry) ? (
+                        <JoinAddress server={s} cfg={cfg} className="-my-0.5 flex-nowrap text-[10.5px]" />
+                      ) : (
+                        <div className="truncate font-mono text-[10.5px] text-muted-foreground">{s.name}</div>
+                      )}
                     </div>
                     <div>
                       <PhaseBadge phase={phase} failure={startFailure(s)} autoRestarts={s.autoRestarts} />

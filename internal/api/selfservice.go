@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -63,6 +65,59 @@ func (a *API) checkNewServerName(ctx context.Context, name, subdomain string) er
 			"the world volume of an earlier server named %q still exists; delete it or choose another name", name)
 	}
 	return nil
+}
+
+// reserveServerName checks and seeds a name, picking the first free server-<n> for an empty one; an empty subdomain becomes the name.
+func (a *API) reserveServerName(ctx context.Context, name, subdomain string, seed func(name, subdomain string) error) (string, string, error) {
+	if name != "" {
+		subdomain = cmp.Or(subdomain, name)
+		return name, subdomain, a.seedCheckedName(ctx, name, subdomain, seed)
+	}
+	// A recorded server keeps its name while the cluster does not have it, as in the middle of a rebuild.
+	recorded, err := a.Repo.ServerOwners(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	for n := 1; ; n++ {
+		name = fmt.Sprintf("server-%d", n)
+		if _, used := recorded[name]; used {
+			continue
+		}
+		host := cmp.Or(subdomain, name)
+		err := a.seedCheckedName(ctx, name, host, seed)
+		if !autoNameTaken(err, subdomain != "") {
+			return name, host, err
+		}
+	}
+}
+
+func (a *API) seedCheckedName(ctx context.Context, name, subdomain string, seed func(name, subdomain string) error) error {
+	if err := a.checkNewServerName(ctx, name, subdomain); err != nil {
+		return err
+	}
+	err := seed(name, subdomain)
+	switch {
+	case errors.Is(err, ErrServerExists):
+		return newError(http.StatusConflict, "already_exists", "a server named %q already exists", name)
+	case errors.Is(err, ErrConflict):
+		return newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", subdomain)
+	}
+	return err
+}
+
+// autoNameTaken reports a refusal that the next automatic name can avoid; a typed subdomain stays taken under every name.
+func autoNameTaken(err error, subdomainTyped bool) bool {
+	var refused *apiError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	switch refused.code {
+	case "already_exists", "world_volume_exists":
+		return true
+	case "subdomain_taken":
+		return !subdomainTyped
+	}
+	return false
 }
 
 const selfServiceQuotaKey = "self_service_quota"
@@ -209,31 +264,18 @@ type selfCreateRequest struct {
 	AcceptEULA      bool            `json:"acceptEula"`
 }
 
-func (a *API) seedSelfOwnedServer(w http.ResponseWriter, r *http.Request, body selfCreateRequest, userID string, res ResourceSpec) (time.Time, bool) {
-	seededAt, err := a.Repo.SeedOwnedServer(r.Context(), body.Name, body.Subdomain, userID, res)
+func (a *API) seedSelfOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error) {
+	seededAt, err := a.Repo.SeedOwnedServer(ctx, name, subdomain, userID, res)
 	switch {
 	case errors.Is(err, ErrSelfServiceDisabled):
-		writeError(w, r, newError(http.StatusForbidden, "self_service_disabled",
-			"creating servers is not enabled for your account; ask the platform owner for a quota"))
-		return time.Time{}, false
+		err = newError(http.StatusForbidden, "self_service_disabled",
+			"creating servers is not enabled for your account; ask the platform owner for a quota")
 	case errors.Is(err, ErrCPUQuotaRequired):
-		writeError(w, r, newError(http.StatusBadRequest, "cpu_limit_required", "%v", ErrCPUQuotaRequired))
-		return time.Time{}, false
+		err = newError(http.StatusBadRequest, "cpu_limit_required", "%v", ErrCPUQuotaRequired)
 	case errors.Is(err, ErrQuotaExceeded):
-		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota"))
-		return time.Time{}, false
-	case errors.Is(err, ErrServerExists):
-		writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
-		return time.Time{}, false
-	case errors.Is(err, ErrConflict):
-		writeError(w, r, newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", body.Subdomain))
-		return time.Time{}, false
-	case err != nil:
-		writeError(w, r, err)
-		return time.Time{}, false
-	default:
-		return seededAt, true
+		err = newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota")
 	}
+	return seededAt, err
 }
 
 // handleSelfCreateServer checks quota and inserts ownership in one transaction to prevent concurrent quota overshoot.
@@ -295,10 +337,6 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.checkNewServerName(ctx, body.Name, body.Subdomain); err != nil {
-		writeError(w, r, err)
-		return
-	}
 	var node string
 	if a.Distribution != nil {
 		if node, err = a.Distribution.FailoverTarget(ctx); err != nil {
@@ -316,8 +354,13 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := detachedCleanupCtx(ctx)
 	defer cancel()
 	r = r.WithContext(ctx)
-	seededAt, ok := a.seedSelfOwnedServer(w, r, body, p.UserID, res)
-	if !ok {
+	var seededAt time.Time
+	body.Name, body.Subdomain, err = a.reserveServerName(ctx, body.Name, body.Subdomain, func(name, subdomain string) (err error) {
+		seededAt, err = a.seedSelfOwnedServer(ctx, name, subdomain, p.UserID, res)
+		return err
+	})
+	if err != nil {
+		writeError(w, r, err)
 		return
 	}
 

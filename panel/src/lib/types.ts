@@ -87,8 +87,16 @@ export interface ServerSettingsBase extends Partial<ServerStartupSettings> {
   extraPorts?: ServerExtraPortRequest[];
 }
 
+/** How players reach a server through the bare address of the host; only set on a platform without a root domain. */
+export interface ServerEntry {
+  via: "direct" | "lobby";
+  /** The configured public IP address of the host. */
+  address?: string;
+}
+
 // Only /me/servers reports ownership and claimability; private lifecycle fields appear on owned rows.
 export interface MyServerView {
+  entry?: ServerEntry;
   extraPorts?: ServerExtraPort[];
   extraPortsPending?: boolean;
   disk?: ServerDiskUsage;
@@ -127,6 +135,7 @@ export interface MyServerView {
 
 // Public status may omit private fields; ownership gates must use /me/servers.
 export interface ServerStatus {
+  entry?: ServerEntry;
   extraPorts?: ServerExtraPort[];
   extraPortsPending?: boolean;
   disk?: ServerDiskUsage;
@@ -697,8 +706,10 @@ export interface WhitelistImage {
 /** CreateServerRequest is the structured create form, the only create path. */
 export interface CreateServerRequest {
   nodeName?: string;
-  name: string;
-  subdomain: string;
+  /** May be empty with a display name: the server then picks the first free server-<n>. */
+  name?: string;
+  /** Defaults to the name. */
+  subdomain?: string;
   displayName?: string;
   /** A whitelisted server image, or else software; never both. */
   image?: string;
@@ -720,8 +731,10 @@ export interface CreateServerRequest {
 
 /** SelfCreateRequest is POST /me/servers: always server software, within the caller's quota. */
 export interface SelfCreateRequest {
-  name: string;
-  subdomain: string;
+  /** May be empty with a display name: the server then picks the first free server-<n>. */
+  name?: string;
+  /** Defaults to the name. */
+  subdomain?: string;
   displayName?: string;
   software: SoftwareRequest;
   memory: string;

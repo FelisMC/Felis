@@ -1,7 +1,7 @@
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/gib.utils";
 import { imageReady } from "@/components/image.utils";
-import { softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
-import { serverNameIssue } from "@/lib/naming";
+import { EMPTY_SOFTWARE, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
+import { serverNameIssue, type ServerNameIssue } from "@/lib/naming";
 import type {
   AutostartPolicy,
   CreateServerRequest,
@@ -16,6 +16,8 @@ const MEMORY_DEFAULT_GIB = 4;
 const MEMORY_STEP_GIB = 0.5;
 const MIN_GAME_HOST_BYTES = 3584 * 2 ** 20;
 
+export const DEFAULT_SOFTWARE: SoftwareChoice = { ...EMPTY_SOFTWARE, type: "paper" };
+
 export type OwnerChoice = "me" | "other" | "none";
 export type ResourceIssue = "invalid" | "quota" | null;
 type DialogDescKey =
@@ -24,7 +26,9 @@ type DialogDescKey =
   | "create_server_desc_software_only";
 
 export interface CreateServerForm {
+  /** Empty until the display name gives one or it is typed; the server then assigns it. */
   name: string;
+  /** Empty means the same as the name. */
   subdomain: string;
   displayName: string;
   nodeName: string;
@@ -34,6 +38,30 @@ export interface CreateServerForm {
   /** Cores as typed; null until the person changes the suggested value. */
   cpu: string | null;
   autostartPolicy: AutostartPolicy;
+}
+
+/** identityIssue checks a typed name or subdomain; an empty one is filled in by the server. */
+export function identityIssue(value: string): ServerNameIssue | null {
+  return value === "" ? null : serverNameIssue(value);
+}
+
+/** RefusedIdentity is the name or subdomain the server turned down, with its reason. */
+export interface RefusedIdentity {
+  field: "name" | "subdomain";
+  value: string;
+  message: string;
+}
+
+const REFUSED_FIELD: Readonly<Record<string, RefusedIdentity["field"]>> = {
+  already_exists: "name",
+  world_volume_exists: "name",
+  bad_name: "name",
+  subdomain_taken: "subdomain",
+  bad_subdomain: "subdomain",
+};
+
+export function refusedField(code: string | undefined): RefusedIdentity["field"] | null {
+  return REFUSED_FIELD[code ?? ""] ?? null;
 }
 
 export function defaultPolicy(self: boolean, teamMode: boolean): AutostartPolicy {
@@ -228,7 +256,9 @@ export function formatSelfQuotaSummary(
 }
 
 type CreateFormBlocker =
+  | "create_blocker_host"
   | "create_blocker_name"
+  | "create_blocker_identity"
   | "create_blocker_software"
   | "create_blocker_eula"
   | "create_blocker_image"
@@ -264,7 +294,9 @@ export function createFormBlocker({
   ownerUserPresent: boolean;
   resources: ComputedResourceState;
 }): CreateFormBlocker | null {
-  if (serverNameIssue(form.name) !== null || serverNameIssue(form.subdomain) !== null) return "create_blocker_name";
+  if (resources.hostTooSmall) return "create_blocker_host";
+  if (!form.name && !form.displayName.trim()) return "create_blocker_name";
+  if (identityIssue(form.name) || identityIssue(form.subdomain)) return "create_blocker_identity";
   if (useSoftware && !softwareReady(software)) return "create_blocker_software";
   if (!useSoftware && !imageReady(image)) return "create_blocker_image";
   if (showOwner && owner === "other" && !ownerUserPresent) return "create_blocker_owner";
@@ -288,7 +320,7 @@ export function buildMyServerPayload(
 ): SelfCreateRequest {
   return {
     name: form.name,
-    subdomain: form.subdomain,
+    subdomain: form.subdomain || form.name,
     displayName: ownDisplayName(form),
     software: softwareRequest(software),
     memory: gibQuantity(resources.memoryGiB!),
@@ -320,7 +352,7 @@ export function buildAdminServerPayload({
 }): CreateServerRequest {
   return {
     name: form.name,
-    subdomain: form.subdomain,
+    subdomain: form.subdomain || form.name,
     displayName: ownDisplayName(form),
     ...(distributed ? { nodeName: form.nodeName } : {}),
     memory: gibQuantity(resources.memoryGiB!),

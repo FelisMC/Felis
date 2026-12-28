@@ -39,6 +39,8 @@ type ServerInfo struct {
 	DiskFull          bool              `json:"diskFull,omitempty"`
 	ExtraPorts        []ServerExtraPort `json:"extraPorts,omitempty"`
 	ExtraPortsPending bool              `json:"extraPortsPending,omitempty"`
+	// Entry is filled in for signed-in viewers; the cluster does not set it.
+	Entry *ServerEntry `json:"entry,omitempty"`
 	// IdleStopSeconds=0 disables idle shutdown.
 	IdleStopSeconds int32 `json:"idleStopSeconds"`
 	// IdleAction is hibernate or stop; the public projection leaves it out.
@@ -232,6 +234,8 @@ type Cluster interface {
 	EnsureWorldVolume(ctx context.Context, name string) error
 	GetBySubdomain(ctx context.Context, subdomain string) (*ServerInfo, error)
 	ListServers(ctx context.Context) ([]ServerInfo, error)
+	// PublicIP is the configured public address of the host, empty when it is unknown or not an IP.
+	PublicIP() string
 	// SetDesiredState is idempotent and refuses Running with MaintenanceBusyError while the volume is held.
 	SetDesiredState(ctx context.Context, name string, state v1alpha1.DesiredState) error
 	// RetryStart also resets the automatic restart budget; maintenance still blocks startup.

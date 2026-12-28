@@ -34,7 +34,7 @@ Felis is a self-hosted Minecraft server hosting platform. A single install comma
 
 ## Features
 
-- **One-command deployment**: the installer checks memory, disk, ports and network before it changes the host, then installs k3s, the database, the control plane and the game proxy. A setup wizard guides you through the panel's access method and storage and creates the first Owner.
+- **One-command deployment**: the installer first checks the system, the ports and the software already on the host, then installs k3s, the database, the control plane and the game proxy. Open the setup link in a browser and set up sign-in for the Owner, and the platform is ready to use; the domain, storage, mail and other settings are optional.
 - **On-demand start and stop**: a player's connection wakes the target server; the player waits in the lobby and is moved in once the server is ready. Servers with nobody online go to sleep after a set time and free their memory.
 - **Web panel**: manage the console (RCON), whitelist, bans, OP and LuckPerms permissions in the browser. The file manager supports chunked uploads, downloads and world imports; scheduled tasks run commands, restarts, starts, stops or backups and warn players in game beforehand.
 - **Player access**: every player joins through one Velocity game proxy, with Mojang and third-party Yggdrasil authentication sources. The login space handles authentication and account linking, the lobby offers a server menu, and the player entry policy is set in the panel.
@@ -58,26 +58,27 @@ Felis is a self-hosted Minecraft server hosting platform. A single install comma
 
 - a 64-bit Linux host (`x86_64` or `aarch64`) with systemd and root access;
 - CentOS Stream 9, RHEL 9, Rocky Linux 9, AlmaLinux 9, Fedora, Ubuntu, Debian 12, openSUSE or Arch Linux; the reference platforms are CentOS Stream 9 and Ubuntu 24.04 LTS;
-- at least 2 vCPU, 4 GB of RAM (plus 2 GB of swap) and 40 GB of disk, enough for about 20 concurrent players.
+- at least 2 vCPU, 4 GB of RAM and 40 GB of disk, enough for about 20 concurrent players; the installer creates swap space if the host has none;
+- 25565/tcp (game) and 30443/tcp (panel) allowed in the cloud provider's security group. A domain is optional; without one, the IP address of the host is used.
 
 See [Requirements](https://docs.felismc.com/en/guide/requirements) for the full list.
 
 **Install**
 
-On the controller host (pass `--dev` for the development channel, or `--accept-eula` to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) and start the lobby during install):
+1. Run the install command on the host:
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
-```
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
+   ```
 
-The installer sets up k3s, Helm, and the `felis` CLI, then prints a one-time Web `/setup` link where you configure domain, access mode, SMTP, and storage in the browser. To add a worker node, install the worker runtime and bind it to the controller:
+   Adding `--accept-eula` accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) and enables the lobby during installation. Without it, the lobby is off and can be enabled in the panel.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
-sudo felis node join
-```
+2. When the installation finishes, the last line in the terminal is the setup link. It is valid for 30 minutes and can be used once. Open it in a browser and set up sign-in for the Owner. The domain, access method, storage, mail and other settings are optional and can be changed later in **Platform settings**.
+3. Create a server in the panel. It starts right after its creation; once its status is **Running**, add the address shown in the panel to Minecraft and join. Without a domain, this is the IP address of the host.
 
-See [charts/felis/README.md](charts/felis/README.md) and [Installation](https://docs.felismc.com/en/guide/deployment) for full details.
+For every step from preparing a host to joining the game, see [Quick start](https://docs.felismc.com/en/guide/quick-start). For the installer options, see [Installation](https://docs.felismc.com/en/guide/deployment) and [charts/felis/README.md](charts/felis/README.md).
+
+To run game servers on more machines, see [Adding worker nodes](https://docs.felismc.com/en/guide/distributed#add-workers).
 
 ## Documentation
 

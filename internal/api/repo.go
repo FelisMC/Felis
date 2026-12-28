@@ -86,6 +86,7 @@ type MyServerView struct {
 	DiskFull           bool              `json:"diskFull,omitempty"`
 	ExtraPorts         []ServerExtraPort `json:"extraPorts,omitempty"`
 	ExtraPortsPending  bool              `json:"extraPortsPending,omitempty"`
+	Entry              *ServerEntry      `json:"entry,omitempty"`
 	Retiring           *RetireState      `json:"retiring,omitempty"`
 	Idle               *IdleNotice       `json:"-"`
 	RemovalAt          *time.Time        `json:"removalAt,omitempty"`

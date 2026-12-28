@@ -32,8 +32,9 @@ export function serverNameIssue(name: string): ServerNameIssue | null {
   return null;
 }
 
+/** deriveServerSlug is empty when the display name gives no name the server would accept. */
 export function deriveServerSlug(displayName: string): string {
-  return displayName
+  const slug = displayName
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -41,4 +42,5 @@ export function deriveServerSlug(displayName: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 32)
     .replace(/-+$/g, "");
+  return serverNameIssue(slug) === null ? slug : "";
 }

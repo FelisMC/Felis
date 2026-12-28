@@ -1,19 +1,19 @@
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { hostFor, type RuntimeConfig } from "@/lib/config";
-import { DISPLAY_NAME_MAX, type ServerNameIssue } from "@/lib/naming";
+import { DISPLAY_NAME_MAX } from "@/lib/naming";
+import { identityIssue, type RefusedIdentity } from "./createServer.utils";
 
 interface ServerIdentityFieldsProps {
   cfg: RuntimeConfig;
   displayName: string;
   name: string;
   subdomain: string;
-  nameIssue: ServerNameIssue | null;
-  subdomainIssue: ServerNameIssue | null;
+  refused: RefusedIdentity | null;
   slugEditorOpen: boolean;
   onChangeTitle: (value: string) => void;
-  onTitleBlur: () => void;
   onToggleSlugEditor: () => void;
   onChangeName: (value: string) => void;
   onChangeSubdomain: (value: string) => void;
@@ -24,31 +24,43 @@ export function ServerIdentityFields({
   displayName,
   name,
   subdomain,
-  nameIssue,
-  subdomainIssue,
+  refused,
   slugEditorOpen,
   onChangeTitle,
-  onTitleBlur,
   onToggleSlugEditor,
   onChangeName,
   onChangeSubdomain,
 }: ServerIdentityFieldsProps) {
   const { t } = useTranslation("servers");
+  const refusedInput = useRef<HTMLInputElement>(null);
 
-  const issueText = (issue: ServerNameIssue, value: string) =>
-    issue === "reserved" ? t("create_server_name_reserved", { name: value }) : t("create_server_name_invalid");
-  const hintClass = (value: string, issue: ServerNameIssue | null) =>
-    value && issue ? "text-xs text-destructive" : "text-xs text-muted-foreground";
-  const previewSub = subdomain || name || "name";
-  const previewHost = hostFor(previewSub, cfg);
-  const subdomainHint = previewHost
-    ? t("create_server_subdomain_hint", { host: previewHost })
-    : t("create_server_subdomain_hint_no_domain", { sub: previewSub });
-  let preview = t(displayName.trim() ? "create_server_id_needed" : "create_server_id_pending");
-  if (name) {
-    preview = previewHost
-      ? t("create_server_address_preview", { name, host: previewHost })
-      : t("create_server_id_preview", { name });
+  useEffect(() => {
+    if (refused) refusedInput.current?.focus();
+  }, [refused]);
+
+  function errorOf(field: RefusedIdentity["field"], value: string): string | null {
+    if (refused?.field === field && refused.value === value) return refused.message;
+    const issue = identityIssue(value);
+    if (!issue) return null;
+    return issue === "reserved" ? t("create_server_name_reserved", { name: value }) : t("create_server_name_invalid");
+  }
+
+  const nameError = errorOf("name", name);
+  const subdomainError = errorOf("subdomain", subdomain);
+  const hintClass = (error: string | null) => (error ? "text-xs text-destructive" : "text-xs text-muted-foreground");
+  const previewSub = subdomain || name;
+  const previewHost = previewSub && hostFor(previewSub, cfg);
+
+  function subdomainHint(): string {
+    if (!previewSub) return t("create_server_subdomain_hint_auto");
+    if (!previewHost) return t("create_server_subdomain_hint_no_domain", { sub: previewSub });
+    return t("create_server_subdomain_hint", { host: previewHost });
+  }
+
+  function preview(): string {
+    if (!name) return t(displayName.trim() ? "create_server_id_auto" : "create_server_id_pending");
+    if (!previewHost) return t("create_server_id_preview", { name });
+    return t("create_server_address_preview", { name, host: previewHost });
   }
 
   return (
@@ -61,15 +73,15 @@ export function ServerIdentityFields({
           maxLength={DISPLAY_NAME_MAX}
           value={displayName}
           onChange={(e) => onChangeTitle(e.target.value)}
-          onBlur={onTitleBlur}
         />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className={name ? "truncate font-mono" : "truncate"}>{preview}</span>
+          <span className={name ? "truncate font-mono" : "truncate"}>{preview()}</span>
           <button
             type="button"
             aria-expanded={slugEditorOpen}
+            disabled={slugEditorOpen && !!(nameError || subdomainError)}
             onClick={onToggleSlugEditor}
-            className="shrink-0 font-medium text-primary hover:underline"
+            className="shrink-0 font-medium text-primary enabled:hover:underline disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t(slugEditorOpen ? "create_server_hide_identity" : "create_server_edit_identity")}
           </button>
@@ -82,14 +94,15 @@ export function ServerIdentityFields({
             <Label htmlFor="cs-name">{t("create_server_name")}</Label>
             <Input
               id="cs-name"
+              ref={refused?.field === "name" ? refusedInput : undefined}
               placeholder={t("create_server_name_placeholder")}
               value={name}
               onChange={(e) => onChangeName(e.target.value.toLowerCase())}
-              aria-invalid={!!name && nameIssue !== null}
+              aria-invalid={nameError !== null}
               aria-describedby="cs-name-hint"
             />
-            <p id="cs-name-hint" className={hintClass(name, nameIssue)}>
-              {name && nameIssue ? issueText(nameIssue, name) : t("create_server_name_hint")}
+            <p id="cs-name-hint" className={hintClass(nameError)}>
+              {nameError ?? t("create_server_name_hint")}
             </p>
           </div>
 
@@ -97,14 +110,15 @@ export function ServerIdentityFields({
             <Label htmlFor="cs-sub">{t("create_server_subdomain")}</Label>
             <Input
               id="cs-sub"
+              ref={refused?.field === "subdomain" ? refusedInput : undefined}
               placeholder={t("create_server_subdomain_placeholder")}
               value={subdomain}
               onChange={(e) => onChangeSubdomain(e.target.value.toLowerCase())}
-              aria-invalid={!!subdomain && subdomainIssue !== null}
+              aria-invalid={subdomainError !== null}
               aria-describedby="cs-sub-hint"
             />
-            <p id="cs-sub-hint" className={hintClass(subdomain, subdomainIssue)}>
-              {subdomain && subdomainIssue ? issueText(subdomainIssue, subdomain) : subdomainHint}
+            <p id="cs-sub-hint" className={hintClass(subdomainError)}>
+              {subdomainError ?? subdomainHint()}
             </p>
           </div>
         </div>

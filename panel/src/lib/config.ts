@@ -1,5 +1,7 @@
 // Load deployment settings from /config.json so one panel build serves any domain.
 
+import type { ServerEntry } from "./types";
+
 /** The internal registry of a default install, shown until the server has named its own. */
 export const DEFAULT_REGISTRY = "registry.felis.svc:5000";
 
@@ -152,36 +154,51 @@ export function isPanelOutdated(cfg: RuntimeConfig | null): boolean {
   return Boolean(openedVersion && cfg?.build && cfg.build.version !== openedVersion);
 }
 
+function rootOf(cfg: RuntimeConfig): string {
+  return cfg.rootDomain.trim().replace(/\.$/, "");
+}
+
 export function hostFor(subdomain: string, cfg: RuntimeConfig): string {
-  const root = cfg.rootDomain.trim().replace(/\.$/, "");
+  const root = rootOf(cfg);
   return root ? `${subdomain}.${root}` : "";
 }
 
-/** joinAddress adds the port only when the proxy listens off the default 25565. */
-export function joinAddress(subdomain: string, cfg: RuntimeConfig): string {
-  const host = hostFor(subdomain, cfg);
-  if (!host) return "";
-  return cfg.gamePort && cfg.gamePort !== 25565 ? `${host}:${cfg.gamePort}` : host;
+// Minecraft looks up port 25565 by itself, and an IPv6 address needs brackets before a port.
+function withPort(host: string, cfg: RuntimeConfig): string {
+  if (!host || !cfg.gamePort || cfg.gamePort === 25565) return host;
+  return host.includes(":") ? `[${host}]:${cfg.gamePort}` : `${host}:${cfg.gamePort}`;
 }
 
-// The IPv4 address in a nip.io or sslip.io root domain, read as strictly as Go's net.ParseIP.
-function embeddedIPv4(rootDomain: string): string {
-  const domain = rootDomain.trim().replace(/\.$/, "");
-  for (const suffix of [".nip.io", ".sslip.io"]) {
-    if (!domain.endsWith(suffix)) continue;
-    const base = domain.slice(0, -suffix.length);
-    const parts = base.split(".");
-    if (parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)) {
-      return base;
-    }
-  }
-  return "";
+// As strict as Go's net.ParseIP.
+function isIPv4(host: string): boolean {
+  const parts = host.split(".");
+  return parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255);
 }
 
-// Match setupGameAddress: literal nip.io/sslip.io IP, otherwise root domain, omitting port 25565.
+/** The IPv4 address this browser opened the panel with, empty for a hostname or a loopback address. */
+function browserIPv4(): string {
+  const host = window.location.hostname;
+  return isIPv4(host) && !host.startsWith("127.") ? host : "";
+}
+
+/** joinAddress is what players enter to join a server, empty when no address leads to it. */
+export function joinAddress(subdomain: string, cfg: RuntimeConfig, entry?: ServerEntry): string {
+  if (rootOf(cfg)) return subdomain ? withPort(hostFor(subdomain, cfg), cfg) : "";
+  if (!entry) return "";
+  return withPort(browserIPv4() || (entry.address ?? ""), cfg);
+}
+
+// The IPv4 address in a nip.io or sslip.io root domain.
+function embeddedIPv4(domain: string): string {
+  const suffix = [".nip.io", ".sslip.io"].find((s) => domain.endsWith(s));
+  const base = suffix ? domain.slice(0, -suffix.length) : "";
+  return isIPv4(base) ? base : "";
+}
+
+/** entryAddress is the address of the platform itself, without naming a server. */
 export function entryAddress(cfg: RuntimeConfig): string {
   if (cfg.fallback) return "";
-  const host = embeddedIPv4(cfg.rootDomain) || cfg.rootDomain.trim().replace(/\.$/, "");
-  if (!host) return "";
-  return cfg.gamePort && cfg.gamePort !== 25565 ? `${host}:${cfg.gamePort}` : host;
+  const root = rootOf(cfg);
+  if (root) return withPort(embeddedIPv4(root) || root, cfg);
+  return cfg.nano ? "" : withPort(browserIPv4(), cfg);
 }

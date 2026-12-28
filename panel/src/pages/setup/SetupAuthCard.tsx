@@ -7,7 +7,7 @@ import type { SetupState } from "@/lib/api";
 import { useConfig } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { EmailVerifyStep, PasskeyStep } from "./SetupSteps";
-import { setupTextKey } from "./setupWizard.utils";
+import { passkeyUsable, setupTextKey } from "./setupWizard.utils";
 import type { ReportDirty } from "./useStepLeave";
 import { OwnerPasswordForm } from "@/components/OwnerPasswordForm";
 import { TOTPEnrollPane } from "@/components/TOTPEnrollPane";
@@ -19,8 +19,7 @@ interface MethodTabDef {
   icon: typeof Fingerprint;
   title: string;
   spec: string;
-  badgeText: string;
-  badgeVariant: "default" | "muted";
+  enabled: boolean;
 }
 
 // Keep detail panels mounted with both hidden attribute and Tailwind hidden class so switching tabs preserves in-progress input.
@@ -32,23 +31,10 @@ function MethodPanel({ active, children }: { active: boolean; children: ReactNod
   );
 }
 
-function defaultSetupAuthMethod(passkeyAvailable: boolean, showTotp: boolean, showEmail: boolean): AuthMethodId {
-  if (passkeyAvailable) return "passkey";
-  if (showTotp) return "totp";
-  if (showEmail) return "email";
-  return "passkey";
-}
-
-function passkeyTabBadge(bound: boolean, available: boolean): { textKey: string; variant: "default" | "muted" } {
-  if (bound) return { textKey: "setup_factor_bound", variant: "default" };
-  if (!available) return { textKey: "setup_passkey_needs_domain", variant: "muted" };
-  return { textKey: "setup_factor_recommended", variant: "muted" };
-}
-
-function totpTabBadge(bound: boolean, passkeyAvailable: boolean): { textKey: string; variant: "default" | "muted" } {
-  if (bound) return { textKey: "setup_factor_bound", variant: "default" };
-  if (!passkeyAvailable) return { textKey: "setup_factor_recommended", variant: "muted" };
-  return { textKey: "setup_totp_badge", variant: "muted" };
+function tabBadgeKey(tab: MethodTabDef, first: boolean, passkeyAvailable: boolean): string | null {
+  if (tab.enabled) return "setup_factor_bound";
+  if (tab.id === "passkey" && !passkeyAvailable) return "setup_passkey_needs_domain";
+  return first ? "setup_factor_recommended" : null;
 }
 
 export function SetupAuthCard({
@@ -70,58 +56,50 @@ export function SetupAuthCard({
   }, [onDirty, dirty]);
 
   const hasOtherFactor = state.has_passkey || Boolean(state.has_totp) || state.email_verified;
-  const passkeyAvailable = state.passkey_available !== false;
+  const passkeyAvailable = passkeyUsable(state);
   const showTotp = state.totp_available !== false;
   const showEmail = state.mail_available;
   const showPassword = state.role === "owner";
-  const [selected, setSelected] = useState<AuthMethodId>(() =>
-    defaultSetupAuthMethod(passkeyAvailable, showTotp, showEmail),
-  );
 
-  const passkeyBadge = passkeyTabBadge(state.has_passkey, passkeyAvailable);
-  const totpBadge = totpTabBadge(Boolean(state.has_totp), passkeyAvailable);
-  const tabs: MethodTabDef[] = [
-    {
-      id: "passkey",
-      icon: Fingerprint,
-      title: t("setup_passkey_option"),
-      spec: t("setup_passkey_short_spec"),
-      badgeText: t(passkeyBadge.textKey),
-      badgeVariant: passkeyBadge.variant,
-    },
-  ];
+  const passkeyTab: MethodTabDef = {
+    id: "passkey",
+    icon: Fingerprint,
+    title: t("setup_passkey_option"),
+    spec: t("setup_passkey_short_spec"),
+    enabled: state.has_passkey,
+  };
+  const otherTabs: MethodTabDef[] = [];
   if (showTotp) {
-    tabs.push({
+    otherTabs.push({
       id: "totp",
       icon: Smartphone,
       title: t("setup_totp_title"),
       spec: t("setup_totp_short_spec"),
-      badgeText: t(totpBadge.textKey),
-      badgeVariant: totpBadge.variant,
+      enabled: Boolean(state.has_totp),
     });
   }
   if (showEmail) {
-    tabs.push({
+    otherTabs.push({
       id: "email",
       icon: Mail,
       title: t("setup_email_option"),
       spec: t("setup_email_short_spec"),
-      badgeText: state.email_verified ? t("setup_factor_bound") : t("setup_factor_optional"),
-      badgeVariant: state.email_verified ? "default" : "muted",
+      enabled: state.email_verified,
     });
   }
   if (showPassword) {
-    tabs.push({
+    otherTabs.push({
       id: "password",
       icon: KeyRound,
       title: t("setup_password_title"),
       spec: t("setup_password_short_spec"),
-      badgeText: state.has_password ? t("setup_factor_bound") : t("setup_factor_optional"),
-      badgeVariant: state.has_password ? "default" : "muted",
+      enabled: Boolean(state.has_password),
     });
   }
+  const tabs = passkeyAvailable ? [passkeyTab, ...otherTabs] : [...otherTabs, passkeyTab];
 
-  const activeMethod: AuthMethodId = tabs.some((item) => item.id === selected) ? selected : "passkey";
+  const [selected, setSelected] = useState<AuthMethodId>(tabs[0].id);
+  const activeMethod: AuthMethodId = tabs.some((item) => item.id === selected) ? selected : tabs[0].id;
   const gridCols = tabs.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2";
 
   function renderPasskeyMethod() {
@@ -140,19 +118,20 @@ export function SetupAuthCard({
         </p>
       );
     }
-    return <PasskeyStep role={state.role} onEnrolled={onUpdated} compact />;
+    return <PasskeyStep role={state.role} onEnrolled={onUpdated} />;
   }
 
   return (
     <div className="space-y-4">
       {!state.setup_required && (
-        <MessageLine kind="success" message={t("setup_auth_ready_hint")} />
+        <MessageLine kind="success" message={t("setup_auth_ready_hint", { name: state.username })} />
       )}
 
       <div role="tablist" className={cn("grid gap-3", gridCols)}>
-        {tabs.map((item) => {
+        {tabs.map((item, i) => {
           const Icon = item.icon;
           const isActive = activeMethod === item.id;
+          const badgeKey = tabBadgeKey(item, i === 0, passkeyAvailable);
           return (
             <button
               key={item.id}
@@ -165,14 +144,19 @@ export function SetupAuthCard({
                 isActive ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
               )}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
                   <Icon className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
                   <span className="truncate">{item.title}</span>
                 </span>
-                <Badge variant={item.badgeVariant} className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
-                  {item.badgeText}
-                </Badge>
+                {badgeKey && (
+                  <Badge
+                    variant={item.enabled ? "default" : "muted"}
+                    className="shrink-0 px-1.5 py-0 text-[10px] font-normal"
+                  >
+                    {t(badgeKey)}
+                  </Badge>
+                )}
               </div>
               <span className="text-[11px] leading-snug text-muted-foreground">{item.spec}</span>
             </button>
@@ -190,7 +174,7 @@ export function SetupAuthCard({
             {state.has_totp ? (
               <p className="flex items-center gap-1.5 text-xs text-primary">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {t("setup_totp_desc")}
+                {t("setup_totp_bound_desc")}
               </p>
             ) : (
               <div className="space-y-4">
@@ -209,7 +193,7 @@ export function SetupAuthCard({
                 {state.email}
               </p>
             ) : (
-              <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} compact />
+              <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} />
             )}
           </MethodPanel>
         )}

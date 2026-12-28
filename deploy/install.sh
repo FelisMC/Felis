@@ -210,6 +210,29 @@ resolve_latest_release_tag() {
   printf '%s\n' "$tag"
 }
 
+# ha_installed succeeds on a controller this installer put on embedded etcd; a k3s the user started that way stays as it is.
+ha_installed() {
+  [ -d "$K3S_ETCD_DIR" ] && [ -f "$HA_CONFIG" ]
+}
+
+PHASE=0
+PHASES=5
+if [ "$MODE" = "worker" ]; then
+  PHASES=4
+elif [ -n "$HA_MODE" ] || ha_installed; then
+  PHASES=6
+fi
+
+# phase prints the heading of the next numbered step, named $1 in Chinese and $2 in English.
+phase() {
+  PHASE=$(( PHASE + 1 ))
+  printf '\n[%d/%d] %s / %s\n' "$PHASE" "$PHASES" "$1" "$2"
+}
+
+printf '%s / %s\n' "网络较快时，单台主机的首次安装约需 3 分钟；网络较慢时需要更长时间。" \
+  "With a fast connection, a first installation on a single host takes about 3 minutes; a slow connection takes longer."
+phase "检查主机与所需工具" "Checking this host and the required tools"
+
 if [ -z "$CHANNEL" ]; then
   log "looking up the latest release of ${FELIS_REPO}..."
   CHANNEL="$(resolve_latest_release_tag)" || exit 1
@@ -334,10 +357,24 @@ report_public_ports() {
   game="$(game_port)"
   panel="$(panel_port)"
   case "$(panel_access)" in
-    tunnel) log "open to the internet: ${game}/tcp (game); the panel is served through Cloudflare Tunnel and needs no open port." ;;
-    proxy) log "open to the internet: ${game}/tcp (game), and 80/tcp and 443/tcp on the reverse proxy; let only the proxy reach ${panel}/tcp." ;;
-    *) log "open to the internet, in the cloud provider's security group and any firewall in front of this host: ${game}/tcp (game) and ${panel}/tcp (panel)." ;;
+    tunnel)
+      log "请对公网开放：${game}/tcp（游戏）。面板通过 Cloudflare Tunnel 访问，无需开放端口。"
+      log "open to the internet: ${game}/tcp (game); the panel is served through Cloudflare Tunnel and needs no open port."
+      ;;
+    proxy)
+      log "请对公网开放：${game}/tcp（游戏），以及反向代理的 80/tcp 与 443/tcp；${panel}/tcp 只允许反向代理访问。"
+      log "open to the internet: ${game}/tcp (game), and 80/tcp and 443/tcp on the reverse proxy; let only the proxy reach ${panel}/tcp."
+      ;;
+    *)
+      log "请在云服务商的安全组以及主机外部的防火墙中，对公网开放：${game}/tcp（游戏）与 ${panel}/tcp（面板）。"
+      log "open to the internet, in the cloud provider's security group and any firewall in front of this host: ${game}/tcp (game) and ${panel}/tcp (panel)."
+      if ha_installed; then
+        log "只有运行面板的主控响应 ${panel}/tcp；需要固定的面板地址时，请在所有主控前部署带健康检查的负载均衡。"
+        log "only the controller that runs the panel answers on ${panel}/tcp; for a fixed panel address, put a load balancer with a health check in front of all controllers."
+      fi
+      ;;
   esac
+  log "服务器使用额外端口时，还须开放面板显示的端口（30000-32767）。"
   log "servers with extra ports also need the ports the panel shows (30000-32767)."
 }
 
@@ -1200,6 +1237,14 @@ die_k3s() {
   die "${what}${fault:+ (k3s: ${fault})}; see: systemctl status ${service} and journalctl -u ${service} -n 50"
 }
 
+# run_k3s_script runs the k3s installer $1 and shows its warnings and the start of the service, or everything it printed when it fails.
+run_k3s_script() {
+  local output="${WORK_DIR}/k3s-install.log"
+  sh "$1" 2>&1 | tee "$output" | sed -un -e '/^\[WARN\]/p' -e 's/^\[INFO\] *systemd: Starting \(.*\)/[felis] starting \1.../p' && return 0
+  cat "$output" >&2
+  return 1
+}
+
 run_verified_k3s_installer() {
   local role="$1" k3s_tag_url install_url script="${WORK_DIR}/k3s-install.sh"
   k3s_tag_url="${K3S_VERSION//+/%2B}"
@@ -1212,12 +1257,12 @@ run_verified_k3s_installer() {
     INSTALL_K3S_SKIP_START=true \
     INSTALL_K3S_SKIP_ENABLE=true \
     INSTALL_K3S_EXEC="agent" \
-    sh "$script"
+    run_k3s_script "$script" || die "k3s ${K3S_VERSION} was not installed; see the k3s installer output above"
   else
     INSTALL_K3S_VERSION="$K3S_VERSION" \
     INSTALL_K3S_SELINUX_WARN=true \
     INSTALL_K3S_EXEC="server --disable traefik --disable servicelb" \
-    sh "$script" || die_k3s "k3s ${K3S_VERSION} was not installed or did not start"
+    run_k3s_script "$script" || die_k3s "k3s ${K3S_VERSION} was not installed or did not start"
   fi
 }
 
@@ -1508,6 +1553,7 @@ elif systemctl cat k3s >/dev/null 2>&1; then
   die "this host runs a k3s server (k3s.service), which a worker cannot share; install the worker on another host, or uninstall that k3s first"
 fi
 
+phase "准备防火墙与交换空间" "Preparing the firewall and swap space"
 configure_firewalld_for_k3s
 ensure_swap
 
@@ -1579,6 +1625,7 @@ running_node_name() {
     -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true; } | sed -n 's/^system:node://p'
 }
 
+phase "准备 Kubernetes (k3s)" "Setting up Kubernetes (k3s)"
 if [ "$MODE" = "worker" ]; then
   have="$(installed_k3s_version)"
   controller="$(controller_k3s_version)"
@@ -1611,6 +1658,7 @@ if [ "$MODE" = "worker" ]; then
   if [ "$joined" = "true" ]; then
     systemctl enable --now --no-block k3s-agent >/dev/null 2>&1 || die_k3s "could not start k3s-agent" k3s-agent
   fi
+  phase "安装 felis 命令" "Installing the felis command"
   install_shell_profile
   install_felis_cli
   link_host_commands
@@ -1713,11 +1761,6 @@ quarantine_controller_registration() {
   mkdir -p "$(dirname "$file")"
   install -m 0600 "$tmp" "$file"
   rm -f "$tmp"
-}
-
-# ha_installed succeeds on a controller this installer put on embedded etcd; a k3s the user started that way stays as it is.
-ha_installed() {
-  [ -d "$K3S_ETCD_DIR" ] && [ -f "$HA_CONFIG" ]
 }
 
 # configure_ha_k3s starts embedded etcd on the first controller and makes each further one join it as a server.
@@ -1983,6 +2026,7 @@ install_longhorn() {
 }
 
 if ha_installed; then
+  phase "准备多副本存储 (Longhorn)" "Setting up replicated storage (Longhorn)"
   install_iscsi
   install_longhorn
 fi
@@ -2102,10 +2146,11 @@ run_helm() {
   recover_stuck_helm_release felis "$NAMESPACE" || return 1
   apply_chart_crds "$chart" || return 1
   apply="$(helm_apply_flag)"
+  # The chart's notes are for users of Helm, so only their warnings are shown; Helm's own errors go to stderr.
   helm upgrade --install felis "$chart" \
     --namespace "$NAMESPACE" --create-namespace \
     --reset-then-reuse-values \
-    ${apply:+"$apply"} "$@"
+    ${apply:+"$apply"} "$@" | sed -n 's/^WARNING: /[felis] &/p'
 }
 
 # restore_reclaim_policies gives the volumes that an uninstall set to Retain the reclaim policy it noted on them.
@@ -2153,6 +2198,7 @@ deploy_chart() {
   restore_reclaim_policies
 }
 
+phase "部署 Felis" "Deploying Felis"
 WORKER_INSTALL=""
 mapfile -t PUBLIC_ADDRESS_ARGS < <(public_address_args)
 egress_deny="$(server_egress_deny_args)" || exit 1
@@ -2246,6 +2292,7 @@ wait_for_api_ready() {
   return 1
 }
 
+phase "等待面板启动" "Waiting for the panel to start"
 wait_for_api_ready
 
 # report_lagging_workers names the workers whose k3s differs from this controller's, with the command that updates them.
@@ -2299,12 +2346,14 @@ for job in felis-build-tools felis-db-backup felis-update-check; do
     || log "WARNING: could not start ${job} now; it runs on its schedule."
 done
 
-log "generating one-time Web /setup link..."
-/usr/local/bin/felis setup-link
+printf '\n'
 report_public_ports
 
-log "done. Useful commands:"
-log "  sudo felis setup-link -new-link   # print a fresh one-time Web /setup link"
-log "  sudo felis status                 # check control-plane pods & services"
-log "  sudo felis logs                   # tail felis-api logs"
-log "  sudo felis node token             # generate a worker join token"
+printf '\n'
+log "常用命令 / Useful commands:"
+log "  sudo felis status                 # 查看运行状态 / check the status of the platform"
+log "  sudo felis logs                   # 查看面板日志 / follow the log of the panel"
+log "  sudo felis setup-link -new-link   # 重新生成设置链接 / create a new setup link"
+log "  sudo felis node token             # 生成工作节点的接入令牌 / create a token for a worker node"
+
+/usr/local/bin/felis setup-link
