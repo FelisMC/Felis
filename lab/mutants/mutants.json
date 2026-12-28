@@ -4743,7 +4743,7 @@
     "new": "WHERE b.id = e.value ->> 'id' AND NOT (e.value ->> 'guarded')::boolean;"
   },
   {
-    "name": "TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers in 0066_guarded_backups.sql",
+    "name": "TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers in 0066_guarded_backups.sql: search path",
     "kind": "pgint",
     "package": "internal/pgint",
     "test": "TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers",
