@@ -417,6 +417,33 @@ def restore_latest(server, expected, secs="600"):
     archive_count(server, old)
 
 
+def restore_archive(server, backup_id, secs="600"):
+    known = {job_key(j) for j in jobs(server)}
+    restore(server, backup_id)
+    if finished(server, "restore", known, secs)["state"] != "succeeded":
+        sys.exit("the restore failed")
+
+
+def removed(server, secs):
+    """Waits until the server is gone and prints the id of its newest archive last."""
+    end = time.time() + float(secs)
+    while call("main", "GET", base(server) + "/status")[0] != 404:
+        if time.time() > end:
+            sys.exit(f"{server} is still there after {secs}s: {status(server)}")
+        time.sleep(5)
+    found = archives(server)
+    if not found:
+        sys.exit("the server is gone and left no archive")
+    print(found[0])
+    print(found[0]["id"])
+
+
+def unlisted(jar, server):
+    found = must(jar, "GET", f"/api/v1/backups?server={server}")["backups"]
+    if found:
+        sys.exit(f"{jar} sees {found}")
+
+
 def schedule(server, command, secs="420"):
     url = base(server) + "/schedules"
     made = must("main", "POST", url, {"label": "lab", "steps": [{"type": "command", "command": command}],
@@ -821,6 +848,6 @@ def catch(verb, secs, volume=""):
 
 commands = {f.__name__.replace("_", "-"): f for f in (
     running, up, down, stays, unstartable, refusal, run, end_process, seen, auto_stopped, retiring, owned, usage, seq, event, quiet, show,
-    race, properties, has_properties, archive_count, job, backup, no_backup, restore, restore_latest, schedule, entry, join,
-    java, freeze, slow_save, hold_save, catch)}
+    race, properties, has_properties, archive_count, job, backup, no_backup, restore, restore_latest, restore_archive, removed, unlisted,
+    schedule, entry, join, java, freeze, slow_save, hold_save, catch)}
 commands[sys.argv[1]](*sys.argv[2:])

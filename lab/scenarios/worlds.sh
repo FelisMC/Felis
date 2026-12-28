@@ -378,3 +378,21 @@ power_on "$h"
 check "the host starts after the power cut" rebooted "$boot"
 all_back "after the power cut" "$deadline"
 evidence power
+
+say "a protected server is deleted"
+check "gamma: another saved mark" mark gamma 601
+check "gamma is protected" felis api main PUT "$api/gamma/protection" '{"protected":true}'
+check "another administrator cannot delete it" worlds refusal mate PUT "$api/gamma/retirement" '{"confirm":"gamma","delete":true}' 409 server_protected
+check "the platform Owner deletes it" felis api main PUT "$api/gamma/retirement" '{"confirm":"gamma","delete":true}'
+check "it is archived and removed" worlds removed gamma 2400
+archive="$(tail -1 "$OUT/last.txt")"
+check "another administrator does not see its archives" worlds unlisted mate gamma
+check "another administrator cannot delete its archive" worlds refusal mate DELETE "/api/v1/backups/$archive" - 404 no_backup
+check "beta is stopped for the restore" worlds down beta
+check "another administrator cannot restore its archive" worlds refusal mate POST "$api/beta/restore-backup" "{\"backup_id\":\"$archive\"}" 403 forbidden
+check "the platform Owner restores its archive into beta" worlds restore-archive beta "$archive"
+cp "$OUT/marker-gamma.txt" "$OUT/marker-beta.txt"
+scores[beta]=601
+check "beta starts with the restored world" worlds up beta
+check "beta has the world of the deleted server" kept beta
+evidence guarded

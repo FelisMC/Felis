@@ -4633,5 +4633,122 @@
     "file": "cmd/felis/restorehost.go",
     "old": "if errors.Is(err, errDatabaseDown) {",
     "new": "if err == nil && errors.Is(err, errDatabaseDown) {"
+  },
+  {
+    "name": "TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer in handlers_backups.go: administrators",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer",
+    "file": "internal/api/handlers_backups.go",
+    "old": "if p.IsOwner() || p.IsAdmin() && !backup.Guarded {",
+    "new": "if p.IsAdmin() {"
+  },
+  {
+    "name": "TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer in handlers_backups.go: platform Owner",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer",
+    "file": "internal/api/handlers_backups.go",
+    "old": "if p.IsOwner() || p.IsAdmin() && !backup.Guarded {",
+    "new": "if p.IsAdmin() && !backup.Guarded {"
+  },
+  {
+    "name": "TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer in handlers_backups.go: deletion",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer",
+    "file": "internal/api/handlers_backups.go",
+    "old": "if backupAccessible(p, nil, \"\", backup) {",
+    "new": "if p.IsAdmin() || formerOwner {"
+  },
+  {
+    "name": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer in pg_backups.go: list",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer",
+    "file": "internal/api/pg_backups.go",
+    "old": "OR NOT guarded AND NOT EXISTS (",
+    "new": "OR NOT EXISTS ("
+  },
+  {
+    "name": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer in pg_backups.go: single backup",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer",
+    "file": "internal/api/pg_backups.go",
+    "old": "COALESCE(sha256, ''), created_at, guarded\n",
+    "new": "COALESCE(sha256, ''), created_at, false\n"
+  },
+  {
+    "name": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer in pgstore.go",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer",
+    "file": "internal/reaper/pgstore.go",
+    "old": "WHERE s.name = $2 AND s.deleted_at IS NOT NULL AND s.protected)",
+    "new": "WHERE s.name = $2 AND s.deleted_at IS NULL AND s.protected)"
+  },
+  {
+    "name": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer in 0066_guarded_backups.sql: deletion",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer",
+    "file": "internal/store/migrations/0066_guarded_backups.sql",
+    "old": "(NEW.deleted_at IS NOT NULL OR NEW.created_at <> OLD.created_at)",
+    "new": "NEW.created_at <> OLD.created_at"
+  },
+  {
+    "name": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer in 0066_guarded_backups.sql: another server",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer",
+    "file": "internal/store/migrations/0066_guarded_backups.sql",
+    "old": "(NEW.deleted_at IS NOT NULL OR NEW.created_at <> OLD.created_at)",
+    "new": "NEW.deleted_at IS NOT NULL"
+  },
+  {
+    "name": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer in 0066_guarded_backups.sql: unprotected servers",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer",
+    "file": "internal/store/migrations/0066_guarded_backups.sql",
+    "old": "WHEN (OLD.protected AND OLD.deleted_at IS NULL",
+    "new": "WHEN (OLD.deleted_at IS NULL"
+  },
+  {
+    "name": "TestUpgradeGuardsTheArchivesOfDeletedProtectedServers in 0066_guarded_backups.sql: protection",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestUpgradeGuardsTheArchivesOfDeletedProtectedServers",
+    "file": "internal/store/migrations/0066_guarded_backups.sql",
+    "old": "AND s.deleted_at IS NOT NULL AND s.protected;",
+    "new": "AND s.deleted_at IS NOT NULL;"
+  },
+  {
+    "name": "TestUpgradeGuardsTheArchivesOfDeletedProtectedServers in 0066_guarded_backups.sql: deletion",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestUpgradeGuardsTheArchivesOfDeletedProtectedServers",
+    "file": "internal/store/migrations/0066_guarded_backups.sql",
+    "old": "AND s.deleted_at IS NOT NULL AND s.protected;",
+    "new": "AND s.protected;"
+  },
+  {
+    "name": "TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers in settle.sql",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers",
+    "file": "internal/dbbackup/settle.sql",
+    "old": "WHERE b.id = e.value ->> 'id' AND (e.value ->> 'guarded')::boolean;",
+    "new": "WHERE b.id = e.value ->> 'id' AND NOT (e.value ->> 'guarded')::boolean;"
+  },
+  {
+    "name": "TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers in 0066_guarded_backups.sql",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers",
+    "file": "internal/store/migrations/0066_guarded_backups.sql",
+    "old": "LANGUAGE plpgsql SET search_path FROM CURRENT AS",
+    "new": "LANGUAGE plpgsql AS"
   }
 ]
