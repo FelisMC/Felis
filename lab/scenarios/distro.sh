@@ -29,7 +29,7 @@ check "sudo felis status" on "$h" 'sudo felis status'
 check "sudo felis version" on "$h" 'sudo felis version'
 check "all pods healthy within 5 minutes" settled "$h" 300
 check "doctor" doctor "$h"
-check "doctor on a pipe gives the whole report" on "$h" 'sudo felis doctor | grep -E "^(no problems found|[0-9]+ problem)"'
+check "doctor on a pipe gives the whole report" on "$h" 'sudo felis doctor | grep -E "^(no problems found|checks finished: [0-9]+ problem)"'
 check "first run through the setup link" first_run install-1
 check "server list entry before any server exists" ping_mc "$(ip_of "$h")"
 

@@ -1958,7 +1958,7 @@
     "package": "plugins/paper",
     "test": "lobbyMenuTest",
     "file": "plugins/paper/src/main/java/best/lolicon/felis/paper/LobbyMenu.java",
-    "old": "\"这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。\"",
+    "old": "\"这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。请联系平台所有者提高配额。\"",
     "new": "\"你已达到服务器配额上限。\""
   },
   {
@@ -4768,5 +4768,203 @@
     "file": "internal/store/migrations/0066_guarded_backups.sql",
     "old": "LANGUAGE plpgsql SET search_path FROM CURRENT AS",
     "new": "LANGUAGE plpgsql AS"
+  },
+  {
+    "name": "the API's build-tools copy may take any proxy address",
+    "kind": "k8sint",
+    "package": "cmd/felis",
+    "test": "TestAdmissionLetsTheAPIRunTheBuildToolsCopyOnlyAsItsCronJobDoes",
+    "file": "charts/felis/templates/admission.yaml",
+    "old": "(e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-build-tools-proxy' && e.valueFrom.secretKeyRef.key == 'https')))",
+    "new": "(e.name == 'HTTPS_PROXY')))"
+  },
+  {
+    "name": "an owner reset closes the sign-in page to users",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestOwnerResetKeepsTheSignInPageOpenToUsers",
+    "file": "internal/api/pg_users_quotas.go",
+    "old": "(u.role = 'user' OR `+staffSignInMethod+`",
+    "new": "(`+staffSignInMethod+`"
+  },
+  {
+    "name": "an interrupted download ends at once",
+    "kind": "go",
+    "package": "internal/artifactcache",
+    "test": "TestRetriedStartRejoinsItsInterruptedDownload",
+    "file": "internal/artifactcache/cache.go",
+    "old": "\tcl.abandon = time.AfterFunc(after, func() {",
+    "new": "\tcl.cancel()\n\tcl.abandon = time.AfterFunc(after, func() {"
+  },
+  {
+    "name": "an abandoned download keeps its slot",
+    "kind": "go",
+    "package": "internal/artifactcache",
+    "test": "TestAbandonedDownloadsFreeTheirSlots",
+    "file": "internal/artifactcache/cache.go",
+    "old": "\t\tif cl.waiters == 0 {\n\t\t\tcl.cancel()",
+    "new": "\t\tif cl.waiters < 0 {\n\t\t\tcl.cancel()"
+  },
+  {
+    "name": "rejoining restores a revoked wake right",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestRejoiningUpdatesTheNameButNotARevokedWakeRight",
+    "file": "internal/api/pg_servers.go",
+    "old": "ON CONFLICT (server_name, mc_uuid) DO UPDATE SET player_name = EXCLUDED.player_name\n",
+    "new": "ON CONFLICT (server_name, mc_uuid) DO UPDATE SET player_name = EXCLUDED.player_name, revoked_at = NULL\n"
+  },
+  {
+    "name": "the lobby and the login space cannot be backed up",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestLobbyAndLoginCanBeBackedUp",
+    "file": "internal/api/maintenance.go",
+    "old": "func (a *API) lockedWorldOwner(ctx context.Context, name string) (string, error) {\n\trec, err := a.managedServerRecord(ctx, name)",
+    "new": "func (a *API) lockedWorldOwner(ctx context.Context, name string) (string, error) {\n\trec, err := a.Repo.ServerByName(ctx, name)"
+  },
+  {
+    "name": "protected servers without an owner get no scheduled backup",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAProtectedServerWithoutAnOwnerIsStillBackedUp",
+    "file": "internal/api/pg_backups.go",
+    "old": "(s.owner_id IS NOT NULL OR s.protected OR $2)",
+    "new": "(s.owner_id IS NOT NULL OR $2)"
+  },
+  {
+    "name": "saving the properties form writes back values nobody edited",
+    "kind": "panel",
+    "package": "panel",
+    "test": "src/components/files/properties.test.ts",
+    "file": "panel/src/components/files/properties.ts",
+    "old": "before.get(key) !== value);",
+    "new": "before.has(key) || before.get(key) !== value);"
+  },
+  {
+    "name": "the properties form drops edits it cannot express",
+    "kind": "panel",
+    "package": "panel",
+    "test": "src/components/files/properties.test.ts",
+    "file": "panel/src/components/files/properties.ts",
+    "old": "return setProperties(original, edits) === text ? edits : null;",
+    "new": "return edits;"
+  },
+  {
+    "name": "blacklisted players skip the login space",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "WaitingRouterTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/WaitingRouter.java",
+    "old": "if (backend.isEmpty() || api.isBlacklisted(id) || !linked(id)) {",
+    "new": "if (backend.isEmpty() || !linked(id)) {"
+  },
+  {
+    "name": "players without an account link skip the login space",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "WaitingRouterTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/WaitingRouter.java",
+    "old": "if (backend.isEmpty() || api.isBlacklisted(id) || !linked(id)) {",
+    "new": "if (backend.isEmpty() || api.isBlacklisted(id)) {"
+  },
+  {
+    "name": "a restart task ends before its server is ready",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestSchedulesOfOneServerTakeTurns",
+    "file": "internal/api/schedulerunner.go",
+    "old": "\tto := RunPos{s.RunStep, phaseSettling}\n\tif err := a.moveRun(ctx, s, pos, to, \"\", detail); err != nil || s.RunState != phaseSettling {",
+    "new": "\tif lastStep(s) {\n\t\treturn a.endRun(ctx, s, pos, ScheduleOK, detail)\n\t}\n\tto := RunPos{s.RunStep, phaseSettling}\n\tif err := a.moveRun(ctx, s, pos, to, \"\", detail); err != nil || s.RunState != phaseSettling {"
+  },
+  {
+    "name": "saving again overwrites tags another user changed",
+    "kind": "panel",
+    "package": "panel",
+    "test": "src/components/server-config/conflict.utils.test.ts",
+    "file": "panel/src/components/server-config/conflict.utils.ts",
+    "old": "const next = { ...stored, tags };",
+    "new": "const next = { ...stored };"
+  },
+  {
+    "name": "an owner without a quota is told that the quota is exceeded",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOwnerWithoutQuotaOnlyReducesTheServer",
+    "file": "internal/api/handlers_user.go",
+    "old": "\"resize_no_quota\", \"%v\", ErrResizeNoQuota",
+    "new": "\"quota_exceeded\", \"%v\", ErrResizeNoQuota"
+  },
+  {
+    "name": "an owner without a quota enlarges the server",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestResizeServerOwnerWithoutQuota",
+    "file": "internal/api/pg_servers.go",
+    "old": "\t\treturn ErrResizeNoQuota\n",
+    "new": "\t\treturn nil\n"
+  },
+  {
+    "name": "a stale page restores a removed collaborator",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestStalePageCannotRestoreARemovedCollaborator",
+    "file": "internal/api/handlers_collaborators.go",
+    "old": "saved, err := a.saveCollaborator(r.Context(), rec, userID, body, p.UserID)",
+    "new": "saved, err := a.Repo.UpsertServerCollaborator(r.Context(), rec.Name, rec.OwnerID, userID, body.Role, p.UserID)"
+  },
+  {
+    "name": "a role change adds a collaborator who is gone",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestRoleChangeNeedsAPresentCollaborator",
+    "file": "internal/api/pgcollaborators.go",
+    "old": "return nil, ErrCollaboratorChanged",
+    "new": "return p.UpsertServerCollaborator(ctx, name, ownerID, userID, role, grantedBy)"
+  },
+  {
+    "name": "links from before the upgrade cannot be read without a player name",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestUpgradeKeepsLinksThatHaveNoPlayerName",
+    "file": "internal/api/pg_links.go",
+    "old": "`SELECT mc_uuid::text, COALESCE(player_name, ''), COALESCE(auth_source, 'mojang'), verified_at, confirmed\n",
+    "new": "`SELECT mc_uuid::text, player_name, COALESCE(auth_source, 'mojang'), verified_at, confirmed\n"
+  },
+  {
+    "name": "members submit images while member submissions are off",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestMemberSubmissionsOffAdmitsOnlyAdmins",
+    "file": "internal/api/features.go",
+    "old": "if !f.CustomImages || (!f.AllowSubmissions && !principalFromContext(r.Context()).IsAdmin()) {",
+    "new": "if !f.CustomImages {"
+  },
+  {
+    "name": "a status update loses the display name",
+    "kind": "java",
+    "package": "plugins/shared",
+    "test": "best.lolicon.felis.link.ControlRoundTripTest",
+    "file": "plugins/shared/src/main/java/best/lolicon/felis/link/Control.java",
+    "old": "Json.text(o, \"displayName\"), Json.text(o, \"phase\")",
+    "new": "null, Json.text(o, \"phase\")"
+  },
+  {
+    "name": "the saved server list loses display names",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "best.lolicon.felis.velocity.ServerListSourceTest",
+    "file": "plugins/shared/src/main/java/best/lolicon/felis/link/ServerView.java",
+    "old": "field(b, \"displayName\", v.displayName);",
+    "new": "field(b, \"displayName\", null);"
+  },
+  {
+    "name": "a refused join does not say who can start the server",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestARefusedJoinNamesWhoCanStartTheServer",
+    "file": "internal/api/handlers_internal.go",
+    "old": "return uuidStanding{}, a.wakeRefusal(ctx, info, rec)",
+    "new": "return uuidStanding{}, errForbidden"
   }
 ]

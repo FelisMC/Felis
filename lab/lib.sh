@@ -297,7 +297,7 @@ doctor() {
   for key in "$@"; do allowed+="|$key"; done
   report="$(on "$host" 'sudo felis doctor' 2>&1)"
   printf '%s\n' "$report"
-  grep -qE '^(no problems found|[0-9]+ problem\(s\): .*)$' <<< "$report" || { echo "the report has no end"; return 1; }
+  grep -qE '^(no problems found|checks finished: [0-9]+ problem\(s\): .*)$' <<< "$report" || { echo "the report has no end"; return 1; }
   found="$(sed -nE 's/^ {5}(critical|warning) +([^ ]+): .*/\2/p' <<< "$report" | grep -vxE "$allowed")"
   [ -z "$found" ] || { echo "unexpected: ${found//$'\n'/ }"; return 1; }
 }

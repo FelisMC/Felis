@@ -7,12 +7,12 @@ const NARROW = 390;
 
 let shot = 0;
 
-async function screen(desk, name, see) {
+async function screen(desk, name, see, { waiting = false } = {}) {
   const found = [];
   shot += 1;
   for (const width of [NARROW, WIDE]) {
     await desk.page.setViewportSize({ width, height: width === NARROW ? 844 : 900 });
-    const { problems } = await look(desk, { see });
+    const { problems } = await look(desk, { see, waiting });
     found.push(...problems.map((problem) => `at ${width} px: ${problem}`));
     await desk.page.screenshot({ path: path.join(OUT, `newcomer-${String(shot).padStart(2, "0")}-${name}-${width}.png`), fullPage: true });
   }
@@ -62,7 +62,7 @@ async function newcomer(browser) {
       await screen(desk, "create", "servers:create_server_title");
       await create(desk, box, "server-1");
     });
-    await step(desk, "its page while it starts", () => screen(desk, "starting", /^生存世界$/));
+    await step(desk, "its page while it starts", () => screen(desk, "starting", /^生存世界$/, { waiting: true }));
     await need(desk, "it starts by itself", async () => {
       await desk.reach("server-1", "Running", 1200);
       await desk.see("servers:phase_running", { secs: 60 });

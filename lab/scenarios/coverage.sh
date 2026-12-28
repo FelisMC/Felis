@@ -220,8 +220,8 @@ check "felis version names the running version" command_works version 0 '^felis 
 check "felis status lists the platform" command_works status 0 'felis-api' 'sudo felis status'
 check "felis logs follows a component" command_works logs 124 '[^ ]' 'sudo timeout 15 felis logs velocity --tail=5'
 check "felis logs refuses an unknown component with status 2" command_works logs 2 'unknown component' 'sudo felis logs coverage'
-check "felis update compares the versions and names the install command" command_works update 0 'run the install command again' 'sudo felis update'
-check "felis doctor reaches its last line" command_works doctor '0|1' '^(no problems found|[0-9]+ problem\(s\): )' 'sudo felis doctor'
+check "felis update compares the versions and names the install command" command_works update 0 'deploy/install\.sh \| sudo bash -s -- --dev$' 'sudo felis update'
+check "felis doctor reaches its last line" command_works doctor '0|1' '^(no problems found|checks finished: [0-9]+ problem\(s\): )' 'sudo felis doctor'
 check "felis db audit-export prints the log since yesterday" command_works db 0 '^\{.*"action"' 'set -o pipefail; sudo felis db audit-export -since "$(date -u -d yesterday +%F)" | tail -n 3'
 check "felis db audit-export refuses a wrong date with status 2" command_works db 2 'since' 'sudo felis db audit-export -since yesterday'
 check "felis migrate up finds the database up to date" command_works migrate 0 'already up to date' 'sudo felis migrate up'
@@ -237,7 +237,7 @@ check "felis node token writes, lists and revokes a token" join_token
 check "felis node allow-peer and revoke-peer open and close the firewall for one address" worker_rule
 check "felis node approve wants a name" command_works node 2 'name one node' 'sudo felis node approve'
 check "felis node fence changes nothing without -yes" command_works node 0 'Nothing was changed' 'sudo felis node fence -name coverage'
-check "felis server-migrate says that one machine cannot move servers" command_works server-migrate 1 'needs the distributed deployment' 'sudo felis server-migrate status -name cov-run'
+check "felis server-migrate says that one machine cannot move servers" command_works server-migrate 1 'needs multi-node mode' 'sudo felis server-migrate status -name cov-run'
 check "felis mirror-build-tools starts a copy" command_works mirror-build-tools 0 'job.batch/felis-build-tools-[0-9]+ created' 'sudo felis mirror-build-tools'
 check "felis break-glass opens the emergency console" emergency_console
 check "felis converge repairs the player entry" command_works converge 0 'felis-api runs this as task' 'sudo felis converge'
