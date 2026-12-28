@@ -130,7 +130,9 @@ func (k *K8sConsole) SubmitCommand(ctx context.Context, name, command string, pr
 		return ConsoleCommandResult{}, ErrConsoleNotRunning
 	}
 
-	if preferStdin {
+	// Dialing RCON on a server that is still starting blocks until the dial timeout.
+	stdinFirst := preferStdin || ms.Status.Phase == v1alpha1.PhaseStarting
+	if stdinFirst {
 		err := k.submitStdin(ctx, name, command)
 		if err == nil {
 			return ConsoleCommandResult{Name: name, Output: "", Transport: "stdin"}, nil
@@ -146,7 +148,7 @@ func (k *K8sConsole) SubmitCommand(ctx context.Context, name, command string, pr
 	if err := k.recheckConsoleServer(ctx, name, ms); err != nil {
 		return ConsoleCommandResult{}, err
 	}
-	if preferStdin {
+	if stdinFirst {
 		return ConsoleCommandResult{}, ErrConsoleUnavailable
 	}
 	if err := k.submitStdin(ctx, name, command); err != nil {

@@ -4911,7 +4911,8 @@ paths:
         Requires desiredState Running and phase Starting or Running, but not
         readiness. Maintenance blocks input without creating a world volume.
         Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried
-        first for its reply. Only failure before command execution starts may
+        first for its reply once the phase is Running; during Starting the line
+        goes to stdin first. Only failure before command execution starts may
         fall back once to the running game container's stdin. The fixed attach
         sends one line without a TTY and without reading stdout or stderr.
         Commands to one server are serialized and waiting is cancelable. Once
