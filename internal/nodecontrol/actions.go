@@ -512,7 +512,7 @@ func ValidateCloudflareTunnelToken(raw string) error {
 		Secret  string `json:"s"`
 	}
 	if err := json.Unmarshal(decoded, &payload); err != nil || payload.Account == "" || payload.Tunnel == "" || payload.Secret == "" {
-		return errors.New("the Cloudflare Tunnel token is malformed; copy the full token from Zero Trust → Networks → Tunnels")
+		return errors.New("the Cloudflare Tunnel token is malformed; copy the full token from the tunnel's page in Cloudflare")
 	}
 	return nil
 }

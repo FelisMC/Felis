@@ -80,6 +80,12 @@ const (
 	ExportModeFiles  = "files"
 )
 
+// Finished backup and restore Jobs are the panel's list of recent operations, which frequent replicas would otherwise fill.
+const (
+	JobHistory     = 24 * time.Hour
+	ReplicaHistory = 10 * time.Minute
+)
+
 // ExitCorruptArchive is the exit code of a restore or export process whose archive is damaged.
 const ExitCorruptArchive = 3
 

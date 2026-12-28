@@ -371,7 +371,11 @@ func (m *Manager) SettleBackups(ctx context.Context) error {
 		before := j.DeepCopy()
 		delete(j.Labels, maintenance.LabelArchivePending)
 		if !maintenance.RestorePending(j) {
-			j.Spec.TTLSecondsAfterFinished = new(maintenance.TTLAfter(j, time.Now(), 10*time.Minute))
+			keep := maintenance.JobHistory
+			if j.Labels[backupjob.LabelReason] == backupjob.ReasonReplica {
+				keep = maintenance.ReplicaHistory
+			}
+			j.Spec.TTLSecondsAfterFinished = new(maintenance.TTLAfter(j, time.Now(), keep))
 		}
 		if err := m.Client.Patch(ctx, j, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			errs = append(errs, err)

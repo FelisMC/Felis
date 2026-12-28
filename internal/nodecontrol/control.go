@@ -60,10 +60,45 @@ type Task struct {
 	StartedAt   time.Time       `json:"startedAt"`
 	FinishedAt  *time.Time      `json:"finishedAt,omitempty"`
 	Error       string          `json:"error,omitempty"`
+	ErrorCode   FailureCode     `json:"errorCode,omitempty"`
+	Outcome     TaskOutcome     `json:"outcome,omitempty"`
 	Log         string          `json:"log,omitempty"`
 	Result      json.RawMessage `json:"result,omitempty"`
 	Artifact    string          `json:"artifact,omitempty"`
 }
+
+// FailureCode names a common cause of a failed task, which the panel explains in the reader's language.
+type FailureCode string
+
+const (
+	FailureTunnelNotConnected FailureCode = "tunnel_not_connected"
+	FailureBucketMissing      FailureCode = "bucket_missing"
+	FailureBucketDenied       FailureCode = "bucket_denied"
+	FailureBucketUnreachable  FailureCode = "bucket_unreachable"
+	FailureBucketKeyMismatch  FailureCode = "bucket_key_mismatch"
+	FailureUploadsWaiting     FailureCode = "uploads_waiting"
+	FailureBuildsRunning      FailureCode = "builds_running"
+	FailureWorldsIncomplete   FailureCode = "worlds_incomplete"
+	FailureJobFailed          FailureCode = "job_failed"
+)
+
+// Failure is a task error with a known cause.
+type Failure struct {
+	Code FailureCode
+	Err  error
+}
+
+func (f Failure) Error() string { return f.Err.Error() }
+
+func (f Failure) Unwrap() error { return f.Err }
+
+// TaskOutcome says what a failed task left behind when that differs from the previous settings.
+type TaskOutcome string
+
+const (
+	OutcomeSaved   TaskOutcome = "saved"
+	OutcomeUnknown TaskOutcome = "unknown"
+)
 
 const MaxResult = 256 << 10
 

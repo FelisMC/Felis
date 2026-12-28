@@ -7,6 +7,7 @@ import (
 
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/jobpod"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -247,6 +248,9 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 	ttl := int32(p.TTLAfterFinished / time.Second)
 	if ttl <= 0 {
 		ttl = int32(defaultTTL / time.Second)
+	}
+	if p.Replica {
+		ttl = int32(maintenance.ReplicaHistory / time.Second)
 	}
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,

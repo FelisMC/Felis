@@ -28,6 +28,8 @@ type Bucket interface {
 
 var ErrNotFound = errors.New("offsite: no such object")
 
+var ErrNoBucket = errors.New("offsite: the bucket does not exist")
+
 // S3Config defaults bare endpoint hosts to TLS; explicit http permits plaintext.
 type S3Config struct {
 	Endpoint  string
@@ -69,14 +71,24 @@ func NewS3(c S3Config) (*S3, error) {
 		return nil, errors.New("offsite: the access key or the secret key is empty")
 	}
 	cl, err := minio.New(host, &minio.Options{
-		Creds:  credentials.NewStaticV4(c.AccessKey, c.SecretKey, ""),
-		Secure: secure,
-		Region: c.Region,
+		Creds:        credentials.NewStaticV4(c.AccessKey, c.SecretKey, ""),
+		Secure:       secure,
+		Region:       c.Region,
+		BucketLookup: bucketLookup(host),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("offsite: %w", err)
 	}
 	return &S3{client: cl, bucket: c.Bucket, prefix: cleanPrefix(c.Prefix)}, nil
+}
+
+// bucketLookup puts the bucket name in the host for Tencent Cloud COS, which refuses it in the path.
+func bucketLookup(host string) minio.BucketLookupType {
+	name, _, _ := strings.Cut(host, ":")
+	if strings.HasSuffix(name, ".myqcloud.com") {
+		return minio.BucketLookupDNS
+	}
+	return minio.BucketLookupAuto
 }
 
 func splitEndpoint(ep string) (host string, secure bool, err error) {
@@ -107,7 +119,7 @@ func (s *S3) Check(ctx context.Context) error {
 		return fmt.Errorf("offsite: cannot reach bucket %q (endpoint unreachable or credentials rejected): %w", s.bucket, err)
 	}
 	if !ok {
-		return fmt.Errorf("offsite: bucket %q does not exist; create it first", s.bucket)
+		return fmt.Errorf("%w: %q; create it first", ErrNoBucket, s.bucket)
 	}
 	return nil
 }

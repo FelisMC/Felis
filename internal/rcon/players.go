@@ -78,13 +78,13 @@ func ListPlayers(run func(command string) (string, error)) (players Players, rep
 	return players, reply, false, nil
 }
 
-// PlainNames asks for the names without a team's prefix and suffix, and returns shown when the game lists no more of them.
+// PlainNames asks for the players' real names, without nicknames or decoration, and returns shown when the game lists fewer.
 func PlainNames(run func(command string) (string, error), shown []string) []string {
 	reply, err := run("minecraft:list uuids")
 	if err != nil {
 		return shown
 	}
-	if listed, ok := ParsePlayers(nameUUID.ReplaceAllString(reply, "")); ok && len(listed.Names) > len(shown) {
+	if listed, ok := ParsePlayers(nameUUID.ReplaceAllString(reply, "")); ok && len(listed.Names) >= len(shown) {
 		return listed.Names
 	}
 	return shown

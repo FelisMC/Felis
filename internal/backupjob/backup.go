@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/randid"
@@ -54,7 +55,7 @@ const (
 	defaultWorldsRoot     = "/world"
 	defaultCPULimit       = "1"
 	defaultMemLimit       = "1Gi"
-	defaultTTL            = 10 * time.Minute
+	defaultTTL            = maintenance.JobHistory
 )
 
 func (c Config) withDefaults() Config {

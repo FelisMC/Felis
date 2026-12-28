@@ -271,7 +271,7 @@ func (m *Manager) BeginMigration(ctx context.Context, server, target, owner stri
 		}
 		if previous, err := readOperation(&s); err == nil && !previous.Settled() {
 			if previous.State == OpStateFailed {
-				return fmt.Errorf("%w: its last attempt failed; retry or abandon it", ErrBusy)
+				return fmt.Errorf("%w: operation %s failed; retry or abort it", ErrBusy, previous.ID)
 			}
 			if previous.TargetNode == target {
 				op = previous
