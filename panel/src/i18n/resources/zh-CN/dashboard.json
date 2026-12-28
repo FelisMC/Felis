@@ -1,7 +1,7 @@
 {
   "title": "仪表盘",
   "subtitle": "服务器运行状态一览。",
-  "no_servers_hint": "可创建服务器、认领已有服务器，或联系管理员分配。",
+  "claimable_more": "另有 {{count}} 台服务器可认领，前往查看",
   "stat_servers": "服务器",
   "stat_running": "运行中",
   "stat_players_online": "在线玩家",
@@ -9,7 +9,8 @@
   "manage": "管理",
   "account_linked_title": "已关联游戏身份",
   "account_unlinked_title": "未关联游戏角色",
-  "account_unlinked_desc": "认领及操作服务器前须关联 Minecraft 角色。请在账户页面完成关联。",
+  "account_unlinked_desc": "认领或创建服务器前，须在账户页面关联 Minecraft 角色。在面板中管理已有权限的服务器无须关联。",
+  "team_unlinked_desc": "在面板中管理服务器无须关联。准备进入游戏时，可在账户页面关联 Minecraft 角色。",
   "go_link": "前往绑定",
   "link_status_checking": "正在确认是否已关联游戏角色…",
   "link_status_failed": "暂时无法获取绑定状态",

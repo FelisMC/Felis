@@ -83,7 +83,7 @@ export interface UnifiedServer {
 
 const labelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-export function isClaimable(server: UnifiedServer): boolean {
+export function isClaimable(server: Pick<UnifiedServer, "claimable" | "owned" | "protected">): boolean {
   return Boolean(server.claimable && !server.owned && !server.protected);
 }
 
@@ -93,11 +93,6 @@ export function isLive(phase: Phase): boolean {
 
 export function playersKnown(s: Pick<UnifiedServer, "phase" | "playerCountUnknown">): boolean {
   return isLive(s.phase) && !s.playerCountUnknown;
-}
-
-export function policyLabelKey(policy: AutostartPolicy, teamMode: boolean): string {
-  if (policy === "ownerOnly" && teamMode) return "policy_manual";
-  return POLICY_KEY[policy];
 }
 
 export function savedPageSize(): number {
@@ -265,14 +260,59 @@ export function computeFleetStats(
   return { counts, playersOnline, playersMax, total: servers.length };
 }
 
+/** ListView is what the server list keeps in the page address. */
+export interface ListView {
+  query: string;
+  phase: Phase | "all";
+  sort: SortKey;
+  page: number;
+  /** Lower-case tag keys: the same tag in another letter case is one filter. */
+  tags: string[];
+}
+
+export function readListView(params: URLSearchParams): ListView {
+  const page = Number(params.get("page"));
+  return {
+    query: params.get("q") ?? "",
+    phase: PHASES.find((phase) => phase === params.get("phase")) ?? "all",
+    sort: SORT_KEYS.find((key) => key === params.get("sort")) ?? "name",
+    page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+    tags: params.getAll("tag").map((tag) => tag.toLowerCase()),
+  };
+}
+
+/** changeListView applies one change, leaves defaults out of the address and returns to the first page unless told otherwise. */
+export function changeListView(params: URLSearchParams, change: Partial<ListView>): URLSearchParams {
+  const view = { ...readListView(params), page: 1, ...change };
+  const next = new URLSearchParams();
+  if (view.query) next.set("q", view.query);
+  if (view.phase !== "all") next.set("phase", view.phase);
+  if (view.sort !== "name") next.set("sort", view.sort);
+  if (view.page > 1) next.set("page", String(view.page));
+  for (const tag of view.tags) next.append("tag", tag);
+  return next;
+}
+
+/** searchTerms cuts the root domain and port off a full join address, because rows are matched by subdomain. */
+function searchTerms(query: string, rootDomain: string): string[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const root = rootDomain.trim().toLowerCase().replace(/\.$/, "");
+  if (!root) return terms;
+  return terms.map((term) => {
+    const host = term.replace(/:\d+$/, "");
+    return host.endsWith(`.${root}`) ? host.slice(0, -root.length - 1) : term;
+  });
+}
+
 export function filterAndSortServers(
   servers: UnifiedServer[],
   query: string,
+  rootDomain: string,
   phaseFilter: Phase | "all",
   activeTags: string[],
   sort: SortKey,
 ): UnifiedServer[] {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchTerms(query, rootDomain);
   const rowOk = (s: UnifiedServer) =>
     (phaseFilter === "all" || shownPhase(s) === phaseFilter) &&
     activeTags.every((key) => s.tags?.some((tag) => tag.toLowerCase() === key));

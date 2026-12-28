@@ -3,8 +3,10 @@ import { Link, Outlet, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useTier } from "@/lib/tier";
 import { useCapabilities } from "@/lib/features";
-import { visibleSections } from "@/lib/nav";
+import { matchNavItem, routeMotionKey, visibleSections } from "@/lib/nav";
 import { useBranding } from "@/lib/branding";
+import { AdminConsoleLink } from "@/components/AdminConsole";
+import { DocsLink } from "@/components/DocsLink";
 import { ConfigBanner, VersionBadge } from "@/components/RuntimeStatus";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Loading } from "@/components/States";
@@ -24,7 +26,6 @@ import {
   TopbarBreadcrumb,
   UserStrip,
 } from "./shell/ShellParts";
-import { routeMotionKey } from "@/lib/nav";
 
 export function AppShell() {
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
@@ -54,7 +55,7 @@ export function AppShell() {
     noLobby: !caps.lobbyEnabled,
     nano: caps.nano,
     customImages: caps.customImages,
-    allowSubmissions: caps.allowSubmissions,
+    allowSubmissions: isAdmin || caps.allowSubmissions,
   });
   // Feature-gated pages stay reachable by link, so their breadcrumb ignores the gates.
   const crumbSections = visibleSections(isAdmin, isOwner, {
@@ -65,10 +66,13 @@ export function AppShell() {
   });
   const navIndicator = useSlidingIndicator(navRef, '[aria-current="page"]', `${pathname}:${sections.length}:${Boolean(activeServer)}`, "y");
 
+  const navMatch = matchNavItem(crumbSections, pathname);
+  const pageName = activeServer ? activeServer.displayName || activeServer.name : navMatch && t(navMatch.item.key);
+
   useEffect(() => {
     document.documentElement.lang = i18n.language;
-    document.title = t("common:page_title", { brand: name });
-  }, [i18n.language, t, name]);
+    document.title = pageName ? `${pageName} · ${name}` : t("common:page_title", { brand: name });
+  }, [i18n.language, t, name, pageName]);
 
   const shellContext = useMemo(
     () => ({ sidebarSlot, activeServer, setActiveServer }),
@@ -77,7 +81,7 @@ export function AppShell() {
 
   return (
     <ShellContext.Provider value={shellContext}>
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <div className="flex h-dvh flex-col overflow-hidden bg-background">
         <ConnectionBanner />
         <ConfigBanner />
 
@@ -124,7 +128,11 @@ export function AppShell() {
 
             <div className="mt-auto border-t border-border/60 px-4 pt-2.5">
               <div className="flex flex-col gap-1">
-                <VersionBadge />
+                <AdminConsoleLink className="mb-1 self-start" />
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <VersionBadge />
+                  {isAdmin && <DocsLink className="text-[10.5px] leading-tight" />}
+                </div>
                 <PoweredBy className="text-left text-[10.5px] leading-tight" />
               </div>
             </div>

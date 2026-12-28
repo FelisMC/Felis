@@ -130,6 +130,11 @@ export function TagChips({ tags, inline = false }: { tags?: string[]; inline?: b
   );
 }
 
+export function SystemChip({ active }: { active?: boolean }) {
+  if (!active) return null;
+  return <SystemServiceLabel className={cn(TAG_CHIP, "shrink-0")} />;
+}
+
 export function ProtectedChip({ active }: { active?: boolean }) {
   const { t } = useTranslation("servers");
   if (!active) return null;

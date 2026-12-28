@@ -25,6 +25,10 @@ function formatAxisStart(
   return t("chart_since_minutes", { count: Math.max(minutes, 1) });
 }
 
+function formatAxisTime(at: number, locale: string): string {
+  return new Date(at).toLocaleString(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
 /** AreaChart starts its time axis at the oldest sample held, so a fresh start fills the width; without max the peak sets the scale. */
 export function AreaChart({
   points,
@@ -32,22 +36,30 @@ export function AreaChart({
   max,
   idle = false,
   tone = "default",
+  until,
+  format,
 }: {
   points: { at: string; value: number }[];
   label: string;
   max?: number;
   idle?: boolean;
   tone?: UsageTone;
+  /** The end of the time axis, instead of the current time. */
+  until?: number;
+  /** Prints the highest value under the curve. */
+  format?: (value: number) => string;
 }) {
-  const { t } = useTranslation("common");
+  const { t, i18n } = useTranslation("common");
   const gradient = useId();
-  const now = serverNow();
+  const end = until ?? serverNow();
   const shown = points
     .map((p) => ({ at: Date.parse(p.at), value: p.value }))
-    .filter((p) => p.at >= now - HOUR_MS);
-  const start = shown[0]?.at ?? now;
-  const span = Math.max(now - start, 1);
-  const top = Math.max(max ?? 0, ...shown.map((p) => p.value * 1.15), 1);
+    .filter((p) => p.at >= end - HOUR_MS);
+  const drawn = shown.length >= 2;
+  const start = shown[0]?.at ?? end;
+  const span = Math.max(end - start, 1);
+  const peak = Math.max(...shown.map((p) => p.value), 0);
+  const top = Math.max(max ?? 0, peak * 1.15, 1);
   const x = (at: number) => ((at - start) / span) * 300;
   const y = (value: number) => 58 - (Math.min(value, top) / top) * 52;
 
@@ -58,6 +70,7 @@ export function AreaChart({
     else run.push(p);
   }
   const minutes = Math.round(span / 60_000);
+  const past = until !== undefined && drawn;
 
   return (
     <div>
@@ -81,7 +94,7 @@ export function AreaChart({
             fill="none"
             vectorEffect="non-scaling-stroke"
           />
-          {shown.length >= 2 &&
+          {drawn &&
             runs.map((run, i) => {
               const line = run
                 .map((p, j) => `${j === 0 ? "M" : "L"}${x(p.at).toFixed(1)},${y(p.value).toFixed(1)}`)
@@ -107,15 +120,16 @@ export function AreaChart({
               );
             })}
         </svg>
-        {shown.length < 2 && (
+        {!drawn && (
           <p className="absolute inset-0 flex items-center justify-center text-[11px] text-muted-foreground">
             {t(idle ? "chart_no_data" : "chart_collecting")}
           </p>
         )}
       </div>
-      <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
-        <span>{formatAxisStart(shown.length, minutes, t)}</span>
-        <span>{t("chart_now")}</span>
+      <div className="mt-1 flex justify-between gap-2 text-[10px] text-muted-foreground">
+        <span>{past ? formatAxisTime(start, i18n.language) : formatAxisStart(shown.length, minutes, t)}</span>
+        {format && drawn && <span>{t("chart_peak", { value: format(peak) })}</span>}
+        <span>{past ? formatAxisTime(end, i18n.language) : t("chart_now")}</span>
       </div>
     </div>
   );

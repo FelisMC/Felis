@@ -85,6 +85,7 @@ import type {
   PasskeyCredential,
   PatchUserRequest,
   PlayersResult,
+  QuotaExcess,
   QuotaInput,
   QuotaView,
   RetireState,
@@ -112,6 +113,7 @@ import { loadConfig } from "./config";
 import { clearCommandHistory } from "./commandHistory";
 import { noteServerDate } from "./clock";
 import { base64Sha256, sha256Of } from "./digest";
+import { clearServerListView } from "./serverListView";
 
 async function verifyContentDigest(content: string, expected: string): Promise<void> {
   let got: string | undefined;
@@ -125,7 +127,7 @@ async function verifyContentDigest(content: string, expected: string): Promise<v
 
 // Send session cookies; the panel never receives service tokens or RCON passwords.
 
-function isApiError(x: unknown): x is { error: { code: string; message: string; request_id?: string } } {
+function isApiError(x: unknown): x is { error: { code: string; message: string; request_id?: string }; over?: QuotaExcess[] } {
   if (typeof x !== "object" || x === null || !("error" in x)) return false;
   const e = (x as { error: unknown }).error;
   return typeof e === "object" && e !== null && typeof (e as { code?: unknown }).code === "string";
@@ -258,6 +260,7 @@ function failed(
       code: parsed.error.code,
       message: parsed.error.message,
       ...(typeof parsed.error.request_id === "string" && { request_id: parsed.error.request_id }),
+      ...(parsed.over && { over: parsed.over }),
     };
   } else {
     err = {
@@ -481,6 +484,7 @@ export const api = rejectingSync({
       return await request<{ ok: boolean }>("POST", "/auth/logout");
     } finally {
       clearCommandHistory();
+      clearServerListView();
     }
   },
 
@@ -619,8 +623,9 @@ export const api = rejectingSync({
       urlPath`/servers/${name}/collaborators` + (query ? `?${new URLSearchParams({ query })}` : ""),
     ),
 
-  setServerCollaborator: (name: string, userId: string, role: CollaboratorRole) =>
-    request<ServerCollaborator>("PUT", urlPath`/servers/${name}/collaborators/${userId}`, { role }),
+  // With expectedRole the server only changes a collaborator who still has that role; without it, it adds one.
+  setServerCollaborator: (name: string, userId: string, role: CollaboratorRole, expectedRole?: CollaboratorRole) =>
+    request<ServerCollaborator>("PUT", urlPath`/servers/${name}/collaborators/${userId}`, { role, expected_role: expectedRole }),
 
   removeServerCollaborator: (name: string, userId: string) =>
     request<void>("DELETE", urlPath`/servers/${name}/collaborators/${userId}`),
@@ -694,6 +699,10 @@ export const api = rejectingSync({
     group: string
   ) =>
     longRequest<AccessResult>("POST", urlPath`/servers/${name}/access/group`, { action, player, group }),
+
+  // Sent without console, so it goes through RCON and stays ahead of the LuckPerms commands that follow.
+  createLuckPermsGroup: (name: string, group: string) =>
+    request<ConsoleCommandResult>("POST", urlPath`/servers/${name}/command`, { command: `lp creategroup ${group}` }),
 
   listImages: () =>
     request<{ images: WhitelistImage[] }>("GET", "/images").then((r) => r.images ?? []),

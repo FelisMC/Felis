@@ -13,17 +13,14 @@ import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { MyServerView } from "@/lib/types";
 import { JoinAddress } from "../servers/JoinAddress";
+import { RemovalNote } from "../servers/ServerRowItems";
 import { playersKnown, rowAccessRole } from "../servers/servers.utils";
 
 type FocusTab = "attention" | "running" | "all";
 
 function isAttention(s: MyServerView): boolean {
+  if (s.diskFull || (s.owned && s.removalAt)) return true;
   return s.phase === "Failed" || s.phase === "Starting" || s.phase === "Stopping";
-}
-
-function emptyKey(serverCount: number, quietEmpty: boolean) {
-  if (serverCount > 0) return "ops:fleet_no_match_title";
-  return quietEmpty ? "dashboard:fleet_flat_empty" : "dashboard:no_servers_hint";
 }
 
 export function FleetFocusCard({
@@ -31,14 +28,11 @@ export function FleetFocusCard({
   cfg,
   isAdmin,
   compact = false,
-  quietEmpty = false,
 }: {
   servers: MyServerView[];
   cfg: RuntimeConfig;
   isAdmin: boolean;
   compact?: boolean;
-  /** Set when a card above already explains how to get a first server, or why the account cannot create one. */
-  quietEmpty?: boolean;
 }) {
   const { t } = useTranslation(["dashboard", "ops", "servers"]);
   const attention = useMemo(() => servers.filter(isAttention), [servers]);
@@ -112,7 +106,7 @@ export function FleetFocusCard({
       <CardContent className="flex min-h-0 flex-1 flex-col p-0">
         {rows.length === 0 ? (
           <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
-            {t(emptyKey(servers.length, quietEmpty))}
+            {t(servers.length > 0 ? "ops:fleet_no_match_title" : "dashboard:fleet_flat_empty")}
           </p>
         ) : (
           <>
@@ -163,6 +157,8 @@ export function FleetFocusCard({
                       ) : (
                         <div className="truncate font-mono text-[10.5px] text-muted-foreground">{s.name}</div>
                       )}
+                      {s.diskFull && <p className="text-xs text-destructive">{t("servers:event_disk_full")}</p>}
+                      {s.owned && <RemovalNote at={s.removalAt} />}
                     </div>
                     <div>
                       <PhaseBadge phase={phase} failure={startFailure(s)} autoRestarts={s.autoRestarts} />

@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { AreaChart } from "@/components/AreaChart";
 import { MetricTile } from "@/components/MetricTile";
+import { RefreshError } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { serverNow } from "@/lib/clock";
@@ -22,10 +23,14 @@ function resolveDiskBarClass(diskFull: boolean, fraction: number): string {
   return "bg-primary";
 }
 
-function resolveUsageFootnoteKey(running: boolean, hasCurrent: boolean): string {
-  if (!running) return "usage_stopped";
-  if (!hasCurrent) return "usage_unavailable";
-  return "usage_cpu_basis";
+/** UsageState is what the page knows about the server's process; unknown means its status could not be read. */
+export type UsageState = "running" | "starting" | "hibernated" | "stopped" | "unknown";
+
+function resolveUsageFootnoteKey(state: UsageState, hasCurrent: boolean, hasCurve: boolean): string {
+  if (state === "stopped") return hasCurve ? "usage_stopped" : "usage_stopped_empty";
+  if (state === "hibernated") return "usage_hibernated";
+  if (hasCurrent) return "usage_cpu_basis";
+  return state === "starting" ? "usage_starting" : "usage_unavailable";
 }
 
 function DiskSampleNote({ disk }: { disk: ServerDiskUsage }) {
@@ -97,7 +102,7 @@ export function DiskUsage({ disk, diskFull = false }: { disk?: ServerDiskUsage; 
 
 export function ResourceUsage({
   name,
-  running,
+  state,
   cpu,
   memory,
   limitsPending = false,
@@ -105,23 +110,27 @@ export function ResourceUsage({
   diskFull,
 }: {
   name: string;
-  running: boolean;
+  state: UsageState;
   cpu?: string;
   memory?: string;
   limitsPending?: boolean;
   disk?: ServerDiskUsage;
   diskFull?: boolean;
 }) {
-  const { t } = useTranslation("servers");
+  const { t, i18n } = useTranslation("servers");
   const { data, error, reload } = useAsync(() => api.serverUsage(name), [name], { coalesce: true });
   usePolling(reload, 15_000);
+  const live = state === "running" || state === "starting";
   const current =
-    running && !error && data?.current && Date.parse(data.current.at) >= serverNow() - 45_000 ? data.current : null;
+    live && !error && data?.current && Date.parse(data.current.at) >= serverNow() - 45_000 ? data.current : null;
   const history = data?.history ?? [];
+  const ended = state === "stopped" || state === "hibernated";
+  const until = ended && history.length > 0 ? Date.parse(history[history.length - 1].at) : undefined;
   const cpuLimit = cpu?.endsWith("m") ? Number(cpu.slice(0, -1)) : Number(cpu) * 1000;
   const cpuValue = cpuUsage(t, current?.cpuMilli, cpu);
   const memoryValue = memoryUsage(current?.memoryBytes, memory);
-  const footnoteKey = resolveUsageFootnoteKey(running, current !== null);
+  const footnoteKey = resolveUsageFootnoteKey(state, current !== null, history.length > 1);
+  const metricsGuide = `https://docs.felismc.com${i18n.language.startsWith("zh") ? "" : "/en"}/operations/monitoring#server-resource-metrics`;
 
   return (
     <Card role="region" aria-label={t("usage_title")} className="shrink-0 overflow-hidden">
@@ -130,13 +139,16 @@ export function ResourceUsage({
         <p className="text-[11px] text-muted-foreground">{t("usage_window")}</p>
       </CardHeader>
       <CardContent className="p-0">
+        {error != null && <RefreshError error={error} className="m-3.5 mb-0" />}
         <div className="grid grid-cols-1 divide-y divide-border/60 md:grid-cols-3 md:divide-x md:divide-y-0">
           <MetricTile label={t("usage_cpu")} value={cpuValue} muted={!current}>
             <AreaChart
               points={history.map((p) => ({ at: p.at, value: p.cpuMilli }))}
               label={t("usage_cpu_curve")}
               max={cpuLimit || 1000}
-              idle={!running}
+              idle={!live}
+              until={until}
+              format={(value) => cpuUsage(t, value, cpu)}
             />
           </MetricTile>
           <MetricTile label={t("usage_memory")} value={memoryValue} muted={!current}>
@@ -144,13 +156,20 @@ export function ResourceUsage({
               points={history.map((p) => ({ at: p.at, value: p.memoryBytes }))}
               label={t("usage_memory_curve")}
               max={memoryLimit(memory) ?? undefined}
-              idle={!running}
+              idle={!live}
+              until={until}
+              format={formatBytes}
             />
           </MetricTile>
           <DiskUsage disk={disk} diskFull={diskFull} />
         </div>
         <p aria-live="polite" className="border-t border-border/60 px-3.5 py-2 text-[11px] text-muted-foreground">
           {t(footnoteKey)} {limitsPending && t("usage_limits_pending")}
+          {footnoteKey === "usage_unavailable" && (
+            <a href={metricsGuide} target="_blank" rel="noopener noreferrer" className="ml-1 text-primary hover:underline">
+              {t("usage_unavailable_help")}
+            </a>
+          )}
         </p>
       </CardContent>
     </Card>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { NavLink, useLocation } from "react-router";
 import type { LucideIcon } from "lucide-react";
 import { cn, nextRovingIndex } from "@/lib/utils";
@@ -22,6 +22,7 @@ export function PageTabs<K extends string>({ tabs, value, onChange, label, idPre
   const toTop = useScrollToTop();
   const shown = useRef(value);
   const indicator = useSlidingIndicator(list, '[aria-selected="true"]', `${value}:${tabs.length}`, "x");
+  const hasMore = useMoreTabs(list, tabs.length);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (shown.current === value) return;
@@ -39,7 +40,7 @@ export function PageTabs<K extends string>({ tabs, value, onChange, label, idPre
   }
 
   return (
-    <div ref={list} role="tablist" aria-label={label} onKeyDown={move} className={ROW}>
+    <div ref={list} role="tablist" aria-label={label} onKeyDown={move} className={cn(ROW, hasMore && FADE_RIGHT)}>
       <TabUnderline indicator={indicator} />
       {tabs.map(({ key, label: text, icon }) => {
         const selected = key === value;
@@ -68,21 +69,24 @@ export interface LinkTab {
   label: string;
   icon?: LucideIcon;
   end?: boolean;
+  /** alert is the text of a warning dot behind the label. */
+  alert?: string;
 }
 
 export function LinkTabs({ tabs, label }: { tabs: readonly LinkTab[]; label: string }) {
   const navRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   const indicator = useSlidingIndicator(navRef, '[aria-current="page"]', `${pathname}:${tabs.length}`, "x");
+  const hasMore = useMoreTabs(navRef, tabs.length);
   useEffect(() => {
     navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pathname, tabs.length]);
   return (
-    <nav ref={navRef} aria-label={label} className={ROW}>
+    <nav ref={navRef} aria-label={label} className={cn(ROW, hasMore && FADE_RIGHT)}>
       <TabUnderline indicator={indicator} />
-      {tabs.map(({ to, label: text, icon, end }) => (
+      {tabs.map(({ to, label: text, icon, end, alert }) => (
         <NavLink key={to} to={to} end={end} className={({ isActive }) => tabClass(isActive)}>
-          {({ isActive }) => <TabFace icon={icon} text={text} selected={isActive} sliding={indicator.ready} />}
+          {({ isActive }) => <TabFace icon={icon} text={text} selected={isActive} sliding={indicator.ready} alert={alert} />}
         </NavLink>
       ))}
     </nav>
@@ -91,8 +95,28 @@ export function LinkTabs({ tabs, label }: { tabs: readonly LinkTab[]; label: str
 
 const ROW = cn(
   "relative flex min-w-0 max-w-full gap-1 overflow-x-auto scrollbar-none [&::-webkit-scrollbar]:hidden",
-  "scroll-px-4 px-1 md:scroll-px-0 md:px-0",
+  "scroll-px-10 px-1 md:px-0",
 );
+
+const FADE_RIGHT = "[mask-image:linear-gradient(to_right,#000_calc(100%_-_2.5rem),transparent)]";
+
+/** useMoreTabs reports whether tabs continue past the right edge of a scrollable row. */
+function useMoreTabs(rowRef: RefObject<HTMLElement | null>, count: number): boolean {
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const measure = () => setMore(row.scrollWidth - row.clientWidth - row.scrollLeft > 1);
+    const observer = new ResizeObserver(measure);
+    for (const element of [row, ...row.children]) observer.observe(element);
+    row.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      row.removeEventListener("scroll", measure);
+    };
+  }, [rowRef, count]);
+  return more;
+}
 
 function tabClass(selected: boolean) {
   return cn(
@@ -118,7 +142,17 @@ function TabUnderline({ indicator }: { indicator: IndicatorRect }) {
   );
 }
 
-function TabFace({ icon: Icon, text, selected, sliding = false }: { icon?: LucideIcon; text: string; selected: boolean; sliding?: boolean }) {
+export function AlertDot({ text }: { text: string }) {
+  return <span role="img" aria-label={text} title={text} className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" />;
+}
+
+function TabFace({ icon: Icon, text, selected, sliding = false, alert }: {
+  icon?: LucideIcon;
+  text: string;
+  selected: boolean;
+  sliding?: boolean;
+  alert?: string;
+}) {
   return (
     <>
       <span
@@ -137,6 +171,7 @@ function TabFace({ icon: Icon, text, selected, sliding = false }: { icon?: Lucid
           />
         )}
         {text}
+        {alert && <AlertDot text={alert} />}
       </span>
       {!sliding && (
         <span

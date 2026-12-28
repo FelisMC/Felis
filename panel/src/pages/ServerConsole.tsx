@@ -14,6 +14,7 @@ import { useTier } from "@/lib/tier";
 import { IdleRemovalNotice, RetireNotice } from "@/components/Retirement";
 import { RecoveryNotice } from "@/components/ServerEvents";
 import type { LogWriter } from "@/lib/logstream";
+import { startupBlocked, startupOverran } from "@/lib/serverDiagnosis";
 import { useServer } from "@/pages/ServerLayout";
 import { CommandInput, type Echo } from "./console/CommandInput";
 import { FailedStartNotice, HibernationStrip, LiveTelemetryStrip, NotStreaming, StartupStrip, StoppingStrip } from "./console/ConsolePanels";
@@ -37,7 +38,7 @@ export function ServerConsole() {
     ((data.phase === "Starting" || data.phase === "Failed") && data.startup?.logsAvailable !== false);
   const failure = startFailure(data);
   const startup = data.startup;
-  const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
+  const overran = startup !== undefined && startupOverran(startup);
   const hasTelemetry = !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
   const removalNotice = data.retiring ? (
     <RetireNotice
@@ -67,7 +68,7 @@ export function ServerConsole() {
     }
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-[#09090b]">
-        {streamable && failure && (
+        {failure && (streamable || overran) && (
           <FailedStartNotice
             name={name}
             data={data}
@@ -127,19 +128,29 @@ export function ServerConsole() {
             <StartupStrip
               name={name}
               startup={startup}
-              blocked={startupBlocked}
+              software={data.software}
+              blocked={failure !== null || startupBlocked(startup)}
               canManage={canManage}
               isOwner={isOwner}
               showHostRecovery={startup.stage === "failed" && !(streamable && failure === "gaveUp")}
               onRetry={reload}
             />
           )}
-          {!error && data.phase === "Stopping" && <StoppingStrip />}
+          {!error && data.phase === "Stopping" && (
+            <StoppingStrip name={name} countingDown={!!data.stopsInSeconds} canManage={canManage} />
+          )}
           {renderConsolePane()}
           {commandable && (
             <div className="shrink-0 space-y-2 border-t border-zinc-800/90 bg-[#121215] p-2.5">
               {data.phase === "Starting" && <p className="text-xs text-zinc-500">{t("command_starting_hint")}</p>}
-              <CommandInput name={name} command={draft} setCommand={setDraft} echo={echo} />
+              <CommandInput
+                name={name}
+                command={draft}
+                setCommand={setDraft}
+                echo={echo}
+                starting={data.phase === "Starting"}
+                onPlatformAction={reload}
+              />
             </div>
           )}
         </CardContent>

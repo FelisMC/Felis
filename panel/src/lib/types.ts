@@ -303,7 +303,17 @@ export interface AutoStopInfo {
   at: string;
 }
 
-export type ServerEventType = "Started" | "Stopped" | "Crashed" | "HostRestarted" | "StartFailed" | "DiskWarning" | "DiskFull" | "Hibernated";
+export type ServerEventType =
+  | "Started"
+  | "Stopped"
+  | "Restarted"
+  | "Crashed"
+  | "Evicted"
+  | "HostRestarted"
+  | "StartFailed"
+  | "DiskWarning"
+  | "DiskFull"
+  | "Hibernated";
 
 export interface ServerEvent {
   seq: number;
@@ -380,6 +390,8 @@ export interface ServerQuota {
   usage: { servers: number; cpu_milli: number; memory_mb: number; storage_mb: number };
   canCreate: boolean;
   reason?: "not_linked" | "self_service_disabled" | "software_unavailable" | "quota_full";
+  /** The default memory for a new server, lower when the host has little room. */
+  suggestedMemoryMb?: number;
 }
 
 /** SelfServiceQuotaSettings is the Owner's default quota (GET /settings/self-service). */
@@ -392,16 +404,22 @@ export interface SelfServiceQuotaSettings {
   revision: string;
 }
 
+/** The kind of account behind a listed UUID; an offline one matches no player where the proxy forwards identities. */
+export type PlayerIdentity = "premium" | "third_party" | "offline";
+
 export interface ListedPlayer {
   uuid: string;
   name: string;
   reason?: string;
   expires?: string;
+  identity: PlayerIdentity;
 }
 
 export interface AccessListResult {
   name: string;
   players: ListedPlayer[];
+  /** Whether server.properties turns the whitelist on; sent for the whitelist only, and absent when unknown. */
+  enabled?: boolean;
 }
 
 /** When the game sees a list change: now, at the next start, or after a restart because the reload failed. */
@@ -423,6 +441,7 @@ export type PlayerOrigin = { source: string } | { joined: true };
 // Retain can_wake=false rows so a later join cannot restore revoked wake access.
 export interface AllowlistEntry {
   mc_uuid: string;
+  player_name?: string;
   username?: string;
   added_at: string;
   can_wake: boolean;
@@ -508,10 +527,11 @@ export interface ServerTags {
   tags: string[];
 }
 
-/** One quota cap an assignment passes; storage is counted in MB. */
+/** One quota cap a change would pass; `used` is the account's usage before it, and storage is counted in MB. */
 export interface QuotaExcess {
   resource: "servers" | "cpu_milli" | "memory_mb" | "storage_mb";
   limit: number;
+  used: number;
   after: number;
   /** The server has no CPU limit, so `after` counts only the owner's other servers. */
   unlimited?: boolean;
@@ -537,6 +557,7 @@ export interface ServerCollaborator {
   server_name: string;
   user_id: string;
   username: string;
+  player_name?: string;
   email?: string;
   user_role: "owner" | "admin" | "user";
   role: CollaboratorRole;
@@ -548,6 +569,7 @@ export interface ServerCollaborator {
 export interface CollaboratorCandidate {
   id: string;
   username: string;
+  player_name?: string;
   email?: string;
   role: "admin" | "user";
 }
@@ -836,6 +858,8 @@ export interface ApiError {
   request_id?: string;
   /** Seconds from the Retry-After header. */
   retry_after?: number;
+  /** The quota caps behind a quota_exceeded refusal, when the server names them. */
+  over?: QuotaExcess[];
 }
 
 // Use the server-computed is_admin for authorization display; role is a label only.
@@ -847,6 +871,8 @@ export interface Identity {
   is_admin: boolean;
   /** Computed by the server; owners get user management, administrators do not. */
   is_owner: boolean;
+  /** The admin console's address, sent only to admins and owners signed in at another address. */
+  admin_url?: string;
   email_verified?: boolean;
   passkey_available?: boolean;
   mail_available?: boolean;
@@ -1121,7 +1147,7 @@ export interface UpdateComponent {
   name: string;
   /** Installed version; absent when unreadable. */
   current?: string;
-  /** The newer stable release, or the newest main commit's full SHA for felis-api on a development build; present only when state is available. */
+  /** The newer stable release, or the full commit SHA of the newest published snapshot for felis-api on a development build; present only when state is available. */
   latest?: string;
   state: UpdateComponentState;
   /** The `felis update --<selector>` flag that prints how to apply it. */
@@ -1148,6 +1174,8 @@ export interface UpdateReport {
 export interface UserView {
   id: string;
   username: string;
+  /** In-game name of a linked Minecraft account; omitted until that player logs in to the game. */
+  player_name?: string;
   /** Omitted for accounts created without one (bind-code / op-login only). */
   email?: string;
   role: "admin" | "user" | "owner";
@@ -1160,6 +1188,7 @@ export interface UserView {
 
 export interface LinkedAccount {
   mc_uuid: string;
+  player_name?: string;
   auth_source: string;
   verified_at: string;
   confirmed: boolean;
@@ -1363,7 +1392,8 @@ export interface AuditPage {
 
 export interface AuditListParams {
   actor?: string;
-  action?: string;
+  /** Action prefixes, any of which may match. */
+  action?: string[];
   server?: string;
   since?: string;
   until?: string;
@@ -1477,6 +1507,10 @@ export interface NodeControlTask {
   startedAt: string;
   finishedAt?: string;
   error?: string;
+  /** The cause of the failure when it is a known one. */
+  errorCode?: string;
+  /** What a failed task left behind: a saved change, or a state that could not be confirmed. */
+  outcome?: "saved" | "unknown";
   log?: string;
   /** What the action reports as data, such as a health check's findings. */
   result?: Record<string, unknown>;
@@ -1593,6 +1627,8 @@ export interface PlatformFeaturesSettings {
   mode: PlatformMode;
   useLobby: boolean;
   lobbyAvailable: boolean;
+  /** An address that names no server leads to the lobby. */
+  lobbyEntry?: boolean;
   lobbyEulaAccepted?: boolean;
   customImages: boolean;
   allowSubmissions: boolean;

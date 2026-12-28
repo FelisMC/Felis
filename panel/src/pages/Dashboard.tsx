@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AdminConsoleNotice } from "@/components/AdminConsole";
 import { CreateBlockedNote } from "@/components/create-server/CreateBlockedNote";
 import { createBlock } from "@/components/create-server/createAccess.utils";
 import { CreateServerDialog } from "@/components/CreateServerDialog";
@@ -11,18 +12,20 @@ import { shownPhase } from "@/components/phase.utils";
 import { PageHeader } from "@/components/PageHeader";
 import { api } from "@/lib/api";
 import { useCapabilities, useFeatures } from "@/lib/features";
+import { AccessRoles } from "@/lib/domain";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import type { MyServerView } from "@/lib/types";
 import { PlatformHealthBanner } from "@/components/PlatformHealthBanner";
 import { FleetView } from "./dashboard/FleetOverview";
+import { isClaimable, rowAccessRole } from "./servers/servers.utils";
 
 const SERVERS_POLL_MS = 10_000;
 
 export function Dashboard() {
   const cfg = useConfig();
   const caps = useCapabilities();
-  const { isAdmin, isOwner } = useTier();
+  const { identity, isAdmin, isOwner } = useTier();
   const { features } = useFeatures();
   const servers = useAsync<MyServerView[]>(
     () => (isAdmin ? api.fleet().then((fleet) => fleet.filter((s) => !s.system)) : api.myServers()),
@@ -33,7 +36,8 @@ export function Dashboard() {
   const images = useAsync(() => (isAdmin && features.customImages ? api.listImages() : Promise.resolve([])), [isAdmin, features.customImages]);
   // Keeps the onboarding card and its dialog mounted while a create or upload is under way.
   const [creating, setCreating] = useState(false);
-  const shouldCheckQuota = !isAdmin && features.mode !== "team" && (creating || servers.data?.length === 0);
+  const mine = useMemo(() => servers.data?.filter((s) => rowAccessRole(s, isAdmin) !== AccessRoles.None), [servers.data, isAdmin]);
+  const shouldCheckQuota = !isAdmin && features.mode !== "team" && (creating || mine?.length === 0);
   const quota = useAsync(() => (shouldCheckQuota ? api.myServerQuota() : Promise.resolve(null)), [shouldCheckQuota]);
   usePolling(() => {
     servers.reload();
@@ -44,12 +48,13 @@ export function Dashboard() {
 
   const list = useMemo(
     () =>
-      (servers.data ?? []).map((s) => ({
+      (mine ?? []).map((s) => ({
         ...s,
         phase: shownPhase({ phase: s.phase ?? "Unknown", desiredState: s.desiredState }),
       })),
-    [servers.data],
+    [mine],
   );
+  const claimable = (servers.data ?? []).filter((s) => isClaimable(s) && rowAccessRole(s, isAdmin) === AccessRoles.None).length;
 
   const selfCreate = !isAdmin && quota.data?.canCreate ? quota.data : null;
   const showOnboarding = cfg != null && (creating || (list.length === 0 && (isAdmin || selfCreate !== null)));
@@ -73,7 +78,8 @@ export function Dashboard() {
       </CardContent>
     </Card>
   ) : null;
-  const blocked = isAdmin || showOnboarding || list.length > 0 ? null : createBlock(caps.loaded, caps.isTeamMode, quota.data);
+  const blocked =
+    isAdmin || identity?.admin_url || showOnboarding || list.length > 0 ? null : createBlock(caps.loaded, caps.isTeamMode, quota.data);
   const blockedCard = blocked && (
     <Card className="shrink-0">
       <CardContent className="py-4">
@@ -100,6 +106,7 @@ export function Dashboard() {
           </>
         }
       />
+      <AdminConsoleNotice />
 
       {(() => {
         if (servers.loading && !servers.data) {
@@ -114,6 +121,11 @@ export function Dashboard() {
         return (
           <>
             {servers.error && <RefreshError error={servers.error} />}
+            {claimable > 0 && (
+              <Link to="/servers" className="w-fit text-xs font-medium text-primary hover:underline">
+                {t("claimable_more", { count: claimable })}
+              </Link>
+            )}
             <FleetView
               cfg={cfg}
               servers={list}

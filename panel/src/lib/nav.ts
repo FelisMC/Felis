@@ -105,6 +105,15 @@ export function visibleSections(isAdmin: boolean, isOwner: boolean, install: Ins
     .filter((s) => s.items.length > 0);
 }
 
+/** matchNavItem finds the navigation entry whose page or subpage is open. */
+export function matchNavItem(sections: NavSection[], pathname: string): { section: NavSection; item: NavItem } | null {
+  for (const section of sections) {
+    const item = section.items.find(({ to, end }) => pathname === to || (!end && pathname.startsWith(`${to}/`)));
+    if (item) return { section, item };
+  }
+  return null;
+}
+
 export function routeMotionKey(pathname: string): string {
   const serverMatch = pathname.match(/^\/servers\/[^/]+/);
   return serverMatch ? serverMatch[0] : pathname;

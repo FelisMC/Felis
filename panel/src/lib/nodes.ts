@@ -1,5 +1,9 @@
 import { shownPhase } from "@/components/phase.utils";
-import type { ExecutionNode, FleetServer, Phase } from "@/lib/types";
+import type { ExecutionNode, FleetServer, NodeLifecycleAction, Phase } from "@/lib/types";
+
+export const NODE_ACTIONS: readonly NodeLifecycleAction[] = [
+  "enable", "join", "approve", "upgrade", "fence", "unfence", "enable-ha", "join-controller",
+];
 
 export const NODE_SEARCH_THRESHOLD = 8;
 export const NODE_PAGE_SIZE = 10;
@@ -9,14 +13,19 @@ export const NODE_SERVERS_INITIAL_LIMIT = 12;
 export type NodeHealthCategory = "offline" | "attention" | "fenced" | "online";
 export type NodeServerCategory = "running" | "failed" | "stopped";
 
+/** isPendingWorker covers a worker that has just joined, whose role stays empty until it is approved. */
+export function isPendingWorker(node: ExecutionNode): boolean {
+  return node.role !== "controller" && !node.approved && !node.removed;
+}
+
 export function isNodeBehind(node: ExecutionNode, controller?: ExecutionNode): boolean {
-  return node.role === "worker" && !!node.k3sVersion && !!controller?.k3sVersion && node.k3sVersion !== controller.k3sVersion;
+  return node.role !== "controller" && !!node.k3sVersion && !!controller?.k3sVersion && node.k3sVersion !== controller.k3sVersion;
 }
 
 export function nodeHealthCategory(node: ExecutionNode, behind: boolean): NodeHealthCategory {
   if (!node.ready) return "offline";
   if (node.fenced) return "fenced";
-  if ((node.role === "worker" && !node.approved) || behind) return "attention";
+  if (isPendingWorker(node) || behind) return "attention";
   return "online";
 }
 

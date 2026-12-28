@@ -129,7 +129,7 @@ export function FleetView({
         <CardTitle>{t("system_specs")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col divide-y divide-border/50 p-0">
-        <LinkRow link={link} staff={isAdmin} />
+        <LinkRow link={link} staff={isAdmin} teamMode={teamMode} />
         {isAdmin && (
           <div className="grid flex-1 grid-cols-2 text-xs">
             {specs.map((item, idx) => {
@@ -193,7 +193,7 @@ export function FleetView({
           )}
         >
           <div className="min-h-0 min-w-0">
-            <FleetFocusCard servers={servers} cfg={cfg} isAdmin={isAdmin} compact={isOwner} quietEmpty={!!onboarding} />
+            <FleetFocusCard servers={servers} cfg={cfg} isAdmin={isAdmin} compact={isOwner} />
           </div>
           {isOwner && (
             <div className="min-h-0 min-w-0">

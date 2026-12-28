@@ -7,7 +7,7 @@ import { formatAbsolute } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
 import { JoinAddress } from "./JoinAddress";
-import { policyLabelKey, type UnifiedServer } from "./servers.utils";
+import { POLICY_KEY, type UnifiedServer } from "./servers.utils";
 import { ServerActions } from "./ServerRowActions";
 import {
   EndpointLabel,
@@ -16,17 +16,18 @@ import {
   ProtectedChip,
   RowSelect,
   ServerName,
+  SystemChip,
   TagChips,
   type RowSelection,
 } from "./ServerRowCells";
 
 export type { RowSelection };
 
-function RemovalNote({ at }: { at?: string }) {
+export function RemovalNote({ at }: { at?: string }) {
   const { t, i18n } = useTranslation("servers");
   if (!at) return null;
   return (
-    <p className="text-xs text-amber-700 dark:text-amber-300">
+    <p className="max-w-52 whitespace-normal text-xs text-amber-700 dark:text-amber-300">
       {t("idle_removal_row", { when: formatAbsolute(at, i18n.language) })}
     </p>
   );
@@ -62,6 +63,7 @@ export function ServerRow({
       <td className="px-2.5 py-2.5 text-left align-middle 2xl:px-3">
         <div className="flex min-w-0 max-w-56 items-center gap-x-1.5 gap-y-0.5 xl:max-w-[18rem] 2xl:max-w-104">
           <ServerName server={server} isAdmin={isAdmin} compactSlug={isAdmin} />
+          <SystemChip active={teamMode && server.system} />
           <ProtectedChip active={server.protected} />
           <TagChips tags={server.tags} inline />
         </div>
@@ -78,7 +80,7 @@ export function ServerRow({
         <PhaseBadge phase={shownPhase(server)} failure={startFailure(server)} autoRestarts={server.autoRestarts} />
         {server.autostartPolicy && (
           <div className="mt-0.5 text-[10.5px] text-muted-foreground/55">
-            {t(policyLabelKey(server.autostartPolicy, teamMode))}
+            {t(POLICY_KEY[server.autostartPolicy])}
           </div>
         )}
         <RemovalNote at={server.removalAt} />
@@ -155,6 +157,7 @@ export function ServerMobileCard({
                 <RowSelect server={server} select={select} />
                 <div className="flex min-w-0 items-baseline gap-2">
                   <ServerName server={server} isAdmin={isAdmin} />
+                  <SystemChip active={teamMode && server.system} />
                   <ProtectedChip active={server.protected} />
                 </div>
               </div>
@@ -181,7 +184,7 @@ export function ServerMobileCard({
             {server.autostartPolicy && (
               <>
                 <dt className="text-xs text-muted-foreground">{t("fleet_col_policy")}</dt>
-                <dd className="text-xs">{t(policyLabelKey(server.autostartPolicy, teamMode))}</dd>
+                <dd className="text-xs">{t(POLICY_KEY[server.autostartPolicy])}</dd>
               </>
             )}
             {isAdmin && (

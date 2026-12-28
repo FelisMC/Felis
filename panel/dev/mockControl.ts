@@ -33,6 +33,8 @@ export interface MockRuntimeConfig {
   controllerHA?: boolean;
   nano: boolean;
   adminHostname: boolean;
+  /** The panel is open at an address other than the admin console's. */
+  playerAddress?: boolean;
   latencyMs: number;
   statusOutage: boolean;
   failNextRequest: boolean;
@@ -50,6 +52,7 @@ export function defaultMockConfig(): MockRuntimeConfig {
     controllerHA: false,
     nano: false,
     adminHostname: false,
+    playerAddress: false,
     latencyMs: 0,
     statusOutage: false,
     failNextRequest: false,

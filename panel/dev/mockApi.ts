@@ -334,10 +334,14 @@ function entryPolicyView(state: MockState): EntryPolicySettings {
   return { ...policy, automaticServer: automatic ? servers[0].name : undefined };
 }
 
+function featuresView({ features, entryPolicy }: MockState): PlatformFeaturesSettings {
+  return { ...features, lobbyEntry: features.useLobby && (entryPolicy.mode === "lobby" || !entryPolicy.defaultServer) };
+}
+
 function applyFeaturesUpdate(
   state: MockState,
   patch: Partial<Pick<PlatformFeaturesSettings, "mode" | "useLobby" | "customImages" | "allowSubmissions">> & { syncRequireAccountLink?: boolean },
-): PlatformFeaturesSettings {
+): void {
   const mode = patch.mode ?? state.features.mode;
   const useLobby = state.features.lobbyAvailable ? (patch.useLobby ?? state.features.useLobby) : false;
   const customImages = patch.customImages ?? state.features.customImages;
@@ -359,7 +363,7 @@ function applyFeaturesUpdate(
   }
   nextEntry.revision = createHash("sha256").update(JSON.stringify(nextEntry)).digest("hex");
   state.entryPolicy = nextEntry;
-  const nextFeatures: PlatformFeaturesSettings = {
+  state.features = {
     mode,
     useLobby,
     lobbyAvailable: state.features.lobbyAvailable,
@@ -368,8 +372,6 @@ function applyFeaturesUpdate(
     requireAccountLink: nextEntry.requireAccountLink,
     revision: createHash("sha256").update(JSON.stringify({ mode, useLobby, customImages, allowSubmissions, requireAccountLink: nextEntry.requireAccountLink })).digest("hex"),
   };
-  state.features = nextFeatures;
-  return nextFeatures;
 }
 
 async function handleMockControlRoute(ctx: RequestContext, setState: (next: MockState) => void): Promise<boolean> {
@@ -1170,14 +1172,16 @@ function accountSessions(acc: MockAccount): SessionView[] {
   return acc.sessions;
 }
 
-function identity(accountInfo: MockAccount): Identity {
+function identity(accountInfo: MockAccount, playerAddress = false): Identity {
+  const staff = isAdmin(accountInfo.role);
   return {
     user_id: `mock-${accountInfo.id}`,
     username: accountInfo.id,
     email: accountInfo.email,
     role: accountInfo.role,
-    is_admin: isAdmin(accountInfo.role),
-    is_owner: isOwner(accountInfo.role),
+    is_admin: staff && !playerAddress,
+    is_owner: isOwner(accountInfo.role) && !playerAddress,
+    admin_url: staff && playerAddress ? `https://op.console.${ROOT_DOMAIN}` : undefined,
     email_verified: accountInfo.emailVerified,
   };
 }
@@ -1591,13 +1595,23 @@ function quotaState(state: MockState, acc: MockAccount): Omit<ServerQuota, "canC
   return { source: "", limits: null, usage };
 }
 
-function fitsQuota(q: Omit<ServerQuota, "canCreate" | "reason">, add: { servers: number; cpu_milli: number; memory_mb: number; storage_mb: number }): boolean {
+function quotaExcess(q: Omit<ServerQuota, "canCreate" | "reason">, add: ServerQuota["usage"]): QuotaExcess[] {
   const l = q.limits ?? {};
-  const u = q.usage;
-  return (l.max_servers == null || u.servers + add.servers <= l.max_servers) &&
-    (l.max_cpu_milli == null || u.cpu_milli + add.cpu_milli <= l.max_cpu_milli) &&
-    (l.max_memory_mb == null || u.memory_mb + add.memory_mb <= l.max_memory_mb) &&
-    (l.max_storage_gb == null || u.storage_mb + add.storage_mb <= l.max_storage_gb * 1024);
+  const caps: [QuotaExcess["resource"], number | null | undefined][] = [
+    ["servers", l.max_servers],
+    ["cpu_milli", l.max_cpu_milli],
+    ["memory_mb", l.max_memory_mb],
+    ["storage_mb", l.max_storage_gb == null ? null : l.max_storage_gb * 1024],
+  ];
+  return caps.flatMap(([resource, limit]) => {
+    const used = q.usage[resource];
+    const after = used + add[resource];
+    return limit != null && after > limit ? [{ resource, limit, used, after }] : [];
+  });
+}
+
+function sendOverQuota(res: ServerResponse, message: string, over: QuotaExcess[]): void {
+  sendJSON(res, 403, { error: { code: "quota_exceeded", message }, over });
 }
 
 const STARTUP_KEYS = ["java_flags", "args", "env", "stop_commands"] as const;
@@ -1766,23 +1780,27 @@ async function patchMockServer(ctx: SessionContext, serverInfo: MockServer, owne
       next.runningMemory = serverInfo.runningMemory ?? serverInfo.memory;
       next.runningCpu = serverInfo.runningCpu ?? serverInfo.cpu ?? "0";
     }
-    if (ownerPatch && !serverInfo.owner) {
-      const memoryGrows = body.memory !== undefined && quantityMB(body.memory) > quantityMB(serverInfo.memory);
-      const cpuGrows = cpu !== undefined && (cpuMilli(cpu) || Infinity) > (cpuMilli(serverInfo.cpu) || Infinity);
-      if (memoryGrows || cpuGrows) {
-        sendError(ctx.res, 403, "resize_admin_only", "only a platform administrator can raise the CPU, memory or storage of a server without an owner");
-        return;
-      }
+    const memoryGrows = body.memory !== undefined && quantityMB(body.memory) > quantityMB(serverInfo.memory);
+    const cpuGrows = cpu !== undefined && (cpuMilli(cpu) || Infinity) > (cpuMilli(serverInfo.cpu) || Infinity);
+    const grows = memoryGrows || cpuGrows;
+    if (ownerPatch && !serverInfo.owner && grows) {
+      sendError(ctx.res, 403, "resize_admin_only", "only a platform administrator can raise the CPU, memory or storage of a server without an owner");
+      return;
     }
     if (ownerPatch && serverInfo.owner) {
       const q = quotaState(ctx.state, ctx.account);
+      if (q.source === "" && grows) {
+        sendError(ctx.res, 403, "resize_no_quota", "the server's owner has no quota, so only a platform administrator can raise its CPU, memory or storage");
+        return;
+      }
       const add = {
         servers: 0, storage_mb: 0,
         memory_mb: body.memory !== undefined ? quantityMB(body.memory) - quantityMB(serverInfo.memory) : 0,
         cpu_milli: cpu !== undefined ? cpuMilli(cpu) - cpuMilli(serverInfo.cpu) : 0,
       };
-      if (q.source && !fitsQuota(q, add)) {
-        sendError(ctx.res, 403, "quota_exceeded", "this change does not fit in your quota");
+      const over = quotaExcess(q, add);
+      if (over.length > 0) {
+        sendOverQuota(ctx.res, "this change does not fit in your quota", over);
         return;
       }
     }
@@ -1913,11 +1931,12 @@ async function handleMockSoftware(ctx: SessionContext): Promise<boolean> {
       const memory = quantityMB(body.memory);
       const storage = quantityMB(body.storage);
       const q = quotaState(ctx.state, ctx.account);
+      const over = quotaExcess(q, { servers: 1, cpu_milli: cpuMilli(body.cpu), memory_mb: memory, storage_mb: storage });
       if (typeof sw === "string") sendError(ctx.res, 400, sw, sw);
       else if (!memory || !storage) sendError(ctx.res, 400, "bad_request", "memory and storage are required, e.g. 2Gi and 10Gi");
       else if (!q.source) sendError(ctx.res, 403, "self_service_disabled", "creating servers is not open to your account");
       else if (q.limits?.max_cpu_milli != null && !cpuMilli(body.cpu)) sendError(ctx.res, 400, "cpu_limit_required", "a CPU limit is required under a CPU quota");
-      else if (!fitsQuota(q, { servers: 1, cpu_milli: cpuMilli(body.cpu), memory_mb: memory, storage_mb: storage })) sendError(ctx.res, 403, "quota_exceeded", "this server does not fit in your quota");
+      else if (over.length > 0) sendOverQuota(ctx.res, "this server does not fit in your quota", over);
       else if (ctx.state.servers.some((s) => s.subdomain === subdomain)) sendError(ctx.res, 409, "subdomain_taken", `subdomain "${subdomain}" is already in use`);
       else if (findServer(ctx.state, name)) sendError(ctx.res, 409, "already_exists", `a server named "${name}" already exists`);
       else {
@@ -1980,7 +1999,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
     case "POST auth/op-login/start": {
       const body = await readJSON<{ email?: string }>(ctx.req);
       if (!body.email || !body.email.includes("@")) {
-        sendError(ctx.res, 400, "bad_request", "email is required");
+        sendError(ctx.res, 400, "bad_email", "a valid email is required");
         return true;
       }
       const lapses = body.email.startsWith("expire");
@@ -2070,7 +2089,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
     case "POST auth/passkey/login/begin": {
       const body = await readJSON<{ email?: string }>(ctx.req);
       if (!body.email || !body.email.includes("@")) {
-        sendError(ctx.res, 400, "bad_request", "email is required");
+        sendError(ctx.res, 400, "bad_email", "a valid email is required");
         return true;
       }
       const target = resolveLoginAccount(ctx.state.accounts, body.email);
@@ -2197,7 +2216,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
     case "POST auth/email/start": {
       const body = await readJSON<{ email?: string }>(ctx.req);
       if (!body.email || !body.email.includes("@")) {
-        sendError(ctx.res, 400, "bad_request", "email is required");
+        sendError(ctx.res, 400, "bad_email", "a valid email is required");
         return true;
       }
       sendJSON(ctx.res, 202, { sent: true, expires_at: new Date(Date.now() + 600000).toISOString() });
@@ -2284,7 +2303,7 @@ function runMockHostTask(state: MockState, request: NodeControlRequest, actor: s
           { key: "db-backup", title: "database backups", state: "ok" },
           { key: "offsite", title: "off-site copy", ...(h.offsite.configured ? { state: "ok" } : { state: "skipped", skipped: "not configured" }) },
           { key: "disk", title: "disk space", state: "ok" }, { key: "memory", title: "memory", state: "ok" },
-          { key: "alerts", title: "alerting", state: "problem", findings: [{ key: "watchdog/heartbeat", severity: "warning", summary: "未设置外部心跳检查", summary_en: "no heartbeat URL is set: a host that goes down entirely alerts no one", hint: "set one in the panel (Platform settings → Monitoring heartbeat)" }] },
+          { key: "alerts", title: "alerting", state: "problem", findings: [{ key: "watchdog/heartbeat", severity: "warning", summary: "未设置外部心跳检查", summary_en: "no heartbeat URL is set: a host that goes down entirely alerts no one", hint: "set one in the panel (Platform settings → Notifications and retention → Monitoring heartbeat)" }] },
         ],
       };
       break;
@@ -2544,7 +2563,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
   if (await handleMockPlayerBlacklist(ctx)) return true;
   switch (route(ctx)) {
     case "GET settings/features": {
-      sendJSON(ctx.res, 200, ctx.state.features);
+      sendJSON(ctx.res, 200, featuresView(ctx.state));
       return true;
     }
     case "PUT settings/features": {
@@ -2557,8 +2576,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         } else if (body.mode !== "team" && body.mode !== "community") {
           sendError(ctx.res, 400, "bad_request", "invalid mode");
         } else {
-          const nextFeatures = applyFeaturesUpdate(ctx.state, body);
-          sendJSON(ctx.res, 200, nextFeatures);
+          applyFeaturesUpdate(ctx.state, body);
+          sendJSON(ctx.res, 200, featuresView(ctx.state));
         }
       }
       return true;
@@ -2916,7 +2935,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       sendJSON(ctx.res, 200, { servers: visibleServers(ctx.state, ctx.account) });
       return true;
     case "GET me":
-      sendJSON(ctx.res, 200, identity(ctx.account));
+      sendJSON(ctx.res, 200, identity(ctx.account, ctx.state.mockConfig.playerAddress));
       return true;
     case "GET nodes":
       if (!isAdmin(ctx.account.role)) {
@@ -3030,7 +3049,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
       const email = inSetup ? normalizeSetupEmail(body.email) : (body.email?.trim() ?? "");
       if (!email || !email.includes("@")) {
-        sendError(ctx.res, 400, "bad_request", "invalid email");
+        sendError(ctx.res, 400, "bad_email", "a valid email is required");
         return true;
       }
       ctx.account.email = email;
@@ -3049,7 +3068,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
       const email = inSetup ? normalizeSetupEmail(body.email) : (body.email?.trim() ?? "");
       if (!email || !email.includes("@")) {
-        sendError(ctx.res, 400, "bad_request", "invalid email");
+        sendError(ctx.res, 400, "bad_email", "a valid email is required");
         return true;
       }
       ctx.account.pendingEmail = email;
@@ -4282,7 +4301,7 @@ async function handleCollaboratorsMock(ctx: SessionContext, serverInfo: MockServ
   const accountKey = rawUserId.replace(/^mock-/, "");
   const target = ctx.state.accounts[accountKey];
   if (is("PUT", ctx) && ctx.parts[5] && ctx.parts.length === 6) {
-    const body = await readJSON<{ role?: string }>(ctx.req);
+    const body = await readJSON<{ role?: string; expected_role?: string }>(ctx.req);
     if (body.role !== "operator" && body.role !== "manager") {
       sendError(ctx.res, 400, "bad_request", "role must be operator or manager");
       return true;
@@ -4297,6 +4316,10 @@ async function handleCollaboratorsMock(ctx: SessionContext, serverInfo: MockServ
     }
     const now = new Date().toISOString();
     const existing = list.find((c) => c.user_id === `mock-${target.id}`);
+    if (body.expected_role && existing?.role !== body.expected_role && existing?.role !== body.role) {
+      sendError(ctx.res, 409, "collaborator_changed", "the collaborator was removed or got another role in the meantime; reload before saving");
+      return true;
+    }
     const saved: ServerCollaborator = {
       server_name: serverInfo.name,
       user_id: `mock-${target.id}`,
@@ -5336,8 +5359,8 @@ function mockUUID(name: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-function listedMock(name: string): { uuid: string; name: string } {
-  return { uuid: mockUUID(name), name };
+function listedMock(name: string): { uuid: string; name: string; identity: "premium" } {
+  return { uuid: mockUUID(name), name, identity: "premium" };
 }
 
 function listOutput(online: string[], max: number): string {
@@ -5406,7 +5429,7 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
   }
 
   if (is("GET", ctx) && sub === "whitelist") {
-    sendJSON(ctx.res, 200, { name: serverInfo.name, players: access.whitelist.map(listedMock) });
+    sendJSON(ctx.res, 200, { name: serverInfo.name, enabled: false, players: access.whitelist.map(listedMock) });
     return true;
   }
   if (is("POST", ctx) && sub === "whitelist") {
@@ -5783,7 +5806,7 @@ function userQuotaView(acc: MockAccount): QuotaView {
 
 // The seeded "user" account is the one an assignment pushes over its server cap.
 function assignmentExcess(accountKey: string): QuotaExcess[] {
-  return accountKey === "user" ? [{ resource: "servers", limit: 1, after: 2 }] : [];
+  return accountKey === "user" ? [{ resource: "servers", limit: 1, used: 1, after: 2 }] : [];
 }
 
 async function handleAssignmentMock(ctx: SessionContext, serverInfo: MockServer): Promise<void> {

@@ -1,4 +1,4 @@
-import { ChevronRight, FolderOpen, RotateCcw, Settings } from "lucide-react";
+import { ChevronRight, FolderOpen, Puzzle, RotateCcw, Settings, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,18 @@ import { hostRecoveryCommands, type DiagnosisActionKind, type TechnicalDetailEnt
 import { cn } from "@/lib/utils";
 
 type Tone = "default" | "console";
+
+type PageAction = { tab: string; Icon: LucideIcon; labelKey: string };
+
+const SETTINGS: PageAction = { tab: "settings", Icon: Settings, labelKey: "diag_open_settings" };
+const FILES: PageAction = { tab: "files", Icon: FolderOpen, labelKey: "diag_open_files" };
+
+const PAGE_ACTIONS: Record<Exclude<DiagnosisActionKind, "retry">, PageAction[]> = {
+  settings: [SETTINGS],
+  extensions: [{ tab: "extensions", Icon: Puzzle, labelKey: "diag_open_extensions" }],
+  files: [FILES],
+  disk: [SETTINGS, FILES],
+};
 
 export function DiagnosisAction({
   serverName,
@@ -22,31 +34,25 @@ export function DiagnosisAction({
 }) {
   const { t } = useTranslation("servers");
   if (!actionKind) return null;
-  if ((actionKind === "settings" || actionKind === "files") && !canManage) return null;
+  if (actionKind !== "retry" && !canManage) return null;
 
   const btnClass = cn(
     "h-7 gap-1.5 text-xs",
     tone === "console" && "border-zinc-700 bg-zinc-800/80 text-zinc-100 hover:bg-zinc-700 hover:text-white",
   );
 
-  if (actionKind === "settings") {
+  if (actionKind !== "retry") {
     return (
-      <Button type="button" size="sm" variant="outline" asChild className={btnClass}>
-        <Link to={`/servers/${serverName}/settings`}>
-          <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-          {t("diag_open_settings")}
-        </Link>
-      </Button>
-    );
-  }
-  if (actionKind === "files") {
-    return (
-      <Button type="button" size="sm" variant="outline" asChild className={btnClass}>
-        <Link to={`/servers/${serverName}/files`}>
-          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-          {t("diag_open_files")}
-        </Link>
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        {PAGE_ACTIONS[actionKind].map(({ tab, Icon, labelKey }) => (
+          <Button key={tab} type="button" size="sm" variant="outline" asChild className={btnClass}>
+            <Link to={`/servers/${serverName}/${tab}`}>
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              {t(labelKey)}
+            </Link>
+          </Button>
+        ))}
+      </div>
     );
   }
   if (!onRetry) return null;

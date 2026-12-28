@@ -7,14 +7,17 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn } from "@/lib/utils";
 import { useSignOut, useTier } from "@/lib/tier";
 import type { IndicatorRect } from "@/lib/motion";
-import { type NavSection } from "@/lib/nav";
+import { matchNavItem, type NavSection } from "@/lib/nav";
+import { serverListPath } from "@/lib/serverListView";
 import { Select, SelectContent, SelectItem } from "@/components/ui/select";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import { useBranding } from "@/lib/branding";
 import { chooseLanguage } from "@/i18n/language";
+import { AdminConsoleLink } from "@/components/AdminConsole";
 import { VersionBadge } from "@/components/RuntimeStatus";
 import { ROLE_LABEL_KEY } from "@/components/RoleBadge";
 import { BrandLogo } from "@/components/BrandLogo";
+import { DocsLink } from "@/components/DocsLink";
 import { InlineError } from "@/components/MessageLine";
 import { PoweredBy } from "@/components/PoweredBy";
 import { phaseColor } from "@/components/phase.utils";
@@ -256,7 +259,7 @@ export function TopbarBreadcrumb({
     return (
       <div key={`server:${activeServer.name}`} className="flex min-w-0 animate-fade-in items-center gap-1.5 text-xs">
         <Link
-          to="/servers"
+          to={serverListPath()}
           className="inline-flex h-6 shrink-0 items-center rounded-md px-1.5 text-muted-foreground transition-colors duration-150 hover:bg-accent/70 hover:text-foreground"
         >
           {t("my_servers")}
@@ -275,31 +278,26 @@ export function TopbarBreadcrumb({
     );
   }
 
-  for (const section of sections) {
-    for (const item of section.items) {
-      const matched = item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`);
-      if (matched) {
-        return (
-          <div key={item.to} className="flex min-w-0 animate-fade-in items-center gap-1.5 text-xs">
-            {section.titleKey && (
-              <>
-                <span className="shrink-0 text-muted-foreground">{t(section.titleKey)}</span>
-                <span className="text-muted-foreground/45">/</span>
-              </>
-            )}
-            <span className="truncate font-medium text-foreground">{t(item.key)}</span>
-          </div>
-        );
-      }
-    }
-  }
-
-  return null;
+  const match = matchNavItem(sections, pathname);
+  if (!match) return null;
+  const { section, item } = match;
+  return (
+    <div key={item.to} className="flex min-w-0 animate-fade-in items-center gap-1.5 text-xs">
+      {section.titleKey && (
+        <>
+          <span className="shrink-0 text-muted-foreground">{t(section.titleKey)}</span>
+          <span className="text-muted-foreground/45">/</span>
+        </>
+      )}
+      <span className="truncate font-medium text-foreground">{t(item.key)}</span>
+    </div>
+  );
 }
 
 export function MobileNav({ sections }: { sections: NavSection[] }) {
   const { t } = useTranslation("common");
   const { name } = useBranding();
+  const { isAdmin } = useTier();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [pathname]);
@@ -350,8 +348,10 @@ export function MobileNav({ sections }: { sections: NavSection[] }) {
           </nav>
           <div className="mt-auto border-t border-border/60 pt-2">
             <UserStrip />
-            <div className="mt-1 flex items-center justify-between gap-2 px-4">
+            <AdminConsoleLink className="mx-4 my-1" />
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4">
               <VersionBadge />
+              {isAdmin && <DocsLink className="text-[10px]" />}
               <PoweredBy className="text-[10px]" />
             </div>
           </div>

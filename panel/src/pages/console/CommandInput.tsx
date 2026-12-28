@@ -28,9 +28,14 @@ interface Props {
   command: string;
   setCommand: Dispatch<SetStateAction<string>>;
   echo: Echo;
+  starting: boolean;
+  /** Called after the platform took a stop or restart command, which changes the server's status. */
+  onPlatformAction: () => void;
 }
 
-export function CommandInput({ name, command, setCommand, echo }: Props) {
+const BARE_RESTART = /^\/?(?:\w+:)?restart$/i;
+
+export function CommandInput({ name, command, setCommand, echo, starting, onPlatformAction }: Props) {
   const { t } = useTranslation("servers");
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -70,6 +75,7 @@ export function CommandInput({ name, command, setCommand, echo }: Props) {
       if (ticket !== generation.current) return;
       if (res.transport === "platform") {
         setNote({ text: t(/restart$/i.test(text) ? "command_restart_platform" : "command_stop_platform") });
+        onPlatformAction();
         return;
       }
       const reply = res.transport === "rcon" ? rconLines(res.output.trim()) : "";
@@ -77,11 +83,13 @@ export function CommandInput({ name, command, setCommand, echo }: Props) {
       else if (reply) for (const line of reply.split("\n")) echo(line);
     } catch (ex) {
       if (ticket !== generation.current) return;
-      setErr(errorCode(ex) === "not_running" ? t("command_not_running") : humanizeError(ex));
+      const refused = errorCode(ex) === "not_running";
+      const refusedKey = starting && BARE_RESTART.test(text) ? "command_restart_starting" : "command_not_running";
+      setErr(refused ? t(refusedKey) : humanizeError(ex));
     } finally {
       if (ticket === generation.current) { inFlight.current = false; setSending(false); }
     }
-  }, [userID, name, setCommand, t, echo]);
+  }, [userID, name, setCommand, t, echo, starting, onPlatformAction]);
 
   useLayoutEffect(() => {
     if (!sending) inputRef.current?.focus();

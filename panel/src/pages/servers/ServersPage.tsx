@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { NavigationType, useNavigationType, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/SearchInput";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
@@ -9,6 +10,7 @@ import { Loading, ErrorState, EmptyState, RefreshError } from "@/components/Stat
 import { Pagination } from "@/components/Pagination";
 import { useToast } from "@/components/Toaster";
 import { DistributedNodes } from "@/components/DistributedNodes";
+import { AdminConsoleNotice } from "@/components/AdminConsole";
 import { CreateBlockedNote } from "@/components/create-server/CreateBlockedNote";
 import { createBlock } from "@/components/create-server/createAccess.utils";
 import { CreateServerDialog } from "@/components/CreateServerDialog";
@@ -16,12 +18,14 @@ import { InlineError } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
 import { TagFilterPopover } from "@/components/TagFilterPopover";
 import { api, humanizeError } from "@/lib/api";
-import { RefreshContext, useAsync, useConfig, usePageRefresh, usePolling } from "@/lib/hooks";
+import { RefreshContext, useAsync, useConfig, usePageRefresh, usePolling, useSearchDebounce } from "@/lib/hooks";
 import { useCapabilities } from "@/lib/features";
+import { saveServerListView } from "@/lib/serverListView";
 import { useTier } from "@/lib/tier";
 import type { Phase } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
+  changeListView,
   collectAvailableTags,
   computeFleetStats,
   filterAndSortServers,
@@ -29,11 +33,13 @@ import {
   PAGE_SIZE_KEY,
   PAGE_SIZES,
   PHASES,
+  readListView,
   savedPageSize,
   selectable,
   SORT_KEYS,
   SORT_LABEL,
   toUnifiedServers,
+  type ListView,
   type ServerList,
   type SortKey,
   type UnifiedServer,
@@ -45,7 +51,7 @@ const REFRESH_MS = 10_000;
 
 export function ServersPage() {
   const { t } = useTranslation(["ops", "servers"]);
-  const { isAdmin, isOwner } = useTier();
+  const { identity, isAdmin, isOwner } = useTier();
   const caps = useCapabilities();
   const teamMode = caps.isTeamMode;
   const cfg = useConfig();
@@ -62,7 +68,7 @@ export function ServersPage() {
   const quota = useAsync(() => (isAdmin || teamMode ? Promise.resolve(null) : api.myServerQuota()), [isAdmin, teamMode]);
   const selfCreate =
     !isAdmin && quota.data && (quota.data.canCreate || quota.data.reason === "quota_full") ? quota.data : null;
-  const blocked = isAdmin ? null : createBlock(caps.loaded, teamMode, quota.data);
+  const blocked = isAdmin || identity?.admin_url ? null : createBlock(caps.loaded, teamMode, quota.data);
   const reloadQuota = quota.reload;
   const reloadAll = () => {
     reload();
@@ -77,20 +83,27 @@ export function ServersPage() {
     countedRef.current = owned;
   }, [owned, reloadQuota]);
 
-  const [query, setQuery] = useState("");
-  const [phaseFilter, setPhaseFilter] = useState<Phase | "all">("all");
-  const [sort, setSort] = useState<SortKey>("name");
-  const [page, setPage] = useState(1);
+  const [params, setParams] = useSearchParams();
+  const view = useMemo(() => readListView(params), [params]);
+  const changeView = (change: Partial<ListView>) => setParams((current) => changeListView(current, change), { replace: true });
+  useEffect(() => saveServerListView(params), [params]);
+
+  const [query, setQuery] = useState(view.query);
+  useSearchDebounce(query, view.query, (next) => changeView({ query: next }));
+  const navigation = useNavigationType();
+  // Typing replaces the address; the menu and the browser buttons change it from outside the search box.
+  useEffect(() => {
+    if (navigation !== NavigationType.Replace) setQuery(view.query);
+  }, [navigation, view.query]);
+
   const [pageSize, setPageSize] = useState(savedPageSize);
-  // Lower-case tag keys: the same tag in another letter case is one filter.
-  const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [progress, setProgress] = useState<BatchProgress | null>(null);
   const [outcomes, setOutcomes] = useState<BatchOutcome[] | null>(null);
 
   function changePageSize(next: number) {
     setPageSize(next);
-    setPage(1);
+    changeView({});
     try {
       window.localStorage.setItem(PAGE_SIZE_KEY, String(next));
     } catch {
@@ -99,13 +112,11 @@ export function ServersPage() {
   }
 
   function toggleTag(key: string) {
-    setTagFilter((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
-    setPage(1);
+    changeView({ tags: view.tags.includes(key) ? view.tags.filter((k) => k !== key) : [...view.tags, key] });
   }
 
   function clearTags() {
-    setTagFilter([]);
-    setPage(1);
+    changeView({ tags: [] });
   }
 
   function select(names: readonly string[], on: boolean) {
@@ -137,8 +148,8 @@ export function ServersPage() {
   const availableTags = useMemo(() => collectAvailableTags(servers), [servers]);
   // A tag no server carries any more drops out of the filter instead of hiding every row.
   const activeTags = useMemo(
-    () => tagFilter.filter((key) => availableTags.some((tag) => tag.key === key)),
-    [tagFilter, availableTags],
+    () => view.tags.filter((key) => availableTags.some((tag) => tag.key === key)),
+    [view.tags, availableTags],
   );
   const selectedTagItems = useMemo(
     () => availableTags.filter((tag) => activeTags.includes(tag.key)),
@@ -147,13 +158,16 @@ export function ServersPage() {
 
   const stats = useMemo(() => computeFleetStats(servers), [servers]);
 
+  const systemCount = useMemo(() => servers.filter((s) => s.system).length, [servers]);
+
+  const rootDomain = cfg?.rootDomain ?? "";
   const visible = useMemo(
-    () => filterAndSortServers(servers, query, phaseFilter, activeTags, sort),
-    [servers, query, phaseFilter, activeTags, sort],
+    () => filterAndSortServers(servers, query, rootDomain, view.phase, activeTags, view.sort),
+    [servers, query, rootDomain, view.phase, activeTags, view.sort],
   );
 
   const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
-  const safePage = Math.min(page, totalPages);
+  const safePage = query === view.query ? Math.min(view.page, totalPages) : 1;
   const paged = visible.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   // Only servers the current filters show count as selected, so a batch never reaches a hidden one.
@@ -188,6 +202,15 @@ export function ServersPage() {
   const showInitialLoading = loading && !data;
   const showInitialError = !!error && !data;
 
+  const quotaUnread = quota.loading && !quota.data;
+  let empty: { title: string; hint?: string } = {
+    title: "servers:no_servers_linked",
+    hint: teamMode ? "servers:no_servers_team_hint" : "servers:no_servers_hint",
+  };
+  if (isAdmin) empty = { title: "fleet_empty_title", hint: "fleet_empty_hint" };
+  else if (selfCreate?.canCreate) empty = { title: "servers:no_servers_create_title", hint: "servers:no_servers_create_hint" };
+  else if (quotaUnread || identity?.admin_url) empty = { title: "servers:no_servers_linked" };
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -215,6 +238,7 @@ export function ServersPage() {
         }
       />
 
+      <AdminConsoleNotice />
       {blocked && <CreateBlockedNote block={blocked} quota={quota.data} />}
       {quota.error != null && !quota.data && (
         <InlineError message={t("servers:self_create_quota_failed", { reason: humanizeError(quota.error) })} className="text-xs" />
@@ -237,19 +261,10 @@ export function ServersPage() {
           <div className="flex flex-wrap items-center gap-2">
             <SearchInput
               value={query}
-              onChange={(v) => {
-                setQuery(v);
-                setPage(1);
-              }}
+              onChange={setQuery}
               placeholder={isAdmin ? t("fleet_search_placeholder") : t("servers:search_placeholder")}
             />
-            <Select
-              value={phaseFilter}
-              onValueChange={(v) => {
-                setPhaseFilter(v as Phase | "all");
-                setPage(1);
-              }}
-            >
+            <Select value={view.phase} onValueChange={(v) => changeView({ phase: v as Phase | "all" })}>
               <SelectTrigger className="w-[calc(50%-0.25rem)] sm:w-36" aria-label={t("fleet_filter_phase")}>
                 <SelectValue />
               </SelectTrigger>
@@ -271,13 +286,7 @@ export function ServersPage() {
                 className="w-[calc(50%-0.25rem)] sm:w-32"
               />
             )}
-            <Select
-              value={sort}
-              onValueChange={(v) => {
-                setSort(v as SortKey);
-                setPage(1);
-              }}
-            >
+            <Select value={view.sort} onValueChange={(v) => changeView({ sort: v as SortKey })}>
               <SelectTrigger className="w-[calc(50%-0.25rem)] sm:w-36" aria-label={t("fleet_sort")}>
                 <SelectValue />
               </SelectTrigger>
@@ -317,18 +326,19 @@ export function ServersPage() {
           )}
 
           {servers.length === 0 ? (
-            <EmptyState
-              title={isAdmin ? t("fleet_empty_title") : t("servers:no_servers_linked")}
-              hint={isAdmin ? t("fleet_empty_hint") : t("servers:no_servers_hint")}
-            />
+            <EmptyState title={t(empty.title)} hint={empty.hint && t(empty.hint)} />
           ) : (
             <>
+              {isAdmin && systemCount === servers.length && (
+                <EmptyState title={t("fleet_system_only_title")} hint={t("fleet_system_only_hint")} />
+              )}
               <FleetServersCard
                 serversCount={servers.length}
+                systemCount={systemCount}
                 visibleCount={visible.length}
                 paged={paged}
                 stats={stats}
-                phaseFilter={phaseFilter}
+                phaseFilter={view.phase}
                 selectedTagItems={selectedTagItems}
                 cfg={cfg}
                 isAdmin={isAdmin}
@@ -337,17 +347,12 @@ export function ServersPage() {
                 selected={selected}
                 selectionDisabled={progress !== null}
                 onSelect={select}
-                onPhaseFilterChange={(next) => {
-                  setPhaseFilter(next);
-                  setPage(1);
-                }}
+                onPhaseFilterChange={(phase) => changeView({ phase })}
                 onToggleTag={toggleTag}
                 onClearTags={clearTags}
                 onResetFilters={() => {
                   setQuery("");
-                  setPhaseFilter("all");
-                  setTagFilter([]);
-                  setPage(1);
+                  changeView({ query: "", phase: "all", tags: [] });
                 }}
                 onReload={reloadAll}
               />
@@ -357,7 +362,7 @@ export function ServersPage() {
                   page={safePage}
                   pageSize={pageSize}
                   total={visible.length}
-                  onChange={setPage}
+                  onChange={(page) => changeView({ page })}
                 />
               )}
             </>

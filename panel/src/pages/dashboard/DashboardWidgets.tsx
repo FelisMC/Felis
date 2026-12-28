@@ -103,8 +103,9 @@ export function RecentAudit({ className }: { className?: string }) {
   );
 }
 
-export function LinkRow({ link, staff }: { link: AsyncState<{ linked: boolean }>; staff: boolean }) {
+export function LinkRow({ link, staff, teamMode }: { link: AsyncState<{ linked: boolean }>; staff: boolean; teamMode: boolean }) {
   const { t } = useTranslation("dashboard");
+  const memberDesc = teamMode ? "team_unlinked_desc" : "account_unlinked_desc";
 
   if (link.error) {
     return (
@@ -155,10 +156,10 @@ export function LinkRow({ link, staff }: { link: AsyncState<{ linked: boolean }>
           <span>{t("account_unlinked_title")}</span>
         </div>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          {t(staff ? "staff_unlinked_desc" : "account_unlinked_desc")}
+          {t(staff ? "staff_unlinked_desc" : memberDesc)}
         </p>
       </div>
-      <Button variant="default" size="sm" asChild className="w-full">
+      <Button variant={teamMode ? "outline" : "default"} size="sm" asChild className="w-full">
         <Link to="/account">
           {t("go_link")} <ArrowRight className="h-3 w-3" />
         </Link>

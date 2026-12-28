@@ -28,8 +28,10 @@ export function PageHeader({ title, subtitle, actions, tabs, back, className }: 
   );
   const header = (
     <div className={cn("w-full", tabs ? "pb-0" : "border-b border-border/60 pb-3.5")}>
-      {back && <div className="mb-2">{back}</div>}
-      {row}
+      <div className="flex flex-col items-start gap-2">
+        {back}
+        {row}
+      </div>
       {tabs && <div className="mt-3 border-b border-border/70">{tabs}</div>}
     </div>
   );

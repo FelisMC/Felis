@@ -302,3 +302,11 @@
     opacity: 0.8;
   }
 }
+
+/* Safari on iOS zooms the page when a focused field is smaller than 16px; unlayered, this overrides text utilities. */
+@media (pointer: coarse) {
+  input,
+  textarea {
+    font-size: 16px;
+  }
+}

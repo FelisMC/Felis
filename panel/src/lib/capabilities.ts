@@ -100,6 +100,12 @@ export function resolveLobbySpace(requested: string | null, caps: PlatformCapabi
   return requested === SystemSpace.Lobby && caps.lobbyEnabled ? SystemSpace.Lobby : SystemSpace.Login;
 }
 
+/** loginFlowKey says when players pass through the login space. */
+export function loginFlowKey(caps: Pick<PlatformCapabilities, "requireAccountLink" | "lobbyEnabled">): string {
+  const flow = caps.requireAccountLink ? "login_flow_linked" : "login_flow_direct";
+  return caps.lobbyEnabled ? `${flow}_lobby` : flow;
+}
+
 export function normalizeFeaturesDraft(draft: PlatformFeaturesSettings): PlatformFeaturesSettings {
   return draft.customImages ? draft : { ...draft, allowSubmissions: false };
 }

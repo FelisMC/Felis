@@ -14,6 +14,7 @@ import { ServerMobileCard, ServerRow, type RowSelection } from "./ServerRowItems
 
 interface FleetServersCardProps {
   serversCount: number;
+  systemCount: number;
   visibleCount: number;
   paged: UnifiedServer[];
   stats: FleetStats;
@@ -35,6 +36,7 @@ interface FleetServersCardProps {
 
 export function FleetServersCard({
   serversCount,
+  systemCount,
   visibleCount,
   paged,
   stats,
@@ -62,10 +64,9 @@ export function FleetServersCard({
       ? { checked: selected.has(s.name), disabled: selectionDisabled, onChange: (on) => onSelect([s.name], on) }
       : undefined;
 
+  const totalText = t(systemCount > 0 ? "fleet_count_system" : "fleet_count", { count: serversCount, system: systemCount });
   const countText =
-    visibleCount === serversCount
-      ? t("fleet_count", { count: serversCount })
-      : t("fleet_count_filtered", { shown: visibleCount, total: serversCount });
+    visibleCount === serversCount ? totalText : t("fleet_count_filtered", { shown: visibleCount, total: serversCount });
   const noMatchTitle = isAdmin ? t("fleet_no_match_title") : t("servers:search_no_match");
 
   return (

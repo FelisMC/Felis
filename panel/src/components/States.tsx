@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Loader2, AlertTriangle, Inbox, ShieldX, ShieldQuestion, Moon, SearchX, RefreshCw, Snowflake } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, shownPhase, type StartFailure } from "@/components/phase.utils";
 import { PowerButton } from "@/components/PowerButton";
@@ -77,17 +77,32 @@ export function EmptyState({
   );
 }
 
-export function NotAuthorized() {
+export function NotAuthorized({ ownerOnly = false }: { ownerOnly?: boolean }) {
   const { t } = useTranslation("common");
+  const adminURL = useTier().identity?.admin_url;
+  const { pathname, search } = useLocation();
+
+  let title = t("not_authorized_title");
+  let body = t(ownerOnly ? "not_authorized_owner_body" : "not_authorized_body");
+  if (adminURL) {
+    title = t("admin_console_title");
+    body = t("admin_console_body", { url: adminURL });
+  }
+
   return (
     <div className="mx-auto flex max-w-md flex-col items-center justify-center gap-3 py-20 text-center">
       <span className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-destructive/25 bg-destructive/10 text-destructive">
         <ShieldX className="h-5 w-5" />
       </span>
       <div>
-        <p className="text-sm font-medium">{t("not_authorized_title")}</p>
-        <p className="mt-1 text-xs text-muted-foreground">{t("not_authorized_body")}</p>
+        <p className="text-sm font-medium">{title}</p>
+        <p className="mt-1 wrap-anywhere text-xs text-muted-foreground">{body}</p>
       </div>
+      {adminURL && (
+        <Button size="sm" asChild>
+          <a href={`${adminURL}${pathname}${search}`}>{t("admin_console_open")}</a>
+        </Button>
+      )}
       <Link to="/" className="text-xs font-medium text-primary hover:underline">
         {t("back_to_dashboard")}
       </Link>

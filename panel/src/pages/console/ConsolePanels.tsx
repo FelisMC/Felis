@@ -3,11 +3,14 @@ import { Link } from "react-router";
 import { HelpCircle, Loader2, Moon, ShieldAlert, Snowflake, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, type StartFailure } from "@/components/phase.utils";
+import { startTimeoutText } from "@/components/server-config/config.utils";
 import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
 import { serverNow } from "@/lib/clock";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { cpuLimitMilli, cpuUsage, limitsInForce, measuredDisk, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
-import { crashDetails, diagnoseHibernation, diagnoseStartup, type HibernationDiagnosis } from "@/lib/serverDiagnosis";
+import {
+  crashDetails, diagnoseHibernation, diagnoseStartup, outOfMemory, startupHeld, startupOverran, type HibernationDiagnosis,
+} from "@/lib/serverDiagnosis";
 import type { Phase, ServerHibernation, ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -24,9 +27,14 @@ const HIBERNATION_ICONS: Record<HibernationKind, { Icon: LucideIcon; className: 
   waking: { Icon: Loader2, className: "animate-spin text-primary" },
 };
 
-function startupHint(suggestionKey: string | undefined, failed: boolean) {
-  if (suggestionKey) return { key: suggestionKey, className: "text-zinc-400" };
-  return { key: failed ? "startup_failed_hint" : "startup_hint", className: "text-zinc-500" };
+const STARTUP_HINTS: Partial<Record<NonNullable<ServerStatus["startup"]>["stage"], string>> = {
+  installing: "startup_installing_hint",
+  failed: "startup_failed_hint",
+};
+
+function failedStartBody(retrying: boolean, overran: boolean): string {
+  if (overran) return retrying ? "server_overran_retrying_body" : "server_overran_body";
+  return retrying ? "server_failed_retrying_body" : "server_failed_body";
 }
 
 /** percent is how full a bar is drawn; an unknown use or limit leaves it empty. */
@@ -140,15 +148,23 @@ export function NotStreaming({ phase }: { phase: Phase }) {
   );
 }
 
-export function StoppingStrip() {
+export function StoppingStrip({ name, countingDown, canManage }: { name: string; countingDown: boolean; canManage: boolean }) {
   const { t } = useTranslation("servers");
   return (
     <div role="status" className={STRIP_CLASS}>
       <p className="flex items-center gap-2 font-medium text-zinc-100">
         <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        {t("server_shutting_down_title")}
+        {t(countingDown ? "server_stop_countdown_title" : "server_shutting_down_title")}
       </p>
-      <p>{t("server_shutting_down_body")}</p>
+      <p>{t(countingDown ? "server_stop_countdown_body" : "server_shutting_down_body")}</p>
+      {canManage && !countingDown && (
+        <Link
+          to={`/servers/${name}/settings`}
+          className="block text-xs text-zinc-400 underline decoration-zinc-600 underline-offset-2 hover:text-zinc-200"
+        >
+          {t("server_shutting_down_force")}
+        </Link>
+      )}
     </div>
   );
 }
@@ -156,6 +172,7 @@ export function StoppingStrip() {
 export function StartupStrip({
   name,
   startup,
+  software,
   blocked,
   canManage,
   isOwner,
@@ -164,6 +181,7 @@ export function StartupStrip({
 }: {
   name: string;
   startup: NonNullable<ServerStatus["startup"]>;
+  software: ServerStatus["software"];
   blocked: boolean;
   canManage: boolean;
   isOwner: boolean;
@@ -172,14 +190,17 @@ export function StartupStrip({
 }) {
   const { t } = useTranslation("servers");
   const waited = startup.startedAt ? Math.max(0, Math.floor((serverNow() - new Date(startup.startedAt).getTime()) / 1000)) : null;
-  const diagnosis = diagnoseStartup(startup);
-  const hint = startupHint(diagnosis?.suggestionKey, startup.stage === "failed");
+  const diagnosis = diagnoseStartup(startup, software);
+  const held = startupHeld(startup);
+  // The message of a held start can contain a host's address.
+  const rawLine = held && !isOwner ? undefined : diagnosis?.rawLine;
+  const hintKey = diagnosis?.suggestionKey ?? STARTUP_HINTS[startup.stage] ?? "startup_hint";
   return (
     <div role="status" className={cn(STRIP_CLASS, blocked && STRIP_BLOCKED_CLASS)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-zinc-100">
           {blocked ? <ShieldAlert className="h-4 w-4 text-amber-400" /> : <Loader2 className="h-4 w-4 animate-spin text-primary" />}
-          {t(`startup_${startup.stage}`)}
+          {t(held ? "startup_held" : `startup_${startup.stage}`)}
           {waited !== null && <span className="text-xs font-normal text-zinc-500">{t("startup_elapsed", { duration: formatDuration(waited, t) })}</span>}
         </p>
         <DiagnosisAction
@@ -191,11 +212,11 @@ export function StartupStrip({
         />
       </div>
       {diagnosis && <p className="wrap-break-word">{t(diagnosis.summaryKey, { ...diagnosis.params })}</p>}
-      <p className={cn("text-xs", hint.className)}>{t(hint.key)}</p>
+      <p className={cn("text-xs", diagnosis?.suggestionKey ? "text-zinc-400" : "text-zinc-500")}>{t(hintKey)}</p>
       {diagnosis && (
         <TechnicalDetails
           tone="console"
-          rawLine={diagnosis.rawLine}
+          rawLine={rawLine}
           entries={diagnosis.details}
           hostRecoveryServer={isOwner && showHostRecovery ? name : undefined}
         />
@@ -244,8 +265,9 @@ export function FailedStartNotice({
   const retrying = failure === "retrying";
   const titleId = useId();
   const details = data.lastCrash ? crashDetails(data.lastCrash) : [];
-  const startupDiag = data.startup ? diagnoseStartup(data.startup) : null;
-  const actionKind = startupDiag?.actionKind ?? (data.lastCrash?.reason === "OOMKilled" || data.lastCrash?.exitCode === 137 ? "settings" : undefined);
+  const startupDiag = data.startup ? diagnoseStartup(data.startup, data.software) : null;
+  const overran = data.startup !== undefined && startupOverran(data.startup);
+  const actionKind = startupDiag?.actionKind ?? (overran || outOfMemory(data.lastCrash) ? "settings" : undefined);
 
   return (
     <div
@@ -260,10 +282,13 @@ export function FailedStartNotice({
             {retrying ? t("server_failed_retrying_title") : t("server_failed_title")}
           </p>
           <p>
-            {retrying
-              ? t("server_failed_retrying_body", { used: autoRestarts, max: MAX_AUTO_RESTARTS })
-              : t("server_failed_body")}
+            {t(failedStartBody(retrying, overran), {
+              used: autoRestarts,
+              max: MAX_AUTO_RESTARTS,
+              minutes: startTimeoutText(data.startTimeoutSeconds),
+            })}
           </p>
+          {overran && <p>{t("server_overran_hint")}</p>}
         </div>
         <DiagnosisAction serverName={name} actionKind={actionKind} canManage={canManage} tone="console" />
         <TechnicalDetails

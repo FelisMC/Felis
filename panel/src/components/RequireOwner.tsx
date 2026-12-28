@@ -13,7 +13,7 @@ export function RequireOwner() {
     return <AccessUnknown error={identityError} />;
   }
   if (!isOwner) {
-    return <NotAuthorized />;
+    return <NotAuthorized ownerOnly />;
   }
   return <Outlet />;
 }

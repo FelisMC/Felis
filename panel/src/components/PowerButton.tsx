@@ -6,7 +6,7 @@ import { pendingPower } from "@/components/phase.utils";
 import { RetiringBadge } from "@/components/Retirement";
 import { StopCountdown } from "@/components/StopCountdown";
 import { api, humanizeError } from "@/lib/api";
-import { isDisabledLobbyServer } from "@/lib/capabilities";
+import { isDisabledLobbyServer, SystemSpace } from "@/lib/capabilities";
 import { diskBlockedText } from "@/lib/diskRefusal";
 import { DesiredState as DesiredStates, isServerLive, ServerPhase } from "@/lib/domain";
 import { useCapabilities } from "@/lib/features";
@@ -58,7 +58,14 @@ function resolveConfirmLabelKey(isBusy: boolean, confirming: "stop" | "restart")
   return confirming;
 }
 
-function resolveConfirmQuestionKey(confirming: "stop" | "restart", players: number, countUnknown: boolean): string {
+function resolveConfirmQuestionKey(opts: {
+  name: string;
+  confirming: "stop" | "restart";
+  players: number;
+  countUnknown: boolean;
+}): string {
+  const { name, confirming, players, countUnknown } = opts;
+  if (name === SystemSpace.Login) return `${confirming}_confirm_login`;
   if (players > 0) return `${confirming}_confirm_players`;
   return countUnknown ? `${confirming}_confirm_unknown` : `${confirming}_confirm_none`;
 }
@@ -155,7 +162,9 @@ export function PowerButton({
   }
 
   const players = playersOnline ?? 0;
-  const askFirst = players > 0 || playerCountUnknown === true;
+  const countUnknown = playerCountUnknown === true;
+  // The login space never reports a player count.
+  const askFirst = name === SystemSpace.Login || players > 0 || countUnknown;
   const spinner = <Loader2 className="animate-spin" />;
   const quietSlot = "grid w-[58px] grid-cols-2 items-center gap-0.5";
   const quietIconBtn = "h-7 w-7 border-transparent p-0";
@@ -323,7 +332,7 @@ export function PowerButton({
     control = (
       <div role="alert" className="flex animate-pop-in flex-wrap items-center justify-end gap-2">
         <span className="text-xs font-medium text-foreground">
-          {t(resolveConfirmQuestionKey(confirming, players, playerCountUnknown === true), { count: players })}
+          {t(resolveConfirmQuestionKey({ name, confirming, players, countUnknown }), { count: players })}
         </span>
         <Button size={size} variant="outline" onClick={() => setConfirming(null)} disabled={busy !== null}>
           {t("common:cancel")}

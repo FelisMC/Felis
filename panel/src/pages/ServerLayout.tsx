@@ -8,7 +8,7 @@ import { BackLink } from "@/components/BackLink";
 import { softwareSummary } from "@/components/server-config/config.utils";
 import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
-import { LinkTabs, type LinkTab } from "@/components/PageTabs";
+import { AlertDot, LinkTabs, type LinkTab } from "@/components/PageTabs";
 import { PhaseBadge } from "@/components/PhaseBadge";
 import { pendingPower, phaseColor, shownPhase, startFailure } from "@/components/phase.utils";
 import { PowerButton } from "@/components/PowerButton";
@@ -23,11 +23,13 @@ import { useCapabilities } from "@/lib/features";
 import { AccessRoles, isServerTransient } from "@/lib/domain";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { canManageRole, canOperateRole, isReadonlyRole, type EffectiveAccessRole } from "@/lib/ownership";
-import { extractErrorTechnicalDetails } from "@/lib/serverDiagnosis";
+import { extractErrorTechnicalDetails, startupBlocked, startupHeld } from "@/lib/serverDiagnosis";
+import { serverListPath } from "@/lib/serverListView";
 import { useTier } from "@/lib/tier";
 import type { ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
+import { useScheduleAlert } from "./schedules/useScheduleAlert";
 import { HeaderAddress } from "./servers/JoinAddress";
 
 /** ServerContext is what every tab of one server shares: its polled status and who may manage it. */
@@ -65,7 +67,7 @@ function ServerSidebarRail({
   return (
     <div className="flex animate-fade-in flex-col">
       <Link
-        to="/servers"
+        to={serverListPath()}
         className={cn(
           "group -mt-1 mb-1.5 flex items-center gap-1.5 border-b border-border/60 px-4 py-2 text-xs text-muted-foreground",
           "transition-colors duration-150 hover:bg-accent/55 hover:text-foreground",
@@ -92,7 +94,7 @@ function ServerSidebarRail({
       </div>
       <nav ref={navRef} aria-label={navLabel} className="relative mt-1 flex flex-col gap-0.5 px-2">
         <RailIndicator indicator={indicator} />
-        {tabs.map(({ to, label, icon: Icon, end }) => (
+        {tabs.map(({ to, label, icon: Icon, end, alert }) => (
           <NavLink
             key={to}
             to={to}
@@ -123,6 +125,7 @@ function ServerSidebarRail({
                   />
                 )}
                 <span className="truncate">{label}</span>
+                {alert && <AlertDot text={alert} />}
               </>
             )}
           </NavLink>
@@ -153,6 +156,7 @@ export function ServerLayout() {
   const accessRole = data?.accessRole ?? AccessRoles.None;
   const canOperate = canOperateRole(accessRole);
   const canManage = canManageRole(accessRole);
+  const scheduleAlert = useScheduleAlert(name, canManage);
   const readonly = isReadonlyRole(accessRole);
   // Only the console fills the window; the other tabs grow with their content so the page keeps its bottom spacing.
   const onConsole = useMatch({ path: "/servers/:name", end: true }) !== null;
@@ -165,7 +169,7 @@ export function ServerLayout() {
     return () => setActiveServer(null);
   }, [setActiveServer, name, displayName, currentPhase]);
 
-  const backLink = <BackLink to="/servers" label={t("my_servers_breadcrumb")} />;
+  const backLink = <BackLink to={serverListPath()} label={t("my_servers_breadcrumb")} />;
   const back = <div>{backLink}</div>;
   const errorDetails = extractErrorTechnicalDetails(error);
   if (loading && !data) return <div className="flex flex-col gap-4">{back}<Loading /></div>;
@@ -184,7 +188,6 @@ export function ServerLayout() {
 
   const failure = startFailure(data);
   const startup = data.startup;
-  const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
   const base = `/servers/${name}`;
   const tabs: LinkTab[] = readonly ? [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }] : [
     { to: base, end: true, label: t("tab_console"), icon: Terminal },
@@ -193,7 +196,7 @@ export function ServerLayout() {
     { to: `${base}/players`, label: t("tab_players"), icon: Users },
     { to: `${base}/backups`, label: t("tab_backups"), icon: Archive },
     ...(canManage ? [
-      { to: `${base}/schedules`, label: t("tab_schedules"), icon: CalendarClock },
+      { to: `${base}/schedules`, label: t("tab_schedules"), icon: CalendarClock, alert: scheduleAlert ? t("schedules:alert_recent_failure") : undefined },
       { to: `${base}/extensions`, label: t("tab_extensions"), icon: Puzzle },
       { to: `${base}/luckperms`, label: t("tab_luckperms"), icon: Shield },
       { to: `${base}/settings`, label: t("tab_settings"), icon: Settings },
@@ -218,12 +221,9 @@ export function ServerLayout() {
     if (error != null) {
       return <span role="status" className="text-xs font-medium text-destructive">{t("status_stale")}</span>;
     }
-    if (startupBlocked) {
-      return (
-        <Badge variant="warning">
-          {t(startup?.stage === "failed" ? "startup_problem" : "startup_waiting_resources")}
-        </Badge>
-      );
+    if (startup && startupBlocked(startup)) {
+      const problem = startup.stage === "failed" || startupHeld(startup);
+      return <Badge variant="warning">{t(problem ? "startup_problem" : "startup_waiting_resources")}</Badge>;
     }
     return <PhaseBadge phase={shownPhase(serverData)} failure={failure} autoRestarts={serverData.autoRestarts} />;
   }
@@ -310,7 +310,7 @@ export function ServerLayout() {
           </div>
         }
         tabs={inShellRail ? <div className="md:hidden"><LinkTabs tabs={tabs} label={t("server_tabs")} /></div> : <LinkTabs tabs={tabs} label={t("server_tabs")} />}
-        back={inShellRail ? undefined : backLink}
+        back={inShellRail ? <div className="md:hidden">{backLink}</div> : backLink}
       />
       <div ref={outletRef} className={cn("flex flex-col gap-4", onConsole && "min-h-0 flex-1")}>
         <Outlet context={context} />

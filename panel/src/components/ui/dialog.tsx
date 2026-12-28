@@ -32,7 +32,6 @@ interface DialogContentProps extends ComponentProps<typeof DialogPrimitive.Conte
   /** Hide the corner close button while a dialog must not be dismissed; pair it with an onOpenChange guard. */
   hideClose?: boolean;
   size?: keyof typeof DIALOG_SIZE_CLASS;
-  scrollable?: boolean;
 }
 
 export function DialogContent({
@@ -40,7 +39,6 @@ export function DialogContent({
   children,
   hideClose,
   size = "md",
-  scrollable = false,
   onInput,
   onInteractOutside,
   ...props
@@ -52,13 +50,13 @@ export function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4",
+          "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 grid-cols-1 gap-4",
+          "max-h-[90dvh] overflow-y-auto",
           "rounded-xl border border-border bg-card p-5 shadow-2xl duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
           "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-150",
           "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
           "data-[state=closed]:slide-out-to-bottom-[2%] data-[state=open]:slide-in-from-bottom-[3%]",
           DIALOG_SIZE_CLASS[size],
-          scrollable && "max-h-[90dvh] overflow-y-auto",
           className,
         )}
         onInput={(e) => {

@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useLocation, useNavigate } from "react-router";
 import type { Identity } from "./types";
 import { ACCESS_REFUSED_EVENT, api, isTransient, SESSION_EXPIRED_EVENT } from "./api";
 import { deriveAuth, isTeamModeBlocked, isUnauthorized, type AuthState } from "./auth";
@@ -172,10 +173,14 @@ export function useTier(): TierState {
 export function useSignOut() {
   const { refresh } = useTier();
   const { run, busy, message } = useAsyncAction();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const signOut = async () => {
     if (!(await confirmLeave())) return;
     await run(async () => {
       await api.logout();
+      // Signing in returns to this address, so the list drops this account's search from it.
+      if (pathname === "/servers") await navigate(pathname, { replace: true });
       await refresh();
     });
   };

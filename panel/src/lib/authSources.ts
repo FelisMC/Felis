@@ -10,6 +10,19 @@ export function emptyCustomSource(): AuthSourceConfig {
   return { tag: "", prefix: "", url: "", api_url: "", enabled: true };
 }
 
+/** The tag is part of every LittleSkin player's UUID, so it must stay the same. */
+export const LITTLESKIN: AuthSourceConfig = {
+  tag: "littleskin",
+  prefix: "LS",
+  url: "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/hasJoined",
+  api_url: "",
+  enabled: true,
+};
+
+export function hasLittleSkin(sources: readonly AuthSourceConfig[]): boolean {
+  return sources.some((source) => source.tag === LITTLESKIN.tag || source.url === LITTLESKIN.url);
+}
+
 function isValidEndpoint(value: string): boolean {
   try {
     const url = new URL(value);

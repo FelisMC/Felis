@@ -356,6 +356,30 @@ export function useConfirmArmed(open: boolean): boolean {
   return open && armed;
 }
 
+const RESEND_COOLDOWN_MS = 60_000;
+
+/** useResendCooldown counts down the minute in which the server refuses to send another code. */
+export function useResendCooldown(): { seconds: number; start: () => void } {
+  const [until, setUntil] = useState(0);
+  const [now, setNow] = useState(0);
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  const waiting = seconds > 0;
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [waiting]);
+
+  const start = useCallback(() => {
+    const sentAt = Date.now();
+    setNow(sentAt);
+    setUntil(sentAt + RESEND_COOLDOWN_MS);
+  }, []);
+
+  return { seconds, start };
+}
+
 const COPY_FEEDBACK_MS = 2000;
 
 /** useClipboard copies text and reports the outcome in state for a moment; copy resolves to whether it succeeded. */
