@@ -3,12 +3,13 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { ScheduleStep, ScheduleStepType } from "@/lib/types";
+import type { ScheduleStepType } from "@/lib/types";
 import {
   MAX_DELAY_SECONDS,
   MAX_STEPS,
   STEP_ICONS,
   STEP_TYPES,
+  type Form,
   type StepDraft,
 } from "./schedule.utils";
 
@@ -31,8 +32,8 @@ interface ScheduleStepsFieldsetProps {
   steps: StepDraft[];
   bad: Record<string, string>;
   stepId: (key: number, part: string) => string;
-  templates: [string, () => ScheduleStep[]][];
-  onApplyTemplate: (steps: ScheduleStep[]) => void;
+  templates: [string, () => Partial<Form>][];
+  onApplyTemplate: (fields: Partial<Form>) => void;
   onSetType: (key: number, type: ScheduleStepType) => void;
   onPatchStep: (key: number, patch: Partial<StepDraft>) => void;
   onMoveStep: (index: number, by: -1 | 1) => void;
@@ -60,8 +61,8 @@ export function ScheduleStepsFieldset({
       <legend className="mb-2 text-sm font-medium">{t("field_steps")}</legend>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-muted-foreground">{t("templates_label")}</span>
-        {templates.map(([key, makeSteps]) => (
-          <Button key={key} type="button" size="sm" variant="outline" onClick={() => onApplyTemplate(makeSteps())}>
+        {templates.map(([key, makeFields]) => (
+          <Button key={key} type="button" size="sm" variant="outline" onClick={() => onApplyTemplate(makeFields())}>
             {t(key)}
           </Button>
         ))}

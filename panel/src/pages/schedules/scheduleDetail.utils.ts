@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import { diskRefusalText } from "@/lib/diskRefusal";
+import { jobFailureText } from "@/lib/jobFailure";
 import type { Schedule } from "@/lib/types";
 
 // The fixed last_detail texts of schedulerunner.go; any other detail is shown as it came.
@@ -39,6 +40,7 @@ const DETAIL_KEYS: Record<string, string> = {
   "the backup did not finish within 45 minutes": "detail_backup_timeout",
   "the backup Job is gone before it could be checked; see the Backups page": "detail_backup_gone",
   "the server was stopped for the backup": "detail_backup_stopped",
+  "the server did not accept a command": "detail_command_rejected",
   "the backup failed:": "detail_backup_failed_unexplained",
   "the server stopped or restarted before the copy of its world was confirmed": "backups:job_dropped_server_stopped",
   "the server stopped or restarted while its world was being copied": "backups:job_dropped_server_stopped",
@@ -61,12 +63,16 @@ const REASON_KEYS: readonly { prefix: string; key: string }[] = [
   { prefix: "could not read the backup store size: ", key: "detail_store_unread" },
   { prefix: "could not start the backup: ", key: "detail_backup_not_started" },
   { prefix: "the backup failed: ", key: "detail_backup_failed" },
+  { prefix: "the server was stopped for the backup; ", key: "detail_backup_not_back" },
   { prefix: "the command failed: ", key: "detail_command_failed" },
   { prefix: "unknown step ", key: "detail_unknown_step" },
   { prefix: "unknown run phase ", key: "detail_unknown_phase" },
 ];
 const WORLD_BUSY = "the world is busy with ";
-const STOPPED_FOR_BACKUP = "the server was stopped for the backup";
+const COMMAND_REJECTED = "the server did not accept a command";
+const PASSED_OVER = ["the server was hibernating", "the server was not running"];
+// A run collects these texts step by step, in front of the replies of its commands (runNotes in schedule_detail.go).
+const RUN_NOTES = ["the server was stopped for the backup", COMMAND_REJECTED, ...PASSED_OVER];
 // A run that took the server down before it failed ends with one of these.
 const RESTARTED = "; the server was started again";
 const STAYED_STOPPED = "; the server stayed stopped because ";
@@ -77,18 +83,38 @@ function reasonText(detail: string, t: TFunction): string {
   if (explained) return t(explained.key, { reason: reasonText(detail.slice(explained.prefix.length), t) });
   if (detail.startsWith(WORLD_BUSY)) return t("detail_world_in_use");
   if (DETAIL_KEYS[detail]) return t(DETAIL_KEYS[detail]);
-  return diskRefusalText(detail, t) ?? detail;
+  return diskRefusalText(detail, t) ?? jobFailureText(detail, t) ?? detail;
 }
 
-// successText splits the notice that a backup stopped the server from the last command's reply behind it.
-function successText(detail: string, t: TFunction): string {
-  if (!detail.startsWith(STOPPED_FOR_BACKUP)) return t("reply", { text: detail });
-  const reply = detail.slice(STOPPED_FOR_BACKUP.length).replace(/^; /, "");
-  return reply ? `${t("detail_backup_stopped")} ${t("reply", { text: reply })}` : t("detail_backup_stopped");
+function splitNotes(detail: string): { notes: string[]; replies: string } {
+  const notes: string[] = [];
+  let replies = detail;
+  for (;;) {
+    const note = RUN_NOTES.find((text) => replies === text || replies.startsWith(`${text}; `));
+    if (!note) return { notes, replies };
+    notes.push(note);
+    replies = replies.slice(note.length).replace(/^; /, "");
+  }
+}
+
+/** passedOver reports a run that did its work except for steps that the server's state ruled out. */
+export function passedOver(s: Schedule): boolean {
+  return s.last_result === "ok" && splitNotes(s.last_detail).notes.some((note) => PASSED_OVER.includes(note));
+}
+
+// collectedText is what a run recorded on its way; null when the detail is the reason the run ended early.
+function collectedText(s: Schedule, t: TFunction): string | null {
+  const { notes, replies } = splitNotes(s.last_detail);
+  const unfinished = s.last_result === "missed" || (s.last_result === "skipped" && notes.length === 0);
+  if (unfinished || (s.last_result === "failed" && !notes.includes(COMMAND_REJECTED))) return null;
+  const texts = notes.map((note) => t(DETAIL_KEYS[note]));
+  if (replies) texts.push(t("reply", { text: replies }));
+  return texts.join(" ");
 }
 
 export function detailText(s: Schedule, t: TFunction): string {
-  if (s.last_result === "ok" && s.last_detail) return successText(s.last_detail, t);
+  const collected = collectedText(s, t);
+  if (collected !== null) return collected;
   if (s.last_detail.endsWith(RESTARTED)) {
     return `${reasonText(s.last_detail.slice(0, -RESTARTED.length), t)} ${t("detail_restarted")}`;
   }

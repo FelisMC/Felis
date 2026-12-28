@@ -93,7 +93,6 @@ export function ServerSchedules() {
         steps: draftsOf([{ type: "command", command: t("template_announce_command") }]),
         mode: "interval",
         every: 30,
-        warn: 0,
       }),
     ],
   ];
@@ -219,7 +218,7 @@ export function ServerSchedules() {
             listQ.reload();
           }}
           onSaved={(s) => {
-            setMsg({ kind: "success", text: t(editor.editing ? "saved" : "created", { name: titleOf(s, t) }) });
+            setMsg({ kind: "success", text: t(s.id === editor.editing?.id ? "saved" : "created", { name: titleOf(s, t) }) });
             setEditor(null);
             listQ.reload();
           }}

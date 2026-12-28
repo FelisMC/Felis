@@ -7,7 +7,7 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Schedule } from "@/lib/types";
 import { commandsOf, RESULT_STYLE, STEP_ICONS, stepsText, summary, titleOf } from "./schedule.utils";
-import { detailText } from "./scheduleDetail.utils";
+import { detailText, passedOver } from "./scheduleDetail.utils";
 import { canDelete, canSwitch, progress } from "./scheduleRun.utils";
 import { Why } from "./ScheduleStepsFieldset";
 
@@ -41,7 +41,8 @@ export function ScheduleRow({
   const why = busy ? t("busy_hint") : undefined;
   const switchable = canSwitch(s);
   const deletable = canDelete(s);
-  const result = s.last_result ? RESULT_STYLE[s.last_result] : null;
+  const partial = passedOver(s);
+  const result = s.last_result ? RESULT_STYLE[partial ? "skipped" : s.last_result] : null;
   const detail = detailText(s, t);
 
   return (
@@ -109,7 +110,7 @@ export function ScheduleRow({
                   <span className="inline-flex items-center gap-1.5">
                     <span className={cn("inline-flex items-center gap-1 font-medium", result.className)}>
                       <result.icon className="h-3.5 w-3.5" />
-                      {t(`result_${s.last_result}`)}
+                      {t(partial ? "result_partial" : `result_${s.last_result}`)}
                     </span>
                     <span title={formatAbsolute(s.last_run_at, locale)}>
                       {t("last_run", { when: formatRelative(s.last_run_at, now, locale) })}
@@ -134,7 +135,7 @@ export function ScheduleRow({
                 "wrap-break-word text-xs",
                 s.last_result === "failed" ? "text-destructive" : "line-clamp-2 text-muted-foreground",
               )}
-              title={s.last_detail}
+              title={detail}
             >
               {detail}
             </p>

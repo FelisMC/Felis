@@ -12,7 +12,7 @@ import { InlineError } from "@/components/MessageLine";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { serverNow } from "@/lib/clock";
 import { cn } from "@/lib/utils";
-import type { Schedule, ScheduleStep, ScheduleStepType, ScheduleWarnMinutes } from "@/lib/types";
+import type { Schedule, ScheduleStepType, ScheduleWarnMinutes } from "@/lib/types";
 import { FieldNote, ScheduleStepsFieldset } from "./ScheduleStepsFieldset";
 import { ScheduleTimingFields } from "./ScheduleTimingFields";
 import {
@@ -120,13 +120,16 @@ export function ScheduleDialog({
     });
   }
 
-  const templates: [string, () => ScheduleStep[]][] = [
+  const templates: [string, () => Partial<Form>][] = [
     [
       "tpl_remind_restart",
-      () => [{ type: "command", command: t("tpl_remind_restart_command") }, { type: "delay", seconds: 60 }, { type: "restart" }],
+      () => ({
+        steps: draftsOf([{ type: "command", command: t("tpl_remind_restart_command") }, { type: "delay", seconds: 30 }, { type: "restart" }]),
+        warn: 0,
+      }),
     ],
-    ["tpl_stop_backup_start", () => [{ type: "stop" }, { type: "backup" }, { type: "start" }]],
-    ["tpl_save_backup", () => [{ type: "command", command: "save-all" }, { type: "backup" }]],
+    ["tpl_stop_backup_start", () => ({ steps: draftsOf([{ type: "stop" }, { type: "backup" }, { type: "start" }]), warn: 5 })],
+    ["tpl_save_backup", () => ({ steps: draftsOf([{ type: "command", command: "save-all" }, { type: "backup" }]), warn: 5 })],
   ];
 
   async function save(overwrite = false) {
@@ -142,9 +145,17 @@ export function ScheduleDialog({
       );
     } catch (e) {
       if (errorCode(e) === "schedule_changed") setConflict(true);
+      else if (base && errorCode(e) === "not_found") keepAsNew();
       else setError(humanizeError(e));
       setBusy(null);
     }
+  }
+
+  // keepAsNew turns an edit of a task deleted meanwhile into a new task.
+  function keepAsNew() {
+    setBase(null);
+    setConflict(false);
+    setError(t("conflict_gone"));
   }
 
   async function loadLatest() {
@@ -154,7 +165,7 @@ export function ScheduleDialog({
       const { schedules } = await api.listSchedules(serverName);
       const latest = schedules.find((s) => s.id === base?.id);
       if (!latest) {
-        setError(t("conflict_gone"));
+        keepAsNew();
         return;
       }
       setBase(latest);
@@ -177,9 +188,9 @@ export function ScheduleDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" hideClose={busy !== null}>
+      <DialogContent className="sm:max-w-xl" hideClose={busy !== null}>
         <DialogHeader>
-          <DialogTitle>{editing ? t("edit_title") : t("create_title")}</DialogTitle>
+          <DialogTitle>{base ? t("edit_title") : t("create_title")}</DialogTitle>
           <DialogDescription>{t("dialog_desc")}</DialogDescription>
         </DialogHeader>
 
@@ -190,7 +201,7 @@ export function ScheduleDialog({
             bad={bad}
             stepId={stepId}
             templates={templates}
-            onApplyTemplate={(steps) => setSteps(() => draftsOf(steps))}
+            onApplyTemplate={(fields) => setForm((f) => settle({ ...f, ...fields }))}
             onSetType={setType}
             onPatchStep={setStep}
             onMoveStep={moveStep}
@@ -249,10 +260,13 @@ export function ScheduleDialog({
           )}
 
           {form.steps.some((s) => s.type === "backup") && (
-            <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+            <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
               <Info className="mt-px h-3.5 w-3.5 shrink-0" />
-              {t("backup_note")}
-            </p>
+              <div className="grid gap-1.5">
+                <p>{t("backup_note")}</p>
+                <p>{t("backup_keep_note")}</p>
+              </div>
+            </div>
           )}
 
           <div className="grid gap-2">
@@ -308,7 +322,7 @@ export function ScheduleDialog({
           disabled={invalid || conflict}
           loading={busy === "save"}
           cancelLabel={tc("cancel")}
-          confirmLabel={editing ? t("save") : t("create")}
+          confirmLabel={base ? t("save") : t("create")}
           confirmVariant="default"
         />
       </DialogContent>

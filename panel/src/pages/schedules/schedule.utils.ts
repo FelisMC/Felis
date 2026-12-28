@@ -204,13 +204,9 @@ export function fromSchedule(s: Schedule): Form {
   };
 }
 
-// Only a step that takes the server down warns, and only a task without one repeats more often than hourly.
+// Only a task without power and backup steps repeats more often than hourly.
 export function settle(f: Form): Form {
-  return {
-    ...f,
-    warn: warns(f.steps) ? f.warn : 0,
-    every: powers(f.steps) && f.every < HOURLY ? HOURLY : f.every,
-  };
+  return { ...f, every: powers(f.steps) && f.every < HOURLY ? HOURLY : f.every };
 }
 
 // toInput sends the fields as typed, because felis-api trims them and drops a command's leading "/" itself.
@@ -227,7 +223,7 @@ export function toInput(f: Form): ScheduleInput {
     timezone: canonicalZone(f.timezone),
     run_once_at: at === null ? null : new Date(at).toISOString(),
     max_runs: once ? 0 : Number(f.maxRuns || 0),
-    warn_minutes: f.warn,
+    warn_minutes: warns(f.steps) ? f.warn : 0,
     enabled: f.enabled,
   };
 }
