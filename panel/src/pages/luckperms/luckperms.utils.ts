@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { LuckPermsUndo } from "@/lib/types";
+import type { LuckPermsInfo, LuckPermsUndo } from "@/lib/types";
 
 export const LP_NODE = /^[A-Za-z0-9_.*+:/-]{1,200}$/;
 export const LP_WORLD = /^[A-Za-z0-9_.:/-]{1,64}$/;
@@ -12,9 +12,14 @@ export const PRESET_PERMS = [
   "essentials.home",
   "essentials.warp",
   "essentials.back",
-  "luckperms.use",
   "minecraft.command.gamemode",
 ];
+
+/** hasOnlyDefaultGroup reports whether LuckPerms would add default back after its removal. */
+export function hasOnlyDefaultGroup(info: LuckPermsInfo | null | undefined): boolean {
+  if (!info?.read || info.truncated || info.groups.length !== 1 || info.groups[0] !== "default") return false;
+  return !info.permissions.some((p) => p.temporary && !p.world && !p.contexts && p.node.startsWith("group."));
+}
 
 export interface ActionHistoryItem {
   id: string;

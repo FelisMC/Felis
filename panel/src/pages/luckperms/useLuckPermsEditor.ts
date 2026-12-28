@@ -1,9 +1,16 @@
 import { useState, type SubmitEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { MC_NAME } from "@/lib/naming";
 import type { AccessResult } from "@/lib/types";
 import { LP_GROUP, LP_NODE, LP_WORLD, type ActionHistoryItem } from "./luckperms.utils";
+
+interface FormFeedback {
+  kind: "ok" | "warn" | "err";
+  msg: string;
+  /** The group that could not be added because LuckPerms does not have it. */
+  missingGroup?: string;
+}
 
 export function useLuckPermsEditor({
   name,
@@ -23,7 +30,7 @@ export function useLuckPermsEditor({
   const [permValueInput, setPermValueInput] = useState(true);
   const [permWorldInput, setPermWorldInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [formFeedback, setFormFeedback] = useState<{ kind: "ok" | "warn" | "err"; msg: string } | null>(null);
+  const [formFeedback, setFormFeedback] = useState<FormFeedback | null>(null);
   const [history, setHistory] = useState<ActionHistoryItem[]>([]);
 
   function addHistoryItem(item: Omit<ActionHistoryItem, "id" | "timestamp">) {
@@ -64,6 +71,7 @@ export function useLuckPermsEditor({
   async function mutate(
     run: () => Promise<AccessResult>,
     item: Pick<ActionHistoryItem, "type" | "action" | "target" | "value" | "world">,
+    successMsg?: string,
   ): Promise<boolean> {
     if (!selectedPlayer || submitting) return false;
     setSubmitting(true);
@@ -78,6 +86,8 @@ export function useLuckPermsEditor({
       const confirmed = res.result === "changed";
       if (!confirmed) {
         setFormFeedback({ kind: "warn", msg: t("luckperms_unconfirmed") });
+      } else if (successMsg) {
+        setFormFeedback({ kind: "ok", msg: successMsg });
       }
       addHistoryItem({
         ...item,
@@ -89,7 +99,8 @@ export function useLuckPermsEditor({
       return true;
     } catch (err) {
       reloadLp();
-      setFormFeedback({ kind: "err", msg: humanizeError(err) });
+      const missing = item.action === "add" && errorCode(err) === "luckperms_group_unknown";
+      setFormFeedback({ kind: "err", msg: humanizeError(err), missingGroup: missing ? item.target : undefined });
       return false;
     } finally {
       setSubmitting(false);
@@ -106,6 +117,18 @@ export function useLuckPermsEditor({
       action,
       target: groupName,
     });
+  }
+
+  async function handleCreateGroup(groupName: string) {
+    const done = await mutate(
+      async () => {
+        await api.createLuckPermsGroup(name, groupName);
+        return api.accessGroup(name, "add", selectedPlayer, groupName);
+      },
+      { type: "group", action: "add", target: groupName },
+      t("luckperms_group_created", { group: groupName }),
+    );
+    if (done) setGroupNameInput("");
   }
 
   // Validates the node and optional world from the permission form before mutating.
@@ -208,6 +231,7 @@ export function useLuckPermsEditor({
     handleSearch,
     handleAddGroup: (groupName: string) => changeGroup("add", groupName),
     handleRemoveGroup: (groupName: string) => changeGroup("remove", groupName),
+    handleCreateGroup,
     handleAddPermission,
     handleRemovePermission,
     handleRemoveTypedPermission,

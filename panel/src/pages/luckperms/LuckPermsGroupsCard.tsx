@@ -11,6 +11,7 @@ import { PRESET_GROUPS } from "./luckperms.utils";
 
 export function LuckPermsGroupsCard({
   groups,
+  defaultKept,
   initialLoading,
   refreshing,
   lpUnread,
@@ -21,6 +22,8 @@ export function LuckPermsGroupsCard({
   onRemoveGroup,
 }: {
   groups: string[] | undefined;
+  /** True when default is the only group, which LuckPerms adds back after a removal. */
+  defaultKept: boolean;
   initialLoading: boolean;
   refreshing: boolean;
   lpUnread: boolean;
@@ -38,22 +41,29 @@ export function LuckPermsGroupsCard({
         <Badge
           key={group}
           variant="muted"
-          className="font-mono text-xs py-1.5 pl-3 pr-2 gap-1.5 flex items-center border border-border/80 bg-muted/40 text-foreground hover:bg-muted"
+          title={defaultKept ? t("luckperms_default_kept") : undefined}
+          className={cn(
+            "font-mono text-xs py-1.5 pl-3 pr-2 gap-1.5 flex items-center",
+            "border border-border/80 bg-muted/40 text-foreground hover:bg-muted",
+            defaultKept && "pr-3",
+          )}
         >
           {group}
-          <button
-            type="button"
-            onClick={() => void onRemoveGroup(group)}
-            disabled={submitting}
-            aria-label={t("luckperms_remove_group", { group })}
-            title={t("luckperms_remove_group", { group })}
-            className={cn(
-              "rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive",
-              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
-            )}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {!defaultKept && (
+            <button
+              type="button"
+              onClick={() => void onRemoveGroup(group)}
+              disabled={submitting}
+              aria-label={t("luckperms_remove_group", { group })}
+              title={t("luckperms_remove_group", { group })}
+              className={cn(
+                "rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
+              )}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </Badge>
       ));
     }
@@ -132,6 +142,7 @@ export function LuckPermsGroupsCard({
                 </Button>
               </div>
             </div>
+            <p className="-mt-2 text-[11px] text-muted-foreground">{t("luckperms_group_hint")}</p>
           </div>
         )}
       </CardContent>

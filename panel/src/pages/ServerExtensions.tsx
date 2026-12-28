@@ -24,8 +24,15 @@ import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { ServerExtension } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
-
-const LOADER_LABELS: Record<string, string> = { bukkit: "Bukkit", paper: "Paper", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge", velocity: "Velocity" };
+import { ExtensionNotes } from "@/pages/extensions/ExtensionNotes";
+import {
+  duplicatedNames,
+  type ExtensionFolder,
+  extensionFolder,
+  loaderNames,
+  platformManaged,
+  softwareNote,
+} from "@/pages/extensions/extensions.utils";
 
 export function ServerExtensions() {
   const { name, data: status, error: statusError, reload: reloadStatus, canManage } = useServer();
@@ -42,7 +49,7 @@ export function ServerExtensions() {
   const [message, setMessage] = useState<ActionMessage | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ServerExtension | null>(null);
-  const [target, setTarget] = useState<"plugins" | "mods">("plugins");
+  const [target, setTarget] = useState<ExtensionFolder>(extensionFolder(status.software) ?? "plugins");
   const input = useRef<HTMLInputElement>(null);
   const landed = useRef(false);
   const fileOps = useFileOps(name, enabled, live, listing.reload);
@@ -91,7 +98,10 @@ export function ServerExtensions() {
     } catch (error) {
       listing.reload();
       heldElsewhere(error);
-      setMessage({ kind: "error", text: humanizeError(error) });
+      const text = errorCode(error) === "file_exists"
+        ? t("extensions_toggle_exists", { filename: entry.filename, other: to.slice(to.lastIndexOf("/") + 1) })
+        : humanizeError(error);
+      setMessage({ kind: "error", text });
     } finally {
       setChanging(null);
     }
@@ -133,6 +143,8 @@ export function ServerExtensions() {
   }
 
   const entries = listing.data?.entries ?? [];
+  const duplicates = duplicatedNames(entries);
+  const note = softwareNote(status.software);
   function renderBody() {
     if (!canManage) return <NotYours title={t("extensions_not_yours_title")} body={t("extensions_not_yours_body")} />;
     return (
@@ -141,6 +153,12 @@ export function ServerExtensions() {
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
             <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             {t("files:login_owner_only")}
+          </p>
+        )}
+        {note && (
+          <p role="note" className="flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t(note)}
           </p>
         )}
         {live && !readOnly && (
@@ -158,7 +176,7 @@ export function ServerExtensions() {
               <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3.5 py-2.5">
                 {!readOnly && (
                   <>
-                    <Select value={target} onValueChange={(value) => setTarget(value as "plugins" | "mods")} disabled={busy}>
+                    <Select value={target} onValueChange={(value) => setTarget(value as ExtensionFolder)} disabled={busy}>
                       <SelectTrigger aria-label={t("extensions_upload_target")} className="w-40"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="plugins">{t("extensions_plugins")}</SelectItem>
@@ -215,7 +233,12 @@ export function ServerExtensions() {
       <>
         {listing.error != null && <div className="p-4"><RefreshError error={listing.error} /></div>}
         {entries.length === 0 ? (
-          <div className="p-4"><EmptyState title={t("extensions_empty_title")} hint={t("extensions_empty_hint")} /></div>
+          <div className="p-4">
+            <EmptyState
+              title={t("extensions_empty_title")}
+              hint={status.software?.type === "vanilla" ? undefined : t("extensions_empty_hint")}
+            />
+          </div>
         ) : (
           <div className="divide-y divide-border/50">
             {entries.map((entry) => (
@@ -226,6 +249,7 @@ export function ServerExtensions() {
                     <Badge variant={entry.enabled ? "default" : "outline"}>
                       {t(entry.enabled ? "extensions_enabled" : "extensions_disabled")}
                     </Badge>
+                    {platformManaged(entry, status.software) && <Badge variant="outline">{t("extensions_managed")}</Badge>}
                     <span className="break-all font-mono text-xs text-muted-foreground">{entry.filename}</span>
                     <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{formatBytes(entry.size)}</span>
                   </div>
@@ -249,15 +273,14 @@ export function ServerExtensions() {
                             </div>
                             <div className="flex min-w-0 gap-1">
                               <dt>{t("extensions_loaders")}</dt>
-                              <dd className="min-w-0 break-all">
-                                {[...new Set(item.loaders.map((loader) => LOADER_LABELS[loader] ?? loader))].join(", ") || t("extensions_unknown")}
-                              </dd>
+                              <dd className="min-w-0 break-all">{loaderNames(item.loaders) || t("extensions_unknown")}</dd>
                             </div>
                           </dl>
                         </li>
                       ))}
                     </ul>
                   )}
+                  <ExtensionNotes entry={entry} software={status.software} duplicate={duplicates.get(entry.path)} />
                 </div>
                 <div className="flex flex-wrap items-start gap-1.5">
                   {entry.config_path && (
@@ -267,7 +290,7 @@ export function ServerExtensions() {
                       </Link>
                     </Button>
                   )}
-                  {!readOnly && (
+                  {!readOnly && !platformManaged(entry, status.software) && (
                     <>
                       <Button variant="outline" size="sm" disabled={busy} loading={changing === entry.path} onClick={() => void toggle(entry)}>
                         {t(entry.enabled ? "extensions_disable" : "extensions_enable")}

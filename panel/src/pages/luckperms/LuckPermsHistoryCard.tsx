@@ -42,6 +42,7 @@ export function LuckPermsHistoryCard({
             </button>
           )}
         </div>
+        <p className="text-[11px] text-muted-foreground">{t("luckperms_history_hint")}</p>
       </CardHeader>
       <CardContent className="pt-3">
         {history.length === 0 ? (

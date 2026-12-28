@@ -87,7 +87,7 @@ export function LuckPermsPermissionsCard({
 
             <form onSubmit={onAddPermission} className="border-t border-border/50 pt-4 space-y-4">
               <Label>{t("luckperms_perm_form_title")}</Label>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5 items-start">
                 <div className="sm:col-span-2 grid gap-2">
                   <Label htmlFor="lp-node-input">{t("luckperms_node")}</Label>
                   <div className="flex gap-2">
@@ -110,6 +110,7 @@ export function LuckPermsPermissionsCard({
                       </SelectContent>
                     </Select>
                   </div>
+                  <p className="text-[11px] text-muted-foreground">{t("luckperms_node_hint")}</p>
                 </div>
 
                 <div className="grid gap-2">

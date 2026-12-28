@@ -3,6 +3,7 @@ import { Loader2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ListRefreshButton, LoadError } from "@/components/players/shared";
 import { SearchInput } from "@/components/SearchInput";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { AsyncState } from "@/lib/hooks";
 import type { PlayersResult } from "@/lib/types";
@@ -81,16 +82,19 @@ export function LuckPermsPlayerSidebar({
         </CardTitle>
       </CardHeader>
       <div className="p-3 shrink-0">
-        <form onSubmit={onSearch}>
+        <form onSubmit={onSearch} className="grid grid-cols-1 gap-2">
           <SearchInput
             value={searchQuery}
             onChange={onSearchQueryChange}
-            placeholder="Steve"
+            placeholder={t("luckperms_player_placeholder")}
             aria-label={t("luckperms_player_lookup")}
-            className="font-mono"
+            className="min-w-0 font-mono"
             autoComplete="off"
             disabled={submitting}
           />
+          <Button type="submit" variant="outline" disabled={submitting || !searchQuery.trim()}>
+            {t("luckperms_lookup_btn")}
+          </Button>
         </form>
       </div>
       <div className="flex items-center justify-between px-4 py-1 shrink-0 bg-muted/40 border-y border-border/30">

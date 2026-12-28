@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Card } from "@/components/ui/card";
@@ -15,6 +16,7 @@ import { LuckPermsGroupsCard } from "./luckperms/LuckPermsGroupsCard";
 import { LuckPermsHistoryCard } from "./luckperms/LuckPermsHistoryCard";
 import { LuckPermsPermissionsCard } from "./luckperms/LuckPermsPermissionsCard";
 import { LuckPermsPlayerSidebar } from "./luckperms/LuckPermsPlayerSidebar";
+import { hasOnlyDefaultGroup } from "./luckperms/luckperms.utils";
 import { useLuckPermsEditor } from "./luckperms/useLuckPermsEditor";
 
 const LP_UNEDITABLE = ["luckperms_missing", "luckperms_player_unknown"];
@@ -48,6 +50,7 @@ export function ServerLuckPerms() {
     onSelectedPlayerChange: setSelectedPlayer,
     reloadLp,
   });
+  const missingGroup = editor.formFeedback?.missingGroup;
 
   const header = <TabHeader description={t("luckperms_desc")} />;
   if (!canManage) {
@@ -97,9 +100,19 @@ export function ServerLuckPerms() {
           {editor.formFeedback && (
             <Callout
               tone={FEEDBACK_TONE[editor.formFeedback.kind]}
-              className="whitespace-pre-wrap break-all animate-in fade-in duration-200"
+              className="justify-items-start whitespace-pre-wrap wrap-anywhere animate-in fade-in duration-200"
             >
               {editor.formFeedback.msg}
+              {missingGroup && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={editor.submitting}
+                  onClick={() => void editor.handleCreateGroup(missingGroup)}
+                >
+                  {t("luckperms_create_group_btn")}
+                </Button>
+              )}
             </Callout>
           )}
 
@@ -140,7 +153,16 @@ export function ServerLuckPerms() {
                 </details>
               )}
 
-              {lpError && <Callout tone="destructive">{humanizeError(lpError)}</Callout>}
+              {lpError && (
+                <Callout tone="destructive" className="justify-items-start">
+                  {humanizeError(lpError)}
+                  {errorCode(lpError) === "luckperms_missing" && (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to={`/servers/${name}/extensions`}>{t("luckperms_open_extensions")}</Link>
+                    </Button>
+                  )}
+                </Callout>
+              )}
 
               {lpInfo?.read === false && (
                 <Callout className="border-dashed justify-items-start">
@@ -157,6 +179,7 @@ export function ServerLuckPerms() {
                 <>
                   <LuckPermsGroupsCard
                     groups={lpInfo?.groups}
+                    defaultKept={hasOnlyDefaultGroup(lpInfo)}
                     initialLoading={lpLoading && !lpInfo}
                     refreshing={lpLoading}
                     lpUnread={lpUnread}
