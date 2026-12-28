@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BINARY_EXTENSION, decodeText, encodeText, hasBOM } from "@/components/files/encoding";
+import { BINARY_EXTENSION, decodeText, encodeText, hasBOM, unreadableKind } from "@/components/files/encoding";
 import { imageMime } from "@/components/files/imagePreview";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
+import { PropertiesParseError, setProperties, type PropertyEdit } from "@/components/files/properties";
 import { YAML_FIELDS } from "@/components/files/yamlFields";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { base64ToBytes, bytesToBase64 } from "@/lib/base64";
+import { formatBytes } from "@/lib/format";
 import { useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
-import { MAX_READ_BYTES, MAX_WRITE_BYTES, type OpenFile } from "./serverFiles.utils";
+import { MAX_READ_BYTES, MAX_WRITE_BYTES, overwriteEdits, type OpenFile } from "./serverFiles.utils";
 
 export function useFileEditor({
   name,
@@ -18,7 +20,7 @@ export function useFileEditor({
   statusError,
   changing,
   waitTitle,
-  load,
+  refresh,
   reloadWorlds,
   requireWorldConfirmation,
   setSelected,
@@ -31,7 +33,7 @@ export function useFileEditor({
   statusError: boolean;
   changing: boolean;
   waitTitle: string;
-  load: (p: string, cached?: boolean) => Promise<void>;
+  refresh: () => void;
   reloadWorlds: () => void;
   requireWorldConfirmation: (paths: readonly string[]) => void;
   setSelected: (path: string | null) => void;
@@ -93,7 +95,7 @@ export function useFileEditor({
       sha256: r.sha256 ?? "",
       conflict: false,
       error: null,
-      preview: text === null ? "binary" : undefined,
+      preview: text === null ? unreadableKind(bytes) : undefined,
       size: bytes.length,
     });
   }
@@ -165,6 +167,28 @@ export function useFileEditor({
     }
   }
 
+  /** latestWith applies edits to the file as the server has it now; it returns null when the file is gone. */
+  async function latestWith(path: string, edits: readonly PropertyEdit[]) {
+    const r = await api.readServerFile(name, path).catch((e: unknown) => {
+      if (errorCode(e) === "not_found") return null;
+      throw e;
+    });
+    if (r === null) return null;
+    const bytes = base64ToBytes(r.content ?? "");
+    const latest = decodeText(bytes);
+    if (latest === null) throw new PropertiesParseError();
+    return { bytes: encodeText(setProperties(latest, edits), hasBOM(bytes)), sha256: r.sha256 };
+  }
+
+  async function write(file: OpenFile, overwrite: boolean) {
+    const edits = overwrite ? overwriteEdits(file) : null;
+    const merged = edits && (await latestWith(file.path, edits));
+    const bytes = merged?.bytes ?? encodeText(file.text, file.bom);
+    if (bytes.length > MAX_WRITE_BYTES) throw new Error(t("too_large", { limit: formatBytes(MAX_WRITE_BYTES) }));
+    const expected = overwrite ? merged?.sha256 : file.sha256;
+    await api.writeServerFile(name, file.path, bytesToBase64(bytes), expected || undefined);
+  }
+
   async function handleSave(overwrite = false) {
     if (!open?.editable || saving || reloading || (!overwrite && (open.conflict || !dirty)) || tooLarge || invalidConfig) return;
     setSaving(true);
@@ -172,22 +196,17 @@ export function useFileEditor({
     setOpen({ ...open, error: null });
     try {
       requireWorldConfirmation([open.path]);
-      await api.writeServerFile(
-        name,
-        open.path,
-        bytesToBase64(encodeText(open.text, open.bom)),
-        overwrite ? undefined : open.sha256 || undefined,
-      );
+      await write(open, overwrite);
       setMsg({ kind: "success", text: t("saved", { path: open.path }) });
       setConfirmDiscard(false);
       setOpen(null);
-      void load(dir);
+      refresh();
       if (open.path === "server.properties") reloadWorlds();
     } catch (e) {
       if (errorCode(e) === "file_changed") {
         setOpen({ ...open, conflict: true, error: null });
       } else {
-        setOpen({ ...open, error: humanizeError(e) });
+        setOpen({ ...open, error: e instanceof PropertiesParseError ? t("conflict_latest_invalid") : humanizeError(e) });
       }
     } finally {
       setSaving(false);

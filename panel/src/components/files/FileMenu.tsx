@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { nextRovingIndex } from "@/lib/utils";
 
-export interface FileAction { label: string; run: () => void; disabled?: boolean }
+export interface FileAction { label: string; run: () => void; disabled?: boolean; title?: string }
 
 export function FileMenu({ name, open, onOpenChange, actions }: {
   name: string;
@@ -49,7 +49,7 @@ export function FileMenu({ name, open, onOpenChange, actions }: {
         e.preventDefault();
         buttons[next]?.focus();
       }}>
-      {actions.map((action) => <button key={action.label} role="menuitem" type="button" disabled={action.disabled}
+      {actions.map((action) => <button key={action.label} role="menuitem" type="button" disabled={action.disabled} title={action.title}
         className="rounded px-3 py-2 text-left text-xs hover:bg-muted focus:bg-muted focus:outline-hidden disabled:opacity-40"
         onClick={() => { onOpenChange(false); action.run(); }}>{action.label}</button>)}
     </div>, document.body)}

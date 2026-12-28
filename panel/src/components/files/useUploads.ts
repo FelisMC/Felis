@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18next from "i18next";
-import { api, errorCode, humanizeError } from "@/lib/api";
+import { api, clientError, errorCode, humanizeError } from "@/lib/api";
 import { MAX_ATTEMPTS, retryDelay } from "@/lib/contextUpload";
 import { formatBytes } from "@/lib/format";
 import type { FileOpError, ServerFileEntry } from "@/lib/types";
@@ -29,6 +29,12 @@ export interface UploadItem {
   /** How far the Job landing a file sent in parts has got, once it reports. */
   landing: { done: number; total: number } | null;
 }
+
+/** The entries of a folder by name, with whether each one is a folder. */
+type FolderNames = ReadonlyMap<string, boolean>;
+
+/** The code of an upload refused here because a folder has its name. */
+const FOLDER_THERE = "upload_folder_there";
 
 /** An op that ended failed, thrown so the queue settles it like any refusal. */
 interface OpFailure {
@@ -75,8 +81,8 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, onHel
     const timer = window.setTimeout(() => setPaused(false), retryDelay(refusals.current));
     return () => window.clearTimeout(timer);
   }, [paused]);
-  // Folders created for this batch; a missing one clears the set, so the next attempt creates it again.
-  const directories = useRef(new Set<string>());
+  // The folders of this batch with the names they held before it, null while unknown; a missing folder clears them, so the next attempt creates it again.
+  const directories = useRef(new Map<string, FolderNames | null>());
   useEffect(() => {
     directories.current.clear();
     sessions.current.clear();
@@ -154,13 +160,15 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, onHel
           const dir = parts.slice(0, i).join("/");
           if (!dir || directories.current.has(dir)) continue;
           hooks.current.beforeUpload?.(dir);
-          try {
-            await api.mkdirServerFolder(server, dir);
-          } catch (e) {
-            if (errorCode(e) !== "file_exists") throw e;
-          }
-          directories.current.add(dir);
+          directories.current.set(dir, await ensureFolder(server, dir));
         }
+      }
+      if (next.createParents && !next.overwrite) {
+        const names = directories.current.get(next.dir) ?? (await listNames(server, next.dir));
+        directories.current.set(next.dir, names);
+        ctrl.signal.throwIfAborted();
+        const folderThere = names?.get(next.file.name);
+        if (folderThere !== undefined) throw clientError(folderThere ? FOLDER_THERE : "file_exists");
       }
       hooks.current.beforeUpload?.(path);
       await (next.file.size > ONE_REQUEST_BYTES
@@ -187,7 +195,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, onHel
           cancelled.current = null;
           drop(next.id);
         } else if (errorCode(e) === "file_exists") {
-          // The file appeared after the listing; one sent in parts keeps its session, so replacing it reuses the bytes already sent.
+          // A file sent in parts keeps its session, so replacing the existing one reuses the bytes already sent.
           patch(next.id, { state: "exists", sent: 0, landing: null });
         } else if ((held || full) && refusals.current < MAX_ATTEMPTS) {
           refusals.current += 1;
@@ -195,13 +203,12 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, onHel
           patch(next.id, { state: "queued", sent: 0, landing: null });
         } else {
           if (errorCode(e) === "not_found") directories.current.clear();
-          const opError = (e as Partial<OpFailure>).opError;
           patch(next.id, {
             state: "failed",
             sent: 0,
             landing: null,
-            error: opError ? opErrorText("upload", opError) : humanizeError(e),
-            retryable: true,
+            error: failureText(e),
+            retryable: errorCode(e) !== FOLDER_THERE,
           });
         }
       },
@@ -284,6 +291,33 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, onHel
 
   const busy = items.some((it) => it.state === "queued" || it.state === "uploading");
   return { items, busy, add, replace, retry, remove, replaceAll, skipAll, clearDone };
+}
+
+/** ensureFolder creates dir and returns its names, which are unknown when it already existed. */
+async function ensureFolder(server: string, dir: string): Promise<FolderNames | null> {
+  try {
+    await api.mkdirServerFolder(server, dir);
+    return new Map();
+  } catch (e) {
+    if (errorCode(e) !== "file_exists") throw e;
+    return null;
+  }
+}
+
+/** listNames returns null when dir cannot be read; the server then checks the names itself. */
+async function listNames(server: string, dir: string): Promise<FolderNames | null> {
+  try {
+    const { entries } = await api.listServerFiles(server, dir);
+    return new Map((entries ?? []).map((entry) => [entry.name, entry.is_dir]));
+  } catch {
+    return null;
+  }
+}
+
+function failureText(e: unknown): string {
+  if (errorCode(e) === FOLDER_THERE) return i18next.t("files:upload_folder_there");
+  const { opError } = e as Partial<OpFailure>;
+  return opError ? opErrorText("upload", opError) : humanizeError(e);
 }
 
 function noRoom(file: File, free: number): string {

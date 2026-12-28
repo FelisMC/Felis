@@ -143,6 +143,9 @@ export function ServerPropertiesEditor({ server, value, original, onChange, onSa
                 );
               })}
             </div>
+            {group === "game" && server !== "login" && !values.has("pvp") && (
+              <p className="pt-3 text-xs leading-relaxed text-muted-foreground">{t("properties_gamerule_hint")}</p>
+            )}
           </fieldset>
         ))}
       </div>

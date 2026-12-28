@@ -8,22 +8,22 @@ import { urlTargetPath, zipTargetPath, type FileTask, type Naming, type OpenFile
 
 export function useFileDialogs({
   name,
-  dir,
   checked,
   requireWorldConfirmation,
   reloadWorlds,
   load,
+  refresh,
   runTask,
   refreshOps,
   openCreatedFile,
   setMsg,
 }: {
   name: string;
-  dir: string;
   checked: ReadonlySet<string>;
   requireWorldConfirmation: (paths: readonly string[]) => void;
   reloadWorlds: () => void;
   load: (p: string, cached?: boolean) => Promise<void>;
+  refresh: () => void;
   runTask: (request: FileTask, overwrite?: boolean) => Promise<void>;
   refreshOps: () => void;
   openCreatedFile: (file: OpenFile) => void;
@@ -31,7 +31,7 @@ export function useFileDialogs({
 }) {
   const { t } = useTranslation("files");
   const [naming, setNaming] = useState<Naming | null>(null);
-  const [deleting, setDeleting] = useState<ServerFileEntry | null>(null);
+  const [deleting, setDeleting] = useState<(ServerFileEntry & { path: string }) | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [taskDialog, setTaskDialog] = useState<"zip" | "url" | null>(null);
   const [taskPath, setTaskPath] = useState("");
@@ -76,12 +76,12 @@ export function useFileDialogs({
     requireWorldConfirmation([joinPath(naming.dir, naming.entry.name), joinPath(naming.dir, n)]);
     await api.renameServerFile(name, joinPath(naming.dir, naming.entry.name), joinPath(naming.dir, n));
     setMsg({ kind: "success", text: t("renamed", { from: naming.entry.name, to: n }) });
-    void load(naming.dir);
+    refresh();
   }
 
   async function deleteEntry() {
     if (!deleting) return;
-    const p = joinPath(dir, deleting.name);
+    const p = deleting.path;
     requireWorldConfirmation([p]);
     try {
       await api.deleteServerFile(name, p);
@@ -90,7 +90,7 @@ export function useFileDialogs({
     }
     if (p === "server.properties") reloadWorlds();
     setMsg({ kind: "success", text: t("deleted", { path: p }) });
-    void load(dir);
+    refresh();
   }
 
   async function submitTask() {

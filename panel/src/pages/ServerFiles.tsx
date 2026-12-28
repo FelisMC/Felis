@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router";
 import { ArrowLeft, Info, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FileActionDialogs } from "@/components/files/FileActionDialogs";
@@ -30,7 +29,6 @@ import { useServer } from "@/pages/ServerLayout";
 
 export function ServerFiles() {
   const { name, data: status, error: statusError, reload: reloadStatus, canManage } = useServer();
-  const [params] = useSearchParams();
   const { t, i18n } = useTranslation("files");
   const locale = i18n.language;
   const { isOwner } = useTier();
@@ -60,7 +58,6 @@ export function ServerFiles() {
 
   const listing = useDirectoryListing({
     name,
-    initialDir: params.get("path") ?? "",
     owned: canManage,
     accessible,
     setChecked,
@@ -94,7 +91,7 @@ export function ServerFiles() {
     statusError: statusError != null,
     changing: actions.changing,
     waitTitle: actions.waitTitle,
-    load: listing.load,
+    refresh: listing.refresh,
     reloadWorlds,
     requireWorldConfirmation,
     setSelected,
@@ -103,11 +100,11 @@ export function ServerFiles() {
 
   const dialogs = useFileDialogs({
     name,
-    dir: listing.dir,
     checked,
     requireWorldConfirmation,
     reloadWorlds,
     load: listing.load,
+    refresh: listing.refresh,
     runTask: actions.runTask,
     refreshOps: actions.fileOps.refresh,
     openCreatedFile: editor.openCreatedFile,
@@ -138,7 +135,7 @@ export function ServerFiles() {
       return (
         <div>
           {listing.listTarget !== "" && (
-            <Button variant="outline" size="sm" onClick={() => void listing.load("")}>
+            <Button variant="outline" size="sm" onClick={() => listing.openFolder("")}>
               <ArrowLeft className="h-3.5 w-3.5" />
               {t("back_to_root")}
             </Button>
@@ -181,7 +178,7 @@ export function ServerFiles() {
             searching={listing.searching}
             searchActive={listing.searchActive}
             onSearch={(e) => { e.preventDefault(); void listing.searchFiles(); }}
-            onLoadDir={(p, c) => void listing.load(p, c)}
+            onLoadDir={listing.openFolder}
             onAddFiles={actions.addFiles}
             clipboard={actions.clipboard}
             onBeginTask={actions.beginTask}
@@ -224,12 +221,12 @@ export function ServerFiles() {
             waitTitle={actions.waitTitle}
             downloading={actions.downloading}
             unzipping={actions.unzipping}
-            onLoadDir={(p, c) => void listing.load(p, c)}
+            onLoadDir={listing.openFolder}
             onOpenFile={(e) => void editor.openFile(e)}
             onStartUnzip={(e) => void actions.startUnzip(e)}
-            onDownload={(e) => void actions.download(e)}
+            onDownload={(e) => void actions.download({ path: joinPath(listing.dir, e.name), is_dir: e.is_dir })}
             onAskNaming={dialogs.ask}
-            onRequestDelete={(e) => { dialogs.setDeleting(e); dialogs.setDeleteOpen(true); }}
+            onRequestDelete={(e) => { dialogs.setDeleting({ ...e, path: joinPath(listing.dir, e.name) }); dialogs.setDeleteOpen(true); }}
             onCopyPaths={actions.copyPaths}
             onSetMsg={setMsg}
           />
@@ -268,7 +265,6 @@ export function ServerFiles() {
       {renderFilesPageContent()}
       <FileEditorDialog
         name={name}
-        dir={listing.dir}
         readOnly={readOnly}
         open={editor.open}
         opening={editor.opening}
@@ -293,11 +289,10 @@ export function ServerFiles() {
         onSave={(overwrite) => void editor.handleSave(overwrite)}
         onReloadOpen={() => void editor.reloadOpen()}
         onValidityChange={editor.setConfigValid}
-        onDownload={(entry) => void actions.download(entry)}
+        onDownload={(target) => void actions.download(target)}
       />
       <FileActionDialogs
         name={name}
-        dir={listing.dir}
         live={live}
         owned={canManage}
         accessible={accessible}
@@ -326,7 +321,7 @@ export function ServerFiles() {
         onPaperGlobalSaved={() => {
           editor.setPaperGlobalOpen(false);
           setMsg({ kind: "success", text: t("saved", { path: SECRET_CONFIG_PATH }) });
-          void listing.load(listing.dir);
+          listing.refresh();
         }}
         naming={dialogs.naming}
         onCloseNaming={() => dialogs.setNaming(null)}

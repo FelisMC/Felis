@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import i18next from "i18next";
 import { joinPath, parentOf, sortEntries } from "@/components/files/names";
 import { api, errorCode, humanizeError } from "@/lib/api";
@@ -9,6 +10,9 @@ interface Search {
   dir: string;
   query: string;
 }
+
+/** The folder shown last on each server, opened again when the address names none. */
+const lastFolders = new Map<string, string>();
 
 /** listNearest lists path, or its nearest parent that exists. */
 async function listNearest(server: string, path: string) {
@@ -23,7 +27,6 @@ async function listNearest(server: string, path: string) {
 
 export function useDirectoryListing({
   name,
-  initialDir,
   owned,
   accessible,
   setChecked,
@@ -31,14 +34,16 @@ export function useDirectoryListing({
   setMsg,
 }: {
   name: string;
-  initialDir: string;
   owned: boolean;
   accessible: boolean;
   setChecked: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
   setMenuPath: (path: string | null) => void;
   setMsg: (msg: ActionMessage | null) => void;
 }) {
-  const [dir, setDir] = useState(initialDir);
+  const [params, setParams] = useSearchParams();
+  const param = params.get("path");
+  const address = param ?? "";
+  const [dir, setDir] = useState(param ?? lastFolders.get(name) ?? "");
   const [entries, setEntries] = useState<ServerFileEntry[] | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [listErr, setListErr] = useState<unknown>(null);
@@ -53,9 +58,22 @@ export function useDirectoryListing({
   // Only the newest load lands so slow answers cannot overwrite a later folder click.
   const loadSeq = useRef(0);
   const shown = useRef("");
-  const wanted = useRef(initialDir);
+  const wanted = useRef(dir);
   const searchShown = useRef<Search | null>(null);
   const searchWanted = useRef<Search | null>(null);
+  // The folder in the address, including one the router has not applied yet.
+  const written = useRef(address);
+  function writeAddress(p: string, replace: boolean) {
+    written.current = p;
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (p === "") next.delete("path");
+      else next.set("path", p);
+      return next;
+    }, { replace });
+  }
+  const latestWrite = useRef(writeAddress);
+  latestWrite.current = writeAddress;
   const load = useCallback(
     async (p: string, cached = false) => {
       const ticket = ++loadSeq.current;
@@ -84,6 +102,8 @@ export function useDirectoryListing({
         setChecked((all) => new Set([...all].filter((path) => keep.has(path))));
         shown.current = `${name}:${at}`;
         wanted.current = at;
+        lastFolders.set(name, at);
+        if (at !== written.current) latestWrite.current(at, true);
         setMenuPath(null);
         if (at !== p) setMsg({ kind: "error", text: i18next.t("files:folder_gone", { path: p }) });
       } catch (e) {
@@ -135,12 +155,24 @@ export function useDirectoryListing({
 
   useEffect(() => () => { ++loadSeq.current; }, []);
   useEffect(() => {
-    if (owned && accessible) void load(dir);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Exclude dir because load updates it and would duplicate fetches.
+    if (owned && accessible) void load(wanted.current);
   }, [owned, accessible, load]);
+  // The back and forward buttons change the address without a click on a folder.
+  useEffect(() => {
+    if (address === written.current) return;
+    written.current = address;
+    wanted.current = address;
+    if (owned && accessible) void load(address, true);
+  }, [address, owned, accessible, load]);
   useEffect(() => {
     if (!accessible) clearFolderCache();
   }, [accessible, clearFolderCache]);
+
+  /** openFolder shows a folder the user chose and adds it to the browser history. */
+  function openFolder(p: string, cached = false) {
+    if (p !== written.current) writeAddress(p, false);
+    void load(p, cached);
+  }
 
   async function searchFiles() {
     if (!query.trim() || searching) return;
@@ -161,6 +193,7 @@ export function useDirectoryListing({
     searching,
     searchActive,
     load,
+    openFolder,
     refresh,
     searchFiles,
     clearFolderCache,

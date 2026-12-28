@@ -1,5 +1,7 @@
 import type { TFunction } from "i18next";
+import { isArchive } from "@/components/files/encoding";
 import { isWithin, joinPath, parentOf, REDACTED_SECRET_PATHS, SECRET_CONFIG_PATH } from "@/components/files/names";
+import { formEdits, type PropertyEdit } from "@/components/files/properties";
 import { holderText } from "@/components/files/useWorldJobs";
 import type { FileOp, ServerFileEntry } from "@/lib/types";
 
@@ -25,8 +27,21 @@ export interface OpenFile {
   sha256: string;
   conflict: boolean;
   error: string | null;
-  preview?: "binary" | "large";
+  preview?: "binary" | "encoding" | "large";
   size?: number;
+}
+
+/** overwriteEdits gives the values an overwrite applies to the latest server.properties, or null when it writes the whole text. */
+export function overwriteEdits(file: OpenFile): PropertyEdit[] | null {
+  return file.path === "server.properties" ? formEdits(file.original, file.text) : null;
+}
+
+/** unreadableText names the strings that explain why file cannot be edited here. */
+export function unreadableText(file: OpenFile, readOnly: boolean): { title: string; hint: string } {
+  if (file.preview === "large") return { title: "preview_large_title", hint: "preview_large_hint" };
+  if (file.preview === "encoding") return { title: "encoding_title", hint: "encoding_hint" };
+  if (/\.(rar|7z)$/i.test(file.path)) return { title: "binary_title", hint: "archive_unsupported_hint" };
+  return { title: "binary_title", hint: isArchive(file.path) && !readOnly ? "archive_hint" : "binary_hint" };
 }
 
 export const OP_FINISHED_KEY = {

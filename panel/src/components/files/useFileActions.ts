@@ -23,7 +23,10 @@ import {
   type FileTask,
 } from "./serverFiles.utils";
 
-export type DownloadTarget = Pick<ServerFileEntry, "name" | "is_dir">;
+export interface DownloadTarget {
+  path: string;
+  is_dir: boolean;
+}
 
 export function useFileActions({
   name,
@@ -288,12 +291,12 @@ export function useFileActions({
     setMsg({ kind: "success", text: t(op === "copy" ? "copied_selection" : "cut_selection", { count: paths.length }) });
   }
 
-  async function download(entry?: DownloadTarget) {
-    const p = entry ? joinPath(dir, entry.name) : "*";
+  async function download(target?: DownloadTarget) {
+    const p = target?.path ?? "*";
     setMsg(null);
     setDownloading(p);
     try {
-      const tk = entry ? await api.downloadServerFile(name, p, entry.is_dir) : await api.downloadServerFiles(name, topPaths([...checked]));
+      const tk = target ? await api.downloadServerFile(name, p, target.is_dir) : await api.downloadServerFiles(name, topPaths([...checked]));
       const s = await awaitExport(tk.ticket, () => alive.current);
       if (s === null) return;
       if (s.state === "failed") {

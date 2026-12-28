@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { formatBytes } from "@/lib/format";
 import type { ActionMessage } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { MAX_READ_BYTES, MAX_WRITE_BYTES, type OpenFile } from "./serverFiles.utils";
+import { MAX_READ_BYTES, MAX_WRITE_BYTES, overwriteEdits, unreadableText, type OpenFile } from "./serverFiles.utils";
 import type { DownloadTarget } from "./useFileActions";
 
 const TextFileEditor = lazy(() =>
@@ -23,7 +23,6 @@ const TextFileEditor = lazy(() =>
 
 export function FileEditorDialog({
   name,
-  dir,
   readOnly,
   open,
   opening,
@@ -51,7 +50,6 @@ export function FileEditorDialog({
   onDownload,
 }: {
   name: string;
-  dir: string;
   readOnly: boolean;
   open: OpenFile | null;
   opening: string | null;
@@ -76,9 +74,10 @@ export function FileEditorDialog({
   onSave: (overwrite?: boolean) => void;
   onReloadOpen: () => void;
   onValidityChange: (valid: boolean) => void;
-  onDownload: (entry: DownloadTarget) => void;
+  onDownload: (target: DownloadTarget) => void;
 }) {
   const { t } = useTranslation("files");
+  const keepsOtherChanges = open?.conflict === true && overwriteEdits(open) !== null;
 
   function sizeText(file: OpenFile) {
     if (tooLarge) return t("too_large", { limit: formatBytes(MAX_WRITE_BYTES) });
@@ -130,17 +129,16 @@ export function FileEditorDialog({
         </Suspense>
       );
     }
+    const { title, hint } = unreadableText(file, readOnly);
     return (
       <div className="flex min-h-52 flex-col items-center justify-center gap-3 rounded-md border border-border bg-muted/20 px-6 py-8 text-center">
         <FileArchive className="h-9 w-9 text-muted-foreground" />
-        <p className="font-medium">{t(file.preview === "large" ? "preview_large_title" : "binary_title")}</p>
-        <p className="max-w-md text-sm text-muted-foreground">
-          {t(file.preview === "large" ? "preview_large_hint" : "binary_hint", { limit: formatBytes(MAX_READ_BYTES) })}
-        </p>
+        <p className="font-medium">{t(title)}</p>
+        <p className="max-w-md text-sm text-muted-foreground">{t(hint, { limit: formatBytes(MAX_READ_BYTES) })}</p>
         <Button
           variant="outline"
           disabled={changing}
-          onClick={() => onDownload({ name: file.path.slice(dir.length ? dir.length + 1 : 0), is_dir: false })}
+          onClick={() => onDownload({ path: file.path, is_dir: false })}
         >
           {downloading === file.path ? <Loader2 className="animate-spin" /> : <Download />}
           {t("download_file")}
@@ -170,7 +168,7 @@ export function FileEditorDialog({
                   <AlertTriangle className="mt-px h-4 w-4 shrink-0" />
                   <div>
                     <p className="text-sm font-medium">{t("conflict_title")}</p>
-                    <p className="mt-0.5 text-foreground/80">{t("conflict_body")}</p>
+                    <p className="mt-0.5 text-foreground/80">{t(keepsOtherChanges ? "paper_global_conflict" : "conflict_body")}</p>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 pl-6">
@@ -189,7 +187,7 @@ export function FileEditorDialog({
                     variant="destructive"
                     onClick={() => onSave(true)}
                     disabled={saving || reloading || tooLarge || invalidConfig || needsWorldConfirmation([open.path])}
-                    title={t("conflict_overwrite_hint")}
+                    title={keepsOtherChanges ? undefined : t("conflict_overwrite_hint")}
                   >
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                     {t("conflict_overwrite")}

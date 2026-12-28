@@ -148,3 +148,21 @@ export function setProperty(text: string, key: string, value: string): string {
   }
   return text + separator + close + encode(key, true) + "=" + encoded + (terminated ? newline : "");
 }
+
+export type PropertyEdit = readonly [key: string, value: string];
+
+export function setProperties(text: string, edits: readonly PropertyEdit[]): string {
+  return edits.reduce((edited, [key, value]) => setProperty(edited, key, value), text);
+}
+
+/** formEdits returns the values text sets differently from original, or null when text differs in anything else. */
+export function formEdits(original: string, text: string): PropertyEdit[] | null {
+  try {
+    const before = readProperties(original);
+    const edits = [...readProperties(text)].filter(([key, value]) => before.get(key) !== value);
+    return setProperties(original, edits) === text ? edits : null;
+  } catch (e) {
+    if (e instanceof PropertiesParseError) return null;
+    throw e;
+  }
+}

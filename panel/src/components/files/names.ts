@@ -32,6 +32,11 @@ export function isManaged(path: string): boolean {
   return MANAGED_PATHS.has(path);
 }
 
+/** canCopy is false for the file the server never hands out and for the folder that holds it. */
+export function canCopy(path: string): boolean {
+  return path !== SECRET_CONFIG_PATH && path !== parentOf(SECRET_CONFIG_PATH);
+}
+
 /** The longest name a Linux filesystem takes, in bytes (NAME_MAX). */
 const NAME_MAX = 255;
 

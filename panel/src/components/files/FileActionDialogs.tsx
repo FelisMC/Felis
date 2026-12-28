@@ -5,7 +5,7 @@ import { ConflictList } from "@/components/files/ConflictList";
 import { conflictCount } from "@/components/files/serverFiles.utils";
 import { LiveWorldDialog } from "@/components/files/LiveWorldDialog";
 import { NameDialog } from "@/components/files/NameDialog";
-import { joinPath, nameProblem, SECRET_CONFIG_PATH, type NameProblem } from "@/components/files/names";
+import { nameProblem, SECRET_CONFIG_PATH, type NameProblem } from "@/components/files/names";
 import { PaperGlobalConfigDialog } from "@/components/files/PaperGlobalConfigDialog";
 import type { useFileWorldConfirmation } from "@/components/files/useFileWorldConfirmation";
 import { touchesWorld } from "@/components/files/worldPaths";
@@ -16,7 +16,6 @@ import { namingDialogTitle, taskTargets, type FileTask, type Naming } from "./se
 
 export function FileActionDialogs({
   name,
-  dir,
   live,
   owned,
   accessible,
@@ -59,7 +58,6 @@ export function FileActionDialogs({
   onOverwriteConflicts,
 }: {
   name: string;
-  dir: string;
   live: boolean;
   owned: boolean;
   accessible: boolean;
@@ -93,7 +91,7 @@ export function FileActionDialogs({
   onCreateFile: (name: string) => Promise<void>;
   onMakeFolder: (name: string) => Promise<void>;
   onRenameEntry: (name: string) => Promise<void>;
-  deleting: ServerFileEntry | null;
+  deleting: (ServerFileEntry & { path: string }) | null;
   deleteOpen: boolean;
   onDeleteOpenChange: (open: boolean) => void;
   onDeleteEntry: () => Promise<void>;
@@ -150,6 +148,9 @@ export function FileActionDialogs({
           <Input value={taskPath} onChange={(e) => onTaskPathChange(e.target.value)} />
         </label>
         <p className="text-xs text-muted-foreground">{t(taskDialog === "url" ? "url_target_hint" : "target_path_hint")}</p>
+        {taskDialog === "url" && taskTarget && (
+          <p className="break-all text-xs text-muted-foreground">{t("url_saves_as", { path: taskTarget })}</p>
+        )}
         {live && worldConfirmation("task-world-confirm")}
       </ConfirmDialog>
 
@@ -209,9 +210,9 @@ export function FileActionDialogs({
         description={t(deleting?.is_dir ? "delete_folder_body" : "delete_file_body")}
         confirmLabel={t("delete")}
         onConfirm={onDeleteEntry}
-        confirmDisabled={deleting !== null && needsWorldConfirmation([joinPath(dir, deleting.name)])}
+        confirmDisabled={deleting !== null && needsWorldConfirmation([deleting.path])}
       >
-        {live && deleting && (!worldDirs || touchesWorld(joinPath(dir, deleting.name), worldDirs)) && worldConfirmation("delete-world-confirm")}
+        {live && deleting && (!worldDirs || touchesWorld(deleting.path, worldDirs)) && worldConfirmation("delete-world-confirm")}
       </ConfirmDialog>
 
       <ConfirmDialog

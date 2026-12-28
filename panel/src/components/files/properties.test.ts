@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getProperty, PropertiesParseError, readProperties, setProperty } from "./properties";
+import { formEdits, getProperty, PropertiesParseError, readProperties, setProperties, setProperty } from "./properties";
 
 // Expected values follow java.util.Properties.load semantics.
 describe("Java properties reading", () => {
@@ -180,5 +180,27 @@ describe("local property editing", () => {
   it("does not consume an unrelated trailing comment when updating a later key", () => {
     const text = "\\\n# comment\\\nmax-players=20\n";
     expect(setProperty(text, "max-players", "30")).toBe("\\\n# comment\\\nmax-players=30\n");
+  });
+});
+
+describe("saving over a server.properties changed by somebody else", () => {
+  const opened = "# settings\nmotd=old\nmax-players=20\nview-distance=10\n";
+
+  it("keeps the changes of both sides", () => {
+    const mine = setProperty(setProperty(opened, "max-players", "50"), "white-list", "true");
+    const theirs = "# settings\nmotd=new\nmax-players=20\nview-distance=6\nhardcore=true\n";
+    const edits = formEdits(opened, mine);
+    expect(edits).not.toBeNull();
+    expect(setProperties(theirs, edits!)).toBe(
+      "# settings\nmotd=new\nmax-players=50\nview-distance=6\nhardcore=true\nwhite-list=true\n",
+    );
+  });
+
+  it.each([
+    ["a changed comment", "# my settings\nmotd=old\nmax-players=50\nview-distance=10\n"],
+    ["a removed property", "# settings\nmotd=old\nmax-players=50\n"],
+    ["an unreadable value", "# settings\nmotd=\\uNOPE\nmax-players=50\nview-distance=10\n"],
+  ])("does not reduce %s to property values", (_, mine) => {
+    expect(formEdits(opened, mine)).toBeNull();
   });
 });

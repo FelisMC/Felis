@@ -26,7 +26,8 @@ export function FileOps({ ops, error, onDismiss, onConflicts, onCancel }: Props)
   if (ops.length === 0 && error == null) return null;
 
   return (
-    <section aria-label={t("ops_label")} className="border-b border-border bg-muted/20">
+    <section aria-labelledby="file-ops-title" className="border-b border-border bg-muted/20">
+      <p id="file-ops-title" className="px-4 pt-3 text-sm font-medium">{t("ops_label")}</p>
       {error != null && (
         <div className="px-4 pt-3">
           <MessageLine kind="error" message={t("ops_refresh_failed", { reason: humanizeError(error) })} compact />

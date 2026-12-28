@@ -3,7 +3,7 @@ import { Download, FileArchive, FileText, Folder, Loader2, Pencil, Trash2 } from
 import { useTranslation } from "react-i18next";
 import { isArchive } from "@/components/files/encoding";
 import { FileMenu } from "@/components/files/FileMenu";
-import { isManaged, joinPath, parentOf, SECRET_CONFIG_PATH } from "@/components/files/names";
+import { canCopy, isManaged, joinPath, parentOf, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -118,6 +118,7 @@ export function FileTable({
             {(entries ?? []).map((e) => {
               const p = joinPath(dir, e.name);
               const managed = isManaged(p);
+              const managedTitle = managed ? t("managed_no_rename") : undefined;
               const rename = () => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } });
               return (
                 <tr
@@ -254,10 +255,15 @@ export function FileTable({
                             open={menuPath === p}
                             onOpenChange={(v) => onMenuPathChange(v ? p : null)}
                             actions={[
-                              { label: t("copy"), disabled: changing || managed, run: () => onCopyPaths("copy", [p]) },
-                              { label: t("cut"), disabled: changing || managed, run: () => onCopyPaths("move", [p]) },
+                              {
+                                label: t("copy"),
+                                disabled: changing || !canCopy(p),
+                                title: canCopy(p) ? undefined : t("managed_no_copy"),
+                                run: () => onCopyPaths("copy", [p]),
+                              },
+                              { label: t("cut"), disabled: changing || managed, title: managedTitle, run: () => onCopyPaths("move", [p]) },
                               { label: t("download_file"), disabled: changing || p === SECRET_CONFIG_PATH, run: () => onDownload(e) },
-                              { label: t("rename"), disabled: changing || managed, run: rename },
+                              { label: t("rename"), disabled: changing || managed, title: managedTitle, run: rename },
                               { label: t("delete"), disabled: changing, run: () => onRequestDelete(e) },
                             ]}
                           />

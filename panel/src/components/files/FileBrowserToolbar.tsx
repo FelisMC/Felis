@@ -12,7 +12,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { isManaged, parentOf, SECRET_CONFIG_PATH } from "@/components/files/names";
+import { canCopy, isManaged, parentOf, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { holderText } from "@/components/files/useWorldJobs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,6 +76,8 @@ export function FileBrowserToolbar({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const pasteBlocked = clipboard !== null && pasteRefused(clipboard.paths, dir);
+  const copyBlocked = ![...checked].every(canCopy);
+  const cutBlocked = [...checked].some(isManaged);
 
   return (
     <>
@@ -254,22 +256,26 @@ export function FileBrowserToolbar({
           <span className="mr-auto text-xs font-medium">{t("selected_count", { count: checked.size })}</span>
           {!readOnly && (
             <>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={changing || [...checked].some(isManaged)}
-                onClick={() => onCopyPaths("copy", [...checked])}
-              >
-                {t("copy")}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={changing || [...checked].some(isManaged)}
-                onClick={() => onCopyPaths("move", [...checked])}
-              >
-                {t("cut")}
-              </Button>
+              <span title={copyBlocked ? t("managed_no_copy") : undefined}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={changing || copyBlocked}
+                  onClick={() => onCopyPaths("copy", [...checked])}
+                >
+                  {t("copy")}
+                </Button>
+              </span>
+              <span title={cutBlocked ? t("managed_no_rename") : undefined}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={changing || cutBlocked}
+                  onClick={() => onCopyPaths("move", [...checked])}
+                >
+                  {t("cut")}
+                </Button>
+              </span>
             </>
           )}
           <Button
