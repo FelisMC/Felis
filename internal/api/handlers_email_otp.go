@@ -75,23 +75,27 @@ type emailOTPStartRequest struct {
 var errOTPResendCooldown = newError(http.StatusTooManyRequests, "otp_resend_cooldown",
 	"a code was sent recently; wait a moment before requesting another")
 
+func otpResendRefusal(last, now time.Time) error {
+	return errOTPResendCooldown.retryAfter(last.Add(otpResendCooldown).Sub(now))
+}
+
 // reserveOTPCooldown namespaces the resend cooldown by keyPrefix so ceremonies do not throttle each other.
-func (a *API) reserveOTPCooldown(keyPrefix, userID, email string) (release func(), ok bool) {
+func (a *API) reserveOTPCooldown(keyPrefix, userID, email string) (release func(), err error) {
 	userKey, emailKey := keyPrefix+"user:"+userID, keyPrefix+"email:"+strings.ToLower(email)
 	lim := a.otpLimiter()
 	userAt, ok := lim.reserve(userKey, otpResendCooldown)
 	if !ok {
-		return nil, false
+		return nil, otpResendRefusal(userAt, a.now())
 	}
 	emailAt, ok := lim.reserve(emailKey, otpResendCooldown)
 	if !ok {
 		lim.release(userKey, userAt)
-		return nil, false
+		return nil, otpResendRefusal(emailAt, a.now())
 	}
 	return func() {
 		lim.release(userKey, userAt)
 		lim.release(emailKey, emailAt)
-	}, true
+	}, nil
 }
 
 func onboardMailHourKey(userID string) string { return "onboard-mail:" + userID }
@@ -160,7 +164,7 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(req.Email)
 	if !looksLikeEmail(email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 	// Check mail availability before requiring proof that depends on it.
@@ -180,9 +184,9 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 		writeOTPAccountLocked(w, r, until, a.now())
 		return
 	}
-	release, ok := a.reserveOTPCooldown("", p.UserID, email)
-	if !ok {
-		writeError(w, r, errOTPResendCooldown)
+	release, err := a.reserveOTPCooldown("", p.UserID, email)
+	if err != nil {
+		writeError(w, r, err)
 		return
 	}
 	committed := false
@@ -374,7 +378,7 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(req.Email)
 	if !looksLikeEmail(email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 	if !requireNoAPIKey(w, r, p) {

@@ -97,7 +97,8 @@ func (a *API) mailServerEvents(ctx context.Context, f *ServerEventFeed, now time
 
 func isProblem(ev ServerEvent) bool {
 	switch ev.Type {
-	case v1alpha1.EventCrashed, v1alpha1.EventHostRestarted, v1alpha1.EventStartFailed, v1alpha1.EventDiskWarning, v1alpha1.EventDiskFull:
+	case v1alpha1.EventCrashed, v1alpha1.EventEvicted, v1alpha1.EventHostRestarted, v1alpha1.EventStartFailed,
+		v1alpha1.EventDiskWarning, v1alpha1.EventDiskFull:
 		return true
 	case v1alpha1.EventStopped:
 		return ev.Reason == v1alpha1.ReasonWakeFailed || ev.Reason == v1alpha1.ReasonHibernationLost
@@ -109,7 +110,7 @@ func mailWorthy(n ServerNotify, batch []ServerEvent, i int) bool {
 	ev := batch[i]
 	switch ev.Type {
 	case v1alpha1.EventStarted:
-		return n.Started || (n.Problems && i > 0 && isProblem(batch[i-1]))
+		return (n.Started && ev.Reason != v1alpha1.ReasonRestarted) || (n.Problems && i > 0 && isProblem(batch[i-1]))
 	case v1alpha1.EventStopped:
 		if isProblem(ev) {
 			return n.Problems || n.Stopped
@@ -176,7 +177,7 @@ func eventRank(ev ServerEvent) int {
 		return 4
 	case ev.Type == v1alpha1.EventCrashed:
 		return 3
-	case ev.Type == v1alpha1.EventHostRestarted:
+	case ev.Type == v1alpha1.EventHostRestarted, ev.Type == v1alpha1.EventEvicted:
 		return 2
 	case ev.Type == v1alpha1.EventDiskWarning:
 		return 2
@@ -246,6 +247,11 @@ func eventHeadline(ev ServerEvent) (zh, en string) {
 			return "在主机重启后保持停止", "stays stopped after a host restart"
 		}
 		return "在主机重启后恢复运行", "resumed after a host restart"
+	case v1alpha1.EventEvicted:
+		if ev.Reason == v1alpha1.ReasonNodeDisk {
+			return "因主机磁盘空间不足被终止", "was ended because the host ran out of disk space"
+		}
+		return "因主机内存不足被终止", "was ended because the host ran out of memory"
 	}
 	if ev.Stopping {
 		return "崩溃后已停止", "stopped after crashing"
@@ -256,7 +262,8 @@ func eventHeadline(ev ServerEvent) (zh, en string) {
 func eventLine(ev ServerEvent) (zh, en string) {
 	switch ev.Type {
 	case v1alpha1.EventDiskWarning:
-		return "世界卷用量已达到磁盘配额的 90%，请及时清理文件。", "The world volume has used at least 90% of its disk quota; remove unneeded files."
+		return "世界卷用量已达到磁盘配额的 90%，请在「设置 → 资源」中增加「存储」，或清理文件。",
+			"The world volume has used at least 90% of its disk quota; raise Storage under Settings → Resources, or remove unneeded files."
 	case v1alpha1.EventDiskFull:
 		if ev.Reason == v1alpha1.DiskUnmeasured {
 			return "世界卷的磁盘用量连续三次统计失败，无法确认用量低于配额，启动和重启已受限制，运行中的服务器不受影响。请减少文件数量，统计成功后限制解除。",
@@ -265,9 +272,13 @@ func eventLine(ev ServerEvent) (zh, en string) {
 					"Reduce its number of files; a successful measurement removes the restriction."
 		}
 		if ev.Stopping {
-			return "世界卷已达到磁盘配额，正在正常停服。清理文件并等待成功采样后可重新启动。", "The world volume reached its disk quota and is stopping normally. Remove files and wait for a successful usage sample before starting again."
+			return "世界卷已达到磁盘配额，正在正常停服。请在「设置 → 资源」中增加「存储」，或清理文件；下一次用量统计后可重新启动。",
+				"The world volume reached its disk quota, so the server is stopping normally. " +
+					"Raise Storage under Settings → Resources, or remove files; it can start again after the next usage measurement."
 		}
-		return "世界卷已达到磁盘配额，暂不能启动。清理文件并等待成功采样后可重新启动。", "The world volume reached its disk quota and cannot start. Remove files and wait for a successful usage sample before starting again."
+		return "世界卷已达到磁盘配额，暂不能启动。请在「设置 → 资源」中增加「存储」，或清理文件；下一次用量统计后可启动。",
+			"The world volume reached its disk quota, so the server cannot start. " +
+				"Raise Storage under Settings → Resources, or remove files; it can start after the next usage measurement."
 	case v1alpha1.EventStarted:
 		return "服务器已启动。", "The server started."
 	case v1alpha1.EventStopped:
@@ -306,6 +317,13 @@ func eventLine(ev ServerEvent) (zh, en string) {
 		}
 		return "主机曾重启（例如断电），服务器正在恢复运行。",
 			"The host restarted, for example after a power loss, and the server is resuming."
+	case v1alpha1.EventEvicted:
+		if ev.Reason == v1alpha1.ReasonNodeDisk {
+			return "主机磁盘空间不足，系统终止了服务器，磁盘空间恢复后重新启动。",
+				"The host ran out of disk space and ended the server; it starts again once space is free."
+		}
+		return "主机内存不足，系统终止了服务器，平台随后重新启动它。",
+			"The host ran out of memory and ended the server; the platform starts it again."
 	}
 	zh, en = crashCause(ev)
 	switch {
@@ -328,6 +346,8 @@ func crashCause(ev ServerEvent) (zh, en string) {
 		return "服务器内存不足，进程被终止", "The server ran out of memory and its process was killed"
 	case "Completed":
 		return "服务器进程自行退出（退出码 0）", "The server process exited on its own (exit code 0)"
+	case v1alpha1.CrashHeapExhausted:
+		return "服务器的 Java 内存不足，进程已退出", "The server process exited because Java ran out of memory"
 	case v1alpha1.CrashUnresponsive:
 		return "服务器停止响应", "The server stopped responding"
 	case v1alpha1.CrashScratchFull:

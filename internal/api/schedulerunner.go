@@ -72,12 +72,10 @@ const (
 	stoppedForBackupDetail   = "the server was stopped for the backup"
 	stayedStoppedDetail      = "; the server stayed stopped because "
 	startedAgainDetail       = "; the server was started again"
+	hibernatingDetail        = "the server was hibernating"
+	notRunningDetail         = "the server was not running"
+	commandRejectedDetail    = "the server did not accept a command"
 )
-
-// joinDetail shortens earlier, to no less than half of the room, so that ending is kept.
-func joinDetail(earlier, ending string) string {
-	return truncateUTF8(earlier, max(maxScheduleDetail/2, maxScheduleDetail-len(ending))) + ending
-}
 
 // runMoved reports whether the run left the position the pass read, which an earlier task of the server can make minutes old.
 func (a *API) runMoved(ctx context.Context, s *Schedule) (bool, error) {
@@ -185,9 +183,9 @@ func scheduleWarning(step string, minutes int, live bool) string {
 func (a *API) beginCommandStep(ctx context.Context, s *Schedule, pos RunPos, step ScheduleStep, info *ServerInfo) error {
 	if !info.Ready {
 		if info.hibernated() {
-			return a.alreadyThere(ctx, s, pos, "the server was hibernating")
+			return a.stepDone(ctx, s, pos, addNote(s.LastDetail, hibernatingDetail))
 		}
-		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server was not running")
+		return a.endRun(ctx, s, pos, ScheduleSkipped, notRunningDetail)
 	}
 	if a.Console == nil {
 		return a.failRun(ctx, s, pos, "the console is not configured")
@@ -206,13 +204,22 @@ func (a *API) beginCommandStep(ctx context.Context, s *Schedule, pos RunPos, ste
 	out, err := a.runStepCommand(ctx, s.Server, step.Command)
 	switch {
 	case err == nil:
-		return a.stepDone(ctx, s, pos, stripFormatting(out))
+		return a.commandAnswered(ctx, s, pos, stripFormatting(out))
 	case errors.Is(err, rcon.ErrDial):
 		return a.failRun(ctx, s, pos, "the server console could not be reached")
 	case consoleOutcomeUnknown(err):
 		return a.failRun(ctx, s, pos, "the server did not answer the command in time; the command may have run")
 	}
 	return a.failRun(ctx, s, pos, "the command failed: "+err.Error())
+}
+
+// commandAnswered records a rejected command, which leaves the later steps running and the run failed.
+func (a *API) commandAnswered(ctx context.Context, s *Schedule, pos RunPos, reply string) error {
+	detail := s.LastDetail
+	if rejectedCommand(reply) {
+		detail = addNote(detail, commandRejectedDetail)
+	}
+	return a.stepDone(ctx, s, pos, addReply(detail, reply))
 }
 
 func (a *API) runStepCommand(ctx context.Context, server, command string) (string, error) {
@@ -235,7 +242,11 @@ func (a *API) claimStep(ctx context.Context, s *Schedule, pos RunPos) (claimed R
 
 func (a *API) beginPowerDownStep(ctx context.Context, s *Schedule, pos RunPos, step ScheduleStep, info *ServerInfo, running bool) error {
 	if !running && step.Type == StepRestart {
-		return a.alreadyThere(ctx, s, pos, "the server was not running")
+		why := notRunningDetail
+		if info.hibernated() {
+			why = hibernatingDetail
+		}
+		return a.stepDone(ctx, s, pos, addNote(s.LastDetail, why))
 	}
 	if !running && !info.hibernated() {
 		return a.alreadyThere(ctx, s, pos, "the server was already stopped")
@@ -516,16 +527,14 @@ func (a *API) moveRun(ctx context.Context, s *Schedule, from, to RunPos, result,
 	return nil
 }
 
-// stepDone ends the run after its last step or begins the next one; what an earlier step recorded comes before detail.
+// stepDone ends the run after its last step or begins the next one; an empty detail keeps what the run has recorded.
 func (a *API) stepDone(ctx context.Context, s *Schedule, pos RunPos, detail string) error {
 	if lastStep(s) {
-		if s.LastDetail != "" {
-			detail = strings.TrimSuffix(s.LastDetail+"; "+detail, "; ")
-		}
-		return a.endRun(ctx, s, pos, ScheduleOK, detail)
+		detail = cmp.Or(detail, s.LastDetail)
+		return a.endRun(ctx, s, pos, runResult(s, detail), detail)
 	}
 	next := RunPos{s.RunStep + 1, phaseClaimed}
-	if err := a.moveRun(ctx, s, pos, next, "", ""); err != nil || s.RunState != phaseClaimed || s.RunStep != next.Step {
+	if err := a.moveRun(ctx, s, pos, next, "", detail); err != nil || s.RunState != phaseClaimed || s.RunStep != next.Step {
 		return err
 	}
 	return a.beginStep(ctx, s)
@@ -746,12 +755,9 @@ func (a *API) serverStarted(ctx context.Context, s *Schedule, pos RunPos) error 
 	if s.LastResult == ScheduleFailed {
 		return a.endRun(ctx, s, pos, ScheduleFailed, joinDetail(s.LastDetail, startedAgainDetail))
 	}
-	detail := s.LastDetail
+	detail := ""
 	if s.Steps[s.RunStep].Type == StepBackup {
-		detail = stoppedForBackupDetail
-	}
-	if lastStep(s) {
-		return a.endRun(ctx, s, pos, ScheduleOK, detail)
+		detail = addNote(s.LastDetail, stoppedForBackupDetail)
 	}
 	to := RunPos{s.RunStep, phaseSettling}
 	if err := a.moveRun(ctx, s, pos, to, "", detail); err != nil || s.RunState != phaseSettling {
@@ -760,24 +766,40 @@ func (a *API) serverStarted(ctx context.Context, s *Schedule, pos RunPos) error 
 	return a.advanceSettling(ctx, s, to, 0)
 }
 
-// advanceSettling waits for a started server to be ready before the next step uses it.
+// advanceSettling waits for a started server to be ready; only then does its step count as done.
 func (a *API) advanceSettling(ctx context.Context, s *Schedule, pos RunPos, waited time.Duration) error {
-	info, err := a.Cluster.GetServer(ctx, s.Server)
+	// Read before the status, which the operator updates before it clears the request.
+	pending, err := a.restartPending(ctx, s.Server)
+	var info *ServerInfo
+	if err == nil {
+		info, err = a.Cluster.GetServer(ctx, s.Server)
+	}
 	if errors.Is(err, ErrNotFound) {
 		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server no longer exists")
 	}
 	if err != nil {
 		return err
 	}
-	switch {
-	case info.Ready:
-		return a.stepDone(ctx, s, pos, "")
-	case info.Phase == string(v1alpha1.PhaseFailed):
-		return a.endRun(ctx, s, pos, ScheduleFailed, "the server failed to start")
-	case waited >= max(startWait, time.Duration(info.StartTimeoutSeconds)*time.Second):
-		return a.endRun(ctx, s, pos, ScheduleFailed, "the server did not become ready in time")
+	stopped, autoStop := info.DesiredState == string(v1alpha1.DesiredStopped), ""
+	if stopped && info.AutoStop != nil {
+		autoStop = info.AutoStop.Reason
 	}
-	return nil
+	stoppedByHand := stopped && (autoStop == "" || autoStop == v1alpha1.StopExited)
+	afterBackup, failure := s.Steps[s.RunStep].Type == StepBackup, ""
+	if afterBackup {
+		failure = stoppedForBackupDetail + "; "
+	}
+	switch {
+	case info.Ready, info.hibernated(), autoStop == v1alpha1.StopIdle, stoppedByHand && afterBackup:
+		return a.stepDone(ctx, s, pos, "")
+	case stoppedByHand:
+		return a.endRun(ctx, s, pos, ScheduleSkipped, stoppedByHandDetail)
+	case waited >= max(startWait, time.Duration(info.StartTimeoutSeconds)*time.Second):
+		return a.endRun(ctx, s, pos, ScheduleFailed, failure+"the server did not become ready in time")
+	case pending, !stopped && !info.StartGaveUp:
+		return nil
+	}
+	return a.endRun(ctx, s, pos, ScheduleFailed, failure+"the server failed to start")
 }
 
 type startOutcome int

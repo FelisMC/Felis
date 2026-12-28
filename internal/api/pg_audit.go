@@ -73,11 +73,15 @@ func (p *PGRepo) ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, er
 	if q.Actor != "" {
 		where(`actor ILIKE ?`, "%"+likeEscaper.Replace(q.Actor)+"%")
 	}
-	if q.Action != "" {
-		where(`action LIKE ?`, likeEscaper.Replace(q.Action)+"%")
+	if len(q.Actions) > 0 {
+		patterns := make([]string, len(q.Actions))
+		for i, action := range q.Actions {
+			patterns[i] = strings.ReplaceAll(likeEscaper.Replace(action), "*", "%") + "%"
+		}
+		where(`action LIKE ANY (?::text[])`, patterns)
 	}
 	if q.Server != "" {
-		where(`(split_part(server_name, ':', 1) = ? OR server_name = ?)`, q.Server)
+		where(`(split_part(server_name, ':', 1) = ? OR server_name = ? OR (action LIKE 'user.%' AND payload->>'username' = ?))`, q.Server)
 	}
 	if !q.Since.IsZero() {
 		where(`created_at >= ?`, q.Since)

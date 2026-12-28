@@ -397,7 +397,7 @@ func (a *API) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(req.Email)
 	if !looksLikeEmail(email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 
@@ -490,7 +490,7 @@ func (a *API) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(req.Email)
 	if !looksLikeEmail(email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 	if len(req.Assertion) == 0 {

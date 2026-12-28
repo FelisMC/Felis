@@ -128,7 +128,7 @@ func (a *API) handleAccessPlayers(w http.ResponseWriter, r *http.Request) {
 	if !read {
 		players.Online = int32(len(players.Names))
 	}
-	if int(players.Online) > len(players.Names) {
+	if players.Online > 0 {
 		players.Names = rcon.PlainNames(run, players.Names)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

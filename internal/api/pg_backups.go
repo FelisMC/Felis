@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"felis.lolicon.best/internal/naming"
 )
 
 func (p *PGRepo) AllBackups(ctx context.Context, opts BackupListOpts) ([]BackupView, int, error) {
@@ -40,7 +42,9 @@ func (p *PGRepo) BackupsForUser(ctx context.Context, userID string, opts BackupL
 func (p *PGRepo) pageBackups(ctx context.Context, scope string, opts BackupListOpts, scopeArgs ...any) ([]BackupView, int, error) {
 	match := ` FROM world_backups WHERE status = 'present' AND ($1::text = '' OR server_name = $1::text)` + scope
 	if opts.Detached {
-		match += ` AND NOT EXISTS (SELECT 1 FROM servers s WHERE s.name = world_backups.server_name
+		// Login and lobby have no servers row, and their backups are listed on their own pages.
+		match += ` AND server_name NOT IN ('` + naming.SystemLoginServer + `', '` + naming.SystemLobbyServer + `')
+			AND NOT EXISTS (SELECT 1 FROM servers s WHERE s.name = world_backups.server_name
 			AND s.deleted_at IS NULL AND COALESCE(s.owner_id, '') = COALESCE(world_backups.former_owner, '')
 			AND world_backups.created_at >= COALESCE(s.claimed_at, s.created_at))`
 	}
@@ -325,7 +329,7 @@ func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time
 		   WHERE b.server_name = s.name AND b.reason = 'scheduled' AND b.status = 'present'
 		     AND b.former_owner IS NOT DISTINCT FROM s.owner_id
 		 ) pt
-		 WHERE s.deleted_at IS NULL AND (s.owner_id IS NOT NULL OR $2)
+		 WHERE s.deleted_at IS NULL AND (s.owner_id IS NOT NULL OR s.protected OR $2)
 		   AND s.retire_requested_at IS NULL
 		   AND s.last_active_at > held.since
 		   AND s.last_active_at > COALESCE(pt.at, '-infinity')

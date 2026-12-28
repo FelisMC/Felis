@@ -10,6 +10,7 @@ import (
 	"felis.lolicon.best/internal/maintenance"
 )
 
+// maintenanceError phrases what holds the world; the panel's maintenanceBusy.ts matches these words.
 func maintenanceError(err error, notStopped string) error {
 	var busy *MaintenanceBusyError
 	switch {
@@ -72,7 +73,7 @@ func (a *API) acquireWorld(w http.ResponseWriter, r *http.Request, name, kind, n
 
 // lockedWorldOwner is for callers that hold the world's lock, which a change of owner takes as well.
 func (a *API) lockedWorldOwner(ctx context.Context, name string) (string, error) {
-	rec, err := a.Repo.ServerByName(ctx, name)
+	rec, err := a.managedServerRecord(ctx, name)
 	if err != nil {
 		return "", err
 	}

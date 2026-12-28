@@ -26,6 +26,7 @@ var (
 	ErrQuotaExceeded         = errors.New("server quota exhausted")
 	ErrCPUQuotaRequired      = errors.New("the owner has a total CPU quota, so the server needs a specific CPU limit instead of unlimited")
 	ErrResizeAdminOnly       = errors.New("only a platform administrator can raise the CPU, memory or storage of a server without an owner")
+	ErrResizeNoQuota         = errors.New("the server's owner has no quota, so only a platform administrator can raise its CPU, memory or storage")
 	ErrLinkCodeInvalid       = errors.New("link code invalid or expired")
 	ErrConsoleUnavailable    = errors.New("server console is unavailable")
 	ErrConsoleNotRunning     = errors.New("server is not accepting console input")
@@ -60,6 +61,13 @@ func (e *MaintenanceBusyError) Error() string {
 
 func (e *MaintenanceBusyError) Is(target error) bool { return target == ErrMaintenanceInProgress }
 
+// QuotaExceededError names every cap the refused change would pass.
+type QuotaExceededError struct{ Over []QuotaExcess }
+
+func (e *QuotaExceededError) Error() string { return ErrQuotaExceeded.Error() }
+
+func (e *QuotaExceededError) Is(target error) bool { return target == ErrQuotaExceeded }
+
 // OTPAccountLockedError.JustLocked is true only for the attempt that exhausted the budget.
 type OTPAccountLockedError struct {
 	Until      time.Time
@@ -77,6 +85,7 @@ type apiError struct {
 	code   string
 	msg    string
 	wait   time.Duration // sent as Retry-After, rounded up to whole seconds
+	over   []QuotaExcess // sent beside the error when a quota refuses the request
 }
 
 func (e *apiError) Error() string { return e.msg }
@@ -84,6 +93,17 @@ func (e *apiError) Error() string { return e.msg }
 func (e *apiError) retryAfter(d time.Duration) *apiError {
 	c := *e
 	c.wait = d
+	return &c
+}
+
+// exceeding adds the caps that err names, if any.
+func (e *apiError) exceeding(err error) *apiError {
+	var quota *QuotaExceededError
+	if !errors.As(err, &quota) {
+		return e
+	}
+	c := *e
+	c.over = quota.Over
 	return &c
 }
 
@@ -181,6 +201,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 			"message":    ae.msg,
 			"request_id": requestIDFromContext(r.Context()),
 		},
+	}
+	if len(ae.over) > 0 {
+		body["over"] = ae.over
 	}
 	writeJSON(w, ae.status, body)
 }

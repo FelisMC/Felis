@@ -4,11 +4,33 @@ package pgint
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/reaper"
 )
+
+func TestAProtectedServerWithoutAnOwnerIsStillBackedUp(t *testing.T) {
+	sfx := suffix(t)
+	kept, free := "kept-"+sfx, "free-"+sfx
+	now := mustNow()
+	for name, protected := range map[string]bool{kept: true, free: false} {
+		mustExec(t, `INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb, protected, created_at, last_active_at)
+			VALUES ($1, 100, 128, 1, $2, $3, $4)`, name, protected, now.Add(-48*time.Hour), now.Add(-time.Hour))
+	}
+	due, err := repo.ScheduledBackupCandidates(context.Background(), now, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := func(name string) bool {
+		return slices.ContainsFunc(due, func(c api.ScheduledCandidate) bool { return c.Name == name })
+	}
+	if !listed(kept) || listed(free) {
+		t.Fatalf("servers due a backup = %+v; want the protected %s and not the free %s", due, kept, free)
+	}
+}
 
 func TestExcessBackupsPerOwner(t *testing.T) {
 	ctx := context.Background()

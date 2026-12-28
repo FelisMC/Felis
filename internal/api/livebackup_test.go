@@ -205,6 +205,22 @@ func TestABackupBelongsToTheOwnerOfTheLockedWorld(t *testing.T) {
 	}
 }
 
+func TestLobbyAndLoginCanBeBackedUp(t *testing.T) {
+	f := newLiveFixture()
+	f.a.External = staticExternal{p: &Principal{UserID: "admin1", Role: "admin", ViaAdminAccess: true}}
+	f.cl.byName["lobby"] = &ServerInfo{Name: "lobby", Phase: "Running", Ready: true, DesiredState: string(v1alpha1.DesiredRunning)}
+	f.cl.byName["login"] = &ServerInfo{Name: "login", Phase: string(v1alpha1.PhaseStopped), DesiredState: string(v1alpha1.DesiredStopped)}
+	for _, name := range []string{"lobby", "login"} {
+		if w := do(f.a.ExternalHandler(), "POST", "/api/v1/servers/"+name+"/backup", "", nil); w.Code != http.StatusAccepted {
+			t.Fatalf("backup of %s = %d %s, want it accepted", name, w.Code, w.Body.String())
+		}
+	}
+	if !slices.Equal(f.backup.live, []string{"lobby"}) || f.backup.calls != 1 || f.backup.gotName != "login" || f.backup.gotFormerOwn != "" {
+		t.Fatalf("live backups %v and %d at rest of %q for %q; want the running lobby, the stopped login space and no owner",
+			f.backup.live, f.backup.calls, f.backup.gotName, f.backup.gotFormerOwn)
+	}
+}
+
 func TestLiveBackupFreezesCopiesAndThaws(t *testing.T) {
 	f := newLiveFixture()
 	w := do(f.a.ExternalHandler(), "POST", "/api/v1/servers/survival/backup", "", nil)

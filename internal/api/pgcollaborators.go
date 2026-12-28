@@ -57,7 +57,7 @@ func adoptAdminSchedulesTx(ctx context.Context, tx *sql.Tx, server, actorID stri
 }
 
 func (p *PGRepo) ServerCollaborators(ctx context.Context, name string) ([]CollaboratorRecord, error) {
-	const q = `SELECT sc.server_name, sc.user_id, u.username, COALESCE(u.email, ''), u.role::text,
+	const q = `SELECT sc.server_name, sc.user_id, u.username, ` + playerNameOfUser + `, COALESCE(u.email, ''), u.role::text,
 		sc.role, COALESCE(sc.granted_by, ''), sc.created_at, sc.updated_at
 		FROM server_collaborators sc
 		JOIN users u ON u.id = sc.user_id
@@ -71,7 +71,7 @@ func (p *PGRepo) ServerCollaborators(ctx context.Context, name string) ([]Collab
 	out := []CollaboratorRecord{}
 	for rows.Next() {
 		var r CollaboratorRecord
-		if err := rows.Scan(&r.ServerName, &r.UserID, &r.Username, &r.Email, &r.UserRole,
+		if err := rows.Scan(&r.ServerName, &r.UserID, &r.Username, &r.PlayerName, &r.Email, &r.UserRole,
 			&r.Role, &r.GrantedBy, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -84,10 +84,11 @@ func (p *PGRepo) CollaboratorCandidates(ctx context.Context, server, query strin
 	if limit <= 0 {
 		limit = 100
 	}
-	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text
+	const q = `SELECT u.id, u.username, ` + playerNameOfUser + `, COALESCE(u.email, ''), u.role::text
 		FROM users u
 		WHERE u.deleted_at IS NULL AND NOT u.disabled AND u.role <> 'owner'
-		  AND (u.username ILIKE $2 OR lower(u.email) = lower($4))
+		  AND (u.username ILIKE $2 OR lower(u.email) = lower($4)
+		    OR EXISTS (SELECT 1 FROM account_links al WHERE al.user_id = u.id AND al.player_name ILIKE $2))
 		  AND NOT EXISTS (SELECT 1 FROM server_collaborators sc WHERE sc.server_name = $1 AND sc.user_id = u.id)
 		  AND NOT EXISTS (SELECT 1 FROM servers s WHERE s.name = $1 AND s.owner_id = u.id)
 		ORDER BY (u.role = 'admin') DESC, u.username ASC
@@ -100,7 +101,7 @@ func (p *PGRepo) CollaboratorCandidates(ctx context.Context, server, query strin
 	out := []CollaboratorCandidate{}
 	for rows.Next() {
 		var c CollaboratorCandidate
-		if err := rows.Scan(&c.ID, &c.Username, &c.Email, &c.Role); err != nil {
+		if err := rows.Scan(&c.ID, &c.Username, &c.PlayerName, &c.Email, &c.Role); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -154,11 +155,27 @@ func (p *PGRepo) HasAnyCollaboratorAccess(ctx context.Context, userID string) (b
 }
 
 func (p *PGRepo) UpsertServerCollaborator(ctx context.Context, name, ownerID, userID, role, grantedBy string) (*CollaboratorRecord, error) {
-	const q = `INSERT INTO server_collaborators (server_name, user_id, role, granted_by)
-		VALUES ($1, $2, $3, NULLIF($4, ''))
-		ON CONFLICT (server_name, user_id)
-		DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by, updated_at = now()
-		RETURNING server_name, user_id, role, COALESCE(granted_by, ''), created_at, updated_at`
+	return p.writeCollaborator(ctx, name, ownerID, userID,
+		`INSERT INTO server_collaborators (server_name, user_id, role, granted_by)
+		 VALUES ($1, $2, $3, NULLIF($4, ''))
+		 ON CONFLICT (server_name, user_id)
+		 DO UPDATE SET role = EXCLUDED.role, granted_by = EXCLUDED.granted_by, updated_at = now()`,
+		role, grantedBy)
+}
+
+func (p *PGRepo) ChangeCollaboratorRole(ctx context.Context, name, ownerID, userID, from, role, grantedBy string) (*CollaboratorRecord, error) {
+	rec, err := p.writeCollaborator(ctx, name, ownerID, userID,
+		`UPDATE server_collaborators SET role = $3, granted_by = NULLIF($4, ''), updated_at = now()
+		 WHERE server_name = $1 AND user_id = $2 AND role IN ($3, $5)`,
+		role, grantedBy, from)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrCollaboratorChanged
+	}
+	return rec, err
+}
+
+// writeCollaborator runs write, whose $1 and $2 are the server and the user, and returns sql.ErrNoRows when it wrote no row.
+func (p *PGRepo) writeCollaborator(ctx context.Context, name, ownerID, userID, write string, args ...any) (*CollaboratorRecord, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -177,7 +194,8 @@ func (p *PGRepo) UpsertServerCollaborator(ctx context.Context, name, ownerID, us
 	if err := requireServerOwnerTx(ctx, tx, name, ownerID); err != nil {
 		return nil, err
 	}
-	if err := tx.QueryRowContext(ctx, q, name, userID, role, grantedBy).Scan(
+	const returning = ` RETURNING server_name, user_id, role, COALESCE(granted_by, ''), created_at, updated_at`
+	if err := tx.QueryRowContext(ctx, write+returning, append([]any{name, userID}, args...)...).Scan(
 		&rec.ServerName, &rec.UserID, &rec.Role, &rec.GrantedBy, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 		return nil, err
 	}

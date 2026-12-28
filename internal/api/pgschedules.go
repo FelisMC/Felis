@@ -143,7 +143,7 @@ func (p *PGRepo) scheduleMissing(ctx context.Context, server string, id int64) e
 	return ErrScheduleChanged
 }
 
-// UpdateSchedule applies only while s.UpdatedAt still matches, and starts a fresh run budget when it re-enables a disabled schedule.
+// UpdateSchedule applies only while s.UpdatedAt still matches, starts a fresh run budget when it re-enables a disabled schedule and drops a request to save it again.
 func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 	steps, err := json.Marshal(s.Steps)
 	if err != nil {
@@ -158,13 +158,15 @@ func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 		   run_state = CASE WHEN run_resume THEN 'returning' ELSE '' END, run_step = 0,
 		   run_step_at = CASE WHEN run_resume THEN now() END,
 		   last_result = CASE WHEN run_state = '' THEN last_result ELSE 'skipped' END,
-		   last_detail = CASE WHEN run_state = '' THEN last_detail ELSE $17::text END
+		   last_detail = CASE WHEN run_state <> '' THEN $17::text
+		     WHEN starts_with(last_detail, $18::text) OR starts_with(last_detail, $19::text) THEN '' ELSE last_detail END
 		 WHERE id = $1 AND server_name = $2 AND updated_at = $16
 		   AND (run_state = '' OR (enabled AND NOT $13 AND `+scheduleWaiting+`))
 		 RETURNING updated_at, run_state, run_step, run_resume, last_result, last_detail`,
 		s.ID, s.Server, s.OwnerID, s.Label, steps,
 		s.EveryMinutes, s.MinuteOfDay, s.Weekdays, s.Timezone, s.RunOnceAt,
 		s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.AuthorID, s.UpdatedAt, switchedOffDetail,
+		staleScheduleDetail, authorGoneScheduleDetail,
 	).Scan(&s.UpdatedAt, &s.RunState, &s.RunStep, &s.RunResume, &s.LastResult, &s.LastDetail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p.scheduleMissing(ctx, s.Server, s.ID)

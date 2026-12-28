@@ -185,7 +185,7 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	if !serverAcceptsConsole(*info) {
+	if !serverHasProcess(*info) {
 		writeError(w, r, newError(http.StatusConflict, "not_running",
 			"start the server before sending console commands"))
 		return

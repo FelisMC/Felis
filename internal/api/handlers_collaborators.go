@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -14,11 +15,18 @@ type setProtectionRequest struct {
 
 type setCollaboratorRequest struct {
 	Role string `json:"role"`
+	// ExpectedRole is the role the caller saw; empty also adds an account that is no collaborator.
+	ExpectedRole string `json:"expected_role"`
 }
 
 const collaboratorCandidatesShown = 50
 
-var errUnknownCollaborator = newError(http.StatusBadRequest, "unknown_user", "collaborator must be an active account")
+var (
+	errUnknownCollaborator = newError(http.StatusBadRequest, "unknown_user", "collaborator must be an active account")
+	// ErrCollaboratorChanged means that someone else removed the collaborator or changed the role in the meantime.
+	ErrCollaboratorChanged = newError(http.StatusConflict, "collaborator_changed",
+		"the collaborator was removed or got another role in the meantime; reload before saving")
+)
 
 type collaboratorsView struct {
 	Server         string                  `json:"server"`
@@ -158,6 +166,10 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "role must be operator or manager"))
 		return
 	}
+	if body.ExpectedRole != "" && !validCollaboratorRole(body.ExpectedRole) {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "expected_role must be operator or manager"))
+		return
+	}
 	target, err := a.Repo.UserDetail(r.Context(), userID)
 	if errors.Is(err, ErrNotFound) || (err == nil && (target.Disabled || target.DeletedAt != nil)) {
 		writeError(w, r, errUnknownCollaborator)
@@ -175,7 +187,7 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "the server's owner already has full access"))
 		return
 	}
-	saved, err := a.Repo.UpsertServerCollaborator(r.Context(), rec.Name, rec.OwnerID, userID, body.Role, p.UserID)
+	saved, err := a.saveCollaborator(r.Context(), rec, userID, body, p.UserID)
 	if errors.Is(err, ErrConflict) {
 		err = newError(http.StatusConflict, "conflict", "the server's owner changed; reload before saving")
 	}
@@ -189,6 +201,13 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 	a.auditDetail(r, "server.collaborator.set", rec.Name, map[string]any{"user_id": userID, "role": body.Role})
 	saved.Email = collaboratorEmail(p, saved.Email)
 	writeJSON(w, http.StatusOK, saved)
+}
+
+func (a *API) saveCollaborator(ctx context.Context, rec *ServerRecord, userID string, req setCollaboratorRequest, grantedBy string) (*CollaboratorRecord, error) {
+	if req.ExpectedRole == "" {
+		return a.Repo.UpsertServerCollaborator(ctx, rec.Name, rec.OwnerID, userID, req.Role, grantedBy)
+	}
+	return a.Repo.ChangeCollaboratorRole(ctx, rec.Name, rec.OwnerID, userID, req.ExpectedRole, req.Role, grantedBy)
 }
 
 // collaboratorEmail masks the address for everyone but the platform Owner.

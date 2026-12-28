@@ -59,6 +59,11 @@ func (p entryPolicy) withoutLobby() entryPolicy {
 	return p
 }
 
+// leadsToLobby reports whether an address that names no server leads to the lobby.
+func (p entryPolicy) leadsToLobby() bool {
+	return p.UseLobby && (p.Mode == string(EntryModeLobby) || p.DefaultServer == "")
+}
+
 // valid checks a policy; without an enabled lobby, linked players wait in the login space instead.
 func (p entryPolicy) valid(noLobby bool) bool {
 	if p.Mode != string(EntryModeLobby) && p.Mode != string(EntryModeDirect) && p.Mode != string(EntryModeDomain) {
@@ -99,6 +104,16 @@ func (a *API) readEntryPolicy(ctx context.Context) (entryPolicyView, []byte, err
 		return entryPolicyView{}, nil, err
 	}
 	return a.readEntryPolicyForMode(ctx, mode == ModeTeam)
+}
+
+// LoginSpaceNeeded reports whether the player entry policy sends any player to the login space.
+func (a *API) LoginSpaceNeeded(ctx context.Context) (bool, error) {
+	policy, _, err := a.readEntryPolicy(ctx)
+	if err != nil {
+		return false, err
+	}
+	waitsThere := policy.OfflineAction == string(OfflineActionWake) && policy.WaitingSpace == string(WaitingSpaceLogin)
+	return policy.RequireAccountLink || waitsThere, nil
 }
 
 func (a *API) readEntryPolicyForMode(ctx context.Context, teamMode bool) (entryPolicyView, []byte, error) {
@@ -222,10 +237,9 @@ func (a *API) readBareEntry(ctx context.Context) bareEntry {
 		log.Printf("api: implied entry server (request_id=%s): %v", requestIDFromContext(ctx), err)
 		return bareEntry{}
 	}
-	server := cmp.Or(view.DefaultServer, implied)
 	return bareEntry{
-		lobby:   view.Mode == string(EntryModeLobby) || view.UseLobby && server == "",
-		server:  server,
+		lobby:   view.leadsToLobby(),
+		server:  cmp.Or(view.DefaultServer, implied),
 		address: a.Cluster.PublicIP(),
 	}
 }

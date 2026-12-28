@@ -79,24 +79,27 @@ func retireState(at sql.NullTime, deleteServer bool) *RetireState {
 }
 
 // QuotaCheck is advisory; ClaimServer and ResizeServer repeat the check under the user's lock.
-func (p *PGRepo) QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) (bool, error) {
-	return quotaFits(ctx, p.db, userID, excludeName, incoming)
-}
-
-func quotaFits(ctx context.Context, q rowQuerier, userID, excludeName string, incoming ResourceSpec) (bool, error) {
-	caps, err := readQuota(ctx, q, userID)
+func (p *PGRepo) QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) error {
+	caps, err := readQuota(ctx, p.db, userID)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if caps.Source == "" {
-		return true, nil
+		return nil
 	}
-	return ownerQuotaFits(ctx, q, userID, excludeName, caps, incoming)
+	return checkOwnerQuota(ctx, p.db, userID, excludeName, caps, oneServer(incoming))
 }
 
-func ownerQuotaFits(ctx context.Context, q rowQuerier, userID, excludeName string, caps quotaCaps, incoming ResourceSpec) (bool, error) {
+// checkOwnerQuota returns a QuotaExceededError when incoming does not fit beside the user's servers other than excludeName.
+func checkOwnerQuota(ctx context.Context, q rowQuerier, userID, excludeName string, caps quotaCaps, incoming QuotaUsage) error {
 	used, err := ownerUsage(ctx, q, userID, excludeName)
-	return len(quotaExcess(caps, used, oneServer(incoming))) == 0, err
+	if err != nil {
+		return err
+	}
+	if over := quotaExcess(caps, used, incoming); len(over) > 0 {
+		return &QuotaExceededError{Over: over}
+	}
+	return nil
 }
 
 func (p *PGRepo) UpdateServerResources(ctx context.Context, name string, cpuMilli, memoryMB, storageMB int) error {
@@ -192,7 +195,7 @@ func authorizeUnownedResize(prev, to ResourceSpec, policy ResizePolicy) error {
 }
 
 // authorizeLockedResize expects a policy already checked by validResizePolicy.
-func authorizeLockedResize(ctx context.Context, tx *sql.Tx, owner sql.NullString, name string, prev, to ResourceSpec, policy ResizePolicy) error {
+func authorizeLockedResize(ctx context.Context, tx *sql.Tx, owner sql.NullString, prev, to ResourceSpec, policy ResizePolicy) error {
 	if !owner.Valid {
 		return authorizeUnownedResize(prev, to, policy)
 	}
@@ -205,7 +208,7 @@ func authorizeLockedResize(ctx context.Context, tx *sql.Tx, owner sql.NullString
 		if admin || !resizeExpandsWithoutQuota(prev, to) {
 			return nil
 		}
-		return ErrQuotaExceeded
+		return ErrResizeNoQuota
 	}
 	if resizeNeedsCPU(caps, prev, to, policy) {
 		return ErrCPUQuotaRequired
@@ -213,14 +216,9 @@ func authorizeLockedResize(ctx context.Context, tx *sql.Tx, owner sql.NullString
 	if !resizeGrowsAny(prev, to) {
 		return nil
 	}
-	ok, err := ownerQuotaFits(ctx, tx, owner.String, name, caps, to)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrQuotaExceeded
-	}
-	return nil
+	return checkOwnerQuota(ctx, tx, owner.String, "", caps, QuotaUsage{
+		CPUMilli: to.CPUMilli - prev.CPUMilli, MemoryMB: to.MemoryMB - prev.MemoryMB, StorageMB: to.StorageMB - prev.StorageMB,
+	})
 }
 
 // ResizeServer locks the owner's lane before the server row and retries if ownership changes.
@@ -274,7 +272,7 @@ func (p *PGRepo) resizeServer(ctx context.Context, name string, to ResourceSpec,
 		return ResourceSpec{}, true, nil
 	}
 
-	if err := authorizeLockedResize(ctx, tx, owner, name, prev, to, policy); err != nil {
+	if err := authorizeLockedResize(ctx, tx, owner, prev, to, policy); err != nil {
 		return ResourceSpec{}, false, err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -328,12 +326,8 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	if caps.MaxCPU.Valid && cached.CPUMilli <= 0 {
 		return false, errClaimCPULimitRequired
 	}
-	fits, err := ownerQuotaFits(ctx, tx, userID, name, caps, cached)
-	if err != nil {
+	if err := checkOwnerQuota(ctx, tx, userID, name, caps, oneServer(cached)); err != nil {
 		return false, err
-	}
-	if !fits {
-		return false, ErrQuotaExceeded
 	}
 	if err := carryWorldTx(ctx, tx, name); err != nil {
 		return false, err
@@ -469,7 +463,7 @@ func (p *PGRepo) RecordActivity(ctx context.Context, names []string) error {
 	return err
 }
 
-func (p *PGRepo) RecordJoin(ctx context.Context, name, mcUUID string) error {
+func (p *PGRepo) RecordJoin(ctx context.Context, name, mcUUID, playerName string) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -490,8 +484,10 @@ func (p *PGRepo) RecordJoin(ctx context.Context, name, mcUUID string) error {
 		return ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO server_allowlist (server_name, mc_uuid) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-		name, mcUUID); err != nil {
+		`INSERT INTO server_allowlist AS sa (server_name, mc_uuid, player_name) VALUES ($1, $2, NULLIF($3::text, ''))
+		 ON CONFLICT (server_name, mc_uuid) DO UPDATE SET player_name = EXCLUDED.player_name
+		 WHERE EXCLUDED.player_name <> COALESCE(sa.player_name, '')`,
+		name, mcUUID, playerName); err != nil {
 		return fmt.Errorf("append allowlist: %w", err)
 	}
 	return tx.Commit()

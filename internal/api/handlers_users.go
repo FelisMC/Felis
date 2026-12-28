@@ -204,7 +204,7 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	if body.Role != nil {
 		change["role_from"], change["role_to"] = before.Role, u.Role
 	}
-	a.auditDetail(r, "user.patch", id, change)
+	a.auditUser(r, "user.patch", id, change)
 	writeJSON(w, http.StatusOK, u)
 }
 
@@ -267,7 +267,7 @@ func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.audit(r, "user.delete", id)
+	a.auditUser(r, "user.delete", id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
@@ -337,7 +337,7 @@ func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
 	if disabled {
 		action = "user.disable"
 	}
-	a.audit(r, action, id)
+	a.auditUser(r, action, id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "disabled": disabled})
 }
 
@@ -399,7 +399,7 @@ func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.auditDetail(r, "user.set_quotas", id, map[string]any{
+	a.auditUser(r, "user.set_quotas", id, map[string]any{
 		"max_servers": body.MaxServers, "max_cpu_milli": body.MaxCPUMilli,
 		"max_memory_mb": body.MaxMemoryMB, "max_storage_gb": body.MaxStorageGB,
 	})
@@ -431,7 +431,7 @@ func (a *API) handleClearQuotas(w http.ResponseWriter, r *http.Request) {
 		writeQuotaError(w, r, err)
 		return
 	}
-	a.audit(r, "user.clear_quotas", id)
+	a.auditUser(r, "user.clear_quotas", id, nil)
 	writeJSON(w, http.StatusOK, v)
 }
 
@@ -474,7 +474,7 @@ func (a *API) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	metrics.SessionsRevokedTotal.WithLabelValues("admin").Inc()
-	a.audit(r, "user.revoke_sessions", id)
+	a.auditUser(r, "user.revoke_sessions", id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -500,7 +500,7 @@ func (a *API) handleRevokeUserSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	metrics.SessionsRevokedTotal.WithLabelValues("admin").Inc()
-	a.audit(r, "user.revoke_session", id)
+	a.auditUser(r, "user.revoke_session", id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -529,7 +529,7 @@ func (a *API) handleUnbindUserPasskeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.audit(r, "user.unbind_passkeys", id)
+	a.auditUser(r, "user.unbind_passkeys", id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -552,7 +552,7 @@ func (a *API) handleRemoveUserTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	a.audit(r, "user.remove_totp", id)
+	a.auditUser(r, "user.remove_totp", id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -604,7 +604,7 @@ func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 	if base != "" {
 		link = base + "/setup#" + url.Values{"token": {token}}.Encode()
 	}
-	a.audit(r, "user.setup_link", d.ID)
+	a.auditUser(r, "user.setup_link", d.ID, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"token": token, "url": link, "expires_at": expires})
 }
 
@@ -633,7 +633,7 @@ func (a *API) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.auditDetail(r, "user.unlink_account", userID, map[string]any{"mc_uuid": mcUUID})
+	a.auditUser(r, "user.unlink_account", userID, map[string]any{"mc_uuid": mcUUID})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mc_uuid": mcUUID})
 }
 
@@ -672,7 +672,8 @@ func (a *API) handleLinkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.auditDetail(r, "user.link_account", userID, map[string]any{"mc_uuid": mcUUID, "auth_source": authSource})
+	a.savePlayerName(r.Context(), mcUUID)
+	a.auditUser(r, "user.link_account", userID, map[string]any{"mc_uuid": mcUUID, "auth_source": authSource})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"mc_uuid":     mcUUID,

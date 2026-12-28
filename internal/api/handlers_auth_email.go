@@ -48,7 +48,7 @@ func (a *API) handleLoginEmailStart(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(req.Email)
 	if !looksLikeEmail(email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 	// Check the unauthenticated mail budget before resolving the address so every address receives the same 429.
@@ -159,7 +159,7 @@ func (a *API) handleLoginEmailVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	email, code := strings.TrimSpace(req.Email), strings.TrimSpace(req.Code)
 	if !looksLikeEmail(email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 	if code == "" {

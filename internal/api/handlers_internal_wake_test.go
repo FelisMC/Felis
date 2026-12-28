@@ -55,6 +55,30 @@ func TestAProtectedServerStartsForPlayersByItsStartPolicy(t *testing.T) {
 	}
 }
 
+func TestARefusedJoinNamesWhoCanStartTheServer(t *testing.T) {
+	for _, c := range []struct {
+		name, mode, policy string
+		rec                ServerRecord
+		want               string
+	}{
+		{"unclaimed", ModeCommunity, "ownerOnly", ServerRecord{}, "wake_unclaimed"},
+		{"protected without an owner", ModeCommunity, "ownerOnly", ServerRecord{Protected: true}, "wake_staff_only"},
+		{"team server without an owner", ModeTeam, "ownerOnly", ServerRecord{}, "wake_staff_only"},
+		{"wake list", ModeTeam, "allowlist", ServerRecord{}, "wake_not_listed"},
+		{"wake list of an owned server", ModeCommunity, "allowlist", ServerRecord{OwnerID: "u-owner"}, "wake_not_listed"},
+		{"someone else's server", ModeCommunity, "ownerOnly", ServerRecord{OwnerID: "u-owner"}, "wake_owner_only"},
+	} {
+		api, cl := newInternalWakeAPI(c.policy)
+		api.DefaultMode = c.mode
+		c.rec.Name = "survival"
+		api.Repo.(*fakeRepo).byName["survival"] = &c.rec
+		w := internalWake(api, `{"mc_uuid":"`+wakeUUID+`"}`)
+		if w.Code != http.StatusForbidden || decodeErr(t, w) != c.want || cl.desired["survival"] != "" {
+			t.Errorf("%s: join = %d %s, desired %q; want 403 %s and no start", c.name, w.Code, w.Body.String(), cl.desired["survival"], c.want)
+		}
+	}
+}
+
 func TestAJoinDoesNotStartAServerWhoseWorldIsBeingRemoved(t *testing.T) {
 	api, cl := newInternalWakeAPI("public")
 	rec := &ServerRecord{Name: "survival", OwnerID: "u-owner", RemovalStarted: true}

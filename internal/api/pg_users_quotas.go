@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// staffSignInMethod is the SQL condition under which the staff account u has a sign-in method.
+const staffSignInMethod = `(u.email_verified
+	OR EXISTS (SELECT 1 FROM webauthn_credentials c WHERE c.user_id = u.id)
+	OR EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND NOT t.pending)
+	OR (u.role = 'owner' AND COALESCE(u.owner_password_hash, '') <> ''))`
+
 // CompleteOwnerSetup creates the first owner and setup token; an owner with an existing login factor causes ErrConflict.
 func (p *PGRepo) CompleteOwnerSetup(ctx context.Context, newUserID string, now time.Time,
 	tokenHash string, tokenExpiresAt time.Time) (string, string, error) {
@@ -27,10 +33,7 @@ func (p *PGRepo) CompleteOwnerSetup(ctx context.Context, newUserID string, now t
 	userID, username := newUserID, "owner"
 	var onboarded bool
 	err = tx.QueryRowContext(ctx,
-		`SELECT u.id, u.username, u.email_verified OR EXISTS (
-		   SELECT 1 FROM webauthn_credentials c WHERE c.user_id = u.id) OR EXISTS (
-		   SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND NOT t.pending)
-		   OR (u.role = 'owner' AND COALESCE(u.owner_password_hash, '') <> '')
+		`SELECT u.id, u.username, `+staffSignInMethod+`
 		 FROM users u WHERE u.role IN ('owner', 'admin') AND u.deleted_at IS NULL
 		 ORDER BY (u.role = 'owner') DESC, u.created_at, u.id LIMIT 1 FOR UPDATE`,
 	).Scan(&userID, &username, &onboarded)
@@ -92,6 +95,15 @@ func (p *PGRepo) AdminExists(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// SignInConfigured reports whether a regular user exists or a staff account has a sign-in method or a linked Minecraft account.
+func (p *PGRepo) SignInConfigured(ctx context.Context) (bool, error) {
+	var configured bool
+	err := p.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users u WHERE u.deleted_at IS NULL AND (u.role = 'user' OR `+staffSignInMethod+`
+		   OR EXISTS (SELECT 1 FROM account_links l WHERE l.user_id = u.id)))`).Scan(&configured)
+	return configured, err
 }
 
 func (p *PGRepo) UserByID(ctx context.Context, id string) (*StaffUser, error) {
@@ -221,8 +233,9 @@ func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView,
 
 	if opts.Query != "" {
 		argn++
-		where += fmt.Sprintf(` AND (u.username ILIKE '%%' || $%d || '%%' OR u.email ILIKE '%%' || $%d || '%%')`, argn, argn)
-		args = append(args, likeEscaper.Replace(opts.Query))
+		where += fmt.Sprintf(` AND (u.username ILIKE $%[1]d OR u.email ILIKE $%[1]d OR EXISTS (SELECT 1 FROM account_links al
+			WHERE al.user_id = u.id AND (al.player_name ILIKE $%[1]d OR al.mc_uuid::text ILIKE $%[1]d)))`, argn)
+		args = append(args, "%"+likeEscaper.Replace(opts.Query)+"%")
 	}
 	if opts.Role != "" {
 		argn++
@@ -244,7 +257,8 @@ func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView,
 	q := `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text,
 		u.disabled, u.email_verified,
 		u.created_at, u.updated_at,
-		COALESCE((SELECT count(*) FROM servers s WHERE s.owner_id = u.id AND s.deleted_at IS NULL), 0)
+		COALESCE((SELECT count(*) FROM servers s WHERE s.owner_id = u.id AND s.deleted_at IS NULL), 0),
+		` + playerNameOfUser + `
 	  FROM users u` + where
 	argn++
 	q += fmt.Sprintf(` ORDER BY u.created_at DESC, u.id LIMIT $%d OFFSET $%d`, argn, argn+1)
@@ -261,7 +275,7 @@ func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView,
 		var v UserView
 		if err := rows.Scan(&v.ID, &v.Username, &v.Email, &v.Role,
 			&v.Disabled, &v.EmailVerified,
-			&v.CreatedAt, &v.UpdatedAt, &v.ServerCount); err != nil {
+			&v.CreatedAt, &v.UpdatedAt, &v.ServerCount, &v.PlayerName); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, v)
@@ -273,36 +287,25 @@ func (p *PGRepo) UserDetail(ctx context.Context, userID string) (*UserDetail, er
 	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text,
 		u.disabled, u.email_verified,
 		u.created_at, u.updated_at, u.deleted_at,
-		COALESCE((SELECT count(*) FROM servers s WHERE s.owner_id = u.id AND s.deleted_at IS NULL), 0)
+		COALESCE((SELECT count(*) FROM servers s WHERE s.owner_id = u.id AND s.deleted_at IS NULL), 0),
+		` + playerNameOfUser + `
 	  FROM users u WHERE u.id = $1`
 	var d UserDetail
 	switch err := p.db.QueryRowContext(ctx, q, userID).Scan(
 		&d.ID, &d.Username, &d.Email, &d.Role,
 		&d.Disabled, &d.EmailVerified,
-		&d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ServerCount); {
+		&d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ServerCount, &d.PlayerName); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
 		return nil, err
 	}
 
-	linkRows, err := p.db.QueryContext(ctx,
-		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at, confirmed
-		 FROM account_links WHERE user_id = $1 ORDER BY verified_at`, userID)
+	links, err := p.ListUserLinks(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer linkRows.Close()
-	for linkRows.Next() {
-		var a LinkedAccount
-		if err := linkRows.Scan(&a.MCUUID, &a.AuthSource, &a.VerifiedAt, &a.Confirmed); err != nil {
-			return nil, err
-		}
-		d.LinkedAccounts = append(d.LinkedAccounts, a)
-	}
-	if err := linkRows.Err(); err != nil {
-		return nil, err
-	}
+	d.LinkedAccounts = links
 	return &d, nil
 }
 

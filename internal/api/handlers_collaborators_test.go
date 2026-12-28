@@ -328,6 +328,27 @@ func TestCollaboratorManagementAndRoleBoundaries(t *testing.T) {
 	}
 }
 
+func TestStalePageCannotRestoreARemovedCollaborator(t *testing.T) {
+	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
+	h := a.ExternalHandler()
+	const path = "/api/v1/servers/survival/collaborators/u-op"
+	if w := do(h, "PUT", path, `{"role":"operator"}`, jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("add collaborator: %d %s", w.Code, w.Body.String())
+	}
+	if w := do(h, "DELETE", path, "", nil); w.Code != http.StatusNoContent {
+		t.Fatalf("remove collaborator: %d %s", w.Code, w.Body.String())
+	}
+
+	ext.set(&Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true}, nil)
+	w := do(h, "PUT", path, `{"role":"manager","expected_role":"operator"}`, jsonHeader)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "collaborator_changed" {
+		t.Fatalf("role change on a stale page: %d %s, want 409 collaborator_changed", w.Code, w.Body.String())
+	}
+	if role, err := repo.UserCollaboratorRole(context.Background(), "survival", "u-op"); err != nil || role != "" {
+		t.Fatalf("role of the removed collaborator = %q, %v; want none", role, err)
+	}
+}
+
 func TestStreamRevokedWhenProtectedOrCollaboratorRemoved(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -591,6 +612,29 @@ func TestManagerOnlyReducesAServerWithoutOwner(t *testing.T) {
 				t.Fatalf("body = %s, want resize_admin_only", w.Body.String())
 			}
 		})
+	}
+}
+
+func TestOwnerWithoutQuotaOnlyReducesTheServer(t *testing.T) {
+	a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", false)
+	repo.serverResources["survival"] = ResourceSpec{CPUMilli: 2000, MemoryMB: 4096, StorageMB: 20480}
+	cl.byName["survival"].Resources.Limits = corev1.ResourceList{
+		corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi"),
+	}
+	ext.set(&Principal{UserID: "u-srv-owner", Email: "srv-owner@example.net", Role: "user"}, nil)
+	h := a.ExternalHandler()
+	for _, body := range []string{`{"memory":"8Gi"}`, `{"cpu":"4"}`, `{"cpu":""}`, `{"storage":"40Gi"}`} {
+		w := do(h, "PATCH", "/api/v1/me/servers/survival", body, jsonHeader)
+		if w.Code != http.StatusForbidden || decodeErr(t, w) != "resize_no_quota" {
+			t.Fatalf("%s = %d %s, want 403 resize_no_quota", body, w.Code, w.Body.String())
+		}
+	}
+	if _, patched := cl.patched["survival"]; patched {
+		t.Fatal("a refused raise reached the server")
+	}
+	w := do(h, "PATCH", "/api/v1/me/servers/survival", `{"memory":"2Gi","cpu":"1","storage":"10Gi"}`, jsonHeader)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reduce = %d %s, want 200", w.Code, w.Body.String())
 	}
 }
 

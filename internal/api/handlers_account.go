@@ -116,7 +116,7 @@ func (a *API) handleCreateLinkCode(w http.ResponseWriter, r *http.Request) {
 		"expires_at": expiresAt.UTC(),
 	}
 	if u := a.panelURL(); u != "" {
-		resp["panel_url"] = u
+		resp["panel_url"] = u + "/login?tab=bind"
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }
@@ -176,6 +176,7 @@ func (a *API) handleLinkVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	a.savePlayerName(r.Context(), mcUUID)
 	a.auditDetail(r, "account.link", "", map[string]any{"mc_uuid": mcUUID, "auth_source": authSource})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"linked": true, "mc_uuid": mcUUID, "auth_source": authSource,

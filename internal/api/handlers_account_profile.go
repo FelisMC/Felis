@@ -98,6 +98,7 @@ func (a *API) handleLinkProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	a.savePlayerName(r.Context(), profile.MCUUID)
 	a.auditDetail(r, "account.link_profile", "", map[string]any{"mc_uuid": profile.MCUUID, "auth_source": profile.AuthSource})
 	writeJSON(w, http.StatusOK, map[string]any{"linked": true, "mc_uuid": profile.MCUUID, "auth_source": profile.AuthSource})
 }

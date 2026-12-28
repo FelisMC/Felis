@@ -154,10 +154,10 @@ func (a *API) noticeIP(r *http.Request) string {
 func (a *API) notifyMigrateCodeIssued(r *http.Request, to, target string, expires time.Time) {
 	exp := expires.UTC().Format("2006-01-02 15:04 MST")
 	subject, body := renderNotice(
-		"已签发迁移码", "migration code issued",
-		"你的 Felis 账户刚刚签发了迁移码。账户「"+target+"」在 "+exp+" 前兑换后，你名下的全部服务器会转给它，本账户随即停用。",
-		"A migration code was just issued on your Felis account. If the account \""+target+"\" redeems it before "+exp+", every server you own moves to it and this account is retired.",
-		"请立即在游戏里重新执行 /felis migrate 让这个迁移码作废，再登录 Felis 在账户页退出其它设备，然后联系服务器管理员。",
+		"已签发转移码", "transfer code issued",
+		"你的 Felis 账户刚刚签发了转移码。账户「"+target+"」在 "+exp+" 前使用后，你名下的全部服务器会转给它，本账户随即停用。",
+		"A transfer code was just issued on your Felis account. If the account \""+target+"\" redeems it before "+exp+", every server you own moves to it and this account is retired.",
+		"请立即在游戏里重新执行 /felis migrate 让这个转移码作废，再登录 Felis 在账户页退出其它设备，然后联系服务器管理员。",
 		"run /felis migrate in game right away to void this code, sign in to Felis and sign out other devices on the Account page, then contact the server operator.",
 		a.now(), a.noticeIP(r))
 	a.notifyAccountChange(r, to, subject, body)

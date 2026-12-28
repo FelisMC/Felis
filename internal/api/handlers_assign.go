@@ -16,10 +16,11 @@ var (
 	ErrAssignRetiring  = errors.New("the server is being given up or deleted")
 )
 
-// QuotaExcess is one cap an assignment passes; storage is counted in MB.
+// QuotaExcess is one cap a change would pass; Used is the account's usage before it, and storage is counted in MB.
 type QuotaExcess struct {
 	Resource string `json:"resource"`
 	Limit    int64  `json:"limit"`
+	Used     int64  `json:"used"`
 	After    int64  `json:"after"`
 	// Unlimited marks a server without a CPU limit under a CPU quota.
 	Unlimited bool `json:"unlimited,omitempty"`

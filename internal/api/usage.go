@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/nodecontrol"
 )
 
@@ -101,6 +102,12 @@ func NewUsageSampler(read func(context.Context) (map[string]UsagePoint, error)) 
 	return &UsageSampler{read: read, series: make(map[string]*usageSeries)}
 }
 
+// usageSampled includes a failed start, whose process may still be loading past the time limit.
+func usageSampled(info ServerInfo) bool {
+	failedStart := info.DesiredState == string(v1alpha1.DesiredRunning) && info.Phase == string(v1alpha1.PhaseFailed)
+	return failedStart || serverHasProcess(info)
+}
+
 // Collect samples the metrics once; now stamps the platform point.
 func (u *UsageSampler) Collect(ctx context.Context, servers []ServerInfo, now time.Time) error {
 	metrics, err := u.read(ctx)
@@ -117,7 +124,7 @@ func (u *UsageSampler) Collect(ctx context.Context, servers []ServerInfo, now ti
 	exists := make(map[string]bool, len(servers))
 	for _, server := range servers {
 		exists[server.Name] = true
-		if !serverIsRunning(server) {
+		if !usageSampled(server) {
 			continue
 		}
 		point, ok := metrics[server.Name+"-0"]
@@ -229,6 +236,7 @@ func sumRunning(servers []ServerInfo, metrics map[string]UsagePoint) (PlatformUs
 	return total, nodes
 }
 
+// Snapshot ends the hour of history at now, or at the newest sample while there is no current one.
 func (u *UsageSampler) Snapshot(name string, now time.Time) ServerUsage {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
@@ -236,11 +244,17 @@ func (u *UsageSampler) Snapshot(name string, now time.Time) ServerUsage {
 	if point, ok := u.current[name]; ok && !point.At.Before(now.Add(-3*UsageInterval)) {
 		view.Current = &point
 	}
-	if series := u.series[name]; series != nil {
-		for point := range series.oldestFirst() {
-			if !point.At.Before(now.Add(-time.Hour)) {
-				view.History = append(view.History, point)
-			}
+	series := u.series[name]
+	if series == nil {
+		return view
+	}
+	end := now
+	if last, ok := series.newest(); ok && view.Current == nil {
+		end = last.At
+	}
+	for point := range series.oldestFirst() {
+		if !point.At.Before(end.Add(-time.Hour)) {
+			view.History = append(view.History, point)
 		}
 	}
 	return view
@@ -287,7 +301,7 @@ func (a *API) handleUsage(w http.ResponseWriter, r *http.Request) {
 	if a.Usage != nil {
 		view = a.Usage.Snapshot(name, a.now())
 	}
-	if !serverIsRunning(*info) {
+	if !usageSampled(*info) {
 		view.Current = nil
 	}
 	writeJSON(w, http.StatusOK, view)

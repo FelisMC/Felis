@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -18,7 +19,21 @@ const (
 	whitelistFile accessFile = "whitelist.json"
 	banListFile   accessFile = "banned-players.json"
 	userCacheFile            = "usercache.json"
+
+	serverPropsFile = "server.properties"
 )
+
+// whitelistLine captures the value of white-list in server.properties.
+var whitelistLine = regexp.MustCompile(`(?m)^[ \t\f]*white-list(?:[ \t\f]*[=:]|[ \t\f])[ \t\f]*(\S*)`)
+
+// whitelistSetting takes the last line, as the game does, and reports false for found without one.
+func whitelistSetting(props []byte) (enabled, found bool) {
+	lines := whitelistLine.FindAllSubmatch(props, -1)
+	if len(lines) == 0 {
+		return false, false
+	}
+	return strings.EqualFold(string(lines[len(lines)-1][1]), "true"), true
+}
 
 // mcDateLayout is the timestamp format of usercache.json and banned-players.json.
 const mcDateLayout = "2006-01-02 15:04:05 -0700"
@@ -34,6 +49,28 @@ type listedPlayer struct {
 	Name    string `json:"name"`
 	Reason  string `json:"reason,omitempty"`
 	Expires string `json:"expires,omitempty"`
+	// Identity is set by listed only.
+	Identity playerIdentity `json:"identity"`
+}
+
+// playerIdentity is the kind of account behind a listed UUID.
+type playerIdentity string
+
+const (
+	identityPremium    playerIdentity = "premium"
+	identityThirdParty playerIdentity = "third_party"
+	identityOffline    playerIdentity = "offline"
+)
+
+func identityOf(id uuid.UUID, name string) playerIdentity {
+	switch {
+	case id.Version() == 4:
+		return identityPremium
+	case id.String() == offlineUUID(name):
+		return identityOffline
+	default:
+		return identityThirdParty
+	}
 }
 
 func (p listedPlayer) temporary() bool { return p.Expires != "" && p.Expires != neverExpires }
@@ -70,9 +107,12 @@ func parseAccessList(content []byte) (accessList, error) {
 func (l accessList) listed() []listedPlayer {
 	out := []listedPlayer{}
 	for _, p := range l.players {
-		if p.UUID != "" {
-			out = append(out, p)
+		id, err := uuid.Parse(p.UUID)
+		if err != nil {
+			continue
 		}
+		p.Identity = identityOf(id, p.Name)
+		out = append(out, p)
 	}
 	return out
 }

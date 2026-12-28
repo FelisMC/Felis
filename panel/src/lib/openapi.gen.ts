@@ -823,7 +823,7 @@ export interface paths {
         get?: never;
         /**
          * Add or update a server collaborator role.
-         * @description The account must be active. The platform Owner and the server's own owner are refused with 400 because they already have full access. A server whose owner changes during the request answers 409 `conflict`.
+         * @description The account must be active. The platform Owner and the server's own owner are refused with 400 because they already have full access. A server whose owner changes during the request answers 409 `conflict`. With expected_role the request only changes the role of a present collaborator and answers 409 `collaborator_changed` when that account was removed or has a role other than expected_role and role.
          */
         put: operations["setServerCollaborator"];
         post?: never;
@@ -1192,7 +1192,7 @@ export interface paths {
         };
         /**
          * Current CPU and memory usage and the last hour of samples (owner, collaborator or admin).
-         * @description Samples running game pods every 15 seconds through metrics-server. CPU is measured in millicores and memory is the working set in bytes. At most 240 samples are retained in memory for one hour; API instance changes restart the history. Unavailable or stopped current usage is null, never a zero estimate.
+         * @description Samples running or starting game pods, including a start past its time limit, every 15 seconds through metrics-server. CPU is measured in millicores and memory is the working set in bytes. At most 240 samples are retained in memory for one hour, and a stopped server keeps the hour before its last sample; API instance changes restart the history. Unavailable or stopped current usage is null, never a zero estimate.
          */
         get: operations["serverUsage"];
         put?: never;
@@ -1451,8 +1451,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Report whether an Owner has been created on this install.
-         * @description Public, pre-session probe the sign-in page reads on load. Until `felis setup` creates an Owner, local sign-in is off and every login door answers 403 local_auth_disabled; the page then explains that no Owner exists and how to create one instead of offering the doors. It discloses only whether the install is still unclaimed, and claiming it needs root on the host. It is not gated on local_auth_enabled and does not draw on the login doors' per-address rate limit.
+         * Report whether anyone can sign in to this install yet.
+         * @description Public, pre-session probe the sign-in page reads on load. owner_bound is false until a regular user account exists, or an Owner or admin account has a verified email, a passkey, an authenticator app, an Owner password or a linked Minecraft account. While it is false, the page explains how to get a setup link on the host instead of offering the login doors. It discloses only whether the install is still unclaimed, and claiming it needs root on the host. It is not gated on local_auth_enabled and does not draw on the login doors' per-address rate limit.
          */
         get: operations["ownerStatus"];
         put?: never;
@@ -1639,7 +1639,7 @@ export interface paths {
         head?: never;
         /**
          * Change a server you own.
-         * @description The owner's spec change: display name, who may wake it, idle stop, memory and CPU (growth is held to the owner's quota, 403 quota_exceeded; at a server without an owner only an admin raises them, 403 resize_admin_only), its server software, crash restarts, resuming after a host restart and lifecycle mail, and private startup settings, under the same rules as the admin patch.
+         * @description The owner's spec change: display name, who may wake it, idle stop, memory and CPU (growth is held to the owner's quota, 403 quota_exceeded; only an admin raises them for an owner without a quota, 403 resize_no_quota, or at a server without an owner, 403 resize_admin_only), its server software, crash restarts, resuming after a host restart and lifecycle mail, and private startup settings, under the same rules as the admin patch.
          */
         patch: operations["patchMyServer"];
         trace?: never;
@@ -3763,7 +3763,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Name the target account and mint the one-time migration code.
+         * Name the target account and mint the one-time transfer code.
          * @description For a migration confirmed by a step-up in this same session within the last 10 minutes, binds the named target account and mints a single one-time code (only its hash is stored) that the target must redeem while logged in AS that target — an intercepted code is useless to anyone else. The target must exist and be neither disabled nor soft-deleted, and cannot be the source. The source's verified address is sent a notice naming the target and the expiry, and another when the code is redeemed.
          */
         post: operations["migrateIssueCode"];
@@ -3783,7 +3783,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem a migration code as the named target and inherit the source's owned servers.
+         * Redeem a transfer code as the named target and inherit the source's owned servers.
          * @description The authenticated caller — who must be the target named at issue time — spends the one-time code. In a single atomic step the source's owned servers and world backups are re-pointed to the caller and the source account is retired (disabled and soft-deleted), which also spends the code so it cannot be replayed. The caller keeps its own in-game identity and credentials; only the ownership of servers and backups moves. A server's claim date stays unchanged.
          */
         post: operations["migrateRedeem"];
@@ -4298,6 +4298,11 @@ export interface components {
             reason?: string;
             /** @description The game's expiry text, such as forever or a timestamp. */
             expires?: string;
+            /**
+             * @description The kind of account, judged by the UUID and name. offline is the UUID a game derives from the name, which matches no player on a server that receives identities from the proxy.
+             * @enum {string}
+             */
+            identity: "premium" | "third_party" | "offline";
         };
         AuthSource: {
             tag: string;
@@ -4381,6 +4386,8 @@ export interface components {
             mode: "team" | "community";
             lobbyAvailable: boolean;
             useLobby: boolean;
+            /** @description True while an address that names no server leads to the lobby. */
+            lobbyEntry: boolean;
             lobbyEulaAccepted: boolean;
             requireAccountLink: boolean;
             customImages: boolean;
@@ -4559,6 +4566,8 @@ export interface components {
                 /** @description Correlates the response with server logs (withRequestID middleware). */
                 request_id?: string;
             };
+            /** @description Sent with quota_exceeded when a claim, a new server or a resize would pass a cap; lists each such cap. */
+            over?: components["schemas"]["QuotaExcess"][];
         };
         /** @description The optional Owner-set maintenance window, an absolute [start,end) interval. The installer refuses to upgrade the controller host before start; from start on, and while both ends are null (unset), it does not restrict upgrades. Keys are always present; their values are null when unset. */
         UpdateWindow: {
@@ -4641,12 +4650,12 @@ export interface components {
              */
             max_age_seconds: number;
         };
-        /** @description One component's line. available has a newer stable release (latest); unknown means the release feed could not be read and unreadable that the installed version could not, both with error; pinned never changes by policy. On a development build felis-api follows main instead: available means main has newer commits, and latest is the newest main commit's full SHA. */
+        /** @description One component's line. available has a newer stable release (latest); unknown means the release feed could not be read and unreadable that the installed version could not, both with error; pinned never changes by policy. On a development build felis-api follows the published snapshots of main instead: available means a newer one is published, and latest is its commit's full SHA. */
         UpdateComponent: {
             name: string;
             /** @description Installed version; omitted when unreadable. */
             current?: string;
-            /** @description The newer stable release, or the full SHA of the newest main commit for felis-api on a development build; present only when state is available. */
+            /** @description The newer stable release, or the full commit SHA of the newest published snapshot for felis-api on a development build; present only when state is available. */
             latest?: string;
             /** @enum {string} */
             state: "current" | "available" | "unknown" | "unreadable" | "pinned";
@@ -4776,6 +4785,16 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string;
             error?: string;
+            /**
+             * @description The cause of the failure; absent when it is not one of the listed causes.
+             * @enum {string}
+             */
+            errorCode?: "tunnel_not_connected" | "bucket_missing" | "bucket_denied" | "bucket_unreachable" | "bucket_key_mismatch" | "uploads_waiting" | "builds_running" | "worlds_incomplete" | "job_failed";
+            /**
+             * @description What a failed task left behind: saved when the change was stored and a later step failed, unknown when that could not be confirmed. Absent for every other failure.
+             * @enum {string}
+             */
+            outcome?: "saved" | "unknown";
             /** @description Output of the finished task; absent while it runs and in task lists. After a restart of the API, only the last 16 KiB of the 20 newest tasks remain. */
             log?: string;
             /** @description What the action reports as data, such as the findings of a health check. */
@@ -5175,14 +5194,14 @@ export interface components {
         ServerNotify: {
             started: boolean;
             stopped: boolean;
-            /** @description Crashes, failed starts, host restarts and disk quota warnings. */
+            /** @description Crashes, failed starts, host restarts, host memory or disk shortages and disk quota warnings. */
             problems: boolean;
         };
         /** @description The latest unexpected exit of the server process. */
         CrashInfo: {
             /** Format: date-time */
             at: string;
-            /** @description The container termination reason, such as OOMKilled or Error, Unresponsive for a server that stopped responding, or ScratchFull for a server whose files outside its root folder exceeded their limit. */
+            /** @description The container termination reason, such as OOMKilled or Error, Unresponsive for a server that stopped responding, HeapExhausted for a server whose Java used up its heap memory, or ScratchFull for a server whose files outside its root folder exceeded their limit. */
             reason?: string;
             /** Format: int32 */
             exitCode: number;
@@ -5202,11 +5221,14 @@ export interface components {
         ServerEvent: {
             /** Format: int64 */
             seq: number;
-            /** @enum {string} */
-            type: "Started" | "Stopped" | "Crashed" | "HostRestarted" | "StartFailed" | "DiskWarning" | "DiskFull" | "Hibernated";
+            /**
+             * @description Restarted marks the beginning of a restart; Evicted means the host ran short of memory or disk space and ended the server, which the platform starts again.
+             * @enum {string}
+             */
+            type: "Started" | "Stopped" | "Restarted" | "Crashed" | "Evicted" | "HostRestarted" | "StartFailed" | "DiskWarning" | "DiskFull" | "Hibernated";
             /** Format: date-time */
             at: string;
-            /** @description The stop reason of Stopped (WakeFailed or HibernationLost after a hibernation that could not resume), the termination reason of Crashed, the failure reason of StartFailed, Woke on a Started that resumed a hibernated process, and Unmeasured on a DiskFull caused by failed measurements, which blocks starting without stopping the server. */
+            /** @description The stop reason of Stopped (WakeFailed or HibernationLost after a hibernation that could not resume), the termination reason of Crashed, the failure reason of StartFailed, NodeMemory or NodeDisk on Evicted, Woke on a Started that resumed a hibernated process, Restarted on a Started that completed a restart, and Unmeasured on a DiskFull caused by failed measurements, which blocks starting without stopping the server. */
             reason?: string;
             /** Format: int32 */
             exitCode?: number;
@@ -5273,6 +5295,8 @@ export interface components {
         AllowlistEntry: {
             /** Format: uuid */
             mc_uuid: string;
+            /** @description In-game name at the latest login of a linked player, or at the latest join of another; omitted until then. */
+            player_name?: string;
             /** @description The live Felis account the UUID is linked to; omitted when there is none (the account was closed or the link removed). */
             username?: string;
             /**
@@ -5292,9 +5316,9 @@ export interface components {
             memoryBytes: number;
         };
         ServerUsage: {
-            /** @description Null while stopped, before the first sample, or when metrics are unavailable or older than 45 seconds. */
+            /** @description Null while stopped or hibernated, before the first sample, or when metrics are unavailable or older than 45 seconds. */
             current: components["schemas"]["UsagePoint"] | null;
-            /** @description Oldest first, covering the last hour; held in memory and cleared when the API instance changes. */
+            /** @description Oldest first, covering the last hour, or the hour before the newest sample while current is null; held in memory and cleared when the API instance changes. */
             history: components["schemas"]["UsagePoint"][];
         };
         /** @description The running servers added together at one sampling. */
@@ -5460,7 +5484,7 @@ export interface components {
             server: string;
             /** @description Free text naming the task; may be empty. */
             label: string;
-            /** @description Carried out in order. A step that fails ends the run as failed and skips the rest; a server the run had stopped is started again. After a start or restart with steps behind it the run waits up to 15 minutes for the server to be ready, and after a stop or kill for it to be fully stopped. A command whose outcome is unknown is not sent again. A stop or kill by a person during the run ends a run that would still start the server, and the server stays stopped. */
+            /** @description Carried out in order. A step that fails ends the run as failed and skips the rest; a server the run had stopped is started again. After every start or restart the run waits for the server to be ready, up to 15 minutes or its start time limit, whichever is longer, and after a stop or kill with steps behind it for the server to be fully stopped. A command that the server answers with an error lets the remaining steps run and marks the run as failed. A command whose outcome is unknown is not sent again. While the server hibernates, command and restart steps are passed over. A stop or kill by a person during the run ends a run that would still start the server, and the server stays stopped. */
             steps: components["schemas"]["ScheduleStep"][];
             /**
              * @description 0 runs once a day at minute_of_day, and for a one-time task. A task with a start, stop, restart, kill or backup step repeats at most every 60 minutes.
@@ -5494,7 +5518,7 @@ export interface components {
              */
             next_run_at: string | null;
             /**
-             * @description What the run in progress is doing at step run_step; empty when none is. claimed is carrying the step out, queued waiting for up to 2 hours for another task or operation on the server or until a live backup can start, or without a limit for its turn among the backups of the server and its node, delaying waiting out a delay, taking_down about to stop the server, restart_notice waiting out the 30 seconds after the players were told of a restart, restarting waiting for the old process to end, stopping waiting for the server to stop, backup_stopping stopping it for a backup, backup_waiting waiting for the world to be free for the backup, backing_up backing it up, backup_restart backing it up before the server is started again, starting starting the server, settling waiting for it to be ready before the next step, and returning starting again a server that the run took down before it failed or was called off.
+             * @description What the run in progress is doing at step run_step; empty when none is. claimed is carrying the step out, queued waiting for up to 2 hours for another task or operation on the server or until a live backup can start, or without a limit for its turn among the backups of the server and its node, delaying waiting out a delay, taking_down about to stop the server, restart_notice waiting out the 30 seconds after the players were told of a restart, restarting waiting for the old process to end, stopping waiting for the server to stop, backup_stopping stopping it for a backup, backup_waiting waiting for the world to be free for the backup, backing_up backing it up, backup_restart backing it up before the server is started again, starting starting the server, settling waiting for it to be ready, and returning starting again a server that the run took down before it failed or was called off.
              * @enum {string}
              */
             run_state: "" | "claimed" | "queued" | "delaying" | "taking_down" | "restart_notice" | "restarting" | "stopping" | "backup_stopping" | "backup_waiting" | "backing_up" | "backup_restart" | "starting" | "settling" | "returning";
@@ -5505,11 +5529,11 @@ export interface components {
             /** Format: date-time */
             last_run_at: string | null;
             /**
-             * @description How the last run ended; empty before the first and during a run. missed is a run that could not start within 10 minutes of its time, for example because felis-api was down, and was dropped. skipped is a command on a server that was not running, a task of one step whose goal already held, or a run ended because somebody started or stopped the server or switched the task off.
+             * @description How the last run ended; empty before the first and during a run. missed is a run that could not start within 10 minutes of its time, for example because felis-api was down, and was dropped. skipped is a command on a server that was not running, a task of commands, delays and restarts that found the server hibernating or stopped, a task of one step whose goal already held, or a run ended because somebody started or stopped the server or switched the task off.
              * @enum {string}
              */
             last_result: "" | "ok" | "skipped" | "failed" | "missed";
-            /** @description What happened, in English: a command's reply, that the server was stopped for a backup, or why the run was skipped or failed. */
+            /** @description What happened, in English: the replies of the commands, that the server was stopped for a backup, that commands or restarts were passed over because the server was hibernating or not running, or why the run was skipped or failed. A run in progress already shows what its finished steps reported. */
             last_detail: string;
             /** @description Username of the author; a masked mail address on some older tasks. */
             created_by: string;
@@ -6012,6 +6036,8 @@ export interface components {
         UserView: {
             id: string;
             username: string;
+            /** @description In-game name of a linked Minecraft account at its latest login. Omitted until that player logs in, and in the answers to creating and changing a user. */
+            player_name?: string;
             email?: string;
             /** @enum {string} */
             role: "owner" | "admin" | "user";
@@ -6027,6 +6053,8 @@ export interface components {
         UserDetail: {
             id: string;
             username: string;
+            /** @description In-game name of a linked Minecraft account at its latest login; omitted until that player logs in. */
+            player_name?: string;
             email?: string;
             /** @enum {string} */
             role: "owner" | "admin" | "user";
@@ -6046,6 +6074,8 @@ export interface components {
             linked_accounts?: {
                 /** Format: uuid */
                 mc_uuid: string;
+                /** @description In-game name at the latest login; omitted until the player logs in. */
+                player_name?: string;
                 auth_source: string;
                 /** Format: date-time */
                 verified_at: string;
@@ -6088,6 +6118,8 @@ export interface components {
              * @enum {string}
              */
             reason?: "not_linked" | "self_service_disabled" | "software_unavailable" | "quota_full";
+            /** @description Default memory for a new server, from 1024 to 4096 in steps of 512; lower when the node that would take it has little room. Omitted when canCreate is false or the node's free memory is unknown. */
+            suggestedMemoryMb?: number;
         };
         /** @description The Owner's default quota: once enabled, the caps of every user without a quota of their own, for creating, claiming and resizing servers. A null cap is unlimited; 0 grants none. Off, users without their own quota cannot create servers and their claims stay unlimited. */
         SelfServiceQuotaSettings: {
@@ -6158,13 +6190,15 @@ export interface components {
             /** @description On the holder's own list only, true on the session the request came in on. Absent otherwise. */
             current?: boolean;
         };
-        /** @description One quota cap the new owner passes with this server; storage is counted in MB. */
+        /** @description One quota cap the owner's account passes with this server; storage is counted in MB. */
         QuotaExcess: {
             /** @enum {string} */
             resource: "servers" | "cpu_milli" | "memory_mb" | "storage_mb";
             /** @description The cap in force. */
             limit: number;
-            /** @description The new owner's total including this server. */
+            /** @description The account's usage before the change. */
+            used: number;
+            /** @description The account's total including this server. */
             after: number;
             /** @description Present and true on cpu_milli when the server has no CPU limit while the quota caps the CPU; after then counts only the new owner's other servers. */
             unlimited?: boolean;
@@ -6184,6 +6218,8 @@ export interface components {
             server_name: string;
             user_id: string;
             username: string;
+            /** @description In-game name of a linked Minecraft account at its latest login; returned by the list only. */
+            player_name?: string;
             /** @description The address; its local part is masked unless the caller is the platform Owner. */
             email?: string;
             /** @enum {string} */
@@ -6199,6 +6235,8 @@ export interface components {
         CollaboratorCandidate: {
             id: string;
             username: string;
+            /** @description In-game name of a linked Minecraft account at its latest login. */
+            player_name?: string;
             /** @description The address with its local part masked. */
             email?: string;
             /** @enum {string} */
@@ -7241,7 +7279,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description forbidden: the server's autostartPolicy does not let this player start it. link_unconfirmed: the same refusal for a player whose link to an administrator or Owner account no in-game /link code has confirmed. */
+            /** @description This player may not start the server. wake_unclaimed: it has no owner and players can claim it. wake_not_listed: the player is not on its wake list. wake_owner_only: only its owner, collaborators and administrators start it. wake_staff_only: it has no owner, so only administrators and collaborators start it. link_unconfirmed: the player's link to an administrator or Owner account has not been confirmed by an in-game /link code. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7457,7 +7495,7 @@ export interface operations {
                         code: string;
                         /** Format: date-time */
                         expires_at: string;
-                        /** @description Where to redeem the code (https://<panel hostname>). Present only when a panel hostname is configured, so the in-game message can print a clickable destination. */
+                        /** @description Where to redeem the code: the panel's binding-code form (https://<panel hostname>/login?tab=bind). Present only when the panel address is known, so the in-game message can print a clickable destination. */
                         panel_url?: string;
                     };
                 };
@@ -8000,9 +8038,10 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Wake cooldown is still active. */
+            /** @description Wake cooldown is still active (cooldown); Retry-After gives the seconds to wait. */
             429: {
                 headers: {
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -8404,7 +8443,7 @@ export interface operations {
     listServerCollaborators: {
         parameters: {
             query?: {
-                /** @description Case-insensitive part of a candidate's username, or the candidate's whole email */
+                /** @description Case-insensitive part of a candidate's username or in-game name, or the candidate's whole email */
                 query?: string;
             };
             header?: never;
@@ -8445,6 +8484,11 @@ export interface operations {
                 "application/json": {
                     /** @enum {string} */
                     role: "operator" | "manager";
+                    /**
+                     * @description The role the caller saw; omit it to add a collaborator.
+                     * @enum {string}
+                     */
+                    expected_role?: "operator" | "manager";
                 };
             };
         };
@@ -8691,6 +8735,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         name: string;
+                        /** @description Whether server.properties turns the whitelist on. A missing setting is false on managed software, which adds it at the next start, and omitted otherwise; it is also omitted when the file cannot be read. A file edited while the server runs takes effect at the next start. */
+                        enabled?: boolean;
                         players: components["schemas"]["ListedPlayer"][];
                     };
                 };
@@ -9463,7 +9509,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A valid email is required (bad_request). */
+            /** @description The email is not valid (bad_email), or the request is invalid (bad_request). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9520,7 +9566,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid email (bad_request); or the authenticator library could not start the ceremony (passkey_login_failed). */
+            /** @description The email is not valid (bad_email), the request is invalid (bad_request), or the authenticator library could not start the ceremony (passkey_login_failed). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9600,7 +9646,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid email or missing assertion (bad_request); or the login could not be completed — unknown address, no live or expired challenge, a failed assertion, no user verification, a cloned authenticator, or a passkey or account removed meanwhile, all uniform (passkey_login_invalid). */
+            /** @description Invalid email (bad_email); missing assertion (bad_request); or the login could not be completed — unknown address, no live or expired challenge, a failed assertion, no user verification, a cloned authenticator, or a passkey or account removed meanwhile, all uniform (passkey_login_invalid). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9816,7 +9862,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A valid email is required (bad_request). */
+            /** @description The email is not valid (bad_email), or the request is invalid (bad_request). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9894,7 +9940,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A valid email and code are required (bad_request); or the code is wrong, expired, or exhausted (invalid_code, uniform with an unknown address). */
+            /** @description The email is not valid (bad_email); the code is missing (bad_request); or the code is wrong, expired, or exhausted (invalid_code, uniform with an unknown address). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9971,7 +10017,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A valid email is required (bad_request). */
+            /** @description The email is not valid (bad_email), or the request is invalid (bad_request). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -10269,7 +10315,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Whether any Owner or admin account exists. */
+            /** @description Whether an account that can sign in exists. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10572,6 +10618,11 @@ export interface operations {
                         is_admin: boolean;
                         /** @description True only for the Owner principal on the operator console host (Principal.IsOwner()); gates owner-only panel surfaces. */
                         is_owner: boolean;
+                        /**
+                         * Format: uri
+                         * @description Address of the admin console. Present only when role is admin or owner and the request arrived on another address, where is_admin is false.
+                         */
+                        admin_url?: string;
                         /** @description Whether the account's email has been verified; the panel nudges unverified accounts through the email-OTP flow. */
                         email_verified: boolean;
                         /** @description Whether this host can register and verify passkeys, which needs a panel domain. */
@@ -10926,7 +10977,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing) or does not resolve (console_host_unresolved), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported). */
+            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved) or goes through the Cloudflare proxy under direct access (console_host_proxied), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11146,9 +11197,9 @@ export interface operations {
             query?: {
                 /** @description Case-insensitive substring of the actor. */
                 actor?: string;
-                /** @description Prefix of the action name; server. matches every server action. */
-                action?: string;
-                /** @description Exact server name. */
+                /** @description Prefix of the action name, such as console. for every console action; an asterisk stands for any text. Repeat to match any of several. */
+                action?: string[];
+                /** @description Exact name of the server or other target; for a user operation, the account ID or the username recorded with it. */
                 server?: string;
                 /** @description Earliest time (inclusive). */
                 since?: string;
@@ -12580,7 +12631,7 @@ export interface operations {
             query?: {
                 /** @description Only this server's backups */
                 server?: string;
-                /** @description Only archives made before the server of that name got its present owner, such as those of deleted or transferred servers */
+                /** @description Only archives made before the server of that name got its present owner, such as those of deleted or transferred servers; those of login and lobby are left out */
                 detached?: boolean;
                 limit?: number;
                 offset?: number;
@@ -14654,7 +14705,7 @@ export interface operations {
                     "application/json": components["schemas"]["StartedFileOperation"];
                 };
             };
-            /** @description Invalid or non-public URL (bad_url), a name the host's DNS resolves to a proxy's placeholder address (proxy_dns), or a path that names no file or an existing folder (bad_path). */
+            /** @description Invalid or non-public URL (bad_url), a name the host's DNS resolves to a proxy's placeholder address (proxy_dns), a source that answers with a web page for a target other than .html or .htm (source_is_page), or a path that names no file or an existing folder (bad_path). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15030,7 +15081,7 @@ export interface operations {
     listUsers: {
         parameters: {
             query?: {
-                /** @description Substring match on username or email */
+                /** @description Substring match on username, email, in-game name or Minecraft UUID */
                 query?: string;
                 role?: "admin" | "user";
                 disabled?: "true" | "false";
@@ -16018,6 +16069,8 @@ export interface operations {
                         links: {
                             /** Format: uuid */
                             mc_uuid: string;
+                            /** @description In-game name at the latest login; omitted until the player logs in. */
+                            player_name?: string;
                             auth_source: string;
                             /** Format: date-time */
                             verified_at: string;
@@ -16108,7 +16161,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Missing or malformed email address. */
+            /** @description The email is not valid (bad_email), or the request is invalid (bad_request). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16119,7 +16172,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["SessionRequired"];
-            /** @description Resend requested before the cooldown elapsed (otp_resend_cooldown); or the account spent its daily wrong-code budget (otp_account_locked, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
+            /** @description Resend requested before the cooldown elapsed (otp_resend_cooldown, with Retry-After); or the account spent its daily wrong-code budget (otp_account_locked, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -16220,7 +16273,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A valid email is required. */
+            /** @description The email is not valid (bad_email), or the request is invalid (bad_request). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16679,7 +16732,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Resend requested before the cooldown elapsed (otp_resend_cooldown), or the account's daily wrong-code budget is spent (otp_account_locked, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
+            /** @description Resend requested before the cooldown elapsed (otp_resend_cooldown, with Retry-After); or the account's daily wrong-code budget is spent (otp_account_locked, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -17097,7 +17150,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description The per-user submission allowance is spent — too many of the caller's submissions are awaiting review, or their stored-upload budget is full (submission_quota_exceeded). The budget counts pending uploads and rejected ones until they are reaped, 7 days after review; approved uploads leave it. */
+            /** @description Custom container images are off, or member submissions are off and the caller is not an administrator (feature_disabled). Or the per-user submission allowance is spent — too many of the caller's submissions are awaiting review, or their stored-upload budget is full (submission_quota_exceeded). The budget counts pending uploads and rejected ones until they are reaped, 7 days after review; approved uploads leave it. */
             403: {
                 headers: {
                     [name: string]: unknown;

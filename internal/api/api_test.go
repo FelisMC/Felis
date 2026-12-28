@@ -80,7 +80,6 @@ type fakeRepo struct {
 	failTouchSession       error
 	failRevokeOthers       error
 	failGetSetting         error
-	failAdminExists        error
 	failRedeemSetup        error
 	failUserDetail         error
 	otps                   map[string]*fakeEmailOTP
@@ -270,9 +269,12 @@ func (f *fakeRepo) ServerByName(_ context.Context, n string) (*ServerRecord, err
 
 func (f *fakeRepo) IsLinked(_ context.Context, u string) (bool, error) { return f.linked[u], nil }
 
-func (f *fakeRepo) QuotaCheck(_ context.Context, userID string, _ string, incoming ResourceSpec) (bool, error) {
+func (f *fakeRepo) QuotaCheck(_ context.Context, userID string, _ string, incoming ResourceSpec) error {
 	f.quotaChecked = append(f.quotaChecked, incoming)
-	return f.quota[userID], nil
+	if !f.quota[userID] {
+		return ErrQuotaExceeded
+	}
+	return nil
 }
 
 func (f *fakeRepo) UpdateServerResources(ctx context.Context, name string, cpu, mem, stor int) error {
@@ -344,7 +346,7 @@ func (f *fakeRepo) ResizeServer(_ context.Context, name string, next ResourceSpe
 				}
 			}
 		} else if policy == ResizePolicyStandard && resizeExpandsWithoutQuota(prev, next) {
-			return ResourceSpec{}, ErrQuotaExceeded
+			return ResourceSpec{}, ErrResizeNoQuota
 		}
 	}
 	f.resourceUpdates[name] = next
@@ -1250,7 +1252,7 @@ func (f *fakeRepo) AssignServer(ctx context.Context, name, userID string, expect
 	return previous, over, nil
 }
 
-func (f *fakeRepo) RecordJoin(_ context.Context, n, uuid string) error {
+func (f *fakeRepo) RecordJoin(_ context.Context, n, uuid, _ string) error {
 	if _, ok := f.byName[n]; !ok {
 		return ErrNotFound
 	}
@@ -1613,6 +1615,16 @@ func (f *fakeRepo) UpsertServerCollaborator(_ context.Context, name, ownerID, us
 	}, nil
 }
 
+func (f *fakeRepo) ChangeCollaboratorRole(ctx context.Context, name, ownerID, userID, from, role, grantedBy string) (*CollaboratorRecord, error) {
+	f.collabMu.RLock()
+	current := f.collaborators[name][userID]
+	f.collabMu.RUnlock()
+	if current == "" || (current != from && current != role) {
+		return nil, ErrCollaboratorChanged
+	}
+	return f.UpsertServerCollaborator(ctx, name, ownerID, userID, role, grantedBy)
+}
+
 func (f *fakeRepo) DeleteServerCollaborator(_ context.Context, name, userID string) error {
 	f.collabMu.Lock()
 	defer f.collabMu.Unlock()
@@ -1791,17 +1803,7 @@ func (f *fakeRepo) dropSetupTokens(userID string) {
 	}
 }
 
-func (f *fakeRepo) AdminExists(_ context.Context) (bool, error) {
-	if f.failAdminExists != nil {
-		return false, f.failAdminExists
-	}
-	for _, u := range f.staff {
-		if u.Role == "admin" || u.Role == "owner" {
-			return true, nil
-		}
-	}
-	return false, nil
-}
+func (f *fakeRepo) SignInConfigured(context.Context) (bool, error) { return len(f.staff) > 0, nil }
 
 func (f *fakeRepo) CreateSession(_ context.Context, ns NewSession) error {
 	if f.seededDead(ns.UserID) || !f.holdsCredential(ns.UserID, ns.Checked) {
@@ -2474,6 +2476,8 @@ func (f *fakeRepo) RevokeAllUserSessions(_ context.Context, userID string) error
 	f.revokeUserAccess(userID)
 	return nil
 }
+
+func (f *fakeRepo) SavePlayerName(context.Context, string, string) error { return nil }
 
 func (f *fakeRepo) ListUserLinks(_ context.Context, userID string) ([]LinkedAccount, error) {
 	out := []LinkedAccount{}

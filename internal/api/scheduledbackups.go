@@ -25,7 +25,7 @@ type ScheduledCandidate struct {
 
 // ScheduleStore prioritizes worlds with no scheduled backup, then the longest waiting, and only includes worlds played since both the claim and the last intact backup.
 type ScheduleStore interface {
-	// unowned includes servers nobody owns, which in team mode is every server.
+	// unowned adds unprotected servers nobody owns; protected ones are always included.
 	ScheduledBackupCandidates(ctx context.Context, before time.Time, unowned bool) ([]ScheduledCandidate, error)
 }
 

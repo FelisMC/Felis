@@ -160,24 +160,49 @@ func (a *API) handleAccessSources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleAccessWhitelistList(w http.ResponseWriter, r *http.Request) {
-	a.serveAccessList(w, r, whitelistFile)
+	info, body, ok := a.loadAccessList(w, r, whitelistFile)
+	if !ok {
+		return
+	}
+	if enabled, known := a.whitelistEnabled(r.Context(), info); known {
+		body["enabled"] = enabled
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (a *API) handleAccessBanList(w http.ResponseWriter, r *http.Request) {
-	a.serveAccessList(w, r, banListFile)
+	if _, body, ok := a.loadAccessList(w, r, banListFile); ok {
+		writeJSON(w, http.StatusOK, body)
+	}
 }
 
-func (a *API) serveAccessList(w http.ResponseWriter, r *http.Request, file accessFile) {
+// loadAccessList returns the response body that both lists share.
+func (a *API) loadAccessList(w http.ResponseWriter, r *http.Request, file accessFile) (*ServerInfo, map[string]any, bool) {
 	name := r.PathValue("name")
-	if _, ok := a.authorizeAccessFiles(w, r, name); !ok {
-		return
+	info, ok := a.authorizeAccessFiles(w, r, name)
+	if !ok {
+		return nil, nil, false
 	}
 	list, _, err := a.readAccessList(r.Context(), name, file)
 	if err != nil {
 		writeFileEditError(w, r, err)
-		return
+		return nil, nil, false
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"name": name, "players": list.listed()})
+	return info, map[string]any{"name": name, "players": list.listed()}, true
+}
+
+// whitelistEnabled reads the saved setting; a file edited while the game runs takes effect at the next start.
+func (a *API) whitelistEnabled(ctx context.Context, info *ServerInfo) (enabled, known bool) {
+	content, _, err := a.Files.Read(ctx, info.Name, serverPropsFile)
+	if err != nil && !errors.Is(err, fileedit.ErrNotFound) {
+		log.Printf("access: read the whitelist setting of %s: %v", info.Name, err)
+		return false, false
+	}
+	if value, found := whitelistSetting(content); found {
+		return value, true
+	}
+	// Managed software adds a missing setting as false at its next start.
+	return false, info.Software != nil
 }
 
 func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {

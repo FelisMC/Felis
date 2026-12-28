@@ -81,6 +81,7 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	a.savePlayerName(r.Context(), bound.MCUUID)
 	allowed, err := a.panelPortalAllowed(r.Context(), bound.UserID, string(RoleUser))
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)

@@ -19,7 +19,7 @@ const restartNoticeText = "[Felis] 服务器将在 30 秒后重启，请尽快�
 type startChecker interface {
 	// CheckStart reports what would refuse a start of the server now.
 	CheckStart(ctx context.Context, name string) error
-	// RestartPending reports a requested restart whose old process has not ended.
+	// RestartPending reports a requested restart, or a new start after a failed one, whose old process has not ended.
 	RestartPending(ctx context.Context, name string) (bool, error)
 }
 
@@ -62,7 +62,7 @@ func (k *K8sCluster) RestartPending(ctx context.Context, name string) (bool, err
 	if err := k.getServer(ctx, name, &ms); err != nil {
 		return false, err
 	}
-	return ms.Annotations[v1alpha1.AnnotationRestart] != "", nil
+	return ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationStartRetry] != "", nil
 }
 
 func (k *K8sJobStatus) BackingUp(ctx context.Context) ([]string, error) {

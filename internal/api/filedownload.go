@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -180,12 +181,28 @@ func (a *API) checkDownloadTarget(ctx context.Context, server, target string, ov
 	return ls.Free, nil
 }
 
+// isWebPage reports whether a source answered with a page, such as a login or a download page, for a target that is no HTML file.
+func isWebPage(resp *http.Response, target string) bool {
+	switch strings.ToLower(filepath.Ext(target)) {
+	case ".html", ".htm":
+		return false
+	}
+	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	disposition, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+	return media == "text/html" && disposition != "attachment"
+}
+
 // startFileDownload returns once the source has answered and staging room is reserved; the rest outlives the request.
 func (a *API) startFileDownload(r *http.Request, user, server string, req fileFromURLRequest, free int64) (fileedit.OpState, error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	fetchCtx, stopFetch := context.WithTimeout(ctx, fileDownloadTimeout)
 	resp, err := a.fetchPublicFile(fetchCtx, req.URL)
-	if err == nil && free >= 0 && resp.ContentLength > free {
+	switch {
+	case err != nil:
+	case isWebPage(resp, req.Path):
+		resp.Body.Close()
+		err = newError(http.StatusBadRequest, "source_is_page", "the URL returned a web page instead of a file")
+	case free >= 0 && resp.ContentLength > free:
 		resp.Body.Close()
 		err = fileEditError(fmt.Errorf("%w: the file is %d bytes, %d bytes are free", fileedit.ErrNoSpace, resp.ContentLength, free))
 	}

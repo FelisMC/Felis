@@ -242,7 +242,11 @@ func logContainer(p *corev1.Pod) string {
 	return ""
 }
 
-const defaultLogTailLines = 200
+const (
+	// serverLogTailLines matches the number of lines the panel's console keeps.
+	serverLogTailLines = 2000
+	buildLogTailLines  = 200
+)
 
 // K8sLogStreamer requires pods:list and pods/log:get; log streaming does not require RCON credentials.
 type K8sLogStreamer struct {
@@ -252,7 +256,7 @@ type K8sLogStreamer struct {
 }
 
 func NewK8sLogStreamer(cs kubernetes.Interface, namespace string) *K8sLogStreamer {
-	return &K8sLogStreamer{clientset: cs, namespace: namespace, tailLines: defaultLogTailLines}
+	return &K8sLogStreamer{clientset: cs, namespace: namespace, tailLines: serverLogTailLines}
 }
 
 // StreamLogs maps pods without output to ErrNotFound and stream-open failures to ErrConsoleUnavailable.
@@ -297,7 +301,7 @@ type K8sBuildLogStreamer struct {
 
 // NewK8sBuildLogStreamer requires the same namespace used by Builder for its Jobs.
 func NewK8sBuildLogStreamer(cs kubernetes.Interface, namespace string) *K8sBuildLogStreamer {
-	return &K8sBuildLogStreamer{clientset: cs, namespace: namespace, tailLines: defaultLogTailLines}
+	return &K8sBuildLogStreamer{clientset: cs, namespace: namespace, tailLines: buildLogTailLines}
 }
 
 // StreamLogs maps missing build pods to ErrNotFound and stream-open failures to ErrConsoleUnavailable.

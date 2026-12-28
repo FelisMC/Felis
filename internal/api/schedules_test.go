@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -112,6 +113,7 @@ func TestSchedulesOfOneServerTakeTurns(t *testing.T) {
 	}
 	tick()
 	survival := f.cl.byName["survival"]
+	f.a.Cluster = &hookedCluster{f.cl, func() { survival.DesiredState = string(v1alpha1.DesiredRunning) }}
 	survival.DesiredState = string(v1alpha1.DesiredStopped)
 	tick()
 	if len(f.backup.live) != 0 || f.backup.calls != 0 {
@@ -120,11 +122,18 @@ func TestSchedulesOfOneServerTakeTurns(t *testing.T) {
 
 	survival.Phase, survival.Ready = string(v1alpha1.PhaseStopped), false
 	tick()
-	if got := schedules.rows[restart]; got.RunState != "" || got.LastResult != ScheduleOK || f.cl.desired["survival"] != v1alpha1.DesiredRunning {
-		t.Fatalf("restart after the server stopped: %+v, server asked to be %q", got, f.cl.desired["survival"])
-	}
-	survival.Phase, survival.Ready, survival.DesiredState = string(v1alpha1.PhaseRunning), true, string(v1alpha1.DesiredRunning)
 	tick()
+	if got := schedules.rows[restart]; got.LastResult != "" || f.cl.desired["survival"] != v1alpha1.DesiredRunning {
+		t.Fatalf("restart before the server is ready: %+v, server asked to be %q", got, f.cl.desired["survival"])
+	}
+	if len(f.backup.live) != 0 || f.backup.calls != 0 {
+		t.Fatal("the backup began while the restart was starting the server")
+	}
+	survival.Phase, survival.Ready = string(v1alpha1.PhaseRunning), true
+	tick()
+	if got := schedules.rows[restart]; got.RunState != "" || got.LastResult != ScheduleOK {
+		t.Fatalf("restart once the server is ready: %+v", got)
+	}
 	if got := schedules.rows[backup]; len(f.backup.live)+f.backup.calls != 1 || got.LastResult == ScheduleFailed {
 		t.Fatalf("backup after the restart: %+v, %d live and %d stopped backups", got, len(f.backup.live), f.backup.calls)
 	}
@@ -618,6 +627,8 @@ func (f *fakeSchedules) UpdateSchedule(_ context.Context, s *Schedule) error {
 		if r.RunResume {
 			r.RunState = phaseReturning
 		}
+	} else if strings.HasPrefix(r.LastDetail, staleScheduleDetail) || strings.HasPrefix(r.LastDetail, authorGoneScheduleDetail) {
+		r.LastDetail = ""
 	}
 	s.RunStep, s.RunState, s.LastResult, s.LastDetail = r.RunStep, r.RunState, r.LastResult, r.LastDetail
 	if s.Enabled && !r.Enabled {

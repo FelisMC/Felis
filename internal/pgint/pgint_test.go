@@ -831,6 +831,33 @@ func TestOwnerSetupIsClosedOnceTheOwnerHasAnEmergencyPassword(t *testing.T) {
 	}
 }
 
+func TestOwnerResetKeepsTheSignInPageOpenToUsers(t *testing.T) {
+	ctx := context.Background()
+	r, setupDB := setupRepository(t)
+	now := mustNow()
+	expect := func(stage string, want bool) {
+		t.Helper()
+		if got, err := r.SignInConfigured(ctx); err != nil || got != want {
+			t.Fatalf("%s: sign-in configured = %t (%v), want %t", stage, got, err, want)
+		}
+	}
+	if _, _, err := r.CompleteOwnerSetup(ctx, "first", now, "first-link", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	expect("the setup link is still unused", false)
+	if _, err := setupDB.Exec(`UPDATE users SET owner_password_hash = 'hash' WHERE role = 'owner'`); err != nil {
+		t.Fatal(err)
+	}
+	expect("the Owner set a password", true)
+	if _, err := r.CreateUser(ctx, api.CreateUserInput{Username: "player", Role: "user"}, "pgint"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UpsertOwner(ctx, "unused", "owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	expect("the Owner was reset beside a regular user", true)
+}
+
 func TestCompleteOwnerSetupCreationRollsBack(t *testing.T) {
 	r, setupDB := setupRepository(t)
 	now := mustNow()

@@ -53,9 +53,14 @@ func (a *API) checkConsoleMove(r *http.Request, p *Principal, req nodecontrol.Re
 		return nil
 	}
 	if !adminStays {
-		if err := a.lookupConsoleHost(r.Context(), admin); err != nil {
+		addrs, err := a.lookupConsoleHost(r.Context(), admin)
+		if err != nil {
 			return newError(http.StatusConflict, "console_host_unresolved",
 				"%s does not resolve from the control plane; add its DNS record before moving the admin console there", admin)
+		}
+		if a.directAccessAfter(req) && naming.BehindCloudflareProxy(addrs) {
+			return newError(http.StatusConflict, "console_host_proxied",
+				"%s resolves to Cloudflare's proxy, which does not forward the panel port; set its record to DNS only before moving the admin console there", admin)
 		}
 	}
 	ok, err := a.canSignInAfterMove(r.Context(), p, passkeysStay)
@@ -81,15 +86,22 @@ func (a *API) passkeysStay(root, panel, admin string) (bool, error) {
 	return err == nil && next == current, err
 }
 
-func (a *API) lookupConsoleHost(ctx context.Context, host string) error {
+// directAccessAfter reports whether browsers reach the panel on its own port once req is applied.
+func (a *API) directAccessAfter(req nodecontrol.Request) bool {
+	if req.Action == nodecontrol.ActionConnectionConfigure {
+		return req.Params["mode"] == "local"
+	}
+	return a.PanelPort != 0
+}
+
+func (a *API) lookupConsoleHost(ctx context.Context, host string) ([]string, error) {
 	lookup := a.LookupHost
 	if lookup == nil {
 		lookup = net.DefaultResolver.LookupHost
 	}
 	ctx, cancel := context.WithTimeout(ctx, consoleLookupTimeout)
 	defer cancel()
-	_, err := lookup(ctx, host)
-	return err
+	return lookup(ctx, host)
 }
 
 func (a *API) canSignInAfterMove(ctx context.Context, p *Principal, passkeysStay bool) (bool, error) {

@@ -154,9 +154,9 @@ func (a *API) startStepUpOTP(w http.ResponseWriter, r *http.Request, p *Principa
 		writeOTPAccountLocked(w, r, until, a.now())
 		return
 	}
-	release, ok := a.reserveOTPCooldown(keyPrefix, p.UserID, p.Email)
-	if !ok {
-		writeError(w, r, errOTPResendCooldown)
+	release, err := a.reserveOTPCooldown(keyPrefix, p.UserID, p.Email)
+	if err != nil {
+		writeError(w, r, err)
 		return
 	}
 	expiresAt := a.now().Add(otpTTL)

@@ -26,7 +26,7 @@ func (a *API) handleOwnerStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, ownerStatusView{OwnerBound: true, Mode: mode})
 		return
 	}
-	bound, err := a.Repo.AdminExists(r.Context())
+	bound, err := a.Repo.SignInConfigured(r.Context())
 	if err != nil {
 		log.Printf("owner status: %v", err)
 		writeError(w, r, errAuthUnavailable)

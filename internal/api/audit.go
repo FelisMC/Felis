@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -54,6 +55,16 @@ func (a *API) auditDetail(r *http.Request, action, target string, payload map[st
 		e.Payload = auditPayload(payload)
 	}
 	a.auditEntry(r, e)
+}
+
+// auditUser adds the username to the payload, because server_name holds only the account ID.
+func (a *API) auditUser(r *http.Request, action, id string, payload map[string]any) {
+	if u, err := a.Repo.UserDetail(r.Context(), id); err == nil {
+		named := map[string]any{"username": u.Username}
+		maps.Copy(named, payload)
+		payload = named
+	}
+	a.auditDetail(r, action, id, payload)
 }
 
 // accountAuditEntry builds an audit record from request metadata for deferred async writes.

@@ -36,6 +36,7 @@ type CollaboratorRecord struct {
 	ServerName string    `json:"server_name"`
 	UserID     string    `json:"user_id"`
 	Username   string    `json:"username"`
+	PlayerName string    `json:"player_name,omitempty"`
 	Email      string    `json:"email,omitempty"`
 	UserRole   string    `json:"user_role"`
 	Role       string    `json:"role"`
@@ -45,10 +46,11 @@ type CollaboratorRecord struct {
 }
 
 type CollaboratorCandidate struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	Email    string `json:"email,omitempty"`
-	Role     string `json:"role"`
+	ID         string `json:"id"`
+	Username   string `json:"username"`
+	PlayerName string `json:"player_name,omitempty"`
+	Email      string `json:"email,omitempty"`
+	Role       string `json:"role"`
 }
 
 type RetireState struct {
@@ -138,8 +140,8 @@ type AuditRecord struct {
 // AuditQuery filters ListAudit; a zero field does not filter, and BeforeID 0 starts at the newest row.
 type AuditQuery struct {
 	Actor    string    // case-insensitive substring
-	Action   string    // prefix
-	Server   string    // exact name
+	Actions  []string  // prefixes, any of which may match; * stands for any text
+	Server   string    // exact name, or the username of a user record
 	Since    time.Time // inclusive
 	Until    time.Time // exclusive
 	Keyword  string    // case-insensitive substring of actor, action, server name or payload text
@@ -170,7 +172,7 @@ type BackupView struct {
 // BackupListOpts.Server empty includes every server in the caller's scope.
 type BackupListOpts struct {
 	Server string
-	// Detached keeps only archives made before the live server of that name got its present owner.
+	// Detached keeps only archives made before the live server of that name got its present owner, without those of login and lobby.
 	Detached bool
 	Limit    int
 	Offset   int
@@ -343,8 +345,8 @@ type Repo interface {
 	VerifyLinkCode(ctx context.Context, userID, code string, now time.Time) (mcUUID, authSource string, err error)
 	// RedeemPlayerBindCode creates no account for an empty newUserID, replaces an unconfirmed staff link only for notStaff, and changes nothing when it refuses.
 	RedeemPlayerBindCode(ctx context.Context, newUserID, code string, notStaff bool, now time.Time) (BindRedemption, error)
-	// QuotaCheck is advisory, excludes excludeName from existing usage and treats unset caps as unlimited.
-	QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) (bool, error)
+	// QuotaCheck is advisory, excludes excludeName from existing usage, treats unset caps as unlimited and returns ErrQuotaExceeded for a server that does not fit.
+	QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) error
 	// ClaimServer atomically checks owner and quota and resets activity; false means already claimed.
 	ClaimServer(ctx context.Context, name, userID string) (bool, error)
 	UserInAllowlist(ctx context.Context, name, userID string) (bool, error)
@@ -359,8 +361,8 @@ type Repo interface {
 	CancelRetire(ctx context.Context, name string, mayCancelDelete bool) error
 	// UserByMCUUID returns ErrNotFound for missing, disabled or deleted accounts.
 	UserByMCUUID(ctx context.Context, mcUUID string) (userID string, err error)
-	// RecordJoin clears inactivity warnings but preserves revoked wake entries.
-	RecordJoin(ctx context.Context, name, mcUUID string) error
+	// RecordJoin clears inactivity warnings, preserves revoked wake entries and keeps the stored name for an empty playerName.
+	RecordJoin(ctx context.Context, name, mcUUID, playerName string) error
 	MyServers(ctx context.Context, userID string) ([]MyServerView, error)
 	// ServerOwners omits deleted servers and uses empty OwnerID for unclaimed ones.
 	ServerOwners(ctx context.Context) (map[string]ServerOwnership, error)
@@ -382,13 +384,15 @@ type Repo interface {
 	// SetServerProtected, when it turns protection on, withdraws a pending removal and makes actorID the author of other admins' schedules.
 	SetServerProtected(ctx context.Context, name string, protected bool, actorID string) (withdrawn bool, err error)
 	ServerCollaborators(ctx context.Context, name string) ([]CollaboratorRecord, error)
-	// CollaboratorCandidates finds active accounts other than platform Owners, the server's owner and its collaborators by part of the username or the whole email.
+	// CollaboratorCandidates finds active accounts other than platform Owners, the server's owner and its collaborators by part of the username or in-game name, or the whole email.
 	CollaboratorCandidates(ctx context.Context, server, query string, limit int) ([]CollaboratorCandidate, error)
 	UserCollaboratorRole(ctx context.Context, name, userID string) (string, error)
 	UserCollaboratorRoles(ctx context.Context, userID string) (map[string]string, error)
 	HasAnyCollaboratorAccess(ctx context.Context, userID string) (bool, error)
 	// UpsertServerCollaborator returns ErrConflict when ownerID no longer owns the server.
 	UpsertServerCollaborator(ctx context.Context, name, ownerID, userID, role, grantedBy string) (*CollaboratorRecord, error)
+	// ChangeCollaboratorRole is UpsertServerCollaborator for a present collaborator, with ErrCollaboratorChanged unless the role is from or already role.
+	ChangeCollaboratorRole(ctx context.Context, name, ownerID, userID, from, role, grantedBy string) (*CollaboratorRecord, error)
 	DeleteServerCollaborator(ctx context.Context, name, userID string) error
 	LatestBackup(ctx context.Context, serverName string) (*BackupRecord, error)
 	// HoldBackup keeps retention from removing the backup before until; ErrNotFound means it is already gone.
@@ -524,7 +528,7 @@ type Repo interface {
 	// UserByEmail is case-insensitive and resolves only verified addresses on live accounts, regardless of role.
 	UserByEmail(ctx context.Context, email string) (*StaffUser, error)
 	UpsertOwner(ctx context.Context, id, username, email string) error
-	AdminExists(ctx context.Context) (bool, error)
+	SignInConfigured(ctx context.Context) (bool, error)
 	// CreateSession returns ErrNotFound when the account is closed or disabled, or no longer holds s.Checked.
 	CreateSession(ctx context.Context, s NewSession) error
 	// SessionUser requires an unrevoked, unexpired session on a live account.
@@ -583,6 +587,8 @@ type Repo interface {
 	RevokeAllUserSessions(ctx context.Context, userID string) error
 
 	ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error)
+	// SavePlayerName stores the in-game name of a linked player and does nothing for an unlinked one.
+	SavePlayerName(ctx context.Context, mcUUID, name string) error
 	// UnlinkOwnAccount returns ErrLastLoginMethod for the only link when no other sign-in method would be left, and otherwise ends access like RevokeOtherUserSessions.
 	UnlinkOwnAccount(ctx context.Context, userID, mcUUID string, on SignInSupport, keep KeptAccess) (ended int, err error)
 	UnlinkAccount(ctx context.Context, userID, mcUUID string) error
@@ -608,16 +614,18 @@ type SettingChange struct {
 }
 
 type ListUsersOpts struct {
-	Query  string // substring match on username or email
+	Query  string // substring match on username, email, in-game name or Minecraft UUID
 	Role   string // exact role match ("admin" / "user"), or "" for all
 	Hidden string // "true" = disabled only, "false" = enabled only, "" = all
 	Limit  int    // page size; 0 → default 20
 	Offset int
 }
 
+// UserView.PlayerName is set by ListUsers and UserDetail only, and is empty until a linked player logs in to the game.
 type UserView struct {
 	ID            string    `json:"id"`
 	Username      string    `json:"username"`
+	PlayerName    string    `json:"player_name,omitempty"`
 	Email         string    `json:"email,omitempty"`
 	Role          string    `json:"role"`
 	Disabled      bool      `json:"disabled"`
@@ -635,10 +643,11 @@ type UserDetail struct {
 
 // AllowlistEntry retains revoked entries; Username is empty without a live linked account.
 type AllowlistEntry struct {
-	MCUUID   string    `json:"mc_uuid"`
-	Username string    `json:"username,omitempty"`
-	AddedAt  time.Time `json:"added_at"`
-	CanWake  bool      `json:"can_wake"`
+	MCUUID     string    `json:"mc_uuid"`
+	PlayerName string    `json:"player_name,omitempty"`
+	Username   string    `json:"username,omitempty"`
+	AddedAt    time.Time `json:"added_at"`
+	CanWake    bool      `json:"can_wake"`
 }
 
 // BlacklistEntry bars a game identity platform-wide; Username is empty when the source could not name it.
@@ -651,6 +660,7 @@ type BlacklistEntry struct {
 
 type LinkedAccount struct {
 	MCUUID     string    `json:"mc_uuid"`
+	PlayerName string    `json:"player_name,omitempty"`
 	AuthSource string    `json:"auth_source"`
 	VerifiedAt time.Time `json:"verified_at"`
 	// Confirmed links were proven with an in-game code; only they may approve operator sign-ins.

@@ -219,7 +219,7 @@ type API struct {
 	asyncMailSem     chan struct{}
 
 	recentJoinsMu sync.Mutex
-	recentJoins   map[string]time.Time
+	recentJoins   map[string]recentJoin
 }
 
 func (a *API) streamsClosing() <-chan struct{} {
@@ -888,17 +888,23 @@ func (c *cooldownLimiter) noteWindow(window time.Duration, now time.Time) {
 
 // allowed does not consume cooldown so capacity refusals can retry; nonpositive windows disable throttling.
 func (c *cooldownLimiter) allowed(name string, window time.Duration) bool {
+	return c.remaining(name, window) == 0
+}
+
+// remaining is how long name still has to wait; zero means it is allowed now.
+func (c *cooldownLimiter) remaining(name string, window time.Duration) time.Duration {
 	if window <= 0 {
-		return true
+		return 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	c.noteWindow(window, now)
-	if last, ok := c.last[name]; ok && now.Sub(last) < window {
-		return false
+	last, ok := c.last[name]
+	if !ok {
+		return 0
 	}
-	return true
+	return max(0, window-now.Sub(last))
 }
 
 // record is separate from allowed because wake writes are idempotent; the pair is not atomic.

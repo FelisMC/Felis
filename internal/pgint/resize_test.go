@@ -98,6 +98,25 @@ func TestResizeServerFollowsNewOwner(t *testing.T) {
 	}
 }
 
+func TestResizeServerOwnerWithoutQuota(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "rsnq")
+	name := "rsnq-" + suffix(t)
+	size := api.ResourceSpec{CPUMilli: 1000, MemoryMB: 1024, StorageMB: 2}
+	seedSized(t, name, u.ID, size)
+
+	grown := api.ResourceSpec{CPUMilli: 1000, MemoryMB: 2048, StorageMB: 2}
+	if _, err := repo.ResizeServer(ctx, name, grown, api.ResizePolicyStandard); !errors.Is(err, api.ErrResizeNoQuota) {
+		t.Fatalf("resize to %+v = %v, want ErrResizeNoQuota", grown, err)
+	}
+	if got := cachedSize(t, name); got != size {
+		t.Fatalf("cache after the refusal = %+v, want %+v", got, size)
+	}
+	if _, err := repo.ResizeServer(ctx, name, grown, api.ResizePolicyAdmin); err != nil {
+		t.Fatalf("raise by an administrator: %v", err)
+	}
+}
+
 func TestResizeServerWithoutOwner(t *testing.T) {
 	ctx := context.Background()
 	free := "rsfm-" + suffix(t)

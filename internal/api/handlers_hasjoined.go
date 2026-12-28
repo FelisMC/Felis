@@ -269,7 +269,8 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.recordRecentHasJoined(canonical.String())
+	a.recordRecentHasJoined(canonical.String(), prof.Name)
+	a.savePlayerName(r.Context(), canonical.String())
 	prof.ID = hex.EncodeToString(canonical[:])
 	if prof.Properties == nil {
 		prof.Properties = []json.RawMessage{} // encode an array instead of null
@@ -280,18 +281,24 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 const (
 	recentHasJoinedTTL = 65 * time.Minute // outlasts the longest login wait, during which bind codes are renewed
 	recentHasJoinedMax = 4096
+	savePlayerNameWait = time.Second
 )
 
-func (a *API) recordRecentHasJoined(mcUUID string) {
+type recentJoin struct {
+	at         time.Time
+	playerName string
+}
+
+func (a *API) recordRecentHasJoined(mcUUID, playerName string) {
 	now := a.now()
 	a.recentJoinsMu.Lock()
 	defer a.recentJoinsMu.Unlock()
 	if a.recentJoins == nil {
-		a.recentJoins = make(map[string]time.Time)
+		a.recentJoins = make(map[string]recentJoin)
 	}
 	if len(a.recentJoins) >= recentHasJoinedMax {
-		for k, at := range a.recentJoins {
-			if now.Sub(at) > recentHasJoinedTTL {
+		for k, join := range a.recentJoins {
+			if now.Sub(join.at) > recentHasJoinedTTL {
 				delete(a.recentJoins, k)
 			}
 		}
@@ -299,22 +306,40 @@ func (a *API) recordRecentHasJoined(mcUUID string) {
 			clear(a.recentJoins)
 		}
 	}
-	a.recentJoins[mcUUID] = now
+	a.recentJoins[mcUUID] = recentJoin{at: now, playerName: playerName}
 }
 
-func (a *API) hasRecentJoined(mcUUID string) bool {
+func (a *API) lastRecentJoin(mcUUID string) (recentJoin, bool) {
 	now := a.now()
 	a.recentJoinsMu.Lock()
 	defer a.recentJoinsMu.Unlock()
-	at, ok := a.recentJoins[mcUUID]
+	join, ok := a.recentJoins[mcUUID]
 	if !ok {
-		return false
+		return recentJoin{}, false
 	}
-	if now.Sub(at) > recentHasJoinedTTL {
+	if now.Sub(join.at) > recentHasJoinedTTL {
 		delete(a.recentJoins, mcUUID)
-		return false
+		return recentJoin{}, false
 	}
-	return true
+	return join, true
+}
+
+func (a *API) hasRecentJoined(mcUUID string) bool {
+	_, ok := a.lastRecentJoin(mcUUID)
+	return ok
+}
+
+// savePlayerName stores the in-game name of the player's recent login and only logs a failure, so that login and linking go on.
+func (a *API) savePlayerName(ctx context.Context, mcUUID string) {
+	join, ok := a.lastRecentJoin(mcUUID)
+	if !ok || join.playerName == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, savePlayerNameWait)
+	defer cancel()
+	if err := a.Repo.SavePlayerName(ctx, mcUUID, join.playerName); err != nil {
+		log.Printf("api: save the in-game name of %s: %v", mcUUID, err)
+	}
 }
 
 const maxHasJoinedParam = 64

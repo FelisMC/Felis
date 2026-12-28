@@ -113,12 +113,8 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 	if caps.MaxCPU.Valid && res.CPUMilli <= 0 {
 		return time.Time{}, ErrCPUQuotaRequired
 	}
-	fits, err := ownerQuotaFits(ctx, tx, userID, name, caps, res)
-	if err != nil {
+	if err := checkOwnerQuota(ctx, tx, userID, name, caps, oneServer(res)); err != nil {
 		return time.Time{}, err
-	}
-	if !fits {
-		return time.Time{}, ErrQuotaExceeded
 	}
 	var claimedAt time.Time
 	err = tx.QueryRowContext(ctx,

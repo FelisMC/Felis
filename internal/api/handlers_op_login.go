@@ -67,7 +67,7 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(req.Email)
 	if !looksLikeEmail(email) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_email", "a valid email is required"))
 		return
 	}
 	// Check the unauthenticated mail budget before resolving the address so every address receives the same 429.

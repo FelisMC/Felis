@@ -9,15 +9,15 @@ import (
 // quotaExcess lists each cap that used plus incoming would pass; storage is compared in MB.
 func quotaExcess(c quotaCaps, used, incoming QuotaUsage) []QuotaExcess {
 	var out []QuotaExcess
-	check := func(resource string, limit sql.NullInt64, scale int64, after int) {
-		if limit.Valid && int64(after) > limit.Int64*scale {
-			out = append(out, QuotaExcess{Resource: resource, Limit: limit.Int64 * scale, After: int64(after)})
+	check := func(resource string, limit sql.NullInt64, scale int64, before, added int) {
+		if after := int64(before + added); limit.Valid && after > limit.Int64*scale {
+			out = append(out, QuotaExcess{Resource: resource, Limit: limit.Int64 * scale, Used: int64(before), After: after})
 		}
 	}
-	check("servers", c.MaxServers, 1, used.Servers+incoming.Servers)
-	check("cpu_milli", c.MaxCPU, 1, used.CPUMilli+incoming.CPUMilli)
-	check("memory_mb", c.MaxMem, 1, used.MemoryMB+incoming.MemoryMB)
-	check("storage_mb", c.MaxStor, 1024, used.StorageMB+incoming.StorageMB)
+	check("servers", c.MaxServers, 1, used.Servers, incoming.Servers)
+	check("cpu_milli", c.MaxCPU, 1, used.CPUMilli, incoming.CPUMilli)
+	check("memory_mb", c.MaxMem, 1, used.MemoryMB, incoming.MemoryMB)
+	check("storage_mb", c.MaxStor, 1024, used.StorageMB, incoming.StorageMB)
 	return out
 }
 
@@ -58,7 +58,8 @@ func assignState(ctx context.Context, q rowQuerier, name, userID string, res Res
 	}
 	over := quotaExcess(caps, used, oneServer(res))
 	if caps.MaxCPU.Valid && res.CPUMilli <= 0 && int64(used.CPUMilli) <= caps.MaxCPU.Int64 {
-		over = append(over, QuotaExcess{Resource: "cpu_milli", Limit: caps.MaxCPU.Int64, After: int64(used.CPUMilli), Unlimited: true})
+		milli := int64(used.CPUMilli)
+		over = append(over, QuotaExcess{Resource: "cpu_milli", Limit: caps.MaxCPU.Int64, Used: milli, After: milli, Unlimited: true})
 	}
 	return owner, over, nil
 }

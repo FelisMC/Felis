@@ -70,8 +70,8 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if !a.limiter().allowed(name, policy.cooldown(a.WakeCooldown)) {
-		writeError(w, r, newError(http.StatusTooManyRequests, "cooldown", "wake is cooling down, retry shortly"))
+	if wait := a.limiter().remaining(name, policy.cooldown(a.WakeCooldown)); wait > 0 {
+		writeError(w, r, newError(http.StatusTooManyRequests, "cooldown", "wake is cooling down, retry shortly").retryAfter(wait))
 		return
 	}
 	if !a.requireRunningCap(w, r, info, policy.MaxRunningServers) {
@@ -239,13 +239,8 @@ func (a *API) handleClaim(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	ok, err := a.Repo.QuotaCheck(r.Context(), p.UserID, "", res)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !ok {
-		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "server quota exhausted"))
+	if err := a.Repo.QuotaCheck(r.Context(), p.UserID, "", res); err != nil {
+		writeError(w, r, claimRefusal(err))
 		return
 	}
 
@@ -256,11 +251,7 @@ func (a *API) handleClaim(w http.ResponseWriter, r *http.Request) {
 	claimed, err := a.Repo.ClaimServer(r.Context(), name, p.UserID)
 	if err != nil {
 		// A concurrent claim that spent the last slot surfaces here: ClaimServer re-checks quota under the per-user lock.
-		if errors.Is(err, ErrQuotaExceeded) {
-			writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "server quota exhausted"))
-			return
-		}
-		writeLookupError(w, r, err)
+		writeLookupError(w, r, claimRefusal(err))
 		return
 	}
 	if !claimed {
@@ -388,7 +379,7 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	me := map[string]any{
 		"user_id":           p.UserID,
 		"username":          u.Username,
 		"email":             p.Email,
@@ -398,7 +389,11 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		"email_verified":    u.EmailVerified,
 		"passkey_available": a.Passkey != nil,
 		"mail_available":    a.mailer(r.Context()) != nil,
-	})
+	}
+	if adminURL := a.adminURL(); adminURL != "" && staffRole(p.Role) && !hostIsAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) {
+		me["admin_url"] = adminURL
+	}
+	writeJSON(w, http.StatusOK, me)
 }
 
 func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
@@ -1399,11 +1394,15 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 	}
 	if errors.Is(err, ErrQuotaExceeded) {
 		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded",
-			"this change would exceed the server owner's resource quota"))
+			"this change would exceed the server owner's resource quota").exceeding(err))
 		return false
 	}
 	if errors.Is(err, ErrResizeAdminOnly) {
 		writeError(w, r, newError(http.StatusForbidden, "resize_admin_only", "%v", ErrResizeAdminOnly))
+		return false
+	}
+	if errors.Is(err, ErrResizeNoQuota) {
+		writeError(w, r, newError(http.StatusForbidden, "resize_no_quota", "%v", ErrResizeNoQuota))
 		return false
 	}
 	if err != nil {

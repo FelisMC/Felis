@@ -25,6 +25,7 @@ type platformFeaturesView struct {
 	Mode               string `json:"mode"`
 	LobbyAvailable     bool   `json:"lobbyAvailable"`
 	UseLobby           bool   `json:"useLobby"`
+	LobbyEntry         bool   `json:"lobbyEntry"`
 	LobbyEULAAccepted  bool   `json:"lobbyEulaAccepted"`
 	RequireAccountLink bool   `json:"requireAccountLink"`
 	CustomImages       bool   `json:"customImages"`
@@ -132,6 +133,7 @@ func (a *API) readFeaturesView(ctx context.Context) (platformFeaturesView, platf
 		Mode:               caps.Mode,
 		LobbyAvailable:     caps.LobbyInstalled(),
 		UseLobby:           caps.LobbyEnabled(),
+		LobbyEntry:         ep.leadsToLobby(),
 		LobbyEULAAccepted:  eulaAccepted,
 		RequireAccountLink: caps.RequireAccountLink,
 		CustomImages:       caps.CustomImages,
@@ -224,13 +226,14 @@ func (a *API) requireCustomImages(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// requireSubmissionsAllowed lets administrators submit even while member submissions are off.
 func (a *API) requireSubmissionsAllowed(w http.ResponseWriter, r *http.Request) bool {
 	f, _, err := a.readStoredFeatures(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return false
 	}
-	if !f.CustomImages || !f.AllowSubmissions {
+	if !f.CustomImages || (!f.AllowSubmissions && !principalFromContext(r.Context()).IsAdmin()) {
 		writeError(w, r, errFeatureDisabled)
 		return false
 	}

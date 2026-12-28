@@ -280,7 +280,7 @@ func (k *K8sJobStatus) SettleRestoreChain(ctx context.Context, job, state, reaso
 			metav1.SetMetaDataAnnotation(&j.ObjectMeta, maintenance.AnnotationThenRestoreReason, reason)
 		}
 		if _, uploading := j.Labels[maintenance.LabelArchivePending]; !uploading {
-			j.Spec.TTLSecondsAfterFinished = new(maintenance.TTLAfter(&j, time.Now(), 10*time.Minute))
+			j.Spec.TTLSecondsAfterFinished = new(maintenance.TTLAfter(&j, time.Now(), maintenance.JobHistory))
 		}
 		return k.c.Patch(ctx, &j, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})

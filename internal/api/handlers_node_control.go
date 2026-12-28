@@ -172,7 +172,7 @@ func nodeTaskTarget(t nodecontrol.Task) string {
 // AuditRestoredTask records a finished restore in the audit log it put in place, unless that log already names the task.
 func AuditRestoredTask(ctx context.Context, repo Repo, t nodecontrol.Task) error {
 	action := nodeTaskAuditAction(t.Request.Action)
-	known, err := repo.ListAudit(ctx, AuditQuery{Action: action, Keyword: t.ID, Limit: 1})
+	known, err := repo.ListAudit(ctx, AuditQuery{Actions: []string{action}, Keyword: t.ID, Limit: 1})
 	if err != nil || len(known) > 0 {
 		return err
 	}

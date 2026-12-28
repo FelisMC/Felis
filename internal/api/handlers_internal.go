@@ -106,7 +106,8 @@ func (a *API) handleJoinEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.RecordJoin(r.Context(), name, mcUUID); err != nil {
+	login, _ := a.lastRecentJoin(mcUUID)
+	if err := a.Repo.RecordJoin(r.Context(), name, mcUUID, login.playerName); err != nil {
 		writeLookupError(w, r, err)
 		return
 	}
@@ -233,6 +234,14 @@ var errWorldReclaiming = newError(http.StatusConflict, "world_reclaiming",
 var errClaimOverQuota = newError(http.StatusForbidden, "quota_exceeded",
 	"the server does not fit in the account's quota of servers, CPU, memory or storage")
 
+// claimRefusal answers a claim over quota with the caps it would pass and keeps other errors.
+func claimRefusal(err error) error {
+	if errors.Is(err, ErrQuotaExceeded) {
+		return errClaimOverQuota.exceeding(err)
+	}
+	return err
+}
+
 var errStandingUnconfirmed = newError(http.StatusForbidden, "link_unconfirmed",
 	"this Minecraft identity was linked to a staff account without an in-game code; confirm it with /link first")
 
@@ -283,13 +292,8 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	ok, err := a.Repo.QuotaCheck(r.Context(), userID, "", res)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !ok {
-		writeError(w, r, errClaimOverQuota)
+	if err := a.Repo.QuotaCheck(r.Context(), userID, "", res); err != nil {
+		writeError(w, r, claimRefusal(err))
 		return
 	}
 
@@ -300,11 +304,7 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 	claimed, err := a.Repo.ClaimServer(r.Context(), name, userID)
 	if err != nil {
 		// The atomic claim repeats the quota gate so concurrent requests cannot exceed the tenant's allowance.
-		if errors.Is(err, ErrQuotaExceeded) {
-			writeError(w, r, errClaimOverQuota)
-			return
-		}
-		writeLookupError(w, r, err)
+		writeLookupError(w, r, claimRefusal(err))
 		return
 	}
 	if !claimed {
@@ -335,12 +335,11 @@ func (a *API) handleInternalMenuStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	mode, err := a.effectiveMode(r.Context())
+	claimable, err := a.openToClaim(r.Context(), rec)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	claimable := mode == ModeCommunity && rec != nil && rec.OwnerID == "" && !rec.Protected && !rec.leaving()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":          name,
 		"phase":         info.Phase,
@@ -436,14 +435,45 @@ func (a *API) authorizeWakeByUUID(ctx context.Context, mcUUID string, info *Serv
 	case s.unconfirmed:
 		return uuidStanding{}, errStandingUnconfirmed
 	default:
-		return uuidStanding{}, errForbidden
+		return uuidStanding{}, a.wakeRefusal(ctx, info, rec)
 	}
+}
+
+var (
+	errWakeUnclaimed = newError(http.StatusForbidden, "wake_unclaimed", "the server has no owner yet; a player starts it by claiming it")
+	errWakeNotListed = newError(http.StatusForbidden, "wake_not_listed", "the player is not on the server's wake list")
+	errWakeStaffOnly = newError(http.StatusForbidden, "wake_staff_only", "only administrators and the server's collaborators may start it")
+	errWakeOwnerOnly = newError(http.StatusForbidden, "wake_owner_only", "only the server's owner, its collaborators and administrators may start it")
+)
+
+// wakeRefusal tells a player whose join does not start the server who can start it.
+func (a *API) wakeRefusal(ctx context.Context, info *ServerInfo, rec *ServerRecord) error {
+	open, err := a.openToClaim(ctx, rec)
+	switch {
+	case err != nil:
+		return err
+	case open:
+		return errWakeUnclaimed
+	case info.AutostartPolicy == string(v1alpha1.AutostartAllowlist):
+		return errWakeNotListed
+	case rec == nil || rec.OwnerID == "":
+		return errWakeStaffOnly
+	default:
+		return errWakeOwnerOnly
+	}
+}
+
+func (a *API) openToClaim(ctx context.Context, rec *ServerRecord) (bool, error) {
+	if rec == nil || rec.OwnerID != "" || rec.Protected || rec.leaving() {
+		return false, nil
+	}
+	mode, err := a.effectiveMode(ctx)
+	return mode == ModeCommunity, err
 }
 
 // startingOrRunning reports a server someone already started that has not given up, so joining only waits for it.
 func startingOrRunning(info *ServerInfo) bool {
-	return info.DesiredState == string(v1alpha1.DesiredRunning) && info.Phase != string(v1alpha1.PhaseFailed) &&
-		!info.StartGaveUp && !info.CrashStopped
+	return info.DesiredState == string(v1alpha1.DesiredRunning) && !info.StartGaveUp && !info.CrashStopped
 }
 
 // uuidStanding has an empty user ID for unlinked UUIDs and for unconfirmed staff links.

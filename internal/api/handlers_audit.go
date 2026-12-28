@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -11,6 +12,7 @@ const (
 	defaultAuditListLimit = 50
 	maxAuditListLimit     = 200
 	maxAuditExcludes      = 20
+	maxAuditActions       = 300
 )
 
 type auditPageView struct {
@@ -46,7 +48,7 @@ func (a *API) handleListAudit(w http.ResponseWriter, r *http.Request) {
 func parseAuditQuery(v url.Values) (AuditQuery, error) {
 	q := AuditQuery{
 		Actor:   v.Get("actor"),
-		Action:  v.Get("action"),
+		Actions: slices.DeleteFunc(slices.Clone(v["action"]), func(action string) bool { return action == "" }),
 		Server:  v.Get("server"),
 		Keyword: v.Get("q"),
 		Exclude: v["exclude_action"],
@@ -54,6 +56,9 @@ func parseAuditQuery(v url.Values) (AuditQuery, error) {
 	}
 	if len(q.Exclude) > maxAuditExcludes {
 		return q, newError(http.StatusBadRequest, "bad_request", "exclude_action can be given at most %d times", maxAuditExcludes)
+	}
+	if len(q.Actions) > maxAuditActions {
+		return q, newError(http.StatusBadRequest, "bad_request", "action can be given at most %d times", maxAuditActions)
 	}
 	var err error
 	if q.Since, err = auditTimeParam(v, "since"); err != nil {

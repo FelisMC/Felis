@@ -674,7 +674,7 @@ func fileEditError(err error) error {
 			"the file operation ended before it finished; reload the folder and retry")
 	case errors.Is(err, context.DeadlineExceeded):
 		return newError(http.StatusGatewayTimeout, "files_timeout",
-			"the file operation did not finish in time; retry shortly")
+			"the file operation did not finish in time; it may still be running; check the result before retrying")
 	}
 	return err
 }

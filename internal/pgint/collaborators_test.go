@@ -249,6 +249,39 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	}
 }
 
+func TestRoleChangeNeedsAPresentCollaborator(t *testing.T) {
+	ctx := context.Background()
+	owner, friend := newUser(t, "user", "role-owner"), newUser(t, "user", "role-friend")
+	name := "role-" + suffix(t)
+	seedOwnedServer(t, name, owner.ID, false)
+	change := func(from, to string) error {
+		_, err := repo.ChangeCollaboratorRole(ctx, name, owner.ID, friend.ID, from, to, owner.ID)
+		return err
+	}
+	requireRole := func(want string) {
+		t.Helper()
+		if role, err := repo.UserCollaboratorRole(ctx, name, friend.ID); err != nil || role != want {
+			t.Fatalf("collaborator role = %q, %v; want %q", role, err, want)
+		}
+	}
+
+	if _, err := repo.UpsertServerCollaborator(ctx, name, owner.ID, friend.ID, api.CollabRoleManager, owner.ID); err != nil {
+		t.Fatalf("UpsertServerCollaborator: %v", err)
+	}
+	if err := change(api.CollabRoleManager, api.CollabRoleOperator); err != nil {
+		t.Fatalf("change of the shown role: %v", err)
+	}
+	requireRole(api.CollabRoleOperator)
+
+	if err := repo.DeleteServerCollaborator(ctx, name, friend.ID); err != nil {
+		t.Fatalf("DeleteServerCollaborator: %v", err)
+	}
+	if err := change(api.CollabRoleOperator, api.CollabRoleManager); !errors.Is(err, api.ErrCollaboratorChanged) {
+		t.Fatalf("role change after the removal = %v, want ErrCollaboratorChanged", err)
+	}
+	requireRole("")
+}
+
 func TestCollaboratorOfTheFormerOwnerIsRefusedAfterAHandover(t *testing.T) {
 	ctx := context.Background()
 	from, to, friend := newUser(t, "user", "hand-from"), newUser(t, "user", "hand-to"), newUser(t, "user", "hand-friend")

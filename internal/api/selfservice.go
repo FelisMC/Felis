@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strings"
@@ -219,6 +220,41 @@ type serverQuotaView struct {
 	QuotaState
 	CanCreate bool   `json:"canCreate"`
 	Reason    string `json:"reason,omitempty"`
+	// SuggestedMemoryMB is the default memory of a new server; exact free memory is reported to admins only.
+	SuggestedMemoryMB int64 `json:"suggestedMemoryMb,omitempty"`
+}
+
+// suggestedMemoryMB rounds free memory down to 512 MB steps between 1 and 4 GB.
+func suggestedMemoryMB(freeBytes int64) int64 {
+	return min(4096, max(1024, freeBytes>>20/512*512))
+}
+
+// suggestServerMemory reads the node that would take the next self-created server and returns zero when its free memory is unknown.
+func (a *API) suggestServerMemory(ctx context.Context) int64 {
+	if a.FreeMemory == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var target string
+	if a.Distribution != nil {
+		node, err := a.Distribution.FailoverTarget(ctx)
+		if err != nil {
+			return 0
+		}
+		target = node
+	}
+	nodes, err := a.FreeMemory(ctx)
+	if err != nil {
+		log.Printf("server-quota: reading the nodes' free memory: %v", err)
+		return 0
+	}
+	for _, n := range nodes {
+		if target == "" || n.Node == target {
+			return suggestedMemoryMB(n.Bytes)
+		}
+	}
+	return 0
 }
 
 func (a *API) handleMyServerQuota(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +284,7 @@ func (a *API) handleMyServerQuota(w http.ResponseWriter, r *http.Request) {
 		view.Reason = "quota_full"
 	default:
 		view.CanCreate = true
+		view.SuggestedMemoryMB = a.suggestServerMemory(r.Context())
 	}
 	writeJSON(w, http.StatusOK, view)
 }
@@ -273,7 +310,7 @@ func (a *API) seedSelfOwnedServer(ctx context.Context, name, subdomain, userID s
 	case errors.Is(err, ErrCPUQuotaRequired):
 		err = newError(http.StatusBadRequest, "cpu_limit_required", "%v", ErrCPUQuotaRequired)
 	case errors.Is(err, ErrQuotaExceeded):
-		err = newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota")
+		err = newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota").exceeding(err)
 	}
 	return seededAt, err
 }

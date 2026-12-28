@@ -8,6 +8,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type StartupStatus struct {
@@ -76,6 +77,11 @@ func startupStatus(ms *v1alpha1.MinecraftServer, pods []corev1.Pod) *StartupStat
 	}
 	if c := meta.FindStatusCondition(ms.Status.Conditions, v1alpha1.ConditionReady); c != nil {
 		s.Reason, s.Message = c.Reason, c.Message
+		// The pod of a lost node reports only symptoms.
+		if c.Status == metav1.ConditionFalse && c.Reason == "NodeUnavailable" {
+			s.Stage = "failed"
+			return s
+		}
 	}
 	p := latestActivePod(pods)
 	if p == nil {

@@ -101,7 +101,7 @@ func serverIsRunning(info ServerInfo) bool {
 		info.DesiredState == string(v1alpha1.DesiredRunning)
 }
 
-func serverAcceptsConsole(info ServerInfo) bool {
+func serverHasProcess(info ServerInfo) bool {
 	if info.DesiredState != string(v1alpha1.DesiredRunning) {
 		return false
 	}
