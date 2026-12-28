@@ -227,7 +227,7 @@ func domainInPod(sub, root string, yes bool, stdout, stderr io.Writer) int {
 	}
 	_, admin := naming.MovedConsoleHosts(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname, root)
 	fmt.Fprintf(stdout, "felis domain set: the admin console moves to %s. felis-api restarts once the change is saved, "+
-		"which can end this command early; run sudo felis domain check when it is back.\n", consoleURL(cfg.Auth, admin))
+		"which can end this command early; run sudo felis domain check a minute later.\n", consoleURL(cfg.Auth, admin))
 	return runInPod("felis domain set", nodecontrol.Request{Action: nodecontrol.ActionDomainSet, ConfirmMaintenance: true,
 		Params: map[string]string{"domain": root}}, stdout, stderr)
 }
@@ -307,8 +307,10 @@ func writeDomainChecks(out io.Writer, checks []domainCheck) (failed, warned int)
 	return failed, warned
 }
 
+const namesPending = "felis-api updates it within a minute of its restart; if this stays, run sudo felis converge"
+
 func namesDetail(n domainNames) string {
-	return fmt.Sprintf("root %s, panel %s, admin %s", n.root, n.panel, n.admin)
+	return fmt.Sprintf("root %s, panel %s, admin %s", cmp.Or(n.root, "(none)"), cmp.Or(n.panel, "(none)"), cmp.Or(n.admin, "(none)"))
 }
 
 func recordDomainMatch(want domainNames, surface string, got domainNames, add addCheck) {
@@ -379,7 +381,7 @@ func (h domainHost) checkLoginGate(ctx context.Context, minecraftNS string, want
 			env[e.Name] = e.Value
 		}
 		if env[envRootDomain] != want.root || env[envPanelHostname] != want.panel {
-			add(checkFail, "login gate", "the MinecraftServer env has %s=%q, %s=%q", envRootDomain, env[envRootDomain], envPanelHostname, env[envPanelHostname])
+			add(checkFail, "login gate", "it has %s=%q, %s=%q: %s", envRootDomain, env[envRootDomain], envPanelHostname, env[envPanelHostname], namesPending)
 			return
 		}
 		switch envOK, ready, err := h.loginPodState(ctx, minecraftNS, want); {

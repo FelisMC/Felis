@@ -190,7 +190,7 @@ func checkVelocityLink(ctx context.Context, cl client.Client, ns string, want do
 	}
 	got := domainNames{root: cm.Data[envRootDomain], panel: cm.Data[envPanelHostname], admin: cm.Data[envAdminHostname]}
 	if got != want {
-		add(checkFail, "proxy", "it has %s: felis-api hands it the new names once it has restarted", namesDetail(got))
+		add(checkFail, "proxy", "it has %s: %s", namesDetail(got), namesPending)
 		return
 	}
 	if cm.Annotations[annotationRestartPending] != "" {
