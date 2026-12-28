@@ -1,38 +1,69 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/software.utils";
 import type { ServerSoftware } from "@/lib/types";
 import { choiceOf } from "./config.utils";
 
-/** useSoftwareDraft holds the picked software or image, and starts over when the server's own changes. */
-export function useSoftwareDraft(serverName: string, currentImage: string, currentSoftware?: ServerSoftware) {
-  const softwareKey = currentSoftware ? JSON.stringify(choiceOf(currentSoftware)) : "";
-  const [source, setSource] = useState<"software" | "image">(currentSoftware ? "software" : "image");
-  const [changingSoftware, setChangingSoftware] = useState(false);
-  const [software, setSoftware] = useState<SoftwareChoice>(choiceOf(currentSoftware));
-  const [softwareConfirmed, setSoftwareConfirmed] = useState(false);
-  const [imageConfirmed, setImageConfirmed] = useState(false);
-  const [eula, setEula] = useState(false);
-  const [jarFile, setJarFile] = useState<File | null>(null);
+type SoftwareSource = "software" | "image";
 
-  const resetSoftware = useCallback(() => {
-    setSource(softwareKey ? "software" : "image");
-    setChangingSoftware(false);
-    setSoftware(softwareKey ? (JSON.parse(softwareKey) as SoftwareChoice) : EMPTY_SOFTWARE);
-    setSoftwareConfirmed(false);
-    setImageConfirmed(false);
-    setEula(false);
-    setJarFile(null);
-  }, [softwareKey]);
-  useEffect(() => resetSoftware(), [resetSoftware, serverName, currentImage]);
+interface SoftwareDraft {
+  name: string;
+  /** The server's own choice as JSON; empty for a server image. */
+  own: string;
+  source: SoftwareSource;
+  changing: boolean;
+  software: SoftwareChoice;
+  softwareConfirmed: boolean;
+  imageConfirmed: boolean;
+  eula: boolean;
+  jarFile: File | null;
+}
+
+const sourceOf = (own: string): SoftwareSource => (own ? "software" : "image");
+
+function untouched(name: string, own: string): SoftwareDraft {
+  return {
+    name,
+    own,
+    source: sourceOf(own),
+    changing: false,
+    software: own ? (JSON.parse(own) as SoftwareChoice) : EMPTY_SOFTWARE,
+    softwareConfirmed: false,
+    imageConfirmed: false,
+    eula: false,
+    jarFile: null,
+  };
+}
+
+/** useSoftwareDraft holds the picked software or image; a pick outlives a change of the server's own, which then needs confirming again. */
+export function useSoftwareDraft(serverName: string, currentImage: string, currentSoftware?: ServerSoftware) {
+  const own = currentSoftware ? JSON.stringify(choiceOf(currentSoftware)) : "";
+  const [draft, setDraft] = useState(() => untouched(serverName, own));
+
+  useEffect(() => {
+    setDraft((previous) => {
+      const picking = previous.changing || previous.source !== sourceOf(previous.own);
+      if (previous.name !== serverName || !picking) return untouched(serverName, own);
+      return { ...previous, own, changing: previous.source === "software", softwareConfirmed: false, imageConfirmed: false };
+    });
+  }, [serverName, own, currentImage]);
+
+  const change = (next: Partial<SoftwareDraft>) => setDraft((previous) => ({ ...previous, ...next }));
 
   return {
-    source, setSource,
-    changingSoftware, setChangingSoftware,
-    software, setSoftware,
-    softwareConfirmed, setSoftwareConfirmed,
-    imageConfirmed, setImageConfirmed,
-    eula, setEula,
-    jarFile, setJarFile,
-    resetSoftware,
+    source: draft.source,
+    setSource: (source: SoftwareSource) => change({ source }),
+    changingSoftware: draft.changing,
+    setChangingSoftware: (changing: boolean) => change({ changing }),
+    software: draft.software,
+    setSoftware: (software: SoftwareChoice) => change({ software }),
+    softwareConfirmed: draft.softwareConfirmed,
+    setSoftwareConfirmed: (softwareConfirmed: boolean) => change({ softwareConfirmed }),
+    imageConfirmed: draft.imageConfirmed,
+    setImageConfirmed: (imageConfirmed: boolean) => change({ imageConfirmed }),
+    eula: draft.eula,
+    setEula: (eula: boolean) => change({ eula }),
+    jarFile: draft.jarFile,
+    setJarFile: (jarFile: File | null) => change({ jarFile }),
+    resetSoftware: () => setDraft((previous) => untouched(previous.name, previous.own)),
   };
 }

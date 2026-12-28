@@ -14,6 +14,7 @@ import type {
   ServerSoftware,
   ServerStartupSettings,
 } from "@/lib/types";
+import { restartLabels } from "./restart.utils";
 
 /** cpuValid accepts cores down to a thousandth ("2", "1.5"), millicores ("500m") or empty for no limit. */
 function cpuValid(cpu: string): boolean {
@@ -34,12 +35,9 @@ export function idleLabel(t: TFunction,seconds: number): string {
   return t("idle_stop_seconds", { count: seconds });
 }
 
-export function policyOptions(
-  t: (key: string) => string,
-  teamMode = false,
-): { value: AutostartPolicy; label: string }[] {
+export function policyOptions(t: (key: string) => string): { value: AutostartPolicy; label: string }[] {
   return [
-    { value: "ownerOnly", label: t(teamMode ? "create_server_policy_manual" : "create_server_policy_owner") },
+    { value: "ownerOnly", label: t("create_server_policy_owner") },
     { value: "public", label: t("create_server_policy_public") },
     { value: "allowlist", label: t("create_server_policy_allowlist") },
   ];
@@ -141,6 +139,20 @@ export function evaluateTagDraft(formTags: string[], tagDraft: string, tagsKey: 
   return { pendingTag, nextTags, tagError, tagsChanged };
 }
 
+/** What keeps the form from being saved, in the order the fields appear. */
+const SETTINGS_BLOCKERS = [
+  "edit_blocker_tags",
+  "edit_server_software_incomplete",
+  "edit_blocker_software_confirm",
+  "create_blocker_eula",
+  "create_blocker_image",
+  "edit_blocker_image_confirm",
+  "create_blocker_resources",
+  "edit_blocker_running",
+  "edit_blocker_ports",
+] as const;
+export type SettingsBlocker = (typeof SETTINGS_BLOCKERS)[number];
+
 export function evaluateServerFormState(input: {
   form: EditServerForm;
   systemService: boolean;
@@ -224,6 +236,7 @@ export function evaluateServerFormState(input: {
     recoveryChanged ||
     startTimeoutChanged ||
     input.tagsChanged ||
+    input.tagError !== null ||
     displayName !== input.currentDisplayName ||
     input.form.autostartPolicy !== input.currentPolicy ||
     imageChanged ||
@@ -235,21 +248,26 @@ export function evaluateServerFormState(input: {
     input.form.idleStop !== input.currentIdleStop ||
     input.form.idleAction !== input.currentIdleAction;
 
-  const canSubmit =
-    hasChanges &&
-    cpuOk &&
-    input.tagError === null &&
-    (!memoryChanged || memoryOk) &&
-    (!storageChanged || storageOk) &&
-    (!maxCrashChanged || maxCrash !== null) &&
-    (!startTimeoutChanged || startTimeout !== null) &&
-    (!input.extraPortsChanged || input.extraPortsOk) &&
-    !input.submitting &&
-    (!imageChanged || (imageReady(input.form.image) && input.imageConfirmed)) &&
-    (!jarUpload || softwareReady(input.software)) &&
-    !softwareIncomplete &&
-    (!softwareMoves || input.softwareConfirmed) &&
-    (!softwareChanged || !!input.currentSoftware || input.eula);
+  const blockers: Record<SettingsBlocker, boolean> = {
+    edit_blocker_tags: input.tagError !== null,
+    edit_server_software_incomplete: softwareIncomplete || (!!jarUpload && !softwareReady(input.software)),
+    edit_blocker_software_confirm: softwareMoves && !input.softwareConfirmed,
+    create_blocker_eula: softwareChanged && !input.currentSoftware && !input.eula,
+    create_blocker_image: imageChanged && !imageReady(input.form.image),
+    edit_blocker_image_confirm: imageChanged && !input.imageConfirmed,
+    create_blocker_resources: !cpuOk || (memoryChanged && !memoryOk) || (storageChanged && !storageOk),
+    edit_blocker_running: (maxCrashChanged && maxCrash === null) || (startTimeoutChanged && startTimeout === null),
+    edit_blocker_ports: input.extraPortsChanged && !input.extraPortsOk,
+  };
+  const blocker = SETTINGS_BLOCKERS.find((key) => blockers[key]) ?? null;
+  const restarts = restartLabels({
+    software: softwareChanged || !!jarUpload,
+    image: imageChanged,
+    memory: memoryChanged,
+    cpu: cpu !== input.currentCpu,
+    idleAction: input.form.idleAction !== input.currentIdleAction,
+    startupChanges: input.startupChanges,
+  });
 
   return {
     displayName,
@@ -273,7 +291,9 @@ export function evaluateServerFormState(input: {
     startTimeoutChanged,
     notifyChanges,
     hasChanges,
-    canSubmit,
+    restarts,
+    blocker,
+    canSubmit: hasChanges && blocker === null && !input.submitting,
   };
 }
 
@@ -368,14 +388,12 @@ export function applyCommaTagDraft(
   currentTags: string[],
   value: string,
 ): { nextTags?: string[]; nextDraft: string } {
-  if (!value.includes(",")) {
-    return { nextDraft: value };
-  }
-  const parts = value.split(",");
+  const parts = value.split(/[,，]/);
+  if (parts.length === 1) return { nextDraft: value };
   const finished = parts.slice(0, -1).map((part) => part.trim()).filter((part) => part !== "");
   const merged = mergeTags(currentTags, finished);
   if (finished.some((part) => tagIssue(part) !== null) || merged.length > MAX_SERVER_TAGS) {
-    return { nextDraft: value.replaceAll(",", " ") };
+    return { nextDraft: value.replace(/[,，]/g, " ") };
   }
   return { nextTags: merged, nextDraft: parts[parts.length - 1] };
 }

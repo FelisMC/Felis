@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { rebaseForm, rebaseStored, type EditServerForm } from "./config.utils";
+import { adoptTags } from "./conflict.utils";
 
 /** useServerForm holds the edited fields; polled values replace only the ones left untouched. */
 export function useServerForm(serverName: string, current: EditServerForm) {
@@ -27,5 +28,9 @@ export function useServerForm(serverName: string, current: EditServerForm) {
     },
     discardForm: () => setState({ name: serverName, stored: current, form: current }),
     commitForm: (saved: EditServerForm) => setState((previous) => ({ ...previous, stored: saved })),
+    rebaseTags: (tags: string[]) =>
+      setState((previous) =>
+        previous.name === serverName ? { ...previous, ...adoptTags(previous.form, previous.stored, tags) } : previous,
+      ),
   };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, humanizeError } from "@/lib/api";
-import { sameValue } from "@/lib/rebase";
+import { rebase, sameValue } from "@/lib/rebase";
 import type { ServerExtraPort, ServerExtraPortRequest, ServerSettingsBase, ServerStartupSettings } from "@/lib/types";
 import { extraPortsValid, STARTUP_KEYS, type ExtraPortDraft } from "./config.utils";
 
@@ -82,7 +82,6 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
       ? { extraPorts: JSON.parse(currentPorts.original) as ServerExtraPortRequest[] }
       : {}),
   };
-  const launchChanged = ["java_flags", "args", "env"].some((key) => key in startupChanges);
 
   async function loadStartup() {
     if (startupBusy.current) return;
@@ -132,6 +131,19 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
     if (currentStartup) void loadStartup();
   }
 
+  /** rebaseDrafts makes the values stored now the ones the edits started from and keeps the edits. */
+  function rebaseDrafts(latestPorts: ServerExtraPortRequest[], latestStartup: ServerStartupSettings | null) {
+    const original = JSON.stringify(latestPorts);
+    setPorts((previous) => {
+      if (previous?.name !== serverName) return previous;
+      return { ...previous, original, draft: portsEdited(previous) ? previous.draft : portDraftOf(original) };
+    });
+    setStartup((previous) => {
+      if (previous?.name !== serverName || !latestStartup) return previous;
+      return { ...previous, original: latestStartup, draft: rebase(previous.draft, previous.original, latestStartup) };
+    });
+  }
+
   return {
     portsId,
     currentPorts,
@@ -147,10 +159,10 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
     startupError,
     startupChanges,
     settingsBase,
-    launchChanged,
     loadStartup,
     setStartupField,
     discardDrafts,
     commitDrafts,
+    rebaseDrafts,
   };
 }

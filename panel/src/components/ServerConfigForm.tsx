@@ -10,6 +10,7 @@ import { useTier } from "@/lib/tier";
 import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { quantityGiB } from "@/components/gib.utils";
+import { useToast } from "@/components/Toaster";
 import {
   applyCommaTagDraft,
   buildServerPatchPayload,
@@ -24,6 +25,8 @@ import {
 } from "./server-config/config.utils";
 import { GeneralAndSoftwareSection } from "./server-config/GeneralAndSoftwareSection";
 import { NetworkAndStartupSection } from "./server-config/NetworkAndStartupSection";
+import type { ResourceRoom } from "./server-config/resourceRoom.utils";
+import { restartHint, savedText } from "./server-config/restart.utils";
 import { RuntimeSettingsSection } from "./server-config/RuntimeSettingsSection";
 import { ServerConfigFooter } from "./server-config/ServerConfigFooter";
 import { InDialog } from "./server-config/SettingsLayout";
@@ -98,6 +101,9 @@ export function ServerConfigForm({
   onDirtyChange,
   network,
   resourcesHint,
+  room = null,
+  usedDisk,
+  notifyHint,
 }: ServerConfigProps & {
   inDialog?: boolean;
   /** onDone closes the dialog after a save or a cancel. */
@@ -107,11 +113,17 @@ export function ServerConfigForm({
   /** network adds rows the page manages itself to the network section. */
   network?: ReactNode;
   resourcesHint?: string;
+  /** How far memory, storage and CPU can be raised; null while unknown. */
+  room?: ResourceRoom | null;
+  /** The measured size of the world files in bytes. */
+  usedDisk?: number;
+  notifyHint?: ReactNode;
 }) {
   const currentIdleStop = String(currentIdleStopSeconds);
   const currentMaxCrash = String(currentMaxCrashRestarts);
   const currentStartTimeout = startTimeoutText(currentStartTimeoutSeconds);
   const { t } = useTranslation("servers");
+  const toast = useToast();
   const { features } = useFeatures();
   const teamMode = features.mode === "team";
   const canEditImage = mode === "admin" && features.customImages;
@@ -135,7 +147,7 @@ export function ServerConfigForm({
   const tagsKey = JSON.stringify(currentTags);
   const [tagDraft, setTagDraft] = useState("");
   useEffect(() => setTagDraft(""), [serverName]);
-  const { form, stored, setField, discardForm, commitForm } = useServerForm(serverName, {
+  const { form, stored, setField, discardForm, commitForm, rebaseTags } = useServerForm(serverName, {
     displayName: currentDisplayName,
     tags: currentTags,
     autostartPolicy: currentPolicy,
@@ -255,10 +267,24 @@ export function ServerConfigForm({
       jarPath: software.jar.trim(),
       admin,
       payload,
+      guard: {
+        base: { ...drafts.settingsBase, tags: stored.tags },
+        edited: {
+          ...drafts.startupChanges,
+          ...(drafts.extraPortsChanged ? { extraPorts: drafts.extraPorts } : {}),
+          ...(tagsChanged ? { tags: nextTags } : {}),
+        },
+        readStartup: drafts.currentStartup !== null,
+        onLatest: (tags, extraPorts, startup) => {
+          rebaseTags(tags);
+          drafts.rebaseDrafts(extraPorts, startup);
+        },
+      },
       onCommitted: () => {
         commitForm({ ...form, tags: nextTags });
         drafts.commitDrafts();
         resetSoftware();
+        toast.success(savedText(serverName, currentPhase, state.restarts, t));
       },
       onDone,
       onUpdated,
@@ -282,10 +308,10 @@ export function ServerConfigForm({
           form={form}
           onSetField={set}
           tagDraft={tagDraft}
-          onChangeTagDraft={(value) => {
-            const applied = applyCommaTagDraft(form.tags, value);
-            if (applied.nextTags) set("tags", applied.nextTags);
-            setTagDraft(applied.nextDraft);
+          onChangeTagDraft={(value, composing) => {
+            const applied = composing ? null : applyCommaTagDraft(form.tags, value);
+            if (applied?.nextTags) set("tags", applied.nextTags);
+            setTagDraft(applied?.nextDraft ?? value);
           }}
           onAddPendingTag={() => {
             if (pendingTag === "" || tagError !== null) return;
@@ -331,7 +357,7 @@ export function ServerConfigForm({
           storageChanged={state.storageChanged}
           storageOk={state.storageOk}
           cpuOk={state.cpuOk}
-          policies={policyOptions(t, teamMode)}
+          policies={policyOptions(t)}
           idleOn={form.idleStop !== "0"}
           currentIdleStop={currentIdleStop}
           playerCountUnknown={playerCountUnknown}
@@ -339,6 +365,9 @@ export function ServerConfigForm({
           maxCrash={state.maxCrash}
           startTimeoutOk={!state.startTimeoutChanged || state.startTimeout !== null}
           resourcesHint={resourcesHint}
+          room={room}
+          usedDisk={usedDisk}
+          notifyHint={notifyHint}
         />
 
         <NetworkAndStartupSection
@@ -366,20 +395,11 @@ export function ServerConfigForm({
 
         <ServerConfigFooter
           inDialog={inDialog}
-          appliesAtRestart={
-            drafts.launchChanged ||
-            state.memoryChanged ||
-            state.cpu !== storedCpu ||
-            state.softwareChanged ||
-            !!state.jarUpload ||
-            state.imageChanged ||
-            form.idleAction !== currentIdleAction
-          }
-          restartHint={t(serverName === SystemSpace.Login ? "edit_login_applies_at_once" : "edit_startup_restart_hint")}
-          currentPhase={currentPhase}
+          restartHint={restartHint(serverName, currentPhase, state.restarts, t)}
           uploaded={uploaded}
           jarUploadSize={state.jarUpload?.size ?? null}
           error={error}
+          blocker={state.blocker}
           canSubmit={state.canSubmit}
           submitting={submitting}
           hasChanges={state.hasChanges}

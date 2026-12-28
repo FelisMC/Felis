@@ -108,7 +108,7 @@ export function GeneralAndSoftwareSection({
   form: EditServerForm;
   onSetField: <K extends keyof EditServerForm>(key: K, value: EditServerForm[K]) => void;
   tagDraft: string;
-  onChangeTagDraft: (value: string) => void;
+  onChangeTagDraft: (value: string, composing: boolean) => void;
   onAddPendingTag: () => void;
   pendingTag: string;
   tagError: string | null;
@@ -269,7 +269,8 @@ export function GeneralAndSoftwareSection({
                   placeholder={t("edit_server_tags_placeholder")}
                   value={tagDraft}
                   autoComplete="off"
-                  onChange={(e) => onChangeTagDraft(e.target.value)}
+                  onChange={(e) => onChangeTagDraft(e.target.value, (e.nativeEvent as InputEvent).isComposing)}
+                  onCompositionEnd={(e) => onChangeTagDraft(e.currentTarget.value, false)}
                   onKeyDown={(e) => {
                     if (e.key !== "Enter") return;
                     e.preventDefault();

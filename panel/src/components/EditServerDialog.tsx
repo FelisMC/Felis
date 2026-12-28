@@ -45,7 +45,7 @@ export function EditServerDialog({ trigger, ...props }: ServerConfigProps & { tr
             />
           )}
         </DialogTrigger>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("edit_server_title")}</DialogTitle>
             <DialogDescription>

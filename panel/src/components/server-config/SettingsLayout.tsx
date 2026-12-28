@@ -55,7 +55,7 @@ export function StartupArgumentList({ label, hint, values, max, onChange }: {
 export const InDialog = createContext(false);
 
 /** SettingsSection groups related parameters under a title; inside a dialog it drops the card. */
-export function SettingsSection({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function SettingsSection({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   const inDialog = useContext(InDialog);
   const titleId = useId();
   const header = (

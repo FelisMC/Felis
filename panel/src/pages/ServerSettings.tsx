@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ForwardingDialog } from "@/components/ForwardingDialog";
 import { DangerZone, IdleRemovalNotice, RetireNotice } from "@/components/Retirement";
@@ -5,16 +6,54 @@ import { ServerAccessCard } from "@/components/ServerAccessCard";
 import { ServerConfigForm } from "@/components/ServerConfigForm";
 import { forwardingLabelKey } from "@/components/server-config/config.utils";
 import { SettingRow, SettingsSection } from "@/components/server-config/SettingsLayout";
+import { useResourceRoom } from "@/components/server-config/useResourceRoom";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { api } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
 import { isSystemServer } from "@/lib/capabilities";
 import { AccessRoles } from "@/lib/domain";
+import { useAsync } from "@/lib/hooks";
 import { canCancelRetire, canDeleteServer, canReleaseServer } from "@/lib/ownership";
+import { limitsInForce, measuredDisk } from "@/lib/resourceUsage";
 import { useTier } from "@/lib/tier";
-import type { AutostartPolicy } from "@/lib/types";
+import type { AutostartPolicy, FleetServer } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
+
+/** receivesNotices follows the mail's own rule: the server's owner, or the platform owners while it has none. */
+function receivesNotices(server: FleetServer | undefined, isOwner: boolean): boolean {
+  if (!server || server.ownerUnknown) return false;
+  return server.owned || (isOwner && !server.owner);
+}
+
+/** NotifyStatus says why the notifications of this server cannot arrive now. */
+function NotifyStatus({ name, ownsAsPlayer }: { name: string; ownsAsPlayer: boolean }) {
+  const { t } = useTranslation("servers");
+  const { identity, isAdmin, isOwner } = useTier();
+  const unavailable = identity?.mail_available === false;
+  const unverified = !unavailable && identity?.email_verified === false;
+  const lookup = isAdmin && unverified;
+  const fleet = useAsync(() => (lookup ? api.fleet() : Promise.resolve(null)), [lookup]);
+  const recipient = ownsAsPlayer || receivesNotices(fleet.data?.find((s) => s.name === name), isOwner);
+  if (!unavailable && !(unverified && recipient)) return null;
+  return (
+    <span className="mt-1 block text-amber-700 dark:text-amber-300">
+      {t(unavailable ? "edit_server_notify_unavailable" : "edit_server_notify_unverified")}{" "}
+      {!unavailable && <Link to="/account" className="font-medium text-primary hover:underline">{t("edit_server_notify_verify")}</Link>}
+    </span>
+  );
+}
+
+function resourceLimitedBy(manages: boolean, ownsWithQuota: boolean): "host" | "quota" | null {
+  if (manages) return "host";
+  return ownsWithQuota ? "quota" : null;
+}
+
+function resourcesHintKey(managesForOwner: boolean, withoutQuota: boolean): string | null {
+  if (managesForOwner) return "settings_resources_manager_hint";
+  return withoutQuota ? "settings_resources_no_quota" : null;
+}
 
 /** ServerSettings edits a server's parameters in place, with the danger zone below them. */
 export function ServerSettings() {
@@ -28,6 +67,9 @@ export function ServerSettings() {
   const forwarding = isOwner && !system;
   const showAccessCard = !system && (isOwner || (isAdmin && !data.protected));
   const releaseLocked = !teamMode && !!data.protected && !isOwner && accessRole === AccessRoles.Owner;
+  const ownsAsPlayer = !isAdmin && !system && accessRole === AccessRoles.Owner;
+  const { room, withoutQuota } = useResourceRoom(data, resourceLimitedBy(isAdmin && canManage, ownsAsPlayer && !teamMode));
+  const resourcesHint = resourcesHintKey(!isAdmin && accessRole === AccessRoles.Manager, withoutQuota);
 
   if (!editable && !forwarding && !showAccessCard) {
     return <EmptyState title={t("settings_none_title")} hint={t("settings_none_hint")} />;
@@ -45,6 +87,10 @@ export function ServerSettings() {
 
   return (
     <div className="flex flex-col gap-6">
+      {editable && limitsInForce(data).pending && (
+        <Callout tone="warning" role="status">{t("settings_limits_pending")}</Callout>
+      )}
+
       {editable ? (
         <ServerConfigForm
           serverName={name}
@@ -72,7 +118,10 @@ export function ServerSettings() {
           currentExtraPortsPending={data.extraPortsPending}
           onUpdated={reload}
           network={forwardingRow}
-          resourcesHint={!isAdmin && accessRole === AccessRoles.Manager ? t("settings_resources_manager_hint") : undefined}
+          resourcesHint={resourcesHint ? t(resourcesHint) : undefined}
+          room={room}
+          usedDisk={measuredDisk(data.disk)?.usedBytes}
+          notifyHint={<NotifyStatus name={name} ownsAsPlayer={ownsAsPlayer} />}
         />
       ) : forwardingRow && (
         <SettingsSection title={t("settings_network_title")}>{forwardingRow}</SettingsSection>
@@ -85,6 +134,10 @@ export function ServerSettings() {
           isOwner={isOwner}
           onProtectionChanged={reload}
         />
+      )}
+
+      {ownsAsPlayer && !isOwner && (
+        <Callout>{t(data.protected ? "collaborators_ask_owner" : "collaborators_ask_admin")}</Callout>
       )}
 
       {canManage && data.retiring && (

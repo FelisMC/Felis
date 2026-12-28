@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { GiBInput } from "@/components/GiBInput";
@@ -10,7 +11,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { parseGiB } from "@/components/gib.utils";
+import { formatBytes } from "@/lib/format";
+import { cpuLimitMilli } from "@/lib/resourceUsage";
 import type { AutostartPolicy, IdleAction } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import {
   DEFAULT_IDLE_STOP,
   IDLE_OPTIONS,
@@ -20,7 +25,28 @@ import {
   idleLabel,
   type EditServerForm,
 } from "./config.utils";
+import { roomLine, type ResourceRoom } from "./resourceRoom.utils";
 import { SettingRow, SettingsSection } from "./SettingsLayout";
+
+function inMebibytes(gib: string): number | null {
+  const value = parseGiB(gib);
+  return value === null ? null : value * 1024;
+}
+
+function LimitHint({ id, error, hint, line }: {
+  id: string;
+  error: string | null;
+  hint: string;
+  line: ReturnType<typeof roomLine>;
+}) {
+  if (error) return <span id={id} className="text-destructive">{error}</span>;
+  return (
+    <span id={id}>
+      {hint}
+      {line && <span className={cn("mt-1 block", line.tone)}>{line.text}</span>}
+    </span>
+  );
+}
 
 export function RuntimeSettingsSection({
   systemService,
@@ -39,6 +65,9 @@ export function RuntimeSettingsSection({
   maxCrash,
   startTimeoutOk,
   resourcesHint,
+  room,
+  usedDisk,
+  notifyHint,
 }: {
   systemService: boolean;
   form: EditServerForm;
@@ -56,6 +85,10 @@ export function RuntimeSettingsSection({
   maxCrash: number | null;
   startTimeoutOk: boolean;
   resourcesHint?: string;
+  room: ResourceRoom | null;
+  /** The measured size of the world files in bytes. */
+  usedDisk?: number;
+  notifyHint?: ReactNode;
 }) {
   const { t } = useTranslation("servers");
 
@@ -66,9 +99,12 @@ export function RuntimeSettingsSection({
           label={t("create_server_memory")}
           htmlFor="edit-server-memory"
           hint={
-            <span id="edit-server-memory-hint" className={memoryChanged && !memoryOk ? "text-destructive" : undefined}>
-              {memoryChanged && !memoryOk ? t("create_server_memory_invalid") : t("create_server_memory_hint")}
-            </span>
+            <LimitHint
+              id="edit-server-memory-hint"
+              error={memoryChanged && !memoryOk ? t("create_server_memory_invalid") : null}
+              hint={t("create_server_memory_hint")}
+              line={roomLine(room, "memory", inMebibytes(form.memory), t)}
+            />
           }
         >
           <GiBInput
@@ -83,9 +119,16 @@ export function RuntimeSettingsSection({
           label={t("create_server_storage")}
           htmlFor="edit-server-storage"
           hint={
-            <span id="edit-server-storage-hint" className={storageChanged && !storageOk ? "text-destructive" : undefined}>
-              {storageChanged && !storageOk ? t("create_server_storage_invalid") : t("edit_server_storage_hint")}
-            </span>
+            <LimitHint
+              id="edit-server-storage-hint"
+              error={storageChanged && !storageOk ? t("create_server_storage_invalid") : null}
+              hint={
+                usedDisk
+                  ? t("edit_server_storage_hint_used", { used: formatBytes(usedDisk) })
+                  : t("edit_server_storage_hint")
+              }
+              line={roomLine(room, "storage", inMebibytes(form.storage), t)}
+            />
           }
         >
           <GiBInput
@@ -99,7 +142,14 @@ export function RuntimeSettingsSection({
         <SettingRow
           label={t("edit_server_cpu")}
           htmlFor="es-cpu"
-          hint={cpuOk ? t("settings_cpu_hint") : <span id="es-cpu-error" className="text-destructive">{t("edit_server_cpu_invalid")}</span>}
+          hint={
+            <LimitHint
+              id="es-cpu-hint"
+              error={cpuOk ? null : t("edit_server_cpu_invalid")}
+              hint={t("settings_cpu_hint")}
+              line={roomLine(room, "cpu", cpuLimitMilli(form.cpu.trim()), t)}
+            />
+          }
         >
           <Input
             id="es-cpu"
@@ -107,14 +157,28 @@ export function RuntimeSettingsSection({
             value={form.cpu}
             onChange={(e) => onSetField("cpu", e.target.value)}
             aria-invalid={!cpuOk}
-            aria-describedby={cpuOk ? undefined : "es-cpu-error"}
+            aria-describedby="es-cpu-hint"
           />
         </SettingRow>
       </SettingsSection>
 
       {!systemService && (
         <SettingsSection title={t("settings_section_running")}>
-          <SettingRow label={t("create_server_policy")} hint={t("settings_policy_hint")} htmlFor="edit-server-policy">
+          <SettingRow
+            label={t("create_server_policy")}
+            htmlFor="edit-server-policy"
+            hint={
+              <>
+                {t("settings_policy_hint")}
+                {form.autostartPolicy === "ownerOnly" && idleOn && (
+                  <span className="mt-1 block">{t("settings_policy_owner_idle_hint")}</span>
+                )}
+                {form.autostartPolicy === "allowlist" && (
+                  <span className="mt-1 block">{t("create_server_policy_hint_allowlist")}</span>
+                )}
+              </>
+            }
+          >
             <Select value={form.autostartPolicy} onValueChange={(v) => onSetField("autostartPolicy", v as AutostartPolicy)}>
               <SelectTrigger id="edit-server-policy">
                 <SelectValue />
@@ -264,7 +328,7 @@ export function RuntimeSettingsSection({
       )}
 
       {!systemService && (
-        <SettingsSection title={t("edit_server_notify")} description={t("edit_server_notify_hint")}>
+        <SettingsSection title={t("edit_server_notify")} description={<>{t("edit_server_notify_hint")}{notifyHint}</>}>
           {NOTIFY_KEYS.map((k) => (
             <SettingRow
               key={k}

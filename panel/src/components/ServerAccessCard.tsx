@@ -1,6 +1,8 @@
 import { useState } from "react";
+import type { TFunction } from "i18next";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { accountLabel } from "@/components/assign.utils";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { RoleBadge } from "@/components/RoleBadge";
 import { SettingRow, SettingsSection } from "@/components/server-config/SettingsLayout";
@@ -10,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api, humanizeError } from "@/lib/api";
+import { useCapabilities } from "@/lib/features";
 import { useAsync, useSearchDebounce, type ActionMessage } from "@/lib/hooks";
 import type { CollaboratorCandidate, CollaboratorRole, ServerCollaborator } from "@/lib/types";
 
@@ -22,8 +25,9 @@ interface ServerAccessCardProps {
 
 type MessageScope = "protection" | "collaborators";
 
-function candidateLabel(c: CollaboratorCandidate): string {
-  return c.email ? `${c.username} (${c.email})` : c.username;
+function candidateLabel(c: CollaboratorCandidate, t: TFunction): string {
+  const name = accountLabel(c, t);
+  return c.email ? `${name} · ${c.email}` : name;
 }
 
 /** Manages protected-server status (Owner) and per-server collaborators (Owner/Admin). */
@@ -34,6 +38,7 @@ export function ServerAccessCard({
   onProtectionChanged,
 }: ServerAccessCardProps) {
   const { t } = useTranslation("servers");
+  const { isCommunityMode } = useCapabilities();
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   useSearchDebounce(search.trim(), debounced, setDebounced);
@@ -85,7 +90,7 @@ export function ServerAccessCard({
       setSelectedUserId("");
       setSearch("");
       setDebounced("");
-      setMessage({ scope: "collaborators", kind: "success", text: t("collaborator_saved", { name: picked.username }) });
+      setMessage({ scope: "collaborators", kind: "success", text: t("collaborator_saved", { name: accountLabel(picked, t) }) });
       query.reload();
     } catch (e) {
       setMessage({ scope: "collaborators", kind: "error", text: humanizeError(e) });
@@ -99,13 +104,13 @@ export function ServerAccessCard({
     setBusyKey(c.user_id);
     setMessage(null);
     try {
-      await api.setServerCollaborator(serverName, c.user_id, role);
-      setMessage({ scope: "collaborators", kind: "success", text: t("collaborator_saved", { name: c.username }) });
-      query.reload();
+      await api.setServerCollaborator(serverName, c.user_id, role, c.role);
+      setMessage({ scope: "collaborators", kind: "success", text: t("collaborator_saved", { name: accountLabel(c, t) }) });
     } catch (e) {
       setMessage({ scope: "collaborators", kind: "error", text: humanizeError(e) });
     } finally {
       setBusyKey(null);
+      query.reload();
     }
   }
 
@@ -115,12 +120,12 @@ export function ServerAccessCard({
     setMessage(null);
     try {
       await api.removeServerCollaborator(serverName, c.user_id);
-      setMessage({ scope: "collaborators", kind: "success", text: t("collaborator_removed", { name: c.username }) });
-      query.reload();
+      setMessage({ scope: "collaborators", kind: "success", text: t("collaborator_removed", { name: accountLabel(c, t) }) });
     } catch (e) {
       setMessage({ scope: "collaborators", kind: "error", text: humanizeError(e) });
     } finally {
       setBusyKey(null);
+      query.reload();
     }
   }
 
@@ -147,7 +152,7 @@ export function ServerAccessCard({
             <SelectContent>
               {available.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
-                  {candidateLabel(c)}
+                  {candidateLabel(c, t)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -185,6 +190,7 @@ export function ServerAccessCard({
           <ul className="divide-y divide-border rounded-lg border border-border">
             {collaborators.map((c) => {
               const rowBusy = busyKey === c.user_id;
+              const name = accountLabel(c, t);
               return (
                 <li
                   key={c.user_id}
@@ -192,7 +198,7 @@ export function ServerAccessCard({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium text-foreground">{c.username}</span>
+                      <span className="truncate text-sm font-medium text-foreground">{name}</span>
                       <RoleBadge role={c.user_role} />
                     </div>
                     {c.email && (
@@ -207,7 +213,7 @@ export function ServerAccessCard({
                     >
                       <SelectTrigger
                         className="w-32"
-                        aria-label={t("collaborator_role_for", { name: c.username })}
+                        aria-label={t("collaborator_role_for", { name })}
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -222,7 +228,7 @@ export function ServerAccessCard({
                       variant="ghost"
                       disabled={busyKey !== null}
                       onClick={() => void handleRemove(c)}
-                      aria-label={t("collaborator_remove_aria", { name: c.username })}
+                      aria-label={t("collaborator_remove_aria", { name })}
                     >
                       {rowBusy ? <Loader2 className="animate-spin" /> : <Trash2 />}
                       <span className="sr-only sm:not-sr-only">{t("collaborator_remove")}</span>
@@ -263,6 +269,7 @@ export function ServerAccessCard({
         label={t("collaborators_section_title")}
         hint={<>
           <p>{t("collaborators_section_hint")}</p>
+          <p>{t(isCommunityMode ? "collaborator_account_hint_community" : "collaborator_account_hint_team")}</p>
           <p>{t("collaborator_role_operator_hint")}</p>
           <p>{t("collaborator_role_manager_hint")}</p>
         </>}
