@@ -534,6 +534,9 @@ print_plan() {
       else
         [ "$BACKUP" = 1 ] && [ "$RELEASE" = 1 ] && log "  after a final database bundle onto the felis-backups volume"
         log "  kept: the volume directories move to ${RETAIN_DIR}/ for copying files out by hand"
+        if [ "$WORKER" = 0 ] && [ -z "$SERVERS" ]; then
+          log "  a reinstall starts empty: accounts, servers and settings do not come back; to keep them for a reinstall, leave out --remove-k3s"
+        fi
       fi
       if [ -n "$foreign_game" ] && [ -n "$SERVERS" ] && cluster_purge; then
         log "  kept on the other controllers: the namespaces ${foreign_game} with their servers, which --purge leaves in place"
@@ -977,6 +980,7 @@ main() {
     log "rerunning the installer brings the install back with them: https://docs.felismc.com/en/operations/uninstall#reinstall"
   elif [ "$K3S_MODE" = remove ] && ! k3s_present && [ -d "$RETAIN_DIR" ]; then
     ok "Felis and k3s are removed; the volume directories stay in ${RETAIN_DIR}"
+    [ "$WORKER" = 1 ] || [ -n "$SERVERS" ] || log "a reinstall starts empty: accounts, servers and settings do not come back on their own"
   else
     ok "Felis is removed from this host"
   fi

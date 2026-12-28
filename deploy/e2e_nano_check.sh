@@ -94,7 +94,7 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: applica
 [ "$code" = 401 ] || fail "a link code without the service token answered ${code}"
 out="$(curl -fsS -X POST -H "Authorization: Bearer ${FELIS_SERVICE_TOKEN}" -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:8081/api/v1/internal/account/link/code)"
 [[ "$out" == *'"code":"'* ]] || fail "no link code: ${out}"
-[[ "$out" == *"\"panel_url\":\"https://console.${root}:8443\""* ]] || fail "the link reply does not name the panel with its port: ${out}"
+[[ "$out" == *"\"panel_url\":\"https://console.${root}:8443/login?tab=bind\""* ]] || fail "the link reply does not name the panel with its port: ${out}"
 pass "the proxy plugin's link call needs the service token and names the panel's port"
 
 out="$(docker compose exec -T -u 0 felis-nano felis nano setup)"

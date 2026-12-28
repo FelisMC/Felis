@@ -10,6 +10,8 @@ Controller:
 --version vX.Y.Z installs that release (default: the latest one); --dev installs the current build of main.
 --public-ip <IPv4|none> names the public address panel links use when no domain is set (default: read from the cloud provider's metadata when the host only has a private address).
 --no-swap leaves the host's swap as it is (default: create a swap file when the host has none, so idle servers can hibernate).
+To install through a proxy, write `sudo https_proxy=http://<proxy>:<port> bash` in any of these commands. k3s and the copy of the Java
+runtimes use it too and keep it until a later run names another one; `sudo https_proxy= bash` removes it.
 
 Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
@@ -29,6 +31,8 @@ Controller high availability (fresh installs; three or more controllers):
 EOF
 }
 
+# main holds the rest of the script without indentation, so a download that breaks off runs none of it.
+main() {
 case ":$PATH:" in
   *:/usr/local/bin:*) ;;
   *) export PATH="/usr/local/bin:$PATH" ;;
@@ -116,12 +120,99 @@ done
 
 log() { printf '[felis] %s\n' "$*"; }
 die() { printf '[felis] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# warn_both prints a warning in English ($1) and Chinese ($2).
+warn_both() {
+  log "警告：$2"
+  log "WARNING: $1"
+}
+
+# die_both stops with a message in English ($1) and Chinese ($2).
+die_both() {
+  printf '[felis] 错误：%s\n' "$2" >&2
+  die "$1"
+}
+
+# proxy_setting prints the proxy variable $1, spelled in small or in capital letters, and fails when this run has none.
+proxy_setting() {
+  local upper="${1^^}"
+  if [ -n "${!1+set}" ]; then
+    printf '%s\n' "${!1}"
+  elif [ -n "${!upper+set}" ]; then
+    printf '%s\n' "${!upper}"
+  else
+    return 1
+  fi
+}
+
+# shown_proxy prints the proxy $1 without its user name and password.
+shown_proxy() {
+  local scheme="" rest="${1#*://}"
+  [ "$rest" = "$1" ] || scheme="${1%%://*}://"
+  printf '%s\n' "${scheme}${rest##*@}"
+}
+
+is_loopback_proxy() {
+  local host='^([A-Za-z0-9]+://)?([^/]*@)?(localhost|127\.[0-9.]+|0\.0\.0\.0|\[::1?\])(:|/|$)'
+  [[ "$1" =~ $host ]]
+}
+
+# saved_proxy prints the proxy an earlier run gave to the k3s service on this host.
+saved_proxy() {
+  { cat /etc/systemd/system/k3s.service.env /etc/systemd/system/k3s-agent.service.env 2>/dev/null || true; } \
+    | sed -n "s/^\(containerd_\)\{0,1\}https_proxy=[\"']\{0,1\}\([^\"']*\).*/\2/Ip" | tail -n 1
+}
+
+# announce_proxy tells which proxy the installer, k3s and the copy of the Java runtimes download through.
+announce_proxy() {
+  local proxy="$PROXY" users_zh="k3s " users_en="k3s"
+  [ "$PROXY_GIVEN" = "true" ] || proxy="$(saved_proxy)"
+  [ "$PROXY_GIVEN" = "true" ] || [ -n "$proxy" ] || return 0
+  if [ "$MODE" = "controller" ] && ! is_loopback_proxy "$proxy"; then
+    users_zh="k3s 与 Java 运行环境的复制任务"
+    users_en="k3s and the copy of the Java runtimes"
+  fi
+  if [ "$PROXY_GIVEN" = "false" ]; then
+    log "本次运行未指定代理，安装器直接下载；${users_zh}继续使用先前设置的代理 $(shown_proxy "$proxy")。"
+    log "this run names no proxy, so the installer downloads directly; the proxy set earlier, $(shown_proxy "$proxy"), stays in use for ${users_en}."
+  elif [ -z "$proxy" ]; then
+    log "安装器直接下载；${users_zh}不再使用代理。"
+    log "downloading without a proxy; ${users_en} stop using one as well."
+  else
+    log "安装器通过代理 $(shown_proxy "$proxy") 下载；${users_zh}也使用该代理，直至后续运行指定其他代理。"
+    log "downloading through the proxy $(shown_proxy "$proxy"); it stays in use for ${users_en} until a later run names another one."
+  fi
+  if [ "$MODE" = "controller" ] && is_loopback_proxy "$proxy"; then
+    warn_both "Pods cannot reach a proxy on a loopback address, so the Java runtimes are copied without a proxy. To copy them through one, let the proxy listen on this host's network address and name that address, such as https_proxy=http://192.168.1.10:7890" \
+      "集群内的任务无法访问回环地址上的代理，因此复制 Java 运行环境时不使用代理。需要通过代理复制时，请让代理监听本机的网络地址，并在 https_proxy 中填写该地址，例如 https_proxy=http://192.168.1.10:7890"
+  fi
+}
+
 download() {
-  curl -fsSL --connect-timeout 20 --retry 5 --retry-connrefused "$@"
+  curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 5 --retry-connrefused "$@"
+}
+
+# download_large shows a progress bar when the installer runs in a terminal.
+download_large() {
+  [ -t 2 ] || { download "$@"; return; }
+  curl -fL --progress-bar --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 5 --retry-connrefused "$@"
+}
+
+# finish removes the work directory and says how to go on after a failure.
+finish() {
+  local status=$?
+  rm -rf "$WORK_DIR"
+  [ "$status" -ne 0 ] || return 0
+  {
+    printf '\n[felis] 安装没有完成。按上面的提示处理后，重新运行同一条命令即可继续。\n'
+    printf '[felis] 各项提示的处理方法：https://docs.felismc.com/operations/troubleshooting#installer-stops\n'
+    printf '[felis] The installation did not finish. Solve the problem shown above, then run the same command again.\n'
+    printf '[felis] What each message means: https://docs.felismc.com/en/operations/troubleshooting#installer-stops\n'
+  } >&2
 }
 
 WORK_DIR="$(mktemp -d)"
-trap 'rm -rf "$WORK_DIR"' EXIT
+trap finish EXIT
 
 if [ -n "$CHANNEL" ] && [ "$CHANNEL" != "dev" ] && ! is_valid_semver_tag "$CHANNEL"; then
   die "invalid FELIS_CHANNEL ${CHANNEL}; expected empty, 'dev', or semver tag vX.Y.Z"
@@ -134,6 +225,22 @@ case "$NO_SWAP" in
   true|false) ;;
   *) die "invalid FELIS_NO_SWAP ${NO_SWAP}; expected true or false" ;;
 esac
+
+for name in https_proxy http_proxy; do
+  value="$(proxy_setting "$name")" || continue
+  value="${value#*://}"
+  [[ "${value%/}" != *[\"\'\\/?#[:space:][:cntrl:]]* ]] \
+    || die_both "${name} is not a proxy address such as http://<address>:<port>; write special characters of a user name or password in percent-encoding, such as %23 for #" \
+      "${name} 的代理地址无效，应形如 http://<地址>:<端口>；用户名与密码中的特殊字符须使用百分号编码，例如 # 写作 %23"
+done
+[[ "$(proxy_setting no_proxy)" != *[\"\'\\[:cntrl:]]* ]] \
+  || die_both "no_proxy holds a quotation mark, a backslash or a control character" "no_proxy 含有引号、反斜杠或控制字符"
+# PROXY_GIVEN tells an https_proxy that is empty, which removes the proxy, from none at all.
+PROXY=""
+PROXY_GIVEN=false
+if PROXY="$(proxy_setting https_proxy)"; then
+  PROXY_GIVEN=true
+fi
 
 is_ipv4() {
   local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
@@ -232,6 +339,7 @@ phase() {
 printf '%s / %s\n' "网络较快时，单台主机的首次安装约需 3 分钟；网络较慢时需要更长时间。" \
   "With a fast connection, a first installation on a single host takes about 3 minutes; a slow connection takes longer."
 phase "检查主机与所需工具" "Checking this host and the required tools"
+announce_proxy
 
 if [ -z "$CHANNEL" ]; then
   log "looking up the latest release of ${FELIS_REPO}..."
@@ -322,27 +430,59 @@ game_port() {
   printf '%s\n' "${port:-25565}"
 }
 
-# explain_firewall prints what a firewall the installer does not manage must admit; blocked Pod ranges keep felis-api from becoming Ready.
-explain_firewall() {
-  local rule rules=("allow from 10.42.0.0/16" "allow from 10.43.0.0/16")
+# firewall_rules prints what the firewall of this host must admit, in the words of ufw; blocked Pod ranges keep felis-api from becoming Ready.
+firewall_rules() {
   if [ "$MODE" = "controller" ]; then
-    rules=("allow $(game_port)/tcp" "${rules[@]}")
-    [ "$(panel_access)" != "direct" ] || rules=("allow $(panel_port)/tcp" "${rules[@]}")
+    [ "$(panel_access)" != "direct" ] || printf 'allow %s/tcp\n' "$(panel_port)"
+    printf 'allow %s/tcp\n' "$(game_port)"
   fi
+  printf 'allow from 10.42.0.0/16\nallow from 10.43.0.0/16\n'
+}
+
+# ufw_missing prints the rules in $1 that ufw lacks; a wider rule or one for the Pod interface counts as well.
+ufw_missing() {
+  local status rule port admitted
+  status="$(LC_ALL=C ufw status verbose 2>/dev/null || true)"
+  ! grep -q '^Default: allow (incoming)' <<< "$status" || return 0
+  while read -r rule; do
+    port="${rule#allow }"
+    admitted="^${port%/tcp}(/tcp)? +ALLOW( IN)? +Anywhere"
+    [[ "$rule" != "allow from "* ]] || admitted="^Anywhere +ALLOW( IN)? +(${rule#allow from }|10\.0\.0\.0/8|Anywhere)|^Anywhere on cni0 +ALLOW"
+    grep -Eq "$admitted" <<< "$status" || printf '%s\n' "$rule"
+  done <<< "$1"
+}
+
+# warn_firewall names what a firewall the installer does not manage must still admit.
+warn_firewall() {
+  local rules
   case "$(host_firewall)" in
     ufw)
-      log "WARNING: ufw is active and the installer does not change it; run these commands so players, the panel and Felis itself can connect:"
-      for rule in "${rules[@]}"; do
-        log "  sudo ufw ${rule}"
-      done
+      rules="$(ufw_missing "$(firewall_rules)")"
+      [ -n "$rules" ] || return 0
+      warn_both "ufw is active and the installer does not change it; run these commands so players, the panel and Felis itself can connect:" \
+        "ufw 已启用，安装器不修改 ufw。请执行以下命令，使玩家、面板与 Felis 的组件能够连接："
+      sed 's/^/  sudo ufw /' <<< "$rules"
       ;;
     filtered)
-      log "WARNING: the iptables or nftables rules of this host reject connections they do not name, and the installer does not change them; add rules that:"
-      for rule in "${rules[@]}"; do
-        log "  ${rule}"
-      done
+      warn_both "the iptables or nftables rules of this host reject connections they do not name, and the installer does not change them; add rules that:" \
+        "本机的 iptables 或 nftables 规则拒绝未列明的连接，安装器不修改这些规则。请添加以下放行规则："
+      firewall_rules | sed 's/^/  /'
       ;;
   esac
+}
+
+# require_ufw_rules stops while ufw blocks the Pod range, because felis-api could not become Ready.
+require_ufw_rules() {
+  local commands
+  [ "$(host_firewall)" = "ufw" ] && [ -n "$(ufw_missing "allow from 10.42.0.0/16")" ] || return 0
+  commands="$(ufw_missing "$(firewall_rules)" | sed 's/^/  sudo ufw /')"
+  die_both "ufw is active and blocks the networks k3s uses, so Felis could not start. Nothing was changed. Run these commands, then run the install command again:
+${commands}" "ufw 已启用并拦截 k3s 使用的内部网段，Felis 无法启动。主机未作更改。请执行以下命令，再重新运行安装命令："
+}
+
+# explain_firewall tells which ports to open where the installer does not manage the firewall.
+explain_firewall() {
+  warn_firewall
   if [ "$MODE" = "worker" ]; then
     log "open 8472/udp on this worker to your controllers only and keep it closed to the internet."
     return 0
@@ -424,7 +564,7 @@ configure_firewalld_for_k3s() {
       allow_from "$peer" 8472/udp
     fi
   done
-  firewall-cmd --reload >/dev/null
+  firewall-cmd --reload >/dev/null || die "firewalld could not load its new rules; see the firewall-cmd error above"
   if [ "$MODE" = "controller" ]; then
     log "k3s API (6443/tcp) and VXLAN (8472/udp) remain closed publicly; run 'sudo felis node allow-peer <worker-ip>' before joining a remote worker."
   else
@@ -674,6 +814,18 @@ handle_node_token() {
         out_file="$2"
         shift 2
         ;;
+      --ttl=*)
+        ttl="${1#*=}"
+        shift
+        ;;
+      --out=*)
+        out_file="${1#*=}"
+        shift
+        ;;
+      -h|-help|--help)
+        printf 'Usage: felis node token [ttl] [--ttl dur] [--out file] | list | revoke <id>\n'
+        exit 0
+        ;;
       -*)
         printf 'felis node token: unknown option: %s\n' "$1" >&2
         exit 2
@@ -723,7 +875,12 @@ handle_node_token() {
   printf 'On the worker, pass the token by file or stdin (avoid --token in argv):\n' >&2
   printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token\n' >&2
   printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file -\n' >&2
-  [ -z "$out_file" ] || printf 'Once the worker has joined, delete the token file on both machines.\n' >&2
+  local rerun="${WORKER_INSTALL/ --worker/}"
+  rerun="${rerun%% --cli-sha256 *}"
+  printf 'Once the worker has joined, run the install command again on this controller:\n  %s\n' \
+    "${rerun:-the one it was installed with, including --dev or --version}" >&2
+  printf 'Then approve the worker in the panel under Platform settings -> Distributed -> Cluster nodes.\n' >&2
+  [ -z "$out_file" ] || printf 'Last, delete the token file on both machines.\n' >&2
 }
 
 ipv6_hextet_count() {
@@ -974,18 +1131,29 @@ recover_database() {
   printf 'The platform runs on %s again. Sign in and check the servers; all sessions were ended.\n' "$bundle"
 }
 
-case "${1:-}" in
-  ""|-h|--help|help)
-    cat <<'USAGE'
-felis — Felis control-plane CLI
+# explain_cluster_error names the usual reason after kubectl failed to reach the cluster.
+explain_cluster_error() {
+  systemctl is-active --quiet k3s \
+    || printf 'k3s is not running or still starting. See: sudo systemctl status k3s; start it with: sudo systemctl start k3s\n' >&2
+}
 
-Usage:
-  felis setup-link [-new-link]   Generate or regenerate one-time Web /setup link
-  felis status                   Show control-plane pods, services and cronjobs
-  felis logs [api|operator|postgres|velocity|artifacts|registry]
-                                 Tail control-plane logs (default: api)
-  felis mirror-build-tools [-only tool,...]
-                                 Copy the servers' Java runtimes into the platform registry now
+# require_api_running stops when no felis-api container runs; one that is not Ready still takes commands.
+require_api_running() {
+  local running
+  running="$($KUBECTL -n "$NS" get pods -l app.kubernetes.io/component=api \
+    -o 'jsonpath={.items[*].status.containerStatuses[?(@.name=="api")].state.running.startedAt}')" || { explain_cluster_error; exit 1; }
+  [ -z "$running" ] || return 0
+  cat >&2 <<'NOTICE'
+felis: the panel service (felis-api) is not running, so this command cannot run now.
+See which component is down with: sudo felis status
+Then read its log, such as: sudo felis logs api, or: sudo felis logs postgres
+Steps: https://docs.felismc.com/en/operations/troubleshooting#services-down
+NOTICE
+  exit 1
+}
+
+node_usage() {
+  cat <<'USAGE'
   felis node list                List cluster nodes
   felis node token [ttl] [--ttl dur] [--out file]
                                  Create a single-use worker join token (default: 10m, max: 1h)
@@ -1002,7 +1170,31 @@ Usage:
   felis node approve -name <node>
                                  Approve a joined worker for game servers
   felis node fence [-yes] -name <node>
-                                 Take an offline worker out of service and release its servers
+                                 Take an offline worker out of service; its user servers stay bound to it until Fail over in the panel
+USAGE
+}
+
+case "${1:-}" in
+  ""|-h|--help|help)
+    cat <<'USAGE'
+felis — Felis control-plane CLI
+
+Run every command with sudo.
+
+Usage:
+  felis setup-link [-new-link]   Generate or regenerate one-time Web /setup link
+  felis setup-link -proxy-settings
+                                 Show the settings for a Velocity proxy on another host
+  felis status                   Show control-plane pods, services, cronjobs and the state of each server
+  felis doctor                   Run every health check and show where to look next
+  felis logs [api|operator|postgres|velocity|artifacts|registry]
+                                 Tail control-plane logs (default: api); a game server's log is on its Console tab in the panel
+  felis update                   Check for a newer Felis version; changes nothing
+  felis mirror-build-tools [-only tool,...]
+                                 Copy the servers' Java runtimes into the platform registry now
+USAGE
+    node_usage
+    cat <<'USAGE'
   felis converge [-user-rcon]    Repair the player entry and fill defaults older servers lack
   felis domain check             Check every surface that carries the domain
   felis domain set [-yes] <root-domain>
@@ -1011,15 +1203,44 @@ Usage:
                                  Move a stopped server to another worker
   felis db recover [-yes] [<backup>]
                                  Replace a damaged platform database with a backup; without -yes, list the backups
-  felis break-glass              Open emergency break-glass console
+  felis db audit-export [-since date] [-until date]
+                                 Print the audit log as JSON Lines; redirect it to a file on the host
+  felis break-glass              Reset the Owner's sign-in when nobody can log in; also adds an Operator, halts or backs up a server
   felis version                  Show running Felis version
   felis <subcommand> [args...]   Run any felis subcommand inside deploy/felis-api
 USAGE
     exit 0
     ;;
+  node)
+    case "${2:-}" in
+      ""|-h|-help|--help|help)
+        printf 'Usage:\n'
+        node_usage
+        exit 0
+        ;;
+    esac
+    ;;
+esac
+
+if [ "$(id -u)" -ne 0 ] && [ ! -r /etc/rancher/k3s/k3s.yaml ] \
+  && [ "${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}" = /etc/rancher/k3s/k3s.yaml ]; then
+  printf 'felis: this command must run as root (try: sudo felis %s)\n' "$*" >&2
+  exit 1
+fi
+
+case "${1:-}" in
   status)
-    $KUBECTL get namespace "$NS" -o name >/dev/null || exit 1
-    exec $KUBECTL -n "$NS" get pods,svc,cronjobs
+    $KUBECTL get namespace "$NS" -o name >/dev/null || { explain_cluster_error; exit 1; }
+    $KUBECTL -n "$NS" get pods,svc,cronjobs
+    printf '\n'
+    $KUBECTL get minecraftservers -A \
+      -o custom-columns=SERVER:.metadata.name,WANTED:.spec.desiredState,STATE:.status.phase,PLAYERS:.status.players.online || true
+    cat <<'NOTICE'
+
+Every pod should be Running with all its containers ready, such as 1/1 or 3/3. Completed pods are finished one-off tasks and are normal.
+To check everything and see where to look next: sudo felis doctor
+NOTICE
+    exit 0
     ;;
   mirror-build-tools)
     shift
@@ -1090,6 +1311,9 @@ USAGE
         ;;
       *)
         printf 'felis logs: unknown component %s (api, operator, postgres, velocity, artifacts or registry)\n' "$target" >&2
+        if [[ "$target" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+          printf 'For the log of a game server, open its Console tab in the panel, or run: sudo k3s kubectl -n minecraft logs %s-0 --tail=200\n' "$target" >&2
+        fi
         exit 2
         ;;
     esac
@@ -1114,6 +1338,8 @@ USAGE
     esac
     ;;
 esac
+
+require_api_running
 
 case "${1:-}" in
   break-glass|setup-link)
@@ -1245,12 +1471,64 @@ run_k3s_script() {
   return 1
 }
 
+# direct_addresses lists what k3s reaches without the proxy: private networks, this host, the cluster's nodes, the --peer hosts and the controller this host joins.
+direct_addresses() {
+  {
+    printf '%s\n' 127.0.0.0/8 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16 "${HA_PEERS[@]+"${HA_PEERS[@]}"}"
+    { ip -o addr show scope global 2>/dev/null || true; } | awk '{ split($4, a, "/"); print a[1] }'
+    /usr/local/bin/k3s kubectl --request-timeout=10s get nodes \
+      -o jsonpath='{range .items[*]}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2>/dev/null || true
+    { cat /etc/rancher/k3s/config.yaml.d/*.yaml 2>/dev/null || true; } | sed -n 's|^server: *"https://\(.*\):[0-9]*"$|\1|p' | tr -d '[]'
+  } | awk 'NF && !seen[$0]++' | paste -sd, -
+}
+
+# follow_proxy gives the installed service $1 the proxy variables of this run and restarts it if they changed; the others stay as they are.
+follow_proxy() {
+  local service="$1" file="/etc/systemd/system/${1}.service.env" next="${WORK_DIR}/service.env" name value
+  if [ ! -f "$file" ]; then
+    [ "$PROXY_GIVEN" = "false" ] \
+      || warn_both "${file} does not exist, so the proxy settings of ${service} were not changed; set them where this service keeps its environment variables" \
+        "${file} 不存在，因此没有更改 ${service} 的代理设置；请在该服务存放环境变量的位置设置代理"
+    return 0
+  fi
+  cp "$file" "$next"
+  for name in https_proxy http_proxy no_proxy; do
+    value="$(proxy_setting "$name")" || continue
+    # The k3s installer keeps the spelling it was given; a CONTAINERD_ prefix limits a variable to containerd.
+    PROXY_VALUE="$value" awk -v name="$name" '
+      { key = tolower($0); sub(/=.*/, "", key); sub(/^containerd_/, "", key) }
+      key != name { print; next }
+      { found = 1; sub(/=.*/, "") }
+      ENVIRON["PROXY_VALUE"] != "" { print $0 "=\"" ENVIRON["PROXY_VALUE"] "\"" }
+      END { if (!found && ENVIRON["PROXY_VALUE"] != "") print toupper(name) "=\"" ENVIRON["PROXY_VALUE"] "\"" }
+    ' "$next" > "${next}.new"
+    mv "${next}.new" "$next"
+  done
+  ! cmp -s <(tr -d "\"'" < "$file") <(tr -d "\"'" < "$next") || return 0
+  if [ -n "$PROXY" ] && ! grep -Eiq '^(containerd_)?no_proxy=' "$next"; then
+    printf 'NO_PROXY="%s"\n' "$(direct_addresses)" >> "$next"
+  fi
+  install -m 0600 "$next" "${file}.new"
+  mv -f "${file}.new" "$file"
+  systemctl is-active --quiet "$service" || return 0
+  log "restarting ${service} to apply the proxy settings..."
+  timeout 300 systemctl restart "$service" || die_k3s "${service} did not start again with the proxy settings" "$service"
+}
+
 run_verified_k3s_installer() {
-  local role="$1" k3s_tag_url install_url script="${WORK_DIR}/k3s-install.sh"
+  local role="$1" k3s_tag_url install_url script="${WORK_DIR}/k3s-install.sh" service=k3s
+  [ "$role" != "worker" ] || service=k3s-agent
+  # The k3s installer saves the proxy variables of its environment for the service.
+  if [ -n "$PROXY" ] && ! proxy_setting no_proxy >/dev/null; then
+    NO_PROXY="$(direct_addresses)"
+    export NO_PROXY
+  fi
   k3s_tag_url="${K3S_VERSION//+/%2B}"
   install_url="https://raw.githubusercontent.com/k3s-io/k3s/${k3s_tag_url}/install.sh"
   download "$install_url" -o "$script" || die "failed to download k3s installer from ${install_url}"
   verify_sha256 "$script" "$K3S_INSTALL_SHA256" "k3s install.sh (${K3S_VERSION})"
+  # The k3s installer downloads without progress or a stall limit, and skips a binary that is already in place.
+  [ "$(installed_k3s_version)" = "$K3S_VERSION" ] || install_k3s_binary "$service"
   if [ "$role" = "worker" ]; then
     INSTALL_K3S_VERSION="$K3S_VERSION" \
     INSTALL_K3S_SELINUX_WARN=true \
@@ -1270,10 +1548,11 @@ run_verified_k3s_installer() {
 install_k3s_binary() {
   local service="$1" asset=k3s base dir="${WORK_DIR}/k3s-binary"
   [ "$arch" = amd64 ] || asset="k3s-${arch}"
-  base="https://github.com/k3s-io/k3s/releases/download/${K3S_VERSION//+/%2B}"
+  base="${INSTALL_K3S_ARTIFACT_URL:-https://github.com/k3s-io/k3s/releases/download}/${K3S_VERSION//+/%2B}"
   mkdir -p "$dir"
+  log "downloading k3s ${K3S_VERSION} from ${base%%/k3s-io/*}..."
   download "${base}/sha256sum-${arch}.txt" -o "${dir}/SHA256SUMS" || die "failed to download the k3s ${K3S_VERSION} checksums"
-  download "${base}/${asset}" -o "${dir}/${asset}" || die "failed to download k3s ${K3S_VERSION}"
+  download_large "${base}/${asset}" -o "${dir}/${asset}" || die "failed to download k3s ${K3S_VERSION}"
   verify_sha256 "${dir}/${asset}" "$(release_sum "$asset" < "${dir}/SHA256SUMS")" "k3s ${K3S_VERSION}"
   install -m 0755 "${dir}/${asset}" /usr/local/bin/k3s
   chcon -u system_u -r object_r -t container_runtime_exec_t /usr/local/bin/k3s >/dev/null 2>&1 || true
@@ -1347,11 +1626,11 @@ install_helm() {
   else
     die "FELIS_HELM_SHA256 must be set when overriding HELM_VERSION (${HELM_VERSION})"
   fi
-  log "installing helm ${HELM_VERSION} (${arch})..."
+  log "downloading helm ${HELM_VERSION} (${arch}) from get.helm.sh..."
   local tgz="${WORK_DIR}/helm.tgz"
-  download "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" -o "$tgz" || die "failed to download helm ${HELM_VERSION}"
+  download_large "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" -o "$tgz" || die "failed to download helm ${HELM_VERSION}"
   verify_sha256 "$tgz" "$expected_sha" "helm ${HELM_VERSION} (${arch})"
-  tar -xzf "$tgz" -C "$WORK_DIR"
+  tar -xzf "$tgz" -C "$WORK_DIR" || die "could not unpack helm ${HELM_VERSION}; see the tar error above"
   install -m 0755 "${WORK_DIR}/linux-${arch}/helm" /usr/local/bin/helm
   hash -r
 }
@@ -1398,6 +1677,21 @@ check_ports_free() {
 require_k3s_kubeconfig() {
   [ ! -f "$KUBECONFIG" ] && systemctl is-active --quiet k3s || return 0
   die "k3s runs on this host without ${KUBECONFIG}, which this installer needs. If k3s writes its kubeconfig to another path (--write-kubeconfig or K3S_KUBECONFIG_OUTPUT), link ${KUBECONFIG} to that file; otherwise restart k3s so it writes the file. Then rerun. Felis was not changed"
+}
+
+# require_cgroup_v2 stops on a host whose cgroups keep k3s from starting; a k3s that already runs shows that they do not.
+require_cgroup_v2() {
+  local root=/sys/fs/cgroup kind system options="cgroup_memory=1 cgroup_enable=memory" file=/boot/firmware/cmdline.txt
+  ! systemctl is-active --quiet k3s k3s-agent || return 0
+  kind="$(stat -f -c %T "$root" 2>/dev/null || true)"
+  if [ -n "$kind" ] && [ "$kind" != "cgroup2fs" ]; then
+    system="$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | tr -d \'\" || true)"
+    die_both "this host (${system:-unknown system}) uses cgroup v1, on which k3s cannot start; use Rocky Linux 9, Debian 12, Ubuntu 22.04 or a later version. Nothing was changed" \
+      "本机（${system:-未知系统}）使用 cgroup v1，k3s 无法启动。请改用 Rocky Linux 9、Debian 12、Ubuntu 22.04 或更高版本。主机未作更改"
+  fi
+  [ -r "${root}/cgroup.controllers" ] && ! grep -qw memory "${root}/cgroup.controllers" || return 0
+  die_both "the memory cgroup controller is off, and k3s needs it. Nothing was changed. On a Raspberry Pi, add ${options} to the end of the line in ${file}, then reboot" \
+    "内存 cgroup 控制器未启用，k3s 无法启动。主机未作更改。使用 Raspberry Pi 时，请在 ${file} 的行末添加 ${options}，然后重启"
 }
 
 # require_kernel_modules stops when the running Red Hat kernel lacks the netfilter modules k3s needs.
@@ -1519,6 +1813,49 @@ require_longhorn_space() {
   die "the disk that holds ${LONGHORN_DIR} has ${size} GiB with ${avail} GiB free; a controller of a highly available cluster needs a disk of at least ${need_size} GiB with at least ${need_free} GiB free. Each controller keeps a full copy of the platform's volumes (${HA_VOLUMES_GIB} GiB), and Longhorn leaves part of the disk unused. Enlarge the disk or mount another one at ${LONGHORN_DIR}, then rerun. Nothing was changed"
 }
 
+# warn_small_host names a shortage of memory or disk on a host that runs the platform and the game servers by itself.
+warn_small_host() {
+  local dir=/var/lib/rancher/k3s memory size avail mount workers
+  [ -z "$HA_MODE" ] && ! ha_installed || return 0
+  workers="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name --request-timeout=10s 2>/dev/null || true)"
+  [ -z "$workers" ] || return 0
+  memory=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / 1024 ))
+  # The panel refuses to create a server below 3584 MiB, which is what a 4 GB host reports.
+  if [ "$memory" -lt 3584 ]; then
+    warn_both "this host has ${memory} MiB of memory; the panel runs, but creating a game server takes a host with at least 4 GB, or a worker node." \
+      "本机内存为 ${memory} MiB。面板可以运行，但创建游戏服务器需要内存不少于 4 GB 的主机，或接入工作节点。"
+  fi
+  read -r size avail mount < <(disk_figures "$dir") || return 0
+  # A 40 GB disk keeps about 36 GiB after its boot partitions.
+  [ "$size" -lt 34816 ] || return 0
+  size=$(( size / 1024 ))
+  avail=$(( avail / 1024 ))
+  warn_both "worlds, backups and images are stored in ${dir}; its disk, mounted at ${mount}, has ${size} GiB with ${avail} GiB free, and Felis needs at least 40 GB." \
+    "世界、备份与镜像存放在 ${dir}，所在磁盘（挂载于 ${mount}）总容量 ${size} GiB，可用 ${avail} GiB，低于 40 GB 的最低要求。"
+}
+
+# warn_unsynced_clock names a clock that is not synchronized, because authenticator codes depend on it.
+warn_unsynced_clock() {
+  local now
+  [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)" = "no" ] || return 0
+  now="$(date '+%Y-%m-%d %H:%M:%S %Z')"
+  warn_both "the clock of this host is not synchronized and reads ${now}; codes from an authenticator app are refused when it is wrong. Run: sudo timedatectl set-ntp true" \
+    "本机时间未同步，当前为 ${now}。时间不准时，认证器应用的验证码无法通过验证。请执行：sudo timedatectl set-ntp true"
+}
+
+# require_registry_access stops when this host cannot reach a registry that serves container images and has no mirror for it; any HTTP answer will do.
+require_registry_access() {
+  local registry host docs=https://docs.felismc.com
+  log "checking access to registry-1.docker.io and ghcr.io..."
+  for registry in docker.io ghcr.io; do
+    ! grep -Eqs "^[[:space:]]*[\"']?(${registry}|\*)[\"']?:" /etc/rancher/k3s/registries.yaml || continue
+    host="${registry/#docker.io/registry-1.docker.io}"
+    curl -sS -o /dev/null --connect-timeout 10 --max-time 15 --retry 2 --retry-connrefused "https://${host}/v2/" \
+      || die_both "this host cannot reach ${host}, which serves images of k3s and Felis. Nothing was changed. To install through a proxy, see ${docs}/en/guide/deployment#proxy" \
+        "本机无法访问 ${host}，k3s 与 Felis 的镜像由该地址提供。主机未作更改。通过代理安装的方法：${docs}/guide/deployment#proxy"
+  done
+}
+
 # refuse_release_without_ha stops --ha and --join-controller before k3s is installed when the chart of the chosen release has no high availability.
 refuse_release_without_ha() {
   local values
@@ -1536,6 +1873,7 @@ drop_unused_ha_settings() {
   rm -f "$HA_CONFIG" /etc/rancher/k3s/felis-server-token
 }
 
+require_cgroup_v2
 require_kernel_modules
 if [ "$MODE" = "controller" ]; then
   ! systemctl cat k3s-agent >/dev/null 2>&1 \
@@ -1546,6 +1884,11 @@ if [ "$MODE" = "controller" ]; then
   refuse_downgrade
   require_longhorn_space
   check_update_window "Nothing was changed"
+  if ! systemctl cat k3s >/dev/null 2>&1; then
+    require_ufw_rules
+    require_registry_access
+    warn_small_host
+  fi
   install_helm
   refuse_release_without_ha
   drop_unused_ha_settings
@@ -1574,9 +1917,11 @@ configure_registry_mirror() {
   fi
   # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
   if [ -f "$file" ] && ! { [ "$(wc -l < "$file")" = 4 ] && grep -qxF "  \"registry.${ns}.svc:5000\":" "$file"; }; then
+    if ! grep -qF "http://${ip}:5000" "$file"; then
+      log "WARNING: ${file} has other mirrors; add registry.${ns}.svc:5000 -> http://${ip}:5000 to it and restart ${service} so servers can start."
+      MISSING_MIRROR="$(tail -n +2 "$tmp")"
+    fi
     rm -f "$tmp"
-    grep -qF "\"http://${ip}:5000\"" "$file" \
-      || log "WARNING: ${file} has other mirrors; add registry.${ns}.svc:5000 -> http://${ip}:5000 to it and restart ${service} so servers can start."
     return 0
   fi
   install -m 0600 "$tmp" "$file"
@@ -1584,6 +1929,17 @@ configure_registry_mirror() {
   log "restarting ${service} to load the registry mirror (registry.${ns}.svc:5000 -> http://${ip}:5000)..."
   systemctl restart "$service" || die_k3s "${service} did not start again with the registry mirror" "$service"
   [ "$service" != k3s ] || wait_node_ready 60 || die_k3s "k3s did not come back after loading the registry mirror"
+}
+
+# MISSING_MIRROR holds the entry that a registries.yaml with other mirrors lacks.
+MISSING_MIRROR=""
+
+# report_missing_mirror prints that entry at the end of the run, with the service $1 to restart after adding it.
+report_missing_mirror() {
+  [ -n "$MISSING_MIRROR" ] || return 0
+  warn_both "servers cannot start on this host yet: /etc/rancher/k3s/registries.yaml has other mirrors, so the installer left it unchanged. Put the lines below under its mirrors: key, in place of an older entry of the same name, then run: sudo systemctl restart $1" \
+    "服务器暂时无法在本机启动：/etc/rancher/k3s/registries.yaml 已有其他镜像源设置，安装器未作修改。请将下面的内容加入该文件的 mirrors: 之下，已有同名条目时替换原条目，再执行：sudo systemctl restart $1"
+  printf '%s\n' "$MISSING_MIRROR"
 }
 
 # refresh_worker_mirror gives this joined worker the address of the registry, which changes when Felis is installed again.
@@ -1655,6 +2011,7 @@ if [ "$MODE" = "worker" ]; then
   if [ "$joined" = "true" ] && [ -z "$have" ]; then
     log "WARNING: could not read the controller's k3s version; this worker now runs k3s ${K3S_VERSION}. If the controller runs an older k3s, update the controller."
   fi
+  follow_proxy k3s-agent
   if [ "$joined" = "true" ]; then
     systemctl enable --now --no-block k3s-agent >/dev/null 2>&1 || die_k3s "could not start k3s-agent" k3s-agent
   fi
@@ -1672,6 +2029,7 @@ if [ "$MODE" = "worker" ]; then
     log "  (or: sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token)"
   fi
   log "if a server on this worker uses extra ports, open the ports the panel shows (30000-32767) on this worker as well."
+  report_missing_mirror k3s-agent
   exit 0
 fi
 
@@ -1818,6 +2176,7 @@ if systemctl cat k3s >/dev/null 2>&1; then
   else
     log "k3s ${have} already installed"
   fi
+  follow_proxy k3s
   start_k3s
   if { [ "$HA_MODE" = "join" ] || ha_installed; } && [ ! -f "$NODE_NAME_FILE" ]; then
     # An earlier run dropped a name another machine uses, and this host registers with its current one.
@@ -2132,6 +2491,21 @@ distributed_args() {
     | sed 's|/.*||' | host_cidrs | list_set_args networkPolicies.registryNodeCIDRs
 }
 
+# copy_proxy_args prints Helm flags that give the copy of the Java runtimes the proxy of this run, or the one k3s uses while the release has no such setting.
+copy_proxy_args() {
+  local proxy="$PROXY" file="${WORK_DIR}/https-proxy" values=""
+  if [ "$PROXY_GIVEN" = "false" ]; then
+    proxy="$(saved_proxy)"
+    [ -n "$proxy" ] || return 0
+    ! release_installed || values="$(helm get values felis -n "$NAMESPACE" -o json 2>/dev/null)" || return 0
+    [[ "$values" != *'"httpsProxy":"'[!\"]* ]] || return 0
+  fi
+  ! is_loopback_proxy "$proxy" || proxy=""
+  # A file keeps the password out of the process list and needs no escaping.
+  printf '%s' "$proxy" > "$file"
+  printf '%s\n' --set-file "cronjobs.buildTools.httpsProxy=${file}"
+}
+
 # Helm applies a chart's crds/ only on the first install, so every run applies them before upgrading.
 apply_chart_crds() {
   local chart="$1"
@@ -2181,6 +2555,26 @@ announce_mode() {
   fi
 }
 
+# warn_pull_failures prints the last three image downloads that failed in the past ten minutes, and fails when there are none.
+warn_pull_failures() {
+  local since failures
+  since="$(date -u -d '-10 min' +%Y-%m-%dT%H:%M:%SZ)"
+  failures="$({ /usr/local/bin/k3s kubectl -n "$NAMESPACE" get events --field-selector type=Warning --request-timeout=10s \
+    -o jsonpath='{range .items[*]}{.lastTimestamp} {.message}{"\n"}{end}' 2>/dev/null || true; } \
+    | sort | awk -v since="$since" '$1 >= since && /pull|sandbox image/ { sub(/^[^ ]+ /, ""); if (!seen[$0]++) print }' | tail -n 3)"
+  [ -n "$failures" ] || return 1
+  warn_both "some images could not be downloaded:" "部分镜像下载失败："
+  printf '%s\n' "$failures"
+}
+
+# die_on_pull_failures stops with failed image downloads as the reason for what $1 (in Chinese $2) says, and returns when there are none.
+die_on_pull_failures() {
+  local docs=https://docs.felismc.com
+  warn_pull_failures || return 0
+  die_both "$1: this host could not download the images above. Check that it reaches registry-1.docker.io and ghcr.io, or use a proxy: ${docs}/en/guide/deployment#proxy" \
+    "$2：本机无法下载上面列出的镜像。请检查能否访问 registry-1.docker.io 与 ghcr.io，或使用代理：${docs}/guide/deployment#proxy"
+}
+
 # deploy_chart installs one published chart after checking that it pins its image by digest and, for a release, names that release.
 deploy_chart() {
   local version="$1" release="$2" dir chart app_version values
@@ -2194,7 +2588,14 @@ deploy_chart() {
     die "the chart ${version} at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
   fi
   announce_mode "$values" "$app_version"
-  run_helm "$chart" "$@" || die "Helm deployment of ${chart##*/} failed; see the Helm output above"
+  if [ -s "${WORK_DIR}/https-proxy" ] && ! grep -q '^    httpsProxy:' <<< "$values"; then
+    warn_both "Felis ${app_version} copies the Java runtimes without a proxy; a later release or --dev is needed to copy them through one" \
+      "Felis ${app_version} 复制 Java 运行环境时不使用代理；需要通过代理复制时，请安装更新的版本或使用 --dev"
+  fi
+  if ! run_helm "$chart" "$@"; then
+    die_on_pull_failures "Helm deployment of ${chart##*/} failed" "Helm 部署 ${chart##*/} 失败"
+    die "Helm deployment of ${chart##*/} failed; see the Helm output above"
+  fi
   restore_reclaim_policies
 }
 
@@ -2208,8 +2609,10 @@ HELM_EULA_ARGS=()
 if [ "$ACCEPT_EULA" = "true" ]; then
   HELM_EULA_ARGS=(--set "velocity.lobbyEula=true")
 fi
+mapfile -t COPY_PROXY_ARGS < <(copy_proxy_args)
 # The empty image.tag clears a tag kept from an earlier install.
 HELM_ARGS=(--set-string image.tag= "${EGRESS_DENY_ARGS[@]}" "${PUBLIC_ADDRESS_ARGS[@]+"${PUBLIC_ADDRESS_ARGS[@]}"}" "${DISTRIBUTED_ARGS[@]+"${DISTRIBUTED_ARGS[@]}"}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}")
+HELM_ARGS+=("${COPY_PROXY_ARGS[@]+"${COPY_PROXY_ARGS[@]}"}")
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.
@@ -2257,39 +2660,49 @@ api_updated() {
 
 # report_postgres prints the log of a database that is not Ready, because felis-api starts only after it.
 report_postgres() {
-  local state
+  local state logs
   state="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get deploy felis-postgres -o jsonpath='ready={.status.readyReplicas}' 2>/dev/null || true)"
   [ "$state" = "ready=" ] || return 0
-  log "felis-api waits for PostgreSQL, which is not Ready; its recent logs:"
-  /usr/local/bin/k3s kubectl -n "$NAMESPACE" logs deploy/felis-postgres --all-containers --tail=20 2>/dev/null || true
+  logs="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" logs deploy/felis-postgres --all-containers --tail=20 2>/dev/null || true)"
+  log "felis-api waits for PostgreSQL, which is not Ready${logs:+; its recent logs:}"
+  [ -z "$logs" ] || printf '%s\n' "$logs"
 }
 
 wait_for_api_ready() {
+  local state last_state="" logged_state="" pulls_named=0 next=$(( SECONDS + 60 )) deadline=$(( SECONDS + 1200 ))
   log "waiting for felis-api to become Ready..."
-  local last_state=""
-  for _ in $(seq 1 100); do
+  while [ "$SECONDS" -lt "$deadline" ]; do
     if api_updated; then
       log "felis-api is Ready."
       return 0
     fi
-    local state
     state="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/component=api --no-headers 2>/dev/null | awk '{print $1 ":" $3}' | tr '\n' ' ' || true)"
     if [ -n "$state" ] && [ "$state" != "$last_state" ]; then
       log "pod status: ${state}"
       last_state="$state"
     fi
-    case "$state" in
-      *CrashLoopBackOff*|*ErrImagePull*|*ImagePullBackOff*)
-        log "WARNING: felis-api pod hit error state (${state}); recent logs:"
-        /usr/local/bin/k3s kubectl -n "$NAMESPACE" logs deploy/felis-api --all-containers --tail=20 2>/dev/null || true
-        ;;
-    esac
+    if [[ "$state" == *CrashLoopBackOff* ]] && [ "$state" != "$logged_state" ]; then
+      logged_state="$state"
+      log "WARNING: felis-api pod hit error state (${state}); recent logs:"
+      /usr/local/bin/k3s kubectl -n "$NAMESPACE" logs deploy/felis-api --all-containers --tail=20 2>/dev/null || true
+      report_postgres
+    fi
+    if [ "$SECONDS" -ge "$next" ]; then
+      next=$(( SECONDS + 60 ))
+      if [ "$pulls_named" = 0 ] && warn_pull_failures; then
+        pulls_named=1
+      fi
+      log "仍在下载镜像或启动，网络较慢时需要更长时间 / still downloading images or starting; this takes longer on a slow network"
+    fi
     sleep 3
   done
-  log "felis-api did not become Ready in time; current pods:"
+  log "current pods:"
   /usr/local/bin/k3s kubectl -n "$NAMESPACE" get pods || true
+  warn_firewall
+  die_on_pull_failures "felis-api did not become Ready in time" "felis-api 未能及时就绪"
   report_postgres
-  return 1
+  die_both "felis-api did not become Ready in time. Solve any problem named above; if there is none, images may still be downloading, so run this command again in a few minutes" \
+    "felis-api 未能及时就绪。上面列出问题时，请先处理；没有列出时，镜像可能仍在下载，请在几分钟后重新运行安装命令"
 }
 
 phase "等待面板启动" "Waiting for the panel to start"
@@ -2335,25 +2748,93 @@ daily_backup_recent() {
   } 2>/dev/null | awk -v since="$since" -v now="$now" '/^[0-9]/ && ($2 == "scheduled" || /"-label","daily"/) && $1 >= since && $1 <= now { recent = 1 } END { exit !recent }'
 }
 
+# wait_for_runtimes follows the first copy of the Java runtimes, the Job $1, for up to ten minutes; a cluster that has them does not wait.
+wait_for_runtimes() {
+  local run="$1" state deadline=$(( SECONDS + 600 ))
+  state="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get cronjob felis-build-tools -o jsonpath='{.status.lastSuccessfulTime}' --request-timeout=10s 2>/dev/null || true)"
+  [ -z "$state" ] || return 0
+  log "正在下载服务器所需的 Java 运行环境，最多等待 10 分钟……"
+  log "downloading the Java runtimes that servers need; this step waits for up to 10 minutes..."
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    state="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get job "$run" -o jsonpath='{.status.conditions[?(@.status=="True")].type}' --request-timeout=10s 2>/dev/null || true)"
+    case "$state" in
+      *Complete*) log "the Java runtimes are in place."; return 0 ;;
+      *Fail*) break ;;
+    esac
+    sleep 5
+  done
+  RUNTIMES_MISSING=true
+}
+
+# report_missing_runtimes says how to go on without the Java runtimes, which no server can be created without.
+report_missing_runtimes() {
+  local logs="sudo k3s kubectl -n ${NAMESPACE} logs -l app.kubernetes.io/component=build-tools --tail=50"
+  [ "$RUNTIMES_MISSING" = "true" ] || return 0
+  warn_both "the Java runtimes have not been downloaded completely, and a server can be created only once its runtime is in place. See the progress and the errors with: ${logs}" \
+    "Java 运行环境尚未全部下载完成，服务器须在所需的运行环境就绪后才能创建。查看进度与错误：${logs}"
+  log "  主机可以访问 registry-1.docker.io 后，执行 sudo felis mirror-build-tools 重试；通过代理下载的方法：https://docs.felismc.com/guide/deployment#proxy"
+  log "  once this host reaches registry-1.docker.io, try again with: sudo felis mirror-build-tools; to use a proxy, see https://docs.felismc.com/en/guide/deployment#proxy"
+}
+
 # Run the nightly jobs once now: servers need the Java runtimes, and the panel starts with a backup and a version record.
+RUNTIMES_RUN=""
+RUNTIMES_MISSING=false
 for job in felis-build-tools felis-db-backup felis-update-check; do
   /usr/local/bin/k3s kubectl -n "$NAMESPACE" get cronjob "$job" >/dev/null 2>&1 || continue
   if [ "$job" = "felis-db-backup" ] && daily_backup_recent; then
     log "the daily database backup of the last 24 hours stays the newest one; no further one is made now."
     continue
   fi
-  /usr/local/bin/k3s kubectl -n "$NAMESPACE" create job "${job}-install-$(date +%s)" --from="cronjob/${job}" >/dev/null \
-    || log "WARNING: could not start ${job} now; it runs on its schedule."
+  run="${job}-install-$(date +%s)"
+  if ! /usr/local/bin/k3s kubectl -n "$NAMESPACE" create job "$run" --from="cronjob/${job}" >/dev/null; then
+    log "WARNING: could not start ${job} now; it runs on its schedule."
+  elif [ "$job" = "felis-build-tools" ]; then
+    RUNTIMES_RUN="$run"
+  fi
 done
+[ -z "$RUNTIMES_RUN" ] || wait_for_runtimes "$RUNTIMES_RUN"
+
+warn_small_host
+warn_unsynced_clock
 
 printf '\n'
 report_public_ports
 
 printf '\n'
-log "常用命令 / Useful commands:"
+running="$(installed_version)"
+log "Felis${running:+ ${running}} 正在运行，常用命令："
+log "Felis${running:+ ${running}} is running. Useful commands:"
 log "  sudo felis status                 # 查看运行状态 / check the status of the platform"
+log "  sudo felis doctor                 # 执行健康检查 / run every health check"
 log "  sudo felis logs                   # 查看面板日志 / follow the log of the panel"
-log "  sudo felis setup-link -new-link   # 重新生成设置链接 / create a new setup link"
 log "  sudo felis node token             # 生成工作节点的接入令牌 / create a token for a worker node"
+log "  sudo felis setup-link -new-link   # 所有者尚未设置登录方式时，重新生成设置链接 / create a new setup link while the owner has no sign-in method"
+log "使用文档 / Documentation: https://docs.felismc.com (English: https://docs.felismc.com/en/)"
 
-/usr/local/bin/felis setup-link
+# report_saved_address names the public address an earlier --public-ip saved, which links keep after the address of this host changes.
+report_saved_address() {
+  local saved detected="${PUBLIC_ADDRESS_ARGS[1]:-}"
+  detected="${detected#access.detectedAddress=}"
+  [ -z "$PUBLIC_IP" ] || return 0
+  saved="$({ helm get values felis -n "$NAMESPACE" -o json 2>/dev/null || true; } | sed -n 's/.*"publicAddress":"\([^"]*\)".*/\1/p')"
+  [ -n "$saved" ] && [ "$saved" != "none" ] && [ "$saved" != "$detected" ] || return 0
+  log "未设置域名时的链接以及额外端口使用公网地址 ${saved}，该地址由先前的 --public-ip 保存。"
+  log "links without a domain and extra ports use the public address ${saved}, saved from an earlier --public-ip."
+  if [ -n "$detected" ]; then
+    log "警告：云服务商提供的公网地址为 ${detected}。需要更换时，请附加 --public-ip ${detected} 重新运行安装命令。"
+    log "WARNING: the cloud provider reports ${detected}. To change the saved address, rerun this installer with --public-ip ${detected}."
+    return 0
+  fi
+  log "公网 IP 已变化时，请附加 --public-ip <新公网 IP> 重新运行安装命令。"
+  log "if the public IP has changed, rerun this installer with --public-ip <new public IP>."
+}
+
+report_saved_address
+report_missing_runtimes
+report_missing_mirror k3s
+/usr/local/bin/felis setup-link \
+  || die_both "Felis is running, but the setup link could not be created. Solve the problem shown above, then run: sudo felis setup-link" \
+    "Felis 已在运行，但未能生成设置链接。请处理上面显示的问题，然后执行：sudo felis setup-link"
+}
+
+main "$@"

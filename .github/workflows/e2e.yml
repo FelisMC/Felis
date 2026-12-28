@@ -1637,7 +1637,7 @@ jobs:
               log() { echo "$*" >&2; }
               die() { echo "$*" >&2; exit 1; }
               eval "$(grep -E "^((K3S_ETCD_DIR|HA_CONFIG|LONGHORN_VERSION|LONGHORN_CHART_SHA256|WORK_DIR)=|trap )" deploy/install.sh)"
-              for f in download sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi helm_apply_flag controller_count helm_record recover_stuck_helm_release install_longhorn host_cidrs list_set_args distributed_args; do
+              for f in finish download sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi helm_apply_flag controller_count helm_record recover_stuck_helm_release install_longhorn host_cidrs list_set_args distributed_args; do
                 eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
               done
               "$@"
