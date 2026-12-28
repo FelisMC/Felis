@@ -51,9 +51,10 @@ aside() {
   before=$((before + FAIL - failed))
 }
 
+# The host's network keeps Docker from adding an interface, which would make the browser drop its requests.
 bucket() {
   sudo mkdir -p "$S3_DIR" && sudo chmod -R 777 "$LAB/s3" \
-    && docker run -d --name s3 -p "$NET.1:7070:7070" -v "$LAB/s3:/data" docker.io/versity/versitygw:v1.12.0 --access lab-access --secret lab-secret-key posix /data
+    && docker run -d --name s3 --network host -v "$LAB/s3:/data" docker.io/versity/versitygw:v1.12.0 --port "$NET.1:7070" --access lab-access --secret lab-secret-key posix /data
 }
 
 api_keys() {
