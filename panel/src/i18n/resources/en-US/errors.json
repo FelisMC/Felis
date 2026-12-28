@@ -242,7 +242,7 @@
   "console_host_missing": "This change leaves no admin console hostname. When setting a panel hostname, also set an admin console hostname, or set a cluster root domain first.",
   "console_host_unresolved": "The new admin console hostname does not resolve. Add a DNS record pointing to this host before applying the change; otherwise the admin console becomes unreachable.",
   "console_hosts_unrelated": "The admin console hostname must be the panel hostname, a name under it, or a name that shares the cluster root domain with it. Otherwise passkeys cannot be used on the admin console.",
-  "console_move_needs_sign_in": "After this change, the current account has no working sign-in method: moving the admin console requires signing in again at the new address, and changing the panel hostname can invalidate existing passkeys. Set up TOTP or a password first (during setup, in the Admin credentials step), or verify the account email if mail delivery is configured, then apply the change.",
+  "console_move_needs_sign_in": "After this change, the current account has no working sign-in method: moving the admin console requires signing in again at the new address, and changing the panel hostname can invalidate existing passkeys. Set up an authenticator app (TOTP) or a password first (during setup, in the Sign-in method step), or verify the account email if mail delivery is configured, then apply the change.",
   "invalid_credentials": "The account, password or code is incorrect. Check them and try again.",
   "invalid_totp_code": "The code is incorrect. Enter the 6-digit code your authenticator app shows now, and check that the device clock is accurate.",
   "no_totp": "This account has no authenticator app enrolled.",

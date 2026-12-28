@@ -137,8 +137,9 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 			fmt.Fprintln(stdout, "No admin was proven by an email code; the audit row records this run as an unverified root override and why.")
 		}
 		if res.setupTokenURL != "" {
-			fmt.Fprintf(stdout, "Open this one-time sign-in link within %s, then add a passkey, an authenticator app or an email:\n\n    %s\n\n", setupTokenTTL, res.setupTokenURL)
 			printHostsEntry(res.setupTokenURL, stdout)
+			printPrivateAddress(res.setupTokenURL, stdout)
+			fmt.Fprintf(stdout, "Open this one-time sign-in link within %d minutes, then add a passkey, an authenticator app or an email:\n\n    %s\n\n", int(setupTokenTTL.Minutes()), res.setupTokenURL)
 		}
 		if !res.isOperator && res.mode != modeBootstrap {
 			fmt.Fprintln(stdout, "The Owner's password and authenticator app were removed; set them up again after signing in. All sessions, API keys and remembered devices of the Owner were revoked.")

@@ -7,14 +7,11 @@ Zero host config files, zero Docker on target servers, zero systemd timers.
 On any Linux host (Ubuntu, Debian, Rocky Linux, amd64 or arm64):
 
 ```bash
-# Stable (pass --accept-eula to accept https://aka.ms/MinecraftEULA and start the Paper lobby during install)
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
-
-# Dev channel
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev --accept-eula
+# Add --accept-eula to accept https://aka.ms/MinecraftEULA and enable the lobby during installation
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
 ```
 
-The installer sets up k3s, Helm, `/etc/profile.d/felis.sh` (`KUBECONFIG`), and `/usr/local/bin/felis`, then prints your one-time Web `/setup` URL to configure domain, Cloudflare Tunnel / reverse proxy, SMTP, and S3 in the browser.
+The installer sets up k3s, Helm, `/etc/profile.d/felis.sh` (`KUBECONFIG`), and `/usr/local/bin/felis`, then prints your one-time Web `/setup` URL to set up Owner sign-in in the browser; the domain, Cloudflare Tunnel / reverse proxy, S3 and SMTP are optional there.
 
 ## 2. Common Commands on the Controller
 
@@ -70,7 +67,7 @@ sudo felis node token
 Install worker software on the worker host (no controller IP or token needed at install time), then bind it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker --dev
 sudo felis node join
 ```
 

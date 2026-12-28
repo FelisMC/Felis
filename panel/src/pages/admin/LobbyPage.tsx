@@ -26,7 +26,7 @@ import { ErrorState } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, isNotFound } from "@/lib/api";
 import { resolveLobbySpace } from "@/lib/capabilities";
-import { joinAddress } from "@/lib/config";
+import { entryAddress, joinAddress } from "@/lib/config";
 import { useCapabilities } from "@/lib/features";
 import { STATUS_POLL_FAST_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { loginOwnerOnly } from "@/lib/ownership";
@@ -91,7 +91,7 @@ export function LobbyPage() {
               <p className="text-sm font-medium">
                 {t("connection_version", { version: cfg?.gameVersion ?? t("unknown_version") })}
               </p>
-              {cfg && <CopyAddress address={joinAddress("login", cfg)} className="flex" />}
+              {cfg && <CopyAddress address={joinAddress("login", cfg) || entryAddress(cfg)} className="flex" />}
               <p className="max-w-2xl text-xs text-muted-foreground">{t("version_hint")}</p>
             </div>
           </div>

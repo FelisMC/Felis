@@ -1410,14 +1410,20 @@ function policy(value: unknown): AutostartPolicy {
   return value === "public" || value === "allowlist" ? value : "ownerOnly";
 }
 
+function firstFreeName(state: MockState): string {
+  let n = 1;
+  while (state.servers.some((s) => s.name === `server-${n}` || s.subdomain === `server-${n}`)) n++;
+  return `server-${n}`;
+}
+
 function createServer(
   state: MockState,
   owner: AccountID,
   req: Partial<CreateServerRequest>,
 ): MockServer | CreateError {
-  const name = req.name?.trim();
-  const subdomain = req.subdomain?.trim();
-  if (!name || !subdomain || !req.image === !req.software) return "bad_request";
+  const name = req.name?.trim() || (req.displayName?.trim() ? firstFreeName(state) : "");
+  const subdomain = req.subdomain?.trim() || name;
+  if (!name || !req.image === !req.software) return "bad_request";
   if (findServer(state, name)) return "already_exists";
   if (state.servers.some((s) => s.subdomain === subdomain)) return "subdomain_taken";
   let image = req.image;
@@ -1892,8 +1898,8 @@ async function handleMockSoftware(ctx: SessionContext): Promise<boolean> {
   }
   if (key === "POST me/servers") {
     const body = await readJSON<Partial<SelfCreateRequest>>(ctx.req);
-    const name = body.name?.trim() ?? "";
-    const subdomain = body.subdomain?.trim() ?? "";
+    const name = body.name?.trim() || (body.displayName?.trim() ? firstFreeName(ctx.state) : "");
+    const subdomain = body.subdomain?.trim() || name;
     if (!ctx.account.linked) {
       sendError(ctx.res, 412, "not_linked", "link your Minecraft account before creating a server");
     } else if (!/^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name)) {

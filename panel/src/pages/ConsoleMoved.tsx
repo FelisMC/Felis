@@ -39,7 +39,7 @@ export function ConsoleMoved() {
   const closesAddress = state?.closesAddress === true;
   const address = (params.get("host") ?? "").toLowerCase();
   const taskId = params.get("task");
-  const back = params.get("from") === "setup" ? "/setup" : "/admin/platform?tab=access";
+  const back = params.get("from") === "setup" ? "/setup?step=access" : "/admin/platform?tab=access";
   const [target, setTarget] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const silent = useRef(0);
