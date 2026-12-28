@@ -8,13 +8,13 @@ import { Callout } from "@/components/ui/callout";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useHostTask } from "@/components/HostTask";
 import { api, type SetupState } from "@/lib/api";
-import { DEFAULT_NAMESPACE } from "@/lib/config";
 import { isJobFailed } from "@/lib/domain";
 import { useAsyncAction, useStable } from "@/lib/hooks";
 import { sameValue } from "@/lib/rebase";
+import { AccessConfirmDialog } from "@/pages/admin/platform/AccessConfirmDialog";
+import { AccessModeHint, DomainHint, DomainRecords, TunnelTokenField } from "@/pages/admin/platform/AccessHints";
 import {
   ACCESS_MODES,
   adminHostAfterDomain,
@@ -22,12 +22,12 @@ import {
   consoleHosts,
   consoleMove,
   consoleMovePath,
-  domainConfirmKeys,
   newRootDomainValid,
   tunnelTokenValid,
   type AccessMode,
   type HostOverviewState,
 } from "@/pages/admin/platform/hostConfig.utils";
+import { useKeptConnection } from "@/pages/admin/platform/useKeptConnection";
 import { SetupOptionCard } from "./SetupOptionCard";
 import { SetupTaskMessage } from "./SetupTaskMessage";
 import type { ReportDirty } from "./useStepLeave";
@@ -77,6 +77,16 @@ export function SetupAccessForm({
     if (conn.panelHost || conn.adminHost) setHostsOpen(true);
   }, [conn]);
 
+  const kept = useKeptConnection(host.task);
+  const loaded = !!conn;
+  useEffect(() => {
+    if (!loaded || !kept) return;
+    setMode(kept.mode as AccessMode);
+    setPanelHost(kept.panelHost ?? "");
+    setAdminHost(kept.adminHost ?? "");
+    setHostsOpen(true);
+  }, [loaded, kept]);
+
   const dirty = changed || domain !== "";
   useEffect(() => {
     onDirty("access", dirty);
@@ -84,7 +94,6 @@ export function SetupAccessForm({
 
   const rootDomain = overview.data?.rootDomain ?? "";
   const firstDomain = overview.data != null && rootDomain === "";
-  const domainKeys = domainConfirmKeys(firstDomain);
   const hosts = consoleHosts(rootDomain, mode, panelHost, adminHost, conn);
   const { panel: effectivePanel, admin: effectiveAdmin, panelIssue, adminIssue } = hosts;
   const cloudflareValid = mode !== "cloudflare" || tunnelTokenValid(tunnelToken);
@@ -170,25 +179,16 @@ export function SetupAccessForm({
             />
           ))}
         </div>
-        {(mode !== "local" || currentMode !== "local") && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t(`admin:access_mode_${mode}_hint`, { namespace: overview.data?.namespace ?? DEFAULT_NAMESPACE })}
-          </p>
-        )}
+        {(mode !== "local" || currentMode !== "local") && <AccessModeHint mode={mode} overview={overview.data} />}
         {mode === "cloudflare" && (
           <div className="space-y-1.5">
-            <Label htmlFor="access-tunnel-token">{t("admin:access_tunnel_token")}</Label>
-            <Input
-              id="access-tunnel-token"
-              type="password"
+            <TunnelTokenField
               value={tunnelToken}
-              autoComplete="off"
+              onChange={setTunnelToken}
+              saved={conn?.mode === "cloudflare"}
+              notKept={kept?.mode === "cloudflare"}
               disabled={locked}
-              onChange={(e) => setTunnelToken(e.target.value.trim())}
-              placeholder="eyJhIjoi..."
-              className="font-mono text-xs"
             />
-            <p className="text-xs text-muted-foreground">{t("admin:access_tunnel_token_hint")}</p>
             <Callout className="gap-0.5 px-3 py-2">
               <p className="font-medium text-foreground">{t("admin:access_cloudflare_access_title")}</p>
               <p>{t("admin:access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}</p>
@@ -257,7 +257,7 @@ export function SetupAccessForm({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
             <h3 className="text-sm font-medium text-foreground">{t("admin:domain_title")}</h3>
-            <p className="text-xs text-muted-foreground">{t("admin:domain_hint")}</p>
+            <DomainHint connection={conn} />
           </div>
           {rootDomain && <Badge variant="muted">{rootDomain}</Badge>}
         </div>
@@ -294,7 +294,7 @@ export function SetupAccessForm({
             onClick={() => setConfirm("domain")}
           >
             <Globe2 />
-            {t(domainKeys.action)}
+            {t(firstDomain ? "admin:domain_set_first" : "admin:domain_set")}
           </Button>
         </div>
         {domain !== "" && !domainValid && (
@@ -302,25 +302,21 @@ export function SetupAccessForm({
             {t(domain === rootDomain ? "admin:domain_same_error" : "admin:domain_invalid_error")}
           </p>
         )}
+        {domainValid && conn && <DomainRecords domain={domain} rootDomain={rootDomain} connection={conn} mode={mode} />}
       </section>
 
       <SetupTaskMessage host={host} />
 
-      <ConfirmDialog
-        open={confirm !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirm(null);
-        }}
-        title={t(confirm === "domain" ? domainKeys.title : "admin:access_confirm_title")}
-        description={[
-          confirm === "domain" ? t(domainKeys.body, { domain }) : t("admin:access_confirm"),
-          move && t("admin:console_move_note", { host: move.address }),
-          move && t("auth:setup_access_move_note", { name: state.username }),
-          move?.opensPort && t("admin:console_move_port", { port: move.opensPort }),
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        confirmLabel={t(confirm === "domain" ? domainKeys.action : "admin:access_apply")}
+      <AccessConfirmDialog
+        kind={confirm}
+        onClose={() => setConfirm(null)}
+        domain={domain}
+        firstDomain={firstDomain}
+        from={currentMode}
+        to={mode}
+        hostsUnchanged={hosts.unchanged}
+        move={move}
+        moveNote={t("auth:setup_access_move_note", { name: state.username })}
         onConfirm={async () => {
           if (await upToDate()) await (confirm === "domain" ? changeDomain() : applyConnection());
         }}

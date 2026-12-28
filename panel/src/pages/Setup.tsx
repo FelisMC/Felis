@@ -50,7 +50,7 @@ export function Setup() {
   const { refresh } = useTier();
   const { t } = useTranslation("auth");
   const { name } = useBranding();
-  const setupCommand = useConfig()?.nano ? "felis nano setup" : "sudo felis setup-link -new-link";
+  const nano = useConfig()?.nano;
 
   const [state, setState] = useState<SetupState | null>(null);
   const [booting, setBooting] = useState(true);
@@ -141,6 +141,12 @@ export function Setup() {
 
   if (fatal) {
     const { signedIn, linkUnused } = fatal;
+    const hostSteps = nano
+      ? [{ hint: t("setup_invalid_no_method"), command: "felis nano setup" }]
+      : [
+          { hint: t("setup_invalid_no_method"), command: "sudo felis setup-link" },
+          { hint: t("setup_invalid_locked_out"), command: "sudo felis break-glass" },
+        ];
     return (
       <AuthLayout title={t("setup_invalid_title")} subtitle={linkUnused ? undefined : t("setup_invalid_subtitle")}>
         <Card>
@@ -149,13 +155,14 @@ export function Setup() {
             {!linkUnused && (
               <>
                 <p className="text-muted-foreground">{t("setup_invalid_ask_owner")}</p>
-                <p className="text-muted-foreground">
-                  {t("setup_invalid_hint_prefix")}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                    {setupCommand}
-                  </code>
-                  {t("setup_invalid_hint_suffix")}
-                </p>
+                {hostSteps.map(({ hint, command }) => (
+                  <div key={command} className="space-y-1.5 text-muted-foreground">
+                    <p>{hint}</p>
+                    <code className="inline-block select-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                      {command}
+                    </code>
+                  </div>
+                ))}
               </>
             )}
             {signedIn ? (

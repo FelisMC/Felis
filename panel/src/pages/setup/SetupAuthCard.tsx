@@ -105,8 +105,8 @@ export function SetupAuthCard({
   function renderPasskeyMethod() {
     if (state.has_passkey) {
       return (
-        <p className="flex items-center gap-1.5 text-xs text-primary">
-          <CheckCircle2 className="h-3.5 w-3.5" />
+        <p className="flex items-start gap-1.5 text-xs text-primary">
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {t("setup_passkey_bound_desc")}
         </p>
       );
@@ -201,6 +201,7 @@ export function SetupAuthCard({
         {showPassword && (
           <MethodPanel active={activeMethod === "password"}>
             <OwnerPasswordForm
+              username={state.username}
               enabled={Boolean(state.has_password)}
               canRemove={hasOtherFactor}
               onChanged={onUpdated}

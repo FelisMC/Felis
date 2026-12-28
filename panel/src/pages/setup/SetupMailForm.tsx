@@ -43,7 +43,7 @@ export function SetupMailForm({
         <SetupOptionCard
           active={!skipped}
           title={t("setup_mail_enable_label")}
-          description={t("setup_mail_enable_desc")}
+          description={t(nano ? "setup_mail_enable_desc_nano" : "setup_mail_enable_desc")}
           onSelect={() => onSkipChange(false)}
         />
       </div>

@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Loader2, Save, Shield, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
+import { FeaturesConfirmDialogs } from "@/components/platform-mode/FeaturesConfirmDialogs";
 import { FeatureToggles } from "@/components/platform-mode/FeatureToggles";
-import { ModeSwitchDialog } from "@/components/platform-mode/ModeSwitchDialog";
+import type { FeaturesConfirmation } from "@/components/platform-mode/platformMode.utils";
 import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
 import { Button } from "@/components/ui/button";
 import { humanizeError, isTransient } from "@/lib/api";
@@ -19,8 +20,8 @@ const MODES = [
 export function SetupModeForm({ onDirty }: { onDirty: ReportDirty }) {
   const { t } = useTranslation(["auth", "admin"]);
   const form = useFeaturesForm();
-  const { query, draft, change, busy, saving, message, canSave, modeChanged, dirty, save } = form;
-  const [confirming, setConfirming] = useState(false);
+  const { query, draft, change, busy, saving, message, canSave, confirmation, dirty, save } = form;
+  const [confirming, setConfirming] = useState<FeaturesConfirmation | null>(null);
   usePolling(query.reload, isTransient(query.error) ? STATUS_POLL_FAST_MS : null);
 
   useEffect(() => {
@@ -53,12 +54,12 @@ export function SetupModeForm({ onDirty }: { onDirty: ReportDirty }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
         <p className="text-xs text-muted-foreground">{t("auth:setup_mode_policy_note")}</p>
-        <Button size="sm" disabled={!canSave} onClick={() => (modeChanged ? setConfirming(true) : void save())}>
+        <Button size="sm" disabled={!canSave} onClick={() => (confirmation ? setConfirming(confirmation) : void save())}>
           {saving ? <Loader2 className="animate-spin" /> : <Save />}
           {t("admin:features_save")}
         </Button>
       </div>
-      <ModeSwitchDialog form={form} open={confirming} onOpenChange={setConfirming} />
+      <FeaturesConfirmDialogs form={form} confirming={confirming} onClose={() => setConfirming(null)} />
     </div>
   );
 }

@@ -13,9 +13,11 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/BrandLogo";
+import { DocsLink } from "@/components/DocsLink";
 import { PoweredBy } from "@/components/PoweredBy";
 import { hostTaskLabels } from "@/components/hostTask.utils";
 import { ConfigBanner } from "@/components/RuntimeStatus";
+import { LangToggle } from "@/components/shell/ShellParts";
 import type { SetupState } from "@/lib/api";
 import { useBranding, useDocumentTitle } from "@/lib/branding";
 import type { NodeControlTask } from "@/lib/types";
@@ -224,12 +226,15 @@ export function SetupShell({
             <span aria-hidden="true" className="text-xs text-muted-foreground/60">·</span>
             <span className="text-xs text-muted-foreground">{t("setup_welcome", { name: state.username })}</span>
           </div>
-          {showSettingsButton && !state.setup_required && (
-            <Button variant="outline" size="sm" disabled={blocked} onClick={onSettings}>
-              <Settings2 />
-              {t("setup_goto_settings")}
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <LangToggle />
+            {showSettingsButton && !state.setup_required && (
+              <Button variant="outline" size="sm" disabled={blocked} onClick={onSettings}>
+                <Settings2 />
+                {t("setup_goto_settings")}
+              </Button>
+            )}
+          </div>
         </div>
         <div className="border-t border-border/60 bg-muted/15">
           <TopStepper
@@ -281,6 +286,7 @@ export function SetupShell({
               )}
             </div>
             <div className="flex flex-wrap items-center justify-end gap-3">
+              <DocsLink className="text-[11px]" />
               <PoweredBy className="text-[11px]" />
               {!isLast && (
                 <Button variant="outline" size="sm" disabled={blocked} onClick={onNext}>

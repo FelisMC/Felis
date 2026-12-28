@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { useResendCooldown } from "@/lib/hooks";
 import { isPasskeyRefusal, requestAttestation } from "@/lib/passkey";
 import { InlineError } from "@/components/MessageLine";
+import { ResendCodeButton } from "@/components/ResendCodeButton";
 
 // With a mail relay, a verified email completes setup on its own, so a self-signed certificate cannot block it.
 export function EmailVerifyStep({
@@ -22,17 +24,22 @@ export function EmailVerifyStep({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const resend = useResendCooldown();
 
-  async function send(e: SubmitEvent) {
+  function requestCode(e: SubmitEvent) {
     e.preventDefault();
-    const addr = email.trim();
-    if (!addr || busy) return;
+    void send(email.trim());
+  }
+
+  async function send(address: string) {
+    if (!address || busy || resend.seconds > 0) return;
     setBusy(true);
     setError(null);
     try {
-      await api.emailStart(addr);
-      setSentTo(addr);
+      await api.emailStart(address);
+      setSentTo(address);
       setCode("");
+      resend.start();
     } catch (err) {
       setError(humanizeError(err));
     } finally {
@@ -61,7 +68,7 @@ export function EmailVerifyStep({
     <div className="space-y-4">
       <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_verify_desc")}</p>
       {sentTo === null ? (
-        <form onSubmit={send} className="space-y-3">
+        <form onSubmit={requestCode} className="space-y-3">
           <div className="space-y-2">
             <Label htmlFor="setup-verify-email">{t("email_address")}</Label>
             <Input
@@ -80,9 +87,9 @@ export function EmailVerifyStep({
             />
           </div>
           <InlineError message={error} />
-          <Button type="submit" disabled={busy || !email.trim()}>
+          <Button type="submit" disabled={busy || resend.seconds > 0 || !email.trim()}>
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-            {t("setup_send_code")}
+            {resend.seconds > 0 ? t("account:email_resend_wait", { seconds: resend.seconds }) : t("setup_send_code")}
           </Button>
         </form>
       ) : (
@@ -107,6 +114,7 @@ export function EmailVerifyStep({
               {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               {t("setup_verify_submit")}
             </Button>
+            <ResendCodeButton variant="ghost" seconds={resend.seconds} disabled={busy} onClick={() => void send(sentTo)} />
             <Button type="button" variant="ghost" disabled={busy} onClick={() => setSentTo(null)}>
               {t("setup_change_email")}
             </Button>
