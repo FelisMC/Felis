@@ -12,6 +12,7 @@ import { api, errorCode, humanizeError } from "@/lib/api";
 import { serverNow, wait } from "@/lib/clock";
 import { awaitExport, retryTransient, saveDownload } from "@/lib/download";
 import { useAsync, usePolling, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
+import { jobFailureText } from "@/lib/jobFailure";
 import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView, ServerJob } from "@/lib/types";
@@ -164,13 +165,7 @@ export function ServerBackups() {
       jobsQ.reload();
       const s = await awaitExport(tk.ticket, () => alive.current);
       if (s === null) return;
-      if (s.state === "failed") {
-        setBackupMsg({
-          kind: "error",
-          text: s.message ? t("export_failed_because", { reason: s.message }) : t("export_failed"),
-        });
-        return;
-      }
+      if (s.state === "failed") throw new PackFailed(jobFailureText(s.message ?? "", t) ?? s.message);
       saveDownload(await api.exportDownloadURL(tk.ticket), tk.filename);
       setBackupMsg({
         kind: "success",

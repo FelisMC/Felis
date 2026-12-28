@@ -165,14 +165,16 @@ function ArchiveRow({
   return (
     <tr className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40 md:table-row md:p-0">
       <td className="w-full font-mono text-xs font-medium text-foreground md:w-auto md:px-3.5 md:py-2.5">{b.server_name}</td>
-      <td className={CELL}>
+      <td className="md:px-3.5 md:py-2.5 md:whitespace-nowrap">
         <div className="flex flex-col gap-0.5">
           <span className="font-medium text-foreground" title={formatAbsolute(b.created_at, locale)}>
             {formatRelative(b.created_at, now, locale)}
           </span>
           <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <Clock className="h-3 w-3 shrink-0 text-muted-foreground/60" />
-            {backupReasonLabel(t, b.reason)}
+            <span>
+              {backupReasonLabel(t, b.reason)} · {formatAbsolute(b.created_at, locale)}
+            </span>
           </span>
         </div>
       </td>

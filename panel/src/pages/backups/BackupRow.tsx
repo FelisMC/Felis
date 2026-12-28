@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock, Download, HardDrive, Loader2, ShieldCheck, ShieldX, Trash2, UserMinus, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Download, HardDrive, Loader2, ShieldCheck, ShieldX, Trash2, User, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -102,7 +102,9 @@ export function BackupRow({
           </div>
           <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
             <Clock className="h-3 w-3 text-muted-foreground/60 shrink-0" />
-            <span>{reasonLabel}</span>
+            <span>
+              {reasonLabel} · {formatAbsolute(b.created_at, locale)}
+            </span>
           </div>
           <IntegrityNote b={b} now={now} locale={locale} />
         </div>
@@ -122,7 +124,7 @@ export function BackupRow({
         <td className={cn(CELL, "min-w-0 text-muted-foreground")}>
           {b.former_owner ? (
             <span className="flex items-center gap-1">
-              <UserMinus className="h-3 w-3 shrink-0" />
+              <User className="h-3 w-3 shrink-0" />
               {b.former_owner_name || b.former_owner}
             </span>
           ) : (
@@ -333,7 +335,7 @@ export function JobStateBadge({ state }: { state: string }) {
 /** Outcome of the restore chained behind a safety snapshot (a backup job carrying then_restore). */
 export function ChainNote({ job }: { job: ServerJob }) {
   const { t } = useTranslation("backups");
-  if (job.state === "failed") return null;
+  if (job.state === "failed") return <NotRestored text={t("chain_abandoned_snapshot_failed")} />;
   if (job.then_restore === "pending") {
     return (
       <span className="text-xs text-muted-foreground">
@@ -353,14 +355,15 @@ export function ChainNote({ job }: { job: ServerJob }) {
     } else if (job.message) {
       text = t("chain_abandoned_because", { reason: job.message });
     }
-    return (
-      <span
-        className="max-w-88 wrap-break-word text-xs text-amber-600 dark:text-amber-500"
-        title={text}
-      >
-        {text}
-      </span>
-    );
+    return <NotRestored text={text} />;
   }
   return null;
+}
+
+function NotRestored({ text }: { text: string }) {
+  return (
+    <span className="max-w-88 wrap-break-word text-xs text-amber-600 dark:text-amber-500" title={text}>
+      {text}
+    </span>
+  );
 }

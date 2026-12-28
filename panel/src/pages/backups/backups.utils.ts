@@ -1,4 +1,6 @@
+import type { TFunction } from "i18next";
 import { ServerPhase } from "@/lib/domain";
+import { jobFailureText } from "@/lib/jobFailure";
 import type { Phase, ServerJob } from "@/lib/types";
 
 export const BACKUP_PAGE_SIZE = 20;
@@ -29,9 +31,10 @@ export function liveBackupTitle(
   return undefined;
 }
 
-/** jobReason translates why a live backup was dropped; any other failure has only the Job's own message. */
-export function jobReason(t: (key: string) => string, job: ServerJob): string | undefined {
-  return job.dropped ? t(`job_dropped_${job.dropped}`) : job.message;
+/** jobReason explains a failed Job, in its own words when the reason is not a known one. */
+export function jobReason(t: TFunction, job: ServerJob): string | undefined {
+  if (job.dropped) return t(`job_dropped_${job.dropped}`);
+  return jobFailureText(job.message ?? "", t) ?? job.message;
 }
 
 /** backupEnded reports whether a backup Job ended between two reads of the job list, including one that also began between them. */

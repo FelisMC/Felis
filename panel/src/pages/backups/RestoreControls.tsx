@@ -161,10 +161,15 @@ export function RestoreControls({
       <DialogHeader>
         <DialogTitle>{t("restore_btn")}</DialogTitle>
         <DialogDescription>
-          {t(safety ? "restore_confirm_safe" : "restore_confirm", {
-            relative: formatRelative(backup.created_at, now, locale),
-            absolute: formatAbsolute(backup.created_at, locale),
-          })}
+          <span className="mb-2 block font-medium text-foreground">
+            {t(targets ? "restore_which_archive" : "restore_which", {
+              server: backup.server_name,
+              relative: formatRelative(backup.created_at, now, locale),
+              absolute: formatAbsolute(backup.created_at, locale),
+              size: formatBytes(backup.size_bytes),
+            })}
+          </span>
+          {t(safety ? "restore_confirm_safe" : "restore_confirm")}
         </DialogDescription>
       </DialogHeader>
 

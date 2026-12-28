@@ -87,7 +87,7 @@ export function BackupsTableCard({
                 <th className="px-3.5 py-2 font-normal">{t("col_created")}</th>
                 <th className="px-3.5 py-2 font-normal">{t("col_size")}</th>
                 <th className="px-3.5 py-2 font-normal">{t("col_expires")}</th>
-                {isAdmin && <th className="px-3.5 py-2 font-normal">{t("col_owner")}</th>}
+                {isAdmin && <th className="px-3.5 py-2 font-normal">{t("col_backup_owner")}</th>}
                 {canManage && <th className="px-3.5 py-2 text-right font-normal">{t("col_actions")}</th>}
               </tr>
             </thead>
