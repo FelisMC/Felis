@@ -375,7 +375,6 @@ func TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers(t *testing.T) {
 		worldBackup("bob-smp", "bk-bob", "1 hour"))
 	bundle := r.backup(t)
 	r.exec(t, r.url, `UPDATE servers SET protected = true WHERE name = 'bob-smp'`, deleteBobServer)
-	guarded := map[string]string{`SELECT string_agg(id, ',' ORDER BY id) FROM world_backups WHERE guarded`: "bk-alice,bk-bob"}
 
 	// Another server takes the name of alice-smp.
 	reused := time.Now().Add(time.Minute)
@@ -383,7 +382,10 @@ func TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers(t *testing.T) {
 		`UPDATE servers SET deleted_at = now(), owner_id = NULL WHERE name = 'alice-smp'`,
 		`UPDATE servers SET deleted_at = NULL, protected = false, created_at = now() WHERE name = 'alice-smp'`)
 	r.mustRestore(t, bundle, func(o *dbbackup.RestoreOptions) { o.Reconcile = dbbackup.ReconcileInstall })
-	r.check(t, guarded)
+	r.check(t, map[string]string{
+		`SELECT string_agg(id, ',' ORDER BY id) FROM world_backups WHERE guarded`: "bk-alice,bk-bob",
+		`SELECT protected FROM servers WHERE name = 'alice-smp'`:                  "false",
+	})
 
 	r.exec(t, r.url, `DROP OWNED BY CURRENT_USER`)
 	r.mustRestore(t, bundle, func(o *dbbackup.RestoreOptions) {
