@@ -453,10 +453,10 @@ public final class WaitingRouterTest {
         assertEq("the wake carried the joining player", true,
                 api.bodies.get("POST " + SERVERS + "lambda/wake").contains(owner.id.toString()));
 
-        // Up since the last refresh, so the list still shows it as stopped.
+        // Up since the player reached the login space, so the list still shows it as stopped.
         api.policy.put("omicron", "ownerOnly");
-        api.ready.put("omicron", true);
         Fakes.FakePlayer friend = signedIn("omicron.mc.test");
+        api.ready.put("omicron", true);
         assertEq("up behind a stale list: released straight to it", "omicron", allowedTo(release(friend)));
         assertEq("up behind a stale list: not woken", 0, api.count("POST " + SERVERS + "omicron/wake"));
         assertEq("up behind a stale list: only the owner waits", 1, router.waitingCount());
