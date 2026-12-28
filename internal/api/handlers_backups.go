@@ -62,7 +62,7 @@ func (a *API) handleListBackups(w http.ResponseWriter, r *http.Request) {
 }
 
 func backupAccessible(p *Principal, rec *ServerRecord, collabRole string, backup *BackupRecord) bool {
-	if p.IsAdmin() {
+	if p.IsOwner() || p.IsAdmin() && !backup.Guarded {
 		return true
 	}
 	if p.UserID != "" && backup.FormerOwner == p.UserID {
@@ -114,7 +114,7 @@ func (a *API) authorizeBackupDelete(ctx context.Context, p *Principal, backup *B
 	formerOwner := p.UserID != "" && backup.FormerOwner == p.UserID
 	rec, err := a.Repo.ServerByName(ctx, backup.ServerName)
 	if errors.Is(err, ErrNotFound) {
-		if p.IsAdmin() || formerOwner {
+		if backupAccessible(p, nil, "", backup) {
 			return nil
 		}
 		return errNoBackup

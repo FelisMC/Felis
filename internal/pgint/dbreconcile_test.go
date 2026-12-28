@@ -366,6 +366,37 @@ func TestARecoveredDatabaseGivesAReusedNameToNobody(t *testing.T) {
 	}
 }
 
+func TestDBRestoreGuardsTheArchivesOfDeletedProtectedServers(t *testing.T) {
+	r := newRestoreRig(t)
+	r.seed(t)
+	r.exec(t, r.url,
+		`UPDATE servers SET protected = true, created_at = now() - interval '1 day' WHERE name = 'alice-smp'`,
+		worldBackup("alice-smp", "bk-alice", "1 hour"),
+		worldBackup("bob-smp", "bk-bob", "1 hour"))
+	bundle := r.backup(t)
+	r.exec(t, r.url, `UPDATE servers SET protected = true WHERE name = 'bob-smp'`, deleteBobServer)
+	guarded := map[string]string{`SELECT string_agg(id, ',' ORDER BY id) FROM world_backups WHERE guarded`: "bk-alice,bk-bob"}
+
+	// Another server takes the name of alice-smp.
+	reused := time.Now().Add(time.Minute)
+	r.exec(t, r.url,
+		`UPDATE servers SET deleted_at = now(), owner_id = NULL WHERE name = 'alice-smp'`,
+		`UPDATE servers SET deleted_at = NULL, protected = false, created_at = now() WHERE name = 'alice-smp'`)
+	r.mustRestore(t, bundle, func(o *dbbackup.RestoreOptions) { o.Reconcile = dbbackup.ReconcileInstall })
+	r.check(t, guarded)
+
+	r.exec(t, r.url, `DROP OWNED BY CURRENT_USER`)
+	r.mustRestore(t, bundle, func(o *dbbackup.RestoreOptions) {
+		o.Reconcile, o.SkipSafetyBackup = dbbackup.ReconcileInstall, true
+	})
+	r.with(t, r.url, func(d *store.PostgresDriver) {
+		if _, err := dbbackup.ForgetReplacedServers(context.Background(), d.DB(), map[string]time.Time{"alice-smp": reused}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	r.check(t, map[string]string{`SELECT string_agg(id, ',' ORDER BY id) FROM world_backups WHERE guarded`: "bk-alice"})
+}
+
 func TestAdoptServer(t *testing.T) {
 	ctx := context.Background()
 	owner := newUser(t, "user", "adopt")

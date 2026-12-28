@@ -729,6 +729,52 @@ func TestManagerIsRefusedBackupsFromBeforeThePresentOwnership(t *testing.T) {
 	}
 }
 
+func TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer(t *testing.T) {
+	const drop, export = "/api/v1/backups/bk1", "/api/v1/servers/survival/backups/bk1/export"
+	const restoreElsewhere, restoreSameName = "/api/v1/servers/other/restore-backup", "/api/v1/servers/survival/restore-backup"
+	admin := &Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true}
+	owner := &Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true}
+	former := &Principal{UserID: "u-srv-owner", Role: "user"}
+	for _, c := range []struct {
+		name, method, path string
+		as                 *Principal
+		nameReused         bool
+		want               int
+	}{
+		{"an admin deletes it", "DELETE", drop, admin, false, http.StatusNotFound},
+		{"an admin restores it into another server", "POST", restoreElsewhere, admin, false, http.StatusForbidden},
+		{"an admin deletes it once the name is reused", "DELETE", drop, admin, true, http.StatusNotFound},
+		{"an admin downloads it once the name is reused", "POST", export, admin, true, http.StatusNotFound},
+		{"an admin restores it into the server that reuses the name", "POST", restoreSameName, admin, true, http.StatusForbidden},
+		{"the platform Owner restores it", "POST", restoreElsewhere, owner, false, http.StatusAccepted},
+		{"the platform Owner deletes it", "DELETE", drop, owner, false, http.StatusOK},
+		{"the former owner deletes it", "DELETE", drop, former, false, http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", false)
+			repo.backups[0].guarded = true
+			repo.byName["other"] = &ServerRecord{Name: "other", OwnerID: "u-admin"}
+			cl.byName["other"] = &ServerInfo{Name: "other", Phase: "Stopped", DesiredState: string(v1alpha1.DesiredStopped)}
+			if c.nameReused {
+				repo.byName["survival"] = &ServerRecord{Name: "survival", HeldSince: repo.backups[0].view.CreatedAt.Add(time.Hour)}
+			} else {
+				delete(repo.byName, "survival")
+			}
+			ext.set(c.as, nil)
+			body := ""
+			if c.path == restoreElsewhere || c.path == restoreSameName {
+				body = `{"backup_id":"bk1"}`
+			}
+			if w := do(a.ExternalHandler(), c.method, c.path, body, jsonHeader); w.Code != c.want {
+				t.Fatalf("%s %s = %d %s, want %d", c.method, c.path, w.Code, w.Body.String(), c.want)
+			}
+			if c.want >= http.StatusBadRequest && repo.backups[0].view.Status != "present" {
+				t.Errorf("the archive is %s after a refused call, want present", repo.backups[0].view.Status)
+			}
+		})
+	}
+}
+
 // expireFails answers ExpireBackup with err after the lookup found the backup; ErrNotFound is a concurrent delete winning.
 type expireFails struct {
 	*fakeRepo

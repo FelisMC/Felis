@@ -8702,11 +8702,12 @@ paths:
     get:
       tags: [backups]
       operationId: listBackups
-      summary: List world backups (admin sees all; a user sees only worlds they formerly owned).
+      summary: List world backups (Owner sees all; an admin all but those of protected servers; a user only worlds they formerly owned).
       description: >-
         One page of the present backups in the caller's scope, newest first.
         server narrows the page to one server's backups inside that scope; it
-        never widens it.
+        never widens it. After a protected server is deleted, only the Owner
+        and the backup's former owner can list, restore, download or delete it.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -8742,8 +8743,9 @@ paths:
         The backup leaves every list, restore and the backup budget at once;
         the reaper's next daily run deletes the archive and the off-site copy's
         next sync removes the bucket's copy. A user gets 404 for a backup
-        outside their scope, as their list never shows it. Refused while a
-        restore on the backup's server may still read it.
+        outside their scope, as their list never shows it, and so does an admin
+        for a backup of a deleted protected server. Refused while a restore on
+        the backup's server may still read it.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -8809,7 +8811,8 @@ paths:
                     one exists, and after a change of owner the last backup made before
                     it, which only administrators may restore. A detached archive (see GET /backups?detached=true) may be restored
                     into another server its former owner holds; an administrator may
-                    restore it into any server.
+                    restore it into any server, except an archive of a deleted
+                    protected server, which only the Owner may.
                 safety_snapshot:
                   type: boolean
                   default: true

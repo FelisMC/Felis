@@ -52,7 +52,7 @@ func TestJobsRoleRunsTheBackupAndReaperJobsAndReadsNoCredentials(t *testing.T) {
 	idle, retiring := "jri-"+sfx, "jrr-"+sfx
 	seedOwnedServer(t, idle, u.ID, false)
 	seedOwnedServer(t, retiring, u.ID, false)
-	mustExec(t, `UPDATE servers SET retire_requested_at = now(), retire_delete = true WHERE name = $1`, retiring)
+	mustExec(t, `UPDATE servers SET retire_requested_at = now(), retire_delete = true, protected = true WHERE name = $1`, retiring)
 	mustExec(t, `INSERT INTO server_allowlist (server_name, mc_uuid) VALUES ($1, $2)`, idle, testUUID(t))
 	mustExec(t, `INSERT INTO server_aliases (subdomain, server_name) VALUES ($1, $2)`, retiring+"-a", retiring)
 

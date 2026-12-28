@@ -191,6 +191,8 @@ type BackupRecord struct {
 	SHA256      string // empty for archives written before digests were kept
 	CreatedAt   time.Time
 	Reason      string
+	// Guarded keeps administrators away from the backups of a protected server that was deleted.
+	Guarded bool
 }
 
 type StaffUser struct {
@@ -372,7 +374,7 @@ type Repo interface {
 	// ServerNoticeRecipients is the owner's verified email, or every Owner's if unclaimed.
 	ServerNoticeRecipients(ctx context.Context, server string) ([]string, error)
 	AllBackups(ctx context.Context, opts BackupListOpts) ([]BackupView, int, error)
-	// BackupsForAdmin hides backups belonging to protected servers where adminUserID lacks collaborator access.
+	// BackupsForAdmin hides others' guarded backups and those of protected servers where adminUserID lacks collaborator access.
 	BackupsForAdmin(ctx context.Context, adminUserID string, opts BackupListOpts) ([]BackupView, int, error)
 	// BackupsForUser lists the backups userID owned when they were made and, for collaborators, those made since the present owner received the server.
 	BackupsForUser(ctx context.Context, userID string, opts BackupListOpts) ([]BackupView, int, error)

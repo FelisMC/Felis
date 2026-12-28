@@ -2429,8 +2429,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List world backups (admin sees all; a user sees only worlds they formerly owned).
-         * @description One page of the present backups in the caller's scope, newest first. server narrows the page to one server's backups inside that scope; it never widens it.
+         * List world backups (Owner sees all; an admin all but those of protected servers; a user only worlds they formerly owned).
+         * @description One page of the present backups in the caller's scope, newest first. server narrows the page to one server's backups inside that scope; it never widens it. After a protected server is deleted, only the Owner and the backup's former owner can list, restore, download or delete it.
          */
         get: operations["listBackups"];
         put?: never;
@@ -2453,7 +2453,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one world backup (admin, or the user who owned the world).
-         * @description The backup leaves every list, restore and the backup budget at once; the reaper's next daily run deletes the archive and the off-site copy's next sync removes the bucket's copy. A user gets 404 for a backup outside their scope, as their list never shows it. Refused while a restore on the backup's server may still read it.
+         * @description The backup leaves every list, restore and the backup budget at once; the reaper's next daily run deletes the archive and the off-site copy's next sync removes the bucket's copy. A user gets 404 for a backup outside their scope, as their list never shows it, and so does an admin for a backup of a deleted protected server. Refused while a restore on the backup's server may still read it.
          */
         delete: operations["deleteBackup"];
         options?: never;
@@ -12645,7 +12645,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @description Which backup to restore; defaults to the newest copy of the world as it is now, which after a restore is the restored backup until a newer one exists, and after a change of owner the last backup made before it, which only administrators may restore. A detached archive (see GET /backups?detached=true) may be restored into another server its former owner holds; an administrator may restore it into any server. */
+                    /** @description Which backup to restore; defaults to the newest copy of the world as it is now, which after a restore is the restored backup until a newer one exists, and after a change of owner the last backup made before it, which only administrators may restore. A detached archive (see GET /backups?detached=true) may be restored into another server its former owner holds; an administrator may restore it into any server, except an archive of a deleted protected server, which only the Owner may. */
                     backup_id?: string;
                     /**
                      * @description Back up the current world before overwriting it.

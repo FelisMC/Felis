@@ -114,12 +114,13 @@ func (s *PGStore) BackupSince(ctx context.Context, server string, since time.Tim
 // InsertBackup follows an account migration that was redeemed while the backup ran, and counts the retention from the last reaper run while the clock is behind it.
 func (s *PGStore) InsertBackup(ctx context.Context, rec BackupRecord) error {
 	const q = `INSERT INTO world_backups
-		(id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at, sha256, skipped_entries, software, world_mark)
+		(id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at, sha256, skipped_entries, software, world_mark, guarded)
 		VALUES ($1, $2, COALESCE((SELECT m.target_user_id FROM account_migrations m
 			WHERE m.source_user_id = $3 AND m.state = 'redeemed' AND m.redeemed_at > now() - interval '1 day'
 			ORDER BY m.redeemed_at DESC LIMIT 1), NULLIF($3, '')), $4, $5, $6, 'present', COALESCE($11, now()),
 			GREATEST($7::timestamptz, $7::timestamptz + ((SELECT last_run_at FROM reaper_state) - now())),
-			NULLIF($8, ''), $9, $10::jsonb, NULLIF($12, '')) ON CONFLICT (id) DO NOTHING`
+			NULLIF($8, ''), $9, $10::jsonb, NULLIF($12, ''),
+			EXISTS (SELECT 1 FROM servers s WHERE s.name = $2 AND s.deleted_at IS NOT NULL AND s.protected)) ON CONFLICT (id) DO NOTHING`
 	var software sql.NullString
 	if rec.Software != nil {
 		b, err := json.Marshal(rec.Software)

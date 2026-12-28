@@ -47,6 +47,17 @@ BEGIN
 END
 $felis$;
 
+-- The backup may date from before a server was protected and deleted; one of an older version lacks the column.
+DO $felis$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'public.world_backups'::regclass AND attname = 'guarded') THEN
+    UPDATE public.world_backups b SET guarded = true
+      FROM jsonb_array_elements(coalesce(nullif(current_setting('felis.world_backups', true), ''), '[]')::jsonb) e
+     WHERE b.id = e.value ->> 'id' AND (e.value ->> 'guarded')::boolean;
+  END IF;
+END
+$felis$;
+
 DO $felis$
 DECLARE
   v_backups jsonb := coalesce(nullif(current_setting('felis.world_backups', true), ''), '[]')::jsonb;

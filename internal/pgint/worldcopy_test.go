@@ -4,8 +4,10 @@ package pgint
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,6 +295,112 @@ func TestARecreatedServerHasNoneOfTheFormerServersBackups(t *testing.T) {
 	list, _, err := repo.BackupsForUser(ctx, manager.ID, api.BackupListOpts{Server: name, Limit: 10})
 	if err != nil || len(list) != 1 || list[0].ID != current {
 		t.Fatalf("the new server's manager sees %+v, %v; want only %s", list, err, current)
+	}
+}
+
+func TestAdminsNeverSeeTheArchivesOfADeletedProtectedServer(t *testing.T) {
+	ctx := context.Background()
+	st := reaper.NewPGStore(db)
+	owner, admin := newUser(t, "user", "guarded"), newUser(t, "admin", "guardedadmin")
+	now := mustNow()
+	expires := now.Add(30 * reaper.Day)
+	retire := func(name string) {
+		t.Helper()
+		mustExec(t, `UPDATE servers SET retire_requested_at = now(), retire_delete = true WHERE name = $1`, name)
+		if err := st.DeleteServerRow(ctx, name, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		protected bool
+		end       func(name string)
+	}{
+		{"protected", true, retire},
+		{"vanished", true, func(name string) {
+			mustExec(t, `UPDATE servers SET created_at = now() - interval '1 hour' WHERE name = $1`, name)
+		}},
+		{"open", false, retire},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sfx := suffix(t)
+			name := tc.name + "-" + sfx
+			archive, late, next := "bk-archive-"+sfx, "bk-late-"+sfx, "bk-next-"+sfx
+			seen := func(id string) (inList, reachable bool) {
+				t.Helper()
+				list, _, err := repo.BackupsForAdmin(ctx, admin.ID, api.BackupListOpts{Server: name, Limit: 10})
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := repo.BackupByID(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return slices.ContainsFunc(list, func(v api.BackupView) bool { return v.ID == id }), !b.Guarded
+			}
+			want := func(id string, open bool, when string) {
+				t.Helper()
+				if inList, reachable := seen(id); inList != open || reachable != open {
+					t.Errorf("%s: an admin sees %s = %v, reaches it = %v; want %v", when, id, inList, reachable, open)
+				}
+			}
+
+			seedOwnedServer(t, name, owner.ID, false)
+			mustExec(t, `UPDATE servers SET protected = $2 WHERE name = $1`, name, tc.protected)
+			seedWorldCopy(t, archive, name, owner.ID, "manual", now.Add(-time.Hour), expires)
+			tc.end(name)
+			if tc.name != "vanished" {
+				want(archive, !tc.protected, "after the deletion")
+				if err := st.InsertBackup(ctx, reaper.BackupRecord{ID: late, ServerName: name, FormerOwner: owner.ID,
+					BackupRef: "/archives/" + late, SizeBytes: 1, Reason: "manual", ExpiresAt: expires}); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { mustExec(t, `DELETE FROM world_backups WHERE id = $1`, late) })
+				want(late, !tc.protected, "recorded after the deletion")
+			}
+
+			if err := repo.SeedServer(ctx, name, name, 100, 128, 1); err != nil {
+				t.Fatal(err)
+			}
+			seedWorldCopy(t, next, name, "", "manual", now.Add(time.Minute), expires)
+			want(archive, !tc.protected, "after the name was reused")
+			want(next, true, "of the server that reuses the name")
+			list, _, err := repo.BackupsForUser(ctx, owner.ID, api.BackupListOpts{Server: name, Limit: 10})
+			if err != nil || !slices.ContainsFunc(list, func(v api.BackupView) bool { return v.ID == archive }) {
+				t.Errorf("the former owner sees %+v, %v; want %s among them", list, err, archive)
+			}
+		})
+	}
+}
+
+func TestUpgradeGuardsTheArchivesOfDeletedProtectedServers(t *testing.T) {
+	ctx := context.Background()
+	drv, ms := emptySchema(t)
+	earlier := slices.DeleteFunc(slices.Clone(ms), func(m store.Migration) bool { return m.Version >= 66 })
+	if _, err := store.Up(ctx, drv, earlier); err != nil {
+		t.Fatalf("migrate to the earlier schema: %v", err)
+	}
+	const server = `INSERT INTO servers (name, protected, deleted_at, cached_cpu_milli, cached_memory_mb, cached_storage_mb) VALUES ($1, $2, $3, 100, 128, 1)`
+	const backup = `INSERT INTO world_backups (id, server_name, backup_ref, reason, expires_at) VALUES ($1, $1, $1, 'manual', now() + interval '1 day')`
+	want := map[string]bool{"live": false, "deleted": false, "protected": false, "protected-deleted": true}
+	for name := range want {
+		deleted := sql.NullTime{Time: mustNow(), Valid: strings.HasSuffix(name, "deleted")}
+		if _, err := drv.DB().Exec(server, name, strings.HasPrefix(name, "protected"), deleted); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := drv.DB().Exec(backup, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := store.Up(ctx, drv, ms); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	upgraded := api.NewPGRepo(drv.DB())
+	for name, guarded := range want {
+		if b, err := upgraded.BackupByID(ctx, name); err != nil || b.Guarded != guarded {
+			t.Errorf("the backup of %s = (%+v, %v), want guarded %v", name, b, err, guarded)
+		}
 	}
 }
 

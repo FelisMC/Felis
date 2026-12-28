@@ -13,7 +13,7 @@ func (p *PGRepo) AllBackups(ctx context.Context, opts BackupListOpts) ([]BackupV
 }
 
 func (p *PGRepo) BackupsForAdmin(ctx context.Context, adminUserID string, opts BackupListOpts) ([]BackupView, int, error) {
-	return p.pageBackups(ctx, ` AND (former_owner = $2 OR NOT EXISTS (
+	return p.pageBackups(ctx, ` AND (former_owner = $2 OR NOT guarded AND NOT EXISTS (
 		SELECT 1 FROM servers s
 		WHERE s.name = world_backups.server_name AND s.deleted_at IS NULL AND s.protected = true
 		  AND COALESCE(s.owner_id, '') <> $2
@@ -89,12 +89,12 @@ const newestFirst = `b.created_at > now(), b.created_at DESC, b.seq DESC`
 
 func (p *PGRepo) LatestBackup(ctx context.Context, serverName string) (*BackupRecord, error) {
 	const q = `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
-		COALESCE(b.sha256, ''), b.created_at
+		COALESCE(b.sha256, ''), b.created_at, b.guarded
 		FROM world_backups b WHERE b.server_name = $1 AND b.status = 'present' AND b.corrupt_at IS NULL
 		ORDER BY ` + newestFirst + ` LIMIT 1`
 	var b BackupRecord
 	switch err := p.db.QueryRowContext(ctx, q, serverName).Scan(
-		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt); {
+		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt, &b.Guarded); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
@@ -133,7 +133,7 @@ var errOnlyReplacedCopies = fmt.Errorf("only backups of the replaced world are l
 func latestWorldCopy(ctx context.Context, q rowQuerier, serverName, among string) (*BackupRecord, error) {
 	// A live backup is recorded minutes after the state it holds, so its seq alone does not place it behind a restore.
 	newest := `SELECT b.id, b.server_name, COALESCE(b.former_owner, ''), b.backup_ref, COALESCE(b.size_bytes, 0),
-		COALESCE(b.sha256, ''), b.created_at, b.reason
+		COALESCE(b.sha256, ''), b.created_at, b.reason, b.guarded
 		FROM servers s JOIN world_backups b
 		  ON (b.server_name = s.name AND b.former_owner IS NOT DISTINCT FROM s.owner_id AND b.seq > s.world_seq
 		      AND (s.restored_at IS NULL OR s.restored_at > now() OR b.created_at >= s.restored_at))
@@ -142,7 +142,7 @@ func latestWorldCopy(ctx context.Context, q rowQuerier, serverName, among string
 		ORDER BY COALESCE(b.id = s.restored_backup_id, false), ` + newestFirst + ` LIMIT 1`
 	var b BackupRecord
 	err := q.QueryRowContext(ctx, newest, serverName).Scan(
-		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt, &b.Reason)
+		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.SHA256, &b.CreatedAt, &b.Reason, &b.Guarded)
 	if err == nil {
 		return &b, nil
 	}
@@ -242,11 +242,11 @@ func (p *PGRepo) UsedSince(ctx context.Context, serverName string, since time.Ti
 
 func (p *PGRepo) BackupByID(ctx context.Context, id string) (*BackupRecord, error) {
 	const q = `SELECT id, server_name, COALESCE(former_owner, ''), backup_ref, COALESCE(size_bytes, 0),
-		corrupt_at IS NOT NULL, COALESCE(sha256, ''), created_at
+		corrupt_at IS NOT NULL, COALESCE(sha256, ''), created_at, guarded
 		FROM world_backups WHERE id = $1 AND status = 'present'`
 	var b BackupRecord
 	switch err := p.db.QueryRowContext(ctx, q, id).Scan(
-		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.Corrupt, &b.SHA256, &b.CreatedAt); {
+		&b.ID, &b.ServerName, &b.FormerOwner, &b.BackupRef, &b.SizeBytes, &b.Corrupt, &b.SHA256, &b.CreatedAt, &b.Guarded); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:

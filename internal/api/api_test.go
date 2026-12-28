@@ -188,6 +188,7 @@ type fakeBackup struct {
 	ref          string
 	sha256       string
 	sinceRebuild bool
+	guarded      bool
 }
 
 type fakeLinkCode struct {
@@ -1697,6 +1698,7 @@ func (f *fakeRepo) BackupByID(_ context.Context, id string) (*BackupRecord, erro
 				ID: b.view.ID, ServerName: b.view.ServerName,
 				FormerOwner: b.view.FormerOwner, BackupRef: b.ref,
 				SizeBytes: b.view.SizeBytes, Corrupt: b.view.Corrupt, SHA256: b.sha256, CreatedAt: b.view.CreatedAt,
+				Guarded: b.guarded,
 			}, nil
 		}
 	}
