@@ -21,7 +21,7 @@ func (p *PGRepo) UUIDInAllowlist(ctx context.Context, name, mcUUID string) (bool
 
 func (p *PGRepo) ServerAllowlist(ctx context.Context, name string) ([]AllowlistEntry, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT sa.mc_uuid::text, COALESCE(u.username, ''), sa.added_at, sa.revoked_at IS NULL
+		`SELECT sa.mc_uuid::text, COALESCE(al.player_name, sa.player_name, ''), COALESCE(u.username, ''), sa.added_at, sa.revoked_at IS NULL
 		   FROM server_allowlist sa
 		   LEFT JOIN account_links al ON al.mc_uuid = sa.mc_uuid
 		   LEFT JOIN users u ON u.id = al.user_id AND u.deleted_at IS NULL
@@ -34,7 +34,7 @@ func (p *PGRepo) ServerAllowlist(ctx context.Context, name string) ([]AllowlistE
 	out := []AllowlistEntry{}
 	for rows.Next() {
 		var e AllowlistEntry
-		if err := rows.Scan(&e.MCUUID, &e.Username, &e.AddedAt, &e.CanWake); err != nil {
+		if err := rows.Scan(&e.MCUUID, &e.PlayerName, &e.Username, &e.AddedAt, &e.CanWake); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

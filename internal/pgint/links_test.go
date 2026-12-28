@@ -246,3 +246,44 @@ func TestUpgradeKeepsOnlyProvenLinksConfirmed(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeKeepsLinksThatHaveNoPlayerName(t *testing.T) {
+	ctx := context.Background()
+	drv, ms := emptySchema(t)
+	var earlier []store.Migration
+	for _, m := range ms {
+		if m.Version <= 66 {
+			earlier = append(earlier, m)
+		}
+	}
+	if _, err := store.Up(ctx, drv, earlier); err != nil {
+		t.Fatalf("migrate to the release before player names: %v", err)
+	}
+	mcUUID := testUUID(t)
+	if _, err := drv.DB().Exec(`INSERT INTO users (id, username, role) VALUES ('player', $1, 'user')`, mcUUID); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	if _, err := drv.DB().Exec(`INSERT INTO account_links (user_id, mc_uuid, verified_at, confirmed) VALUES ('player', $1, $2, true)`, mcUUID, mustNow()); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+
+	if _, err := store.Up(ctx, drv, ms); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	upgraded := api.NewPGRepo(drv.DB())
+	links, err := upgraded.ListUserLinks(ctx, "player")
+	if err != nil || len(links) != 1 || links[0].MCUUID != mcUUID || !links[0].Confirmed || links[0].PlayerName != "" {
+		t.Fatalf("links after the upgrade = %+v, %v; want the confirmed link without a name", links, err)
+	}
+	if users, _, err := upgraded.ListUsers(ctx, api.ListUsersOpts{}); err != nil || len(users) != 1 || users[0].Username != mcUUID {
+		t.Fatalf("users after the upgrade = %+v, %v; want the player", users, err)
+	}
+
+	if err := upgraded.SavePlayerName(ctx, mcUUID, "Stone_Miner"); err != nil {
+		t.Fatalf("SavePlayerName: %v", err)
+	}
+	found, _, err := upgraded.ListUsers(ctx, api.ListUsersOpts{Query: "stone_m"})
+	if err != nil || len(found) != 1 || found[0].ID != "player" || found[0].PlayerName != "Stone_Miner" {
+		t.Fatalf("search by the player's name = %+v, %v; want the player", found, err)
+	}
+}

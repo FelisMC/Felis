@@ -310,9 +310,20 @@ func (p *PGRepo) SaveThirdPartyName(ctx context.Context, mcUUID, profileName, ga
 	return err
 }
 
+func (p *PGRepo) SavePlayerName(ctx context.Context, mcUUID, name string) error {
+	_, err := p.db.ExecContext(ctx,
+		`UPDATE account_links SET player_name = $2 WHERE mc_uuid = $1 AND player_name IS DISTINCT FROM $2`, mcUUID, name)
+	return err
+}
+
+// playerNameOfUser selects the in-game name of the user u, first that of the player who created the account.
+const playerNameOfUser = `COALESCE((SELECT al.player_name FROM account_links al
+	WHERE al.user_id = u.id AND al.player_name IS NOT NULL
+	ORDER BY (al.mc_uuid::text = u.username) DESC, al.verified_at LIMIT 1), '')`
+
 func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at, confirmed
+		`SELECT mc_uuid::text, COALESCE(player_name, ''), COALESCE(auth_source, 'mojang'), verified_at, confirmed
 		 FROM account_links WHERE user_id = $1 ORDER BY verified_at`, userID)
 	if err != nil {
 		return nil, err
@@ -321,7 +332,7 @@ func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAcco
 	out := []LinkedAccount{}
 	for rows.Next() {
 		var a LinkedAccount
-		if err := rows.Scan(&a.MCUUID, &a.AuthSource, &a.VerifiedAt, &a.Confirmed); err != nil {
+		if err := rows.Scan(&a.MCUUID, &a.PlayerName, &a.AuthSource, &a.VerifiedAt, &a.Confirmed); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
