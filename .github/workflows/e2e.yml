@@ -1341,10 +1341,10 @@ jobs:
           trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-totp.txt /tmp/e2e-sign-in.sh' EXIT
           felis() { k3s kubectl -n felis exec deploy/felis-api -c api -- /usr/local/bin/felis "$@"; }
           if out="$(felis server-migrate status -name lobby 2>&1)"; then
-            echo "server-migrate ran without the distributed deployment: ${out}"
+            echo "server-migrate ran without multi-node mode: ${out}"
             exit 1
           fi
-          grep -qF 'distributed deployment' <<< "$out"
+          grep -qF 'needs multi-node mode' <<< "$out" || { echo "$out"; exit 1; }
           node="$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
           node_ip="${NODE_IP}"
           base="https://${node_ip}:30443"
