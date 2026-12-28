@@ -112,7 +112,7 @@ export function ImagesHubPage() {
                   <div className="space-y-0.5">
                     <Label htmlFor="hub-allow-submissions">{t("features_allow_submissions_label")}</Label>
                     <p className="text-xs leading-relaxed text-muted-foreground">
-                      {t("features_allow_submissions_hint")}
+                      {t(features.mode === "team" ? "features_allow_submissions_hint_team" : "features_allow_submissions_hint")}
                     </p>
                   </div>
                   <Switch

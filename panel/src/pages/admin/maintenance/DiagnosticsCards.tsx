@@ -15,7 +15,7 @@ import { saveBlob } from "@/lib/download";
 import { formatAbsolute } from "@/lib/format";
 import type { DoctorView } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { findingHint } from "./findingHint";
+import { HintText } from "./HintText";
 
 function doctorBadgeVariant(report: DoctorView): "destructive" | "muted" | "default" {
   if (report.critical) return "destructive";
@@ -48,7 +48,7 @@ export function DoctorCard() {
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("doctor_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
+        <HostTaskNotice otherTask={host.otherTask} available={host.available} loading={host.loading} listError={host.listError} />
         <Button
           disabled={!host.available || host.busy}
           onClick={() => void host.start({ action: "doctor", confirmMaintenance: false })}
@@ -93,7 +93,7 @@ export function DoctorCard() {
                         {(zh ? f.summary : f.summary_en) || f.summary_en || f.summary}
                       </p>
                       <p className="text-xs text-muted-foreground"><code>{f.key}</code></p>
-                      {f.hint && <p className="text-xs leading-relaxed text-muted-foreground">{findingHint(f, zh)}</p>}
+                      <HintText finding={f} zh={zh} />
                     </div>
                   ))}
                 </li>
@@ -126,7 +126,7 @@ export function SupportBundleCard() {
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("support_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
+        <HostTaskNotice otherTask={host.otherTask} available={host.available} loading={host.loading} listError={host.listError} />
         <div className="flex items-start justify-between gap-4 rounded-lg border border-border p-4">
           <div className="space-y-1">
             <Label htmlFor="support-server-logs">{t("support_server_logs")}</Label>

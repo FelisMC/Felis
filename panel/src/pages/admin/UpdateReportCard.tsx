@@ -1,11 +1,11 @@
-import { AlertTriangle, ArrowUpCircle, CheckCircle2, Loader2, PackageCheck } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, Loader2, PackageCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CopyField } from "@/components/CopyButton";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
-import { useAsync, useRefreshSignal } from "@/lib/hooks";
+import { useAsync, useConfig, useRefreshSignal } from "@/lib/hooks";
 import { formatAbsolute, formatRelative, shortCommit } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { UpdateComponent, UpdateComponentState } from "@/lib/types";
@@ -30,6 +30,8 @@ const clusterFixCommands = (namespace?: string) =>
       ]
     : [];
 
+const INSTALL_COMMAND = "curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash";
+
 const GRID = "sm:grid sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)_7.5rem] sm:items-center sm:gap-3";
 
 /** UpdateReportCard gives the commands of a cluster only once its namespace is known. */
@@ -43,6 +45,9 @@ export function UpdateReportCard({ cluster = false, namespace }: { cluster?: boo
   const available = report?.components.filter((c) => c.state === "available") ?? [];
   const incomplete = report?.components.some((c) => c.state === "unknown" || c.state === "unreadable") ?? false;
   const selectors = [...new Set(available.map((c) => c.selector).filter((s): s is string => !!s))];
+  const devBuild = useConfig()?.build?.dev;
+  const installCommand = devBuild ? `${INSTALL_COMMAND} -s -- --dev` : INSTALL_COMMAND;
+  const applyCommand = cluster ? installCommand : ["sudo felis update", ...selectors.map((s) => `--${s}`)].join(" ");
 
   const fixCommands = cluster ? clusterFixCommands(namespace) : FIX_COMMANDS;
 
@@ -136,11 +141,17 @@ export function UpdateReportCard({ cluster = false, namespace }: { cluster?: boo
         {state === "ok" && available.length > 0 && (
           <div className="space-y-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-4">
             <p className="text-xs leading-relaxed text-foreground">{t(cluster ? "versions_apply_hint_cluster" : "versions_apply_hint")}</p>
-            {!cluster && (
-              <CopyField
-                text={["sudo felis update", ...selectors.map((s) => `--${s}`)].join(" ")}
-                label={t("dbbackup_copy")}
-              />
+            <CopyField text={applyCommand} label={t("dbbackup_copy")} />
+            {cluster && (
+              <a
+                href={`https://docs.felismc.com${locale.startsWith("zh") ? "" : "/en"}/operations/upgrade#update`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+              >
+                {t("versions_upgrade_docs")}
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
             )}
           </div>
         )}

@@ -2,8 +2,10 @@ import { useState, useId } from "react";
 import type { NavigateFunction } from "react-router";
 import { Trash2, Power, PowerOff, Fingerprint, Lock, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Callout } from "@/components/ui/callout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { accountLabel } from "@/components/assign.utils";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -159,6 +161,8 @@ function DangerDialogs({
 }) {
   const { t } = useTranslation("admin");
   const toggle = user.disabled ? "enable" : "disable";
+  // An account created from a binding code is named after the player's UUID.
+  const autoCreated = user.linked_accounts?.some((acc) => acc.mc_uuid === user.username) === true;
 
   return (
     <>
@@ -177,14 +181,17 @@ function DangerDialogs({
       <ConfirmDialog
         open={dlg === "delete"}
         onOpenChange={() => setDlg(null)}
-        title={t("users_danger_delete_dlg_title")}
+        title={t("users_danger_delete_dlg_title", { username: accountLabel(user, t) })}
         description={t("users_danger_delete_dlg_desc")}
         confirmLabel={t("users_danger_delete_yes")}
         onConfirm={async () => {
           await api.deleteUser(user.id);
           navigate("/admin/users", { replace: true });
         }}
-      />
+      >
+        {user.server_count > 0 && <p className="text-sm">{t("users_danger_delete_dlg_servers", { count: user.server_count })}</p>}
+        {autoCreated && <Callout tone="warning">{t("users_danger_delete_dlg_auto_created")}</Callout>}
+      </ConfirmDialog>
       <ConfirmDialog
         open={dlg === "passkeys"}
         onOpenChange={() => setDlg(null)}

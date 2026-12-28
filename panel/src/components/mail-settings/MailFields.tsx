@@ -3,7 +3,7 @@ import { FormField, SettingToggleRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { MAIL_PORTS, mailCapValid, mailFromValid, mailPortValid } from "./mail.utils";
+import { MAIL_PORTS, mailCapValid, mailFromValid, mailPasswordDue, mailPortValid } from "./mail.utils";
 import type { MailSettingsForm } from "./useMailSettings";
 
 export function MailFields({ idPrefix, form }: { idPrefix: string; form: MailSettingsForm }) {
@@ -12,6 +12,7 @@ export function MailFields({ idPrefix, form }: { idPrefix: string; form: MailSet
   const portValid = mailPortValid(draft);
   const fromInvalid = draft.from.trim() !== "" && !mailFromValid(draft);
   const capInvalid = !mailCapValid(draft);
+  const passwordDue = mailPasswordDue(draft, saved);
   return (
     <>
       <div className="grid gap-5 md:grid-cols-2">
@@ -74,15 +75,21 @@ export function MailFields({ idPrefix, form }: { idPrefix: string; form: MailSet
             spellCheck={false}
           />
         </FormField>
-        <FormField id={`${idPrefix}-password`} label={t("mail_password")}>
+        <FormField
+          id={`${idPrefix}-password`}
+          label={t("mail_password")}
+          hint={t("mail_password_hint")}
+          error={passwordDue ? t("mail_password_due") : null}
+        >
           <Input
             id={`${idPrefix}-password`}
             type="password"
             value={draft.password}
             disabled={disabled}
             onChange={(e) => set({ password: e.target.value })}
-            placeholder={saved?.password_set ? t("mail_password_kept") : ""}
+            placeholder={saved?.password_set && !passwordDue ? t("mail_password_kept") : ""}
             autoComplete="new-password"
+            aria-invalid={passwordDue || undefined}
           />
         </FormField>
         <FormField

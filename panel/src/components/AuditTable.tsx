@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { auditActionLabel } from "@/lib/auditLabels";
+import { auditActionLabel, auditTargetUser } from "@/lib/auditLabels";
 import { formatAbsolute } from "@/lib/format";
 import type { AuditEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -28,6 +28,7 @@ export function AuditTable({ entries, onOpen }: Props) {
         {entries.map((entry) => {
           const time = formatAbsolute(entry.created_at, i18n.language);
           const label = auditActionLabel(t, entry.action);
+          const user = auditTargetUser(entry);
           return (
             <tr
               key={entry.id}
@@ -60,7 +61,8 @@ export function AuditTable({ entries, onOpen }: Props) {
               </td>
               <td className={cn(cell, "break-all text-xs text-muted-foreground")}>
                 <span className="text-[11px] md:hidden">{t("common:label_prefix", { label: t("audit_col_server") })}</span>
-                {entry.server_name ?? "—"}
+                {user ?? entry.server_name ?? "—"}
+                {user && <span className="block font-mono text-[10.5px]">{entry.server_name}</span>}
               </td>
             </tr>
           );

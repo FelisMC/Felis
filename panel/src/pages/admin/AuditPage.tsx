@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type SubmitEvent } from "react";
+import { useMemo, useState, type ChangeEvent, type SubmitEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AuditTable } from "@/components/AuditTable";
 import { MessageLine } from "@/components/MessageLine";
@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
-import { auditActionLabel } from "@/lib/auditLabels";
+import { auditActionLabel, auditActionOptions, auditTargetUser } from "@/lib/auditLabels";
 import { formatAbsolute } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import type { AuditEntry, AuditPage as AuditPageData } from "@/lib/types";
@@ -25,6 +25,8 @@ const FIELDS: { key: keyof Filters; type: "text" | "datetime-local" }[] = [
   { key: "q", type: "text" },
 ];
 
+const ACTION_NAMES_ID = "audit-action-names";
+
 export function AuditPage() {
   const { t } = useTranslation("admin");
   const [draft, setDraft] = useState(NO_FILTERS);
@@ -32,6 +34,7 @@ export function AuditPage() {
   // Each submit restarts the results from the first page, even with unchanged filters.
   const [run, setRun] = useState(0);
   const [opened, setOpened] = useState<AuditEntry | null>(null);
+  const actionNames = useMemo(() => auditActionOptions(t), [t]);
 
   const ordered = !draft.since || !draft.until || new Date(draft.until) > new Date(draft.since);
 
@@ -67,10 +70,16 @@ export function AuditPage() {
                     value={draft[key]}
                     onChange={edit(key)}
                     placeholder={type === "text" ? t(`audit_filter_${key}_placeholder`) : undefined}
+                    list={key === "action" ? ACTION_NAMES_ID : undefined}
                     className="text-sm"
                   />
                 </div>
               ))}
+              <datalist id={ACTION_NAMES_ID}>
+                {actionNames.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
             </div>
             <p className="text-xs text-muted-foreground">{t("audit_filter_hint")}</p>
             {!ordered && <MessageLine kind="error" message={t("audit_filter_order")} />}
@@ -94,7 +103,7 @@ export function AuditPage() {
 
 function AuditResults({ filters, onOpen }: { filters: Filters; onOpen: (entry: AuditEntry) => void }) {
   const { t } = useTranslation("admin");
-  const first = useAsync(() => api.listAudit(listParams(filters)), [filters]);
+  const first = useAsync(() => api.listAudit(listParams(t, filters)), [filters]);
   const [later, setLater] = useState<AuditPageData[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<unknown>(null);
@@ -112,7 +121,7 @@ function AuditResults({ filters, onOpen }: { filters: Filters; onOpen: (entry: A
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const page = await api.listAudit({ ...listParams(filters), cursor: next });
+      const page = await api.listAudit({ ...listParams(t, filters), cursor: next });
       setLater((pages) => [...pages, page]);
     } catch (e) {
       setMoreError(e);
@@ -147,7 +156,7 @@ function AuditResults({ filters, onOpen }: { filters: Filters; onOpen: (entry: A
 function AuditDetailDialog({ entry, onClose }: { entry: AuditEntry | null; onClose: () => void }) {
   return (
     <Dialog open={entry !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         {entry && <AuditDetail entry={entry} />}
       </DialogContent>
     </Dialog>
@@ -158,13 +167,14 @@ function AuditDetail({ entry }: { entry: AuditEntry }) {
   const { t, i18n } = useTranslation("admin");
   const changes = payloadChanges(entry.payload);
   const fields = payloadFields(entry.payload);
+  const user = auditTargetUser(entry);
   const rows: [string, string | number | null][] = [
     ["audit_detail_time", formatAbsolute(entry.created_at, i18n.language)],
     ["audit_detail_actor", entry.actor],
     ["audit_detail_actor_user_id", entry.actor_user_id],
     ["audit_detail_source", entry.source],
     ["audit_detail_action", entry.action],
-    ["audit_detail_server", entry.server_name],
+    ["audit_detail_server", user ? `${user} · ${entry.server_name}` : entry.server_name],
     ["audit_detail_request_id", entry.request_id],
     ["audit_detail_client_ip", entry.client_ip],
     ["audit_detail_user_agent", entry.user_agent],

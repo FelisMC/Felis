@@ -1,13 +1,19 @@
 import { Trash2, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { BuildError } from "@/components/BuildError";
 import { BuildStatusBadge } from "@/components/BuildStatusBadge";
 import { ExpandToggle } from "@/components/ExpandToggle";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { SubmissionStatusBadge } from "@/components/SubmissionStatusBadge";
 import { Button } from "@/components/ui/button";
+import { buildErrorCause } from "@/lib/buildError";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+function failedHintKey(error = ""): string {
+  return buildErrorCause(error) === "scan" ? "build_failed_scan_hint" : "build_failed_hint";
+}
 
 export function MySubmissionRow({
   sub,
@@ -167,11 +173,13 @@ export function MySubmissionRow({
                 <code className="font-mono text-[10px] text-muted-foreground/75">{sub.build_id}</code>
               </div>
               {sub.build_status === "failed" && sub.build_error && (
-                <div className="text-rose-500 font-medium break-all whitespace-pre-wrap">
-                  <span className="font-semibold text-foreground mr-1.5">{t("table_build_error")}:</span>
-                  {sub.build_error}
+                <div className="space-y-1 font-medium text-rose-500">
+                  <p className="font-semibold text-foreground">{t("table_build_error")}:</p>
+                  <BuildError error={sub.build_error} />
                 </div>
               )}
+              {sub.build_status === "failed" && <p>{t(failedHintKey(sub.build_error))}</p>}
+              {sub.build_status === "succeeded" && <p>{t("build_succeeded_hint")}</p>}
             </div>
           )}
         </div>

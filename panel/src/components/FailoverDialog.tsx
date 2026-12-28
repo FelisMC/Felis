@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { CopyField } from "@/components/CopyButton";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { api, humanizeError, isNotFound } from "@/lib/api";
 import { backupReasonLabel } from "@/lib/backupReason";
@@ -17,6 +18,20 @@ import type { FailoverResult, FailoverServer } from "@/lib/types";
 /** failingOver is false for a failed failover, which may be started again. */
 function failingOver(s: FailoverServer): boolean {
   return s.operation?.kind === "failover" && s.operation.state !== "failed" && s.operation.state !== "aborted";
+}
+
+function RemoveNodeHint({ node }: { node: string }) {
+  const { t, i18n } = useTranslation("servers");
+  const docs = `https://docs.felismc.com${i18n.language.startsWith("zh") ? "" : "/en"}/operations/uninstall#uninstall-worker`;
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="text-muted-foreground">{t("failover_remove_node")}</p>
+      <CopyField text={`sudo k3s kubectl delete node ${node}`} label={t("common:copy")} />
+      <a href={docs} target="_blank" rel="noopener noreferrer" className="font-medium text-primary hover:underline">
+        {t("failover_remove_node_docs")}
+      </a>
+    </div>
+  );
 }
 
 interface FailoverDialogProps {
@@ -124,7 +139,7 @@ export function FailoverDialog({ node, open, onOpenChange, controllers, onChange
 
   return (
     <Dialog open={open} onOpenChange={reset}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("failover_title", { node })}</DialogTitle>
           <DialogDescription>{t("failover_hint")}</DialogDescription>
@@ -174,6 +189,7 @@ export function FailoverDialog({ node, open, onOpenChange, controllers, onChange
                 </ul>
               </div>
             )}
+            {p.servers.length === 0 && !controllers.includes(node) && <RemoveNodeHint node={node} />}
             {movable.length > 0 && (
               <>
                 <div className="space-y-2">

@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -12,7 +13,7 @@ import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync, useSearchDebounce } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { QuotaExcess } from "@/lib/types";
-import { userIdentity } from "@/components/assign.utils";
+import { accountLabel, userIdentity } from "@/components/assign.utils";
 
 export interface AssignServer {
   name: string;
@@ -43,7 +44,7 @@ export function AssignServerDialog({ open, onOpenChange, server, user, onAssigne
   const [busy, setBusy] = useState(false);
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" hideClose={busy}>
+      <DialogContent className="sm:max-w-lg" hideClose={busy}>
         <DialogHeader>
           <DialogTitle>{t("assign_title")}</DialogTitle>
           <DialogDescription>{t("assign_desc")}</DialogDescription>
@@ -62,9 +63,9 @@ export function AssignServerDialog({ open, onOpenChange, server, user, onAssigne
 }
 
 /** previewAssignment also names the present owner, whom an open page may still show wrongly. */
-async function previewAssignment(serverName: string, userId: string) {
+async function previewAssignment(serverName: string, userId: string, t: TFunction) {
   const change = await api.previewServerAssignment(serverName, userId);
-  const owner = change.owner_id && (await api.getUser(change.owner_id).then(userIdentity, () => change.owner_id));
+  const owner = change.owner_id && (await api.getUser(change.owner_id).then((u) => u.email || accountLabel(u, t), () => change.owner_id));
   return { ...change, owner };
 }
 
@@ -93,7 +94,7 @@ function AssignForm({
   const assignee = user ?? pickedUser;
 
   const preview = useAsync(
-    () => (target && assignee ? previewAssignment(target.name, assignee.id) : Promise.resolve(null)),
+    () => (target && assignee ? previewAssignment(target.name, assignee.id, t) : Promise.resolve(null)),
     [target?.name, assignee?.id],
   );
   const over = preview.data?.over ?? [];
@@ -277,15 +278,18 @@ export function UserPicker({ exclude, picked, onPick }: { exclude?: string; pick
         emptyText={t("assign_no_users")}
         empty={rows.length === 0}
       >
-        {rows.map((u) => (
-          <PickRow
-            key={u.id}
-            selected={picked?.id === u.id}
-            onClick={() => onPick({ id: u.id, label: u.username, identity: userIdentity(u) })}
-            title={u.username}
-            detail={u.email ?? ""}
-          />
-        ))}
+        {rows.map((u) => {
+          const label = accountLabel(u, t);
+          return (
+            <PickRow
+              key={u.id}
+              selected={picked?.id === u.id}
+              onClick={() => onPick({ id: u.id, label, identity: userIdentity(u) })}
+              title={label}
+              detail={u.email ?? ""}
+            />
+          );
+        })}
       </Picker>
       {picked && !rows.some((u) => u.id === picked.id) && (
         <p className="text-sm">{t("assign_picked_user", { user: picked.label })}</p>

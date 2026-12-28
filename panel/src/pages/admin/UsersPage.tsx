@@ -21,6 +21,7 @@ import {
 import { Loading, ErrorState, EmptyState } from "@/components/States";
 import { PageHeader } from "@/components/PageHeader";
 import { Pagination } from "@/components/Pagination";
+import { accountLabel } from "@/components/assign.utils";
 import { CreateUserDialog } from "@/components/CreateUserDialog";
 import { SelfServiceQuotaCard } from "@/components/SelfServiceQuotaCard";
 import { api } from "@/lib/api";
@@ -35,7 +36,7 @@ export function UsersPage() {
   const locale = i18n.language;
   const navigate = useNavigate();
   const config = useConfig();
-  const { features } = useFeatures();
+  const { features, loaded } = useFeatures();
   const hasServers = config !== null && !config.nano;
   const showOwnership = hasServers && features.mode === "community";
 
@@ -77,9 +78,10 @@ export function UsersPage() {
     applySearch(next);
   };
 
-  const openCreated = (id: string) => {
+  const openCreated = (id: string, role: "user" | "admin") => {
     reload();
-    navigate(`/admin/users/${id}`, { state: { offerSetupLink: true } });
+    const needsCollaborator = role === "user" && hasServers && loaded && features.mode === "team";
+    navigate(`/admin/users/${id}`, { state: { offerSetupLink: true, needsCollaborator } });
   };
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1;
@@ -186,7 +188,7 @@ function UserRow({ user, locale, showServers }: { user: UserView; locale: string
           to={`/admin/users/${user.id}`}
           className="font-medium text-foreground hover:text-primary hover:underline"
         >
-          {user.username}
+          {accountLabel(user, t)}
         </Link>
         {user.email && (
           <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">

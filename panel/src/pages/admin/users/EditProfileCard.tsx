@@ -3,18 +3,20 @@ import { Loader2, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
 import { RoleBadge } from "@/components/RoleBadge";
+import { RoleHint } from "@/components/RoleHint";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, errorCode, humanizeError } from "@/lib/api";
-import { useUnsavedGuard } from "@/lib/hooks";
+import { useConfig, useUnsavedGuard } from "@/lib/hooks";
 import type { UserDetail } from "@/lib/types";
 import { profileOf, profilePatch, rebaseProfile, type ProfileForm } from "./profile.utils";
 
 export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; onSaved: () => void; isSelf: boolean }) {
   const { t } = useTranslation("admin");
+  const config = useConfig();
   const [{ form, stored }, setState] = useState(() => ({ form: profileOf(user), stored: profileOf(user) }));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -29,6 +31,12 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
   const dirty = Object.keys(patch).length > 0;
   useUnsavedGuard(dirty);
   const emailLocked = isSelf && user.email_verified;
+  let emailHint: string | null = null;
+  if (emailLocked) {
+    emailHint = "users_email_locked_self";
+  } else if (patch.email) {
+    emailHint = "users_email_change_hint";
+  }
 
   function setField(change: Partial<ProfileForm>) {
     setState((prev) => ({ ...prev, form: { ...prev.form, ...change } }));
@@ -83,11 +91,11 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
             placeholder="user@example.com"
             className="text-sm"
             disabled={emailLocked}
-            aria-describedby={emailLocked ? "user-detail-email-locked" : undefined}
+            aria-describedby={emailHint ? "user-detail-email-hint" : undefined}
           />
-          {emailLocked && (
-            <p id="user-detail-email-locked" className="text-xs text-muted-foreground">
-              {t("users_email_locked_self")}
+          {emailHint && (
+            <p id="user-detail-email-hint" className="text-xs text-muted-foreground">
+              {t(emailHint)}
             </p>
           )}
         </div>
@@ -103,7 +111,11 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
           <div className="space-y-2">
             <Label htmlFor="user-detail-role">{t("users_field_role")}</Label>
             <Select value={form.role} onValueChange={(role: "admin" | "user") => setField({ role })}>
-              <SelectTrigger id="user-detail-role" className="text-sm">
+              <SelectTrigger
+                id="user-detail-role"
+                className="text-sm"
+                aria-describedby="user-detail-role-hint user-detail-role-change"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -111,6 +123,13 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
                 <SelectItem value="admin">{t("users_role_admin")}</SelectItem>
               </SelectContent>
             </Select>
+            <RoleHint id="user-detail-role-hint" role={form.role} />
+            {patch.role && (
+              <div id="user-detail-role-change" className="space-y-1 text-xs text-amber-700 dark:text-amber-400">
+                <p>{t("users_role_change_hint")}</p>
+                {config?.nano !== true && <p>{t("users_role_change_schedules_hint")}</p>}
+              </div>
+            )}
           </div>
         )}
 

@@ -5,14 +5,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AlertMailNotice } from "@/components/AlertMailNotice";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { serverNow } from "@/lib/clock";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
+import { useTier } from "@/lib/tier";
 import type { HostAlert, HostOverview } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { findingHint } from "./findingHint";
+import { HintText } from "./HintText";
 
 interface UsageBarProps {
   used: number;
@@ -64,6 +66,7 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
   const [holding, setHolding] = useState(false);
   const [ignoring, setIgnoring] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mailUnavailable = useTier().identity?.mail_available === false;
   const data = overview.data;
   const now = serverNow();
   const locale = i18n.language;
@@ -92,6 +95,10 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
     }
   }
   const summary = (a: HostAlert) => (locale.startsWith("zh") ? a.summary : a.summary_en) || a.summary_en || a.summary;
+  function mailState(a: HostAlert) {
+    if (a.notified) return ` · ${t("host_alert_mailed", { time: formatRelative(a.notified, now, locale) })}`;
+    return mailUnavailable ? "" : ` · ${t("host_alert_pending")}`;
+  }
   const open = data?.alerts.filter((a) => !a.ignored) ?? [];
   const ignored = data?.ignored ?? [];
   const watched = data?.units.some((u) => u.name === "felis-watchdog") ?? false;
@@ -162,6 +169,7 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
               </div>}
             </div>
             {watched && <p className="text-xs leading-relaxed text-muted-foreground">{t("host_quiet_hint")}</p>}
+            {watched && <AlertMailNotice />}
             {data.alertsError && <MessageLine kind="error" message={t("host_alerts_unreadable", { error: data.alertsError })} />}
             {open.length > 0 && <ul className="divide-y divide-border rounded-lg border border-border">
               {open.map((a) => (
@@ -173,9 +181,9 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                     </div>
                     <p className="text-xs text-muted-foreground">
                       <code>{a.key}</code> · {t("host_alert_since", { time: formatRelative(a.firstSeen, now, locale) })}
-                      {a.notified ? ` · ${t("host_alert_mailed", { time: formatRelative(a.notified, now, locale) })}` : ` · ${t("host_alert_pending")}`}
+                      {mailState(a)}
                     </p>
-                    {a.hint && <p className="text-xs leading-relaxed text-muted-foreground">{findingHint(a, locale.startsWith("zh"))}</p>}
+                    <HintText finding={a} zh={locale.startsWith("zh")} />
                   </div>
                   {data.ignored && (
                     <Button

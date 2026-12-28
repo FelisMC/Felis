@@ -204,6 +204,9 @@ export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () =>
               ))}
             </SelectContent>
           </Select>
+          {draft.offlineAction === OfflineActions.Wake && (
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("entry_offline_wake_hint")}</p>
+          )}
         </div>
         {draft.offlineAction === OfflineActions.Fallback && (
           <div className="space-y-2">

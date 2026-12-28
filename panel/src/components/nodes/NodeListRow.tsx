@@ -1,10 +1,11 @@
 import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { shownPhase } from "@/components/phase.utils";
 import { formatRelative } from "@/lib/format";
-import { isNodeBehind, nodeHealthCategory } from "@/lib/nodes";
+import { isNodeBehind, isPendingWorker, nodeHealthCategory } from "@/lib/nodes";
 import type {
   ExecutionNode,
   FleetServer,
@@ -44,6 +45,18 @@ interface NodeListRowProps {
   onSelectAction?: (action: NodeLifecycleAction, nodeName?: string) => void;
 }
 
+/** NoRowAction says who returns a waiting node to service when its row offers no button. */
+function NoRowAction({ needsOwner, isOwner }: { needsOwner: boolean; isOwner: boolean }) {
+  const { t } = useTranslation("servers");
+  if (!needsOwner) return <span className="text-muted-foreground">—</span>;
+  if (!isOwner) return <span className="text-xs text-muted-foreground">{t("nodes_action_owner_only")}</span>;
+  return (
+    <Link to="/admin/platform?tab=nodes" className="text-xs font-medium text-primary hover:underline">
+      {t("nodes_action_open_settings")}
+    </Link>
+  );
+}
+
 export function NodeListRow({
   node: n,
   mode,
@@ -69,12 +82,13 @@ export function NodeListRow({
   const metaLine = [addresses, n.architecture, versionLabel].filter(Boolean).join(" · ");
 
   const showApproveAction =
-    isOwner && !!onSelectAction && mode === "distributed" && n.ready && n.role === "worker" && !n.approved && !n.fenced;
+    isOwner && !!onSelectAction && mode === "distributed" && n.ready && isPendingWorker(n);
   const showUpgradeAction =
     !showApproveAction && isOwner && !!onSelectAction && mode === "distributed" && n.ready && nodeBehind;
   const showFailover = isOwner && mode === "distributed" && nodeCanFailOver(n, effectiveHA);
   const showUnfence = isOwner && mode === "distributed" && n.role === "controller" && n.fenced && n.ready;
   const hasAction = showFailover || showUnfence || showApproveAction || showUpgradeAction;
+  const needsOwner = mode === "distributed" && n.ready && (isPendingWorker(n) || nodeBehind || n.fenced);
   const toggleLabel = t(isExpanded ? "nodes_toggle_collapse" : "nodes_toggle_expand", { node: n.name });
 
   return (
@@ -103,7 +117,7 @@ export function NodeListRow({
             <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", HEALTH_DOT_CLASS[category])} />
             <code className="truncate font-mono text-[13px] font-semibold text-foreground">{n.name}</code>
             <Badge variant="muted">
-              {t(NODE_ROLE_KEY[n.role as keyof typeof NODE_ROLE_KEY] ?? "node_unassigned")}
+              {t(NODE_ROLE_KEY[n.role as keyof typeof NODE_ROLE_KEY] ?? NODE_ROLE_KEY.worker)}
             </Badge>
           </div>
           {metaLine && (
@@ -119,8 +133,8 @@ export function NodeListRow({
             <Badge variant="destructive" title={t("node_removed_hint")}>
               {t("node_removed")}
             </Badge>
-          ) : n.role === "worker" && (
-            <Badge variant={n.approved ? "default" : "warning"}>
+          ) : n.role !== "controller" && (
+            <Badge variant={n.approved ? "default" : "warning"} title={n.approved ? undefined : t("node_pending_hint")}>
               {n.approved ? t("node_approved") : t("node_pending")}
             </Badge>
           )}
@@ -194,7 +208,7 @@ export function NodeListRow({
               {t("nodes_action_upgrade")}
             </Button>
           )}
-          {!hasAction && <span className="text-muted-foreground">—</span>}
+          {!hasAction && <NoRowAction needsOwner={needsOwner} isOwner={isOwner} />}
         </div>
       </div>
 

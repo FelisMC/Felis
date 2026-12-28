@@ -119,6 +119,7 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
                   className="flex items-center justify-between rounded-md border border-border/50 bg-muted/20 pl-3 pr-1 py-2 text-sm"
                 >
                   <div className="min-w-0 flex-1">
+                    {acc.player_name && <span className="block truncate font-medium">{acc.player_name}</span>}
                     <span className="font-mono text-xs truncate block">{acc.mc_uuid}</span>
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       {sourceLabel(acc.auth_source)} &middot; {formatAbsolute(acc.verified_at, i18n.language)}

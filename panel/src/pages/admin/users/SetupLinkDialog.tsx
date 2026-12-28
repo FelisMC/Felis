@@ -4,9 +4,13 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { CopyAddress } from "@/components/CopyAddress";
 import { InlineError } from "@/components/MessageLine";
+import { Callout } from "@/components/ui/callout";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatAbsolute } from "@/lib/format";
+import type { CollaboratorRole } from "@/lib/types";
+import { CollaboratorFields } from "./CollaboratorFields";
+import { isPrivateLink, setupLinkFor } from "./setupLink.utils";
 
 interface Minted {
   link: string;
@@ -16,22 +20,29 @@ interface Minted {
 export function SetupLinkDialog({
   userId,
   username,
+  needsCollaborator,
   open,
   onOpenChange,
 }: {
   userId: string;
   username: string;
+  /** The user cannot sign in before collaborating on a server; read when the dialog mounts. */
+  needsCollaborator: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { t, i18n } = useTranslation("admin");
   const [minted, setMinted] = useState<Minted | null>(null);
+  const [adding, setAdding] = useState(needsCollaborator);
+  const [server, setServer] = useState("");
+  const [role, setRole] = useState<CollaboratorRole>("operator");
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   function close() {
     onOpenChange(false);
     setMinted(null);
+    setAdding(false);
     setErr(null);
   }
 
@@ -39,11 +50,18 @@ export function SetupLinkDialog({
     setLoading(true);
     setErr(null);
     try {
+      if (adding) {
+        await api.setServerCollaborator(server, userId, role);
+        setAdding(false);
+      }
       const res = await api.createUserSetupLink(userId);
-      const link = res.url || `${window.location.origin}/setup#${new URLSearchParams({ token: res.token })}`;
-      setMinted({ link, expiresAt: res.expires_at });
+      setMinted({ link: setupLinkFor(res, window.location), expiresAt: res.expires_at });
     } catch (e) {
-      setErr(humanizeError(e));
+      if (errorCode(e) === "team_mode_not_admitted") {
+        setAdding(true);
+      } else {
+        setErr(humanizeError(e));
+      }
     } finally {
       setLoading(false);
     }
@@ -65,9 +83,15 @@ export function SetupLinkDialog({
             <p className="text-xs text-muted-foreground">
               {t("users_setup_link_expires", { time: formatAbsolute(minted.expiresAt, i18n.language) })}
             </p>
+            {isPrivateLink(minted.link) && <Callout tone="warning">{t("users_setup_link_private")}</Callout>}
           </div>
         ) : (
-          <InlineError message={err} />
+          <>
+            {adding && (
+              <CollaboratorFields server={server} role={role} disabled={loading} onServerChange={setServer} onRoleChange={setRole} />
+            )}
+            <InlineError message={err} />
+          </>
         )}
         <DialogFooter>
           {minted ? (
@@ -75,9 +99,9 @@ export function SetupLinkDialog({
           ) : (
             <>
               <Button variant="outline" disabled={loading} onClick={close}>{t("common:cancel")}</Button>
-              <Button disabled={loading} onClick={() => void mint()} className="gap-1.5">
+              <Button disabled={loading || (adding && !server)} onClick={() => void mint()} className="gap-1.5">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-                {t("users_setup_link_btn")}
+                {t(adding ? "users_setup_link_collaborator_btn" : "users_setup_link_btn")}
               </Button>
             </>
           )}

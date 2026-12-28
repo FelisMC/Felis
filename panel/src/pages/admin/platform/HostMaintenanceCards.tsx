@@ -7,17 +7,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CopyField } from "@/components/CopyButton";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
+import { DEFAULT_NAMESPACE } from "@/lib/config";
+import { isJobSucceeded } from "@/lib/domain";
 import type { HostOverviewState } from "./hostConfig.utils";
 
 const CREDENTIALS = ["ops", "velocity", "limbo", "build", "mod", "registry", "forwarding", "db"] as const;
 
 /** CredentialsCard rotates one generated credential and restarts what reads it. */
-export function CredentialsCard() {
+export function CredentialsCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
   const host = useHostTask(["rotate-token"]);
   const [kind, setKind] = useState<(typeof CREDENTIALS)[number] | null>(null);
   if (host.unsupported) return null;
+  const modTokenRotated = isJobSucceeded(host.task?.state) && host.task?.request.params?.kind === "mod";
+  const namespace = overview.data?.namespace ?? DEFAULT_NAMESPACE;
 
   return (
     <>
@@ -35,6 +40,15 @@ export function CredentialsCard() {
             </li>
           ))}
         </ul>
+        {modTokenRotated && (
+          <div className="space-y-2">
+            <p className="text-sm leading-relaxed">{t("credential_mod_read")}</p>
+            <CopyField
+              text={`sudo k3s kubectl -n ${namespace} get secret felis-mod-token -o jsonpath='{.data.token}' | base64 -d`}
+              label={t("common:copy")}
+            />
+          </div>
+        )}
       </HostTaskCard>
       <ConfirmDialog
         open={kind !== null}

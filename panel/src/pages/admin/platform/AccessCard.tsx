@@ -8,14 +8,14 @@ import { Callout } from "@/components/ui/callout";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import { api } from "@/lib/api";
-import { DEFAULT_NAMESPACE } from "@/lib/config";
 import { isJobFailed } from "@/lib/domain";
 import { useAsyncAction, useStable, useUnsavedGuard } from "@/lib/hooks";
 import { sameValue } from "@/lib/rebase";
 import { cn } from "@/lib/utils";
+import { AccessConfirmDialog } from "./AccessConfirmDialog";
+import { AccessModeHint, DomainHint, DomainRecords, TunnelTokenField } from "./AccessHints";
 import { Choice } from "./Choice";
 import {
   accessAppState,
@@ -25,7 +25,6 @@ import {
   consoleHosts,
   consoleMove,
   consoleMovePath,
-  domainConfirmKeys,
   newRootDomainValid,
   proxyEntries,
   PROXY_RE,
@@ -34,6 +33,7 @@ import {
   type AccessMode,
   type HostOverviewState,
 } from "./hostConfig.utils";
+import { useKeptConnection } from "./useKeptConnection";
 
 const ACCESS_APP_TONE: Record<AccessAppState, "info" | "warning" | "destructive"> = {
   on: "info",
@@ -74,6 +74,20 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     }
   }, [current]);
 
+  const kept = useKeptConnection(host.task);
+  const loaded = !!current;
+  useEffect(() => {
+    if (!loaded || !kept) return;
+    setMode(kept.mode as AccessMode);
+    setPanelHost(kept.panelHost ?? "");
+    setAdminHost(kept.adminHost ?? "");
+    if (kept.mode === "cloudflare") {
+      setAccessAud(kept.accessAud ?? "");
+      setAccessTeam(kept.accessTeamDomain ?? "");
+    }
+    if (kept.mode === "reverse-proxy") setProxies(proxyEntries(kept.trustedProxies ?? "").join("\n"));
+  }, [loaded, kept]);
+
   const proxyList = proxyEntries(proxies);
   const proxiesChanged = !!current && proxyList.join(",") !== current.trustedProxies.join(",");
   const failed = host.task && isJobFailed(host.task.state) ? host.task.request : null;
@@ -101,7 +115,6 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
       ? consoleMove(domainAdmin, currentMode, currentMode, current?.panelPort, domain)
       : consoleMove(effectiveAdmin, currentMode, mode, current?.panelPort, rootDomain);
   const firstDomain = overview.data != null && rootDomain === "";
-  const domainKeys = domainConfirmKeys(firstDomain);
 
   function chooseMode(next: AccessMode) {
     setMode(next);
@@ -168,9 +181,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           label={t("access_mode")}
           describe={(m) => t(`access_mode_${m}`)}
         />
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {t(`access_mode_${mode}_hint`, { namespace: overview.data?.namespace ?? DEFAULT_NAMESPACE })}
-        </p>
+        <AccessModeHint mode={mode} overview={overview.data} />
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="access-panel-host">{t("access_panel_host")}</Label>
@@ -209,20 +220,14 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           {mode === "cloudflare" && (
             <>
               <p className="text-xs leading-relaxed text-muted-foreground md:col-span-2">{t("access_tunnel_hosts_hint")}</p>
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="access-tunnel-token">{t("access_tunnel_token")}</Label>
-                <Input
-                  id="access-tunnel-token"
-                  type="password"
-                  value={tunnelToken}
-                  autoComplete="off"
-                  disabled={host.busy}
-                  onChange={(e) => setTunnelToken(e.target.value.trim())}
-                  placeholder="eyJhIjoi..."
-                  className="font-mono text-xs"
-                />
-                <p className="text-xs leading-relaxed text-muted-foreground">{t("access_tunnel_token_hint")}</p>
-              </div>
+              <TunnelTokenField
+                value={tunnelToken}
+                onChange={setTunnelToken}
+                saved={current?.mode === "cloudflare"}
+                notKept={kept?.mode === "cloudflare"}
+                disabled={host.busy}
+                className="md:col-span-2"
+              />
               <div className="space-y-2">
                 <Label htmlFor="access-app-aud">{t("access_app_aud")}</Label>
                 <Input
@@ -291,7 +296,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
               <h3 className="text-sm font-semibold">{t("domain_title")}</h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">{t("domain_hint")}</p>
+              <DomainHint connection={current} />
             </div>
             {overview.data?.rootDomain && <Badge variant="muted">{overview.data.rootDomain}</Badge>}
           </div>
@@ -326,7 +331,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
               onClick={() => setConfirm("domain")}
             >
               <Globe2 />
-              {t(domainKeys.action)}
+              {t(firstDomain ? "domain_set_first" : "domain_set")}
             </Button>
           </div>
           {domain !== "" && !domainValid && (
@@ -334,22 +339,18 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
               {t(domain === rootDomain ? "domain_same_error" : "domain_invalid_error")}
             </p>
           )}
+          {domainValid && current && <DomainRecords domain={domain} rootDomain={rootDomain} connection={current} mode={mode} />}
         </section>
       </HostTaskCard>
-      <ConfirmDialog
-        open={confirm !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirm(null);
-        }}
-        title={t(confirm === "domain" ? domainKeys.title : "access_confirm_title")}
-        description={[
-          confirm === "domain" ? t(domainKeys.body, { domain }) : t("access_confirm"),
-          move && t("console_move_note", { host: move.address }),
-          move?.opensPort && t("console_move_port", { port: move.opensPort }),
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        confirmLabel={t(confirm === "domain" ? domainKeys.action : "access_apply")}
+      <AccessConfirmDialog
+        kind={confirm}
+        onClose={() => setConfirm(null)}
+        domain={domain}
+        firstDomain={firstDomain}
+        from={currentMode}
+        to={mode}
+        hostsUnchanged={hosts.unchanged}
+        move={move}
         onConfirm={async () => {
           if (await upToDate()) await (confirm === "domain" ? changeDomain() : apply());
         }}

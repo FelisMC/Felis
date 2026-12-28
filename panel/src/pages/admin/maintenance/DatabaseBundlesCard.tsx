@@ -63,7 +63,7 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("db_bundles_description")}</p>
-        <HostTaskNotice otherRunning={db.otherRunning} available={db.available} loading={db.loading} listError={db.listError} />
+        <HostTaskNotice otherTask={db.otherTask} available={db.available} loading={db.loading} listError={db.listError} />
         {overview.data?.databaseBackupsError && <MessageLine kind="error" message={overview.data.databaseBackupsError} />}
         {overview.data && bundles.length === 0 && <p className="text-sm text-muted-foreground">{t("db_bundles_none")}</p>}
         {bundles.length > 0 && (
@@ -102,7 +102,7 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
         )}
         {bundles.length > BUNDLE_PAGE_SIZE && <Pagination page={current} pageSize={BUNDLE_PAGE_SIZE} total={bundles.length} onChange={setPage} />}
         {db.error && <MessageLine kind="error" message={db.error} />}
-        {db.task && <HostTaskStatus task={db.task} />}
+        {db.task && <HostTaskStatus task={db.task} unreachable={!!db.listError || !!db.detailError} />}
 
         <section aria-label={t("db_schedule_title")} className="space-y-4 border-t border-border pt-5">
           <div className="space-y-1">

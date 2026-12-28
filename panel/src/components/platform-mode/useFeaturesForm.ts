@@ -6,6 +6,7 @@ import { CLOSED_FEATURES, useFeatures } from "@/lib/features";
 import { useAsync, useAsyncAction } from "@/lib/hooks";
 import { rebase } from "@/lib/rebase";
 import type { PlatformFeaturesSettings } from "@/lib/types";
+import { neededConfirmation, turnsLobbyOff } from "./platformMode.utils";
 
 interface CommitOptions {
   syncRequireAccountLink?: boolean;
@@ -21,6 +22,11 @@ function draftEquals(a: PlatformFeaturesSettings, b: PlatformFeaturesSettings): 
     a.customImages === b.customImages &&
     a.allowSubmissions === b.allowSubmissions
   );
+}
+
+function savedMessageKey(previous: PlatformFeaturesSettings, next: PlatformFeaturesSettings): string {
+  if (next.buildToolsDelayed) return "features_saved_tools_delayed";
+  return next.customImages && !previous.customImages ? "features_saved_tools_copying" : "features_saved";
 }
 
 /** useFeaturesForm holds the runtime mode form; onSaved runs after the stored settings change. */
@@ -80,11 +86,7 @@ export function useFeaturesForm(onSaved?: () => void) {
     adopt(next);
     apply(next);
     onSaved?.();
-    setMessage(
-      next.buildToolsDelayed
-        ? { kind: "error", text: t("features_saved_tools_delayed") }
-        : { kind: "success", text: t("features_saved") },
-    );
+    setMessage({ kind: next.buildToolsDelayed ? "error" : "success", text: t(savedMessageKey(saved, next)) });
   }
 
   return {
@@ -99,7 +101,8 @@ export function useFeaturesForm(onSaved?: () => void) {
     busy,
     saving,
     message,
-    modeChanged: saved !== null && draft.mode !== saved.mode,
+    confirmation: neededConfirmation(saved, draft),
+    lobbyTurnsOff: turnsLobbyOff(saved, draft),
     dirty,
     canSave: dirty && !busy && (!needsLobbyEula || lobbyEula),
     commit,

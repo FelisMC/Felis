@@ -25,6 +25,15 @@ function SyncOption({ label, hint, checked, onChange }: {
   );
 }
 
+function SwitchWarning({ text }: { text: string }) {
+  return (
+    <p className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed">
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+      {text}
+    </p>
+  );
+}
+
 /** ClaimWarning warns about the servers that community mode opens to claims. */
 function ClaimWarning() {
   const { t } = useTranslation("admin");
@@ -32,10 +41,9 @@ function ClaimWarning() {
   const count = fleet.data ? countOpenToClaims(fleet.data) : null;
   if (count === 0 || (fleet.loading && !fleet.data)) return null;
   return (
-    <p className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed">
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
-      {count === null ? t("features_switch_claims_unknown") : t("features_switch_claims", { count })}
-    </p>
+    <SwitchWarning
+      text={count === null ? t("features_switch_claims_unknown") : t("features_switch_claims", { count })}
+    />
   );
 }
 
@@ -46,7 +54,7 @@ export function ModeSwitchDialog({ form, open, onOpenChange }: {
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation("admin");
-  const { draft, commit } = form;
+  const { draft, lobbyTurnsOff, commit } = form;
   const [syncLink, setSyncLink] = useState(true);
   const [syncSubmissions, setSyncSubmissions] = useState(true);
 
@@ -77,6 +85,7 @@ export function ModeSwitchDialog({ form, open, onOpenChange }: {
     >
       <div className="space-y-3 py-1 text-sm">
         {draft.mode === "community" && <ClaimWarning />}
+        {lobbyTurnsOff && <SwitchWarning text={t("features_lobby_off_notice")} />}
         <SyncOption
           label={t(`features_switch_sync_link_${draft.mode}`)}
           hint={t(`features_switch_sync_link_${draft.mode}_hint`)}

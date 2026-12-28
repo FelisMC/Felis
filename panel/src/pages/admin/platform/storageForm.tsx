@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -24,7 +24,13 @@ const EMPTY_DRAFT = {
 /** useStorageForm edits where uploads are kept and applies it as a host task; the draft follows the saved settings. */
 export function useStorageForm(overview: HostOverviewState) {
   const { t } = useTranslation("admin");
-  const task = useHostTask(["storage-configure"], overview.reload);
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const { reload } = overview;
+  const applied = useCallback(() => {
+    setDraft((previous) => ({ ...previous, accessKey: "", secretKey: "" }));
+    reload();
+  }, [reload]);
+  const task = useHostTask(["storage-configure"], applied);
   const reread = useAsyncAction();
   const host = {
     ...task,
@@ -33,7 +39,6 @@ export function useStorageForm(overview: HostOverviewState) {
     error: reread.message?.text ?? task.error,
   };
   const current = useStable(overview.data?.storage);
-  const [draft, setDraft] = useState(EMPTY_DRAFT);
 
   useEffect(() => {
     if (current) setDraft({ ...EMPTY_DRAFT, ...current });
@@ -58,13 +63,12 @@ export function useStorageForm(overview: HostOverviewState) {
       reread.setMessage({ kind: "error", text: t("host_settings_changed") });
       return;
     }
-    const started = await host.start({
+    await host.start({
       action: "storage-configure",
       params: mode === "s3" ? { mode, endpoint, bucket, region } : { mode },
       secrets: mode === "s3" ? { accessKey, secretKey } : undefined,
       confirmMaintenance: true,
     });
-    if (started) set({ accessKey: "", secretKey: "" });
   }
 
   return { host, current, draft, set, endpointValid, bucketValid, valid, dirty, apply };

@@ -2,12 +2,14 @@ import { Loader2, Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { AlertMailNotice } from "@/components/AlertMailNotice";
 import { MailActions } from "@/components/mail-settings/MailActions";
 import { MailFields } from "@/components/mail-settings/MailFields";
 import { useMailSettings } from "@/components/mail-settings/useMailSettings";
 import { MessageLine } from "@/components/MessageLine";
 import { humanizeError } from "@/lib/api";
-import { useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
+import { useConfig, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
+import { useTier } from "@/lib/tier";
 import type { MailSettings } from "@/lib/types";
 
 const MAIL_SOURCE_VARIANT: Record<MailSettings["source"], NonNullable<BadgeProps["variant"]>> = {
@@ -18,7 +20,9 @@ const MAIL_SOURCE_VARIANT: Record<MailSettings["source"], NonNullable<BadgeProps
 
 export function MailSettingsCard() {
   const { t } = useTranslation("admin");
-  const form = useMailSettings();
+  const { identity, revalidate } = useTier();
+  const nano = Boolean(useConfig()?.nano);
+  const form = useMailSettings(() => void revalidate());
   const { query, saved, dirty, message } = form;
   useUnsavedGuard(dirty);
   useRefreshSignal(query.reload, dirty);
@@ -34,6 +38,7 @@ export function MailSettingsCard() {
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("mail_description")}</p>
+        {!nano && identity?.mail_available && <AlertMailNotice />}
         {query.loading && (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />

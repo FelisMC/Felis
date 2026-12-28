@@ -10,7 +10,7 @@ import { Loading, ErrorState, NotFound, RefreshError } from "@/components/States
 import { PageHeader } from "@/components/PageHeader";
 import { UserQuotaCard } from "@/components/UserQuotaCard";
 import { AssignServerDialog } from "@/components/AssignServerDialog";
-import { userIdentity } from "@/components/assign.utils";
+import { accountLabel, userIdentity } from "@/components/assign.utils";
 import { api, isNotFound } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
 import { useAsync, useConfig } from "@/lib/hooks";
@@ -35,7 +35,8 @@ export function UserDetailPage() {
     [id],
   );
   const [assigning, setAssigning] = useState(false);
-  const [linking, setLinking] = useState(() => (location.state as { offerSetupLink?: boolean } | null)?.offerSetupLink === true);
+  const created = location.state as { offerSetupLink?: boolean; needsCollaborator?: boolean } | null;
+  const [linking, setLinking] = useState(created?.offerSetupLink === true);
   const config = useConfig();
   const { features } = useFeatures();
   const hasServers = config !== null && !config.nano;
@@ -55,6 +56,7 @@ export function UserDetailPage() {
   if (error && !user) return <ErrorState error={error} onRetry={reload} />;
   if (!user) return <Loading />;
 
+  const label = accountLabel(user, t);
   const deleted = !!user.deleted_at;
   const canLink = user.role !== "owner" && !user.disabled && !deleted;
 
@@ -62,7 +64,7 @@ export function UserDetailPage() {
     <div className="space-y-4">
       <PageHeader
         back={<BackLink to="/admin/users" label={t("users_back_to_list")} />}
-        title={user.username}
+        title={label}
         subtitle={(
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             {user.email && (
@@ -127,7 +129,8 @@ export function UserDetailPage() {
 
       <SetupLinkDialog
         userId={user.id}
-        username={user.username}
+        username={label}
+        needsCollaborator={created?.needsCollaborator === true}
         open={linking && canLink}
         onOpenChange={(v) => {
           setLinking(v);
@@ -139,7 +142,7 @@ export function UserDetailPage() {
         <AssignServerDialog
           open={assigning}
           onOpenChange={setAssigning}
-          user={{ id: user.id, label: user.username, identity: userIdentity(user) }}
+          user={{ id: user.id, label, identity: userIdentity(user) }}
           onAssigned={reload}
         />
       )}

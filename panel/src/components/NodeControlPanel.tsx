@@ -9,14 +9,15 @@ import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError, isNotFound } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
+import { NODE_ACTIONS } from "@/lib/nodes";
 import type { NodeControlRequest, NodeControlTask } from "@/lib/types";
 import { CLUSTER_UPGRADE_ID, ClusterJoinSteps } from "./nodes/ClusterJoinSteps";
 import { NodeControlFields } from "./nodes/NodeControlFields";
 import { NodeTaskProgress } from "./nodes/NodeTaskProgress";
 
-// Each operation states its own maintenance impact; joining and approving workers share one.
-const nodeActions = ["enable", "join", "approve", "upgrade", "fence", "unfence", "enable-ha", "join-controller"] as const;
+const CONFIRM_ID = "node-confirm";
 
+// Each operation states its own maintenance impact; joining and approving workers share one.
 const confirmKeys: Partial<Record<NodeControlRequest["action"], string>> = {
   enable: "node_control_confirm_enable",
   upgrade: "node_control_confirm_upgrade",
@@ -80,6 +81,10 @@ export function NodeControlPanel({
     setName(presetName ?? "");
     setConfirmed(false);
     setError(null);
+    if (!inCluster) return;
+    const confirm = document.getElementById(CONFIRM_ID);
+    confirm?.scrollIntoView({ behavior: "smooth", block: "center" });
+    confirm?.focus({ preventScroll: true });
   }, [presetSeq, presetAction, presetName, inCluster]);
 
   const progress = useAsync(() => (id ? api.nodeTask(id) : Promise.resolve(null)), [id], { coalesce: true });
@@ -97,7 +102,7 @@ export function NodeControlPanel({
   }, [distributed, controllerHA, inCluster]);
 
   const nodeTasks =
-    tasks.data?.tasks.filter((entry) => (nodeActions as readonly string[]).includes(entry.request.action)) ?? [];
+    tasks.data?.tasks.filter((entry) => (NODE_ACTIONS as readonly string[]).includes(entry.request.action)) ?? [];
   const firstNodeTask = nodeTasks[0]?.id;
   useEffect(() => {
     if (!id && firstNodeTask) setId(firstNodeTask);
@@ -247,12 +252,12 @@ export function NodeControlPanel({
             />
             <div className="flex items-start gap-3 rounded-lg border border-border p-4">
               <Switch
-                id="node-confirm"
+                id={CONFIRM_ID}
                 checked={confirmed}
                 disabled={!available || busy}
                 onCheckedChange={setConfirmed}
               />
-              <Label htmlFor="node-confirm" className="text-sm leading-relaxed">{t(confirmKey)}</Label>
+              <Label htmlFor={CONFIRM_ID} className="text-sm leading-relaxed">{t(confirmKey)}</Label>
             </div>
             {error && <MessageLine kind="error" message={error} />}
             {available && !busy && !valid && (

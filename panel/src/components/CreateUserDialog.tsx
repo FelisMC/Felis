@@ -21,10 +21,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MessageLine } from "@/components/MessageLine";
+import { RoleHint } from "@/components/RoleHint";
 import { api, errorCode, humanizeError } from "@/lib/api";
 
 interface Props {
-  onCreated: (id: string) => void;
+  onCreated: (id: string, role: "user" | "admin") => void;
 }
 
 export function CreateUserDialog({ onCreated }: Props) {
@@ -62,7 +63,7 @@ export function CreateUserDialog({ onCreated }: Props) {
       });
       setOpen(false);
       reset();
-      onCreated(u.id);
+      onCreated(u.id, role);
     } catch (e) {
       setErr(errorCode(e) === "already_exists" ? t("users_create_validation_username_taken") : humanizeError(e));
     } finally {
@@ -133,7 +134,7 @@ export function CreateUserDialog({ onCreated }: Props) {
               {t("users_field_role")}
             </Label>
             <Select value={role} onValueChange={(v: "user" | "admin") => setRole(v)}>
-              <SelectTrigger id="create-user-role" className="text-sm">
+              <SelectTrigger id="create-user-role" className="text-sm" aria-describedby="create-user-role-hint">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -141,6 +142,7 @@ export function CreateUserDialog({ onCreated }: Props) {
                 <SelectItem value="admin">{t("users_role_admin")}</SelectItem>
               </SelectContent>
             </Select>
+            <RoleHint id="create-user-role-hint" role={role} />
           </div>
 
           {err && <MessageLine kind="error" message={err} />}

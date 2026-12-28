@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+import { auditActionCodes } from "@/lib/auditLabels";
 import type { AuditListParams } from "@/lib/types";
 
 const PAGE_SIZE = 50;
@@ -19,10 +21,11 @@ function toInstant(value: string): string | undefined {
   return value && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
 }
 
-export function listParams(f: Filters): AuditListParams {
+export function listParams(t: TFunction, f: Filters): AuditListParams {
+  const action = f.action.trim();
   return {
     actor: f.actor.trim() || undefined,
-    action: f.action.trim() || undefined,
+    action: action ? auditActionCodes(t, action) : undefined,
     server: f.server.trim() || undefined,
     since: toInstant(f.since),
     until: toInstant(f.until),

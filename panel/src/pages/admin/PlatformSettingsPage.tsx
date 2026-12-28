@@ -117,7 +117,7 @@ export function PlatformSettingsPage() {
           {overviewError && <MessageLine kind="error" message={overviewError} />}
           <AccessCard overview={overview} />
           <StorageCard overview={overview} />
-          <CredentialsCard />
+          <CredentialsCard overview={overview} />
           <APITokenSettingsCard />
           <ProxyCard overview={overview} />
           <ConvergeCard />

@@ -38,11 +38,22 @@ export function consoleHosts(rootDomain: string, mode: AccessMode, panelHost: st
   const adminRequired = mode !== "local" || (!rootDomain && panelHost !== "");
   const panelIssue = hostnameIssue(panelHost);
   const adminIssue = hostnameIssue(adminHost, adminRequired) ?? (sharesPasskeys ? null : "access_admin_host_passkeys");
-  return { panel, admin, panelIssue, adminIssue, valid: !panelIssue && !adminIssue };
+  return { panel, admin, panelIssue, adminIssue, unchanged, valid: !panelIssue && !adminIssue };
 }
 
+/** tunnelTokenFrom takes the token out of a pasted cloudflared install command. */
+export function tunnelTokenFrom(input: string): string {
+  return /eyJ[A-Za-z0-9+/]+={0,2}/.exec(input)?.[0] ?? input.trim();
+}
+
+/** tunnelTokenValid mirrors nodecontrol.ValidateCloudflareTunnelToken. */
 export function tunnelTokenValid(token: string): boolean {
-  return token.length >= 20 && !/\s/.test(token);
+  try {
+    const { a, t, s } = JSON.parse(atob(token)) as Record<string, unknown>;
+    return [a, t, s].every((part) => typeof part === "string" && part !== "");
+  } catch {
+    return false;
+  }
 }
 
 /** newRootDomainValid accepts the current root domain only to repeat a change that failed. */
@@ -99,6 +110,15 @@ export interface ConsoleMove {
 }
 
 const IP_DOMAIN_SUFFIXES = [".nip.io", ".sslip.io"];
+
+/** domainRecordNames lists the names that need an A record once newRoot is set; a tunnel publishes the console names itself, and nip.io names need none. */
+export function domainRecordNames(newRoot: string, root: string, saved: Pick<SavedHosts, "panelHost" | "adminHost">, mode: AccessMode): string[] {
+  if (IP_DOMAIN_SUFFIXES.some((suffix) => newRoot.endsWith(suffix))) return [];
+  const game = [newRoot, `*.${newRoot}`];
+  if (mode === "cloudflare") return game;
+  const panelStays = saved.panelHost !== "" && saved.panelHost !== `console.${root}`;
+  return [...new Set([...game, panelStays ? saved.panelHost : `console.${newRoot}`, adminHostAfterDomain(root, saved.adminHost, newRoot)])];
+}
 
 /** consoleMove is where a change to rootDomain and adminHost puts the admin console, or null when it stays at this page's address. */
 export function consoleMove(adminHost: string, from: AccessMode, to: AccessMode, panelPort?: number, rootDomain = ""): ConsoleMove | null {

@@ -60,7 +60,7 @@ export function WorldBackupCard() {
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("world_backup_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
+        <HostTaskNotice otherTask={host.otherTask} available={host.available} loading={host.loading} listError={host.listError} />
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("world_backup_scope")}>
           {[true, false].map((value) => (
             <Button key={String(value)} type="button" role="radio" aria-checked={all === value} variant="outline" size="sm" disabled={host.busy}

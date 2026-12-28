@@ -20,6 +20,7 @@ import {
   useSearchDebounce,
   useStepBackOnEmptyPage,
 } from "@/lib/hooks";
+import { useTier } from "@/lib/tier";
 import type { Submission, SubmissionStatus } from "@/lib/types";
 import { MySubmissionRow } from "./submissions/MySubmissionRow";
 import { SubmitModpackDialog } from "./submissions/SubmitModpackDialog";
@@ -28,7 +29,8 @@ import { PAGE_SIZE } from "./submissions/mySubmissions.utils";
 export function MySubmissionsPage() {
   const { t, i18n } = useTranslation("submissions");
   const { features, loaded: featuresLoaded } = useFeatures();
-  const submissionsEnabled = !featuresLoaded || (features.customImages && features.allowSubmissions);
+  const { isAdmin } = useTier();
+  const submissionsEnabled = !featuresLoaded || (features.customImages && (isAdmin || features.allowSubmissions));
   const locale = i18n.language;
   const now = Date.now();
 

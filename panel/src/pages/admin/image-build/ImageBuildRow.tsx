@@ -1,5 +1,7 @@
 import { AlertCircle, ChevronDown, Terminal, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { BuildError } from "@/components/BuildError";
+import { BuildFailureDocsLink } from "@/components/BuildFailureDocsLink";
 import { BuildStatusBadge } from "@/components/BuildStatusBadge";
 import { LogConsole } from "@/components/LogConsole";
 import { Badge } from "@/components/ui/badge";
@@ -46,10 +48,13 @@ export function ImageBuildRow({
             {build.image_ref}
           </span>
           <span className="font-mono text-[10px] text-muted-foreground select-all">{build.id}</span>
-          {build.error && (
+          {build.status === "failed" && build.error && (
             <div className="flex items-start gap-1.5 text-[11px] text-destructive font-medium mt-0.5 select-text">
               <AlertCircle className="h-3.5 w-3.5 mt-px shrink-0 text-destructive/80" />
-              <span className="break-all whitespace-pre-wrap">{build.error}</span>
+              <div className="min-w-0 space-y-0.5">
+                <BuildError error={build.error} />
+                <BuildFailureDocsLink />
+              </div>
             </div>
           )}
         </div>

@@ -1,7 +1,9 @@
 import { Check, Download, Loader2, ShieldCheck, Trash2, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import { BuildError } from "@/components/BuildError";
+import { BuildFailureDocsLink } from "@/components/BuildFailureDocsLink";
 import { ExpandToggle } from "@/components/ExpandToggle";
-import { InlineConfirm } from "@/components/InlineConfirm";
 import { SubmissionStatusBadge } from "@/components/SubmissionStatusBadge";
 import { Button } from "@/components/ui/button";
 import { formatAbsolute, formatRelative } from "@/lib/format";
@@ -16,17 +18,13 @@ interface AdminSubmissionRowProps {
   isExpanded: boolean;
   anyBusy: boolean;
   isBusyApprove: boolean;
-  isBusyDelete: boolean;
   anyDownloading: boolean;
   isDownloading: boolean;
-  confirmingDelete: boolean;
   reviewedDigest?: string;
   onToggleExpand: () => void;
   onOpenApprove: () => void;
   onOpenReject: () => void;
   onRequestDelete: () => void;
-  onConfirmDelete: () => void;
-  onCancelDelete: () => void;
   onDownloadContext: () => void;
 }
 
@@ -37,17 +35,13 @@ export function AdminSubmissionRow({
   isExpanded,
   anyBusy,
   isBusyApprove,
-  isBusyDelete,
   anyDownloading,
   isDownloading,
-  confirmingDelete,
   reviewedDigest,
   onToggleExpand,
   onOpenApprove,
   onOpenReject,
   onRequestDelete,
-  onConfirmDelete,
-  onCancelDelete,
   onDownloadContext,
 }: AdminSubmissionRowProps) {
   const { t } = useTranslation("admin");
@@ -88,7 +82,6 @@ export function AdminSubmissionRow({
           {formatRelative(sub.created_at, now, locale)}
         </div>
 
-        {/* Two-step delete reclaims the uploaded context from the uploads PVC. */}
         <div className="col-span-1 text-right" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-end gap-1.5">
             {sub.status === "pending_review" && (
@@ -123,32 +116,20 @@ export function AdminSubmissionRow({
                 </Button>
               </>
             )}
-            {confirmingDelete ? (
-              <InlineConfirm
-                open
-                confirming={isBusyDelete}
-                onConfirm={onConfirmDelete}
-                onCancel={onCancelDelete}
-                confirmLabel={t("delete_submission_confirm")}
-                cancelLabel={t("delete_submission_cancel")}
-                className="flex shrink-0 items-center gap-1"
-              />
-            ) : (
-              <Button
-                size="icon"
-                variant="outline"
-                className={cn(
-                  "h-7 w-7 text-destructive hover:text-destructive",
-                  "border-destructive/20 hover:bg-destructive/10 focus-visible:ring-destructive",
-                )}
-                onClick={onRequestDelete}
-                disabled={anyBusy}
-                aria-label={t("delete_submission_btn")}
-                title={t("delete_submission_btn")}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            )}
+            <Button
+              size="icon"
+              variant="outline"
+              className={cn(
+                "h-7 w-7 text-destructive hover:text-destructive",
+                "border-destructive/20 hover:bg-destructive/10 focus-visible:ring-destructive",
+              )}
+              onClick={onRequestDelete}
+              disabled={anyBusy}
+              aria-label={t("delete_submission_btn")}
+              title={t("delete_submission_btn")}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
           </div>
         </div>
       </div>
@@ -219,7 +200,24 @@ export function AdminSubmissionRow({
           {sub.build_id && (
             <div>
               <p className="font-semibold text-foreground">{t("table_build_id")}</p>
-              <code className="font-mono bg-background border rounded px-1.5 py-0.5">{sub.build_id}</code>
+              <Link
+                to="/admin/images?tab=builds"
+                className="inline-block rounded border bg-background px-1.5 py-0.5 font-mono text-primary hover:underline"
+              >
+                {sub.build_id}
+              </Link>
+            </div>
+          )}
+
+          {sub.build_status === "failed" && (
+            <div className="space-y-1">
+              {sub.build_error && (
+                <div className="space-y-1 font-medium text-destructive">
+                  <BuildError error={sub.build_error} />
+                  <BuildFailureDocsLink />
+                </div>
+              )}
+              <p>{t("submission_rebuild_hint")}</p>
             </div>
           )}
 

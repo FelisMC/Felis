@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { SystemSpace } from "@/lib/capabilities";
 import { diskBlockedText } from "@/lib/diskRefusal";
 import {
   experienceValid,
@@ -36,6 +37,9 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
   world: Sun,
   loginNotice: MessageSquareText,
 };
+
+/** Switches whose effect depends on another setting. */
+const HINTED_SWITCHES: ReadonlySet<string> = new Set(["protectBuild", "pvp", "spawnMobs"]);
 
 const NOT_RUNNING_PHASES: ReadonlySet<Phase> = new Set(["Stopped", "Stopping", "Failed"]);
 
@@ -139,6 +143,8 @@ export function ExperienceSettings({
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [message, setMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const running = server?.phase === "Running" && server.desiredState === "Running";
+  const restartNeedsConfirm =
+    name === SystemSpace.Login || (server?.playersOnline ?? 0) > 0 || server?.playerCountUnknown === true;
   const readsOnNextStart = server !== null && NOT_RUNNING_PHASES.has(server.phase);
 
   useEffect(() => {
@@ -290,6 +296,7 @@ export function ExperienceSettings({
                       id={`experience-${field.key}`}
                       className="py-3"
                       label={t(field.key)}
+                      hint={HINTED_SWITCHES.has(field.key) ? t(`${field.key}_hint`) : undefined}
                       control={
                         <Switch
                           id={`experience-${field.key}`}
@@ -331,7 +338,7 @@ export function ExperienceSettings({
               variant="outline"
               disabled={locked || !running || dirty || server?.diskFull}
               onClick={() => {
-                if ((server?.playersOnline ?? 0) > 0 || server?.playerCountUnknown) setConfirmRestart(true);
+                if (restartNeedsConfirm) setConfirmRestart(true);
                 else void restart().catch((error) => setMessage({ kind: "error", text: humanizeError(error) }));
               }}
             >
@@ -354,7 +361,7 @@ export function ExperienceSettings({
         open={confirmRestart}
         onOpenChange={setConfirmRestart}
         title={t("restart_title")}
-        description={t("restart_hint")}
+        description={t(name === SystemSpace.Login ? "login_restart_hint" : "restart_hint")}
         confirmLabel={t("restart")}
         confirmDisabled={server?.diskFull}
         onConfirm={restart}

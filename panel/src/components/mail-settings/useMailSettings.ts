@@ -86,7 +86,7 @@ export function useMailSettings(onChanged?: () => void) {
     busy,
     message,
     disabled: saved === null || busy !== null || query.loading,
-    valid: mailDraftValid(draft),
+    valid: mailDraftValid(draft, saved),
     dirty: saved !== null && JSON.stringify(draft) !== JSON.stringify(mailDraftOf(saved)),
     test,
     save,

@@ -33,7 +33,7 @@ export function PanelUpdateCard({ windowClosed }: { windowClosed: boolean }) {
   if (!felis && !shown) return null;
 
   const target = felis?.latest ?? requestedTarget(shown?.request.params) ?? "";
-  // A development build's report names the newest main commit by its full SHA instead of a release.
+  // A development build's report names the newest published snapshot by its commit's full SHA instead of a release.
   const short = shortCommit(target);
   const commit = short !== null;
   const named = { version: target, commit: short };
@@ -61,7 +61,7 @@ export function PanelUpdateCard({ windowClosed }: { windowClosed: boolean }) {
         {commit && <p className="text-xs leading-relaxed text-muted-foreground">{t("update_now_dev_note")}</p>}
         {felis?.note && <p className="text-xs leading-relaxed text-muted-foreground">{felis.note}</p>}
         <p className="leading-relaxed text-muted-foreground">{t("update_now_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} listError={host.listError} />
+        <HostTaskNotice otherTask={host.otherTask} available={host.available} loading={host.loading} listError={host.listError} />
         {felis && !updated && (
           <Button
             disabled={!host.available || host.busy}

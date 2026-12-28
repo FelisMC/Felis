@@ -16,7 +16,7 @@ export function StorageCard({ overview }: { overview: HostOverviewState }) {
   const form = useStorageForm(overview);
   const { host, current, draft } = form;
   const [confirming, setConfirming] = useState(false);
-  useUnsavedGuard(draft.accessKey !== "" || draft.secretKey !== "");
+  useUnsavedGuard(!host.running && (draft.accessKey !== "" || draft.secretKey !== ""));
 
   return (
     <>

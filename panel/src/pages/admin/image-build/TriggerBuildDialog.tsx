@@ -203,6 +203,9 @@ export function TriggerBuildDialog({
               </p>
             )}
             <p className="text-xs text-muted-foreground leading-normal">{t("build_import_submission_hint")}</p>
+            {subsQ.data?.total === 0 && !subQuery && (
+              <p className="text-xs leading-normal">{t("build_import_submission_upload_hint")}</p>
+            )}
           </div>
 
           {selectedSub && selectedSub.status !== "approved" && (

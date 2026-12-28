@@ -278,7 +278,7 @@ export function CustomSourceCard({
             placeholder="https://auth.example.org/api/yggdrasil/sessionserver/session/minecraft/hasJoined"
             onChange={(e) => onChange({ url: e.target.value })}
           />
-          <p className="text-xs text-muted-foreground">{t("url_hint")}</p>
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{t("url_hint")}</p>
         </div>
         <div className="space-y-2">
           <Label htmlFor={`source-api-${fieldIndex}`}>{t("api_url")}</Label>
@@ -304,7 +304,7 @@ export function CustomSourceCard({
           </Button>
           <p className="text-xs text-muted-foreground">{t("test_hint")}</p>
         </div>
-        {check && <MessageLine kind={check.kind} message={check.text} />}
+        {check && <MessageLine kind={check.kind} message={check.text} className="[overflow-wrap:anywhere]" />}
       </CardContent>
     </Card>
   );

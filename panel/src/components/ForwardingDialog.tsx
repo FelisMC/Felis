@@ -44,7 +44,7 @@ export function ForwardingDialog({ serverName, legacy, onUpdated, trigger }: { s
         </div>
         {wanted && !legacy && <MessageLine kind="error" message={t("forwarding_risk")} />}
         <HostTaskNotice
-          otherRunning={host.otherRunning || (host.running && !task)}
+          otherTask={host.otherTask ?? (host.running && !task && host.task ? host.task : undefined)}
           available={host.available}
           loading={host.loading}
           listError={host.listError}

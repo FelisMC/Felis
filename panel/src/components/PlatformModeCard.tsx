@@ -2,8 +2,9 @@ import { useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { SlidersHorizontal, Users, Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { FeaturesConfirmDialogs } from "@/components/platform-mode/FeaturesConfirmDialogs";
 import { FeatureToggles } from "@/components/platform-mode/FeatureToggles";
-import { ModeSwitchDialog } from "@/components/platform-mode/ModeSwitchDialog";
+import type { FeaturesConfirmation } from "@/components/platform-mode/platformMode.utils";
 import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
 import { SettingsCard } from "@/components/SettingsCard";
 import { useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
@@ -18,13 +19,13 @@ const MODES: { value: PlatformMode; icon: LucideIcon }[] = [
 export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   const { t } = useTranslation("admin");
   const form = useFeaturesForm(onApplied);
-  const { query, draft, change, discard, dirty, busy, saving, message, canSave, modeChanged, save } = form;
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const { query, draft, change, discard, dirty, busy, saving, message, canSave, confirmation, save } = form;
+  const [confirming, setConfirming] = useState<FeaturesConfirmation | null>(null);
   useUnsavedGuard(dirty);
   useRefreshSignal(query.reload, dirty);
 
   function requestSave() {
-    if (modeChanged) setConfirmOpen(true);
+    if (confirmation) setConfirming(confirmation);
     else void save();
   }
 
@@ -71,7 +72,7 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
         </div>
         <FeatureToggles idPrefix="features" form={form} />
       </SettingsCard>
-      <ModeSwitchDialog form={form} open={confirmOpen} onOpenChange={setConfirmOpen} />
+      <FeaturesConfirmDialogs form={form} confirming={confirming} onClose={() => setConfirming(null)} />
     </>
   );
 }

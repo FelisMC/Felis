@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { CopyAddress } from "@/components/CopyAddress";
 import { EditServerDialog } from "@/components/EditServerDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { PageTabs } from "@/components/PageTabs";
@@ -25,14 +24,14 @@ import { ImageLabel } from "@/components/server-config/SettingsLayout";
 import { ErrorState } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, isNotFound } from "@/lib/api";
-import { resolveLobbySpace } from "@/lib/capabilities";
-import { entryAddress, joinAddress } from "@/lib/config";
+import { resolveLobbySpace, SystemSpace } from "@/lib/capabilities";
 import { useCapabilities } from "@/lib/features";
 import { STATUS_POLL_FAST_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { ExperienceSettings } from "./lobby/ExperienceSettingsCard";
 import { BuilderAccess, MissingSpace } from "./lobby/LobbySystemCards";
+import { LobbyAddress, LoginNoticeUnused, SpaceDescription } from "./lobby/SpaceIntro";
 
 export function LobbyPage() {
   const { t } = useTranslation("lobby");
@@ -56,9 +55,9 @@ export function LobbyPage() {
   }
 
   const links = [
-    { icon: Map, title: "map_title", hint: name === "login" ? "login_map_hint" : "lobby_map_hint", to: `/servers/${name}/files` },
+    { icon: Map, title: "map_title", hint: name === "login" ? "login_map_hint" : "lobby_map_hint", to: `/servers/${name}/files?path=` },
     { icon: Package, title: "plugins_title", hint: "plugins_hint", to: `/servers/${name}/files?path=plugins` },
-    { icon: FolderOpen, title: "files_title", hint: "files_hint", to: `/servers/${name}/files` },
+    { icon: FolderOpen, title: "files_title", hint: "files_hint", to: `/servers/${name}/files?path=` },
     { icon: Terminal, title: "console_title", hint: name === "login" ? "login_console_hint" : "console_hint", to: `/servers/${name}` },
     { icon: Shield, title: "backups_title", hint: "backups_hint", to: `/servers/${name}/backups` },
   ];
@@ -91,17 +90,19 @@ export function LobbyPage() {
               <p className="text-sm font-medium">
                 {t("connection_version", { version: cfg?.gameVersion ?? t("unknown_version") })}
               </p>
-              {cfg && <CopyAddress address={joinAddress("login", cfg) || entryAddress(cfg)} className="flex" />}
+              <LobbyAddress />
               <p className="max-w-2xl text-xs text-muted-foreground">{t("version_hint")}</p>
             </div>
           </div>
-          <Link
-            to="/admin/images"
-            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-          >
-            {t("images_link")}
-            <ChevronRight className="h-3.5 w-3.5" />
-          </Link>
+          {caps.customImages && (
+            <Link
+              to="/admin/images"
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            >
+              {t("images_link")}
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+          )}
         </CardContent>
       </Card>
       <div
@@ -110,9 +111,7 @@ export function LobbyPage() {
         aria-labelledby={noLobby ? undefined : `lobby-space-tab-${name}`}
         className="space-y-6"
       >
-        <p className="text-sm text-muted-foreground">
-          {t(noLobby ? "login_description_no_lobby" : `${name}_description`)}
-        </p>
+        <SpaceDescription name={name} />
         {missing ? (
           <MissingSpace name={name} onCreated={status.reload} />
         ) : (
@@ -150,7 +149,10 @@ export function LobbyPage() {
               )}
             </Card>
             <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-              <ExperienceSettings key={name} name={name} server={data} onDirtyChange={setDirty} onChanged={status.reload} />
+              <div className="space-y-4">
+                {name === SystemSpace.Login && <LoginNoticeUnused />}
+                <ExperienceSettings key={name} name={name} server={data} onDirtyChange={setDirty} onChanged={status.reload} />
+              </div>
               <div className="space-y-4">
                 <Card className="overflow-hidden">
                   <CardHeader>

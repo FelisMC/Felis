@@ -63,6 +63,14 @@ export function mailCapValid(draft: MailDraft): boolean {
   return draft.maxPerHour === "" || (/^\d+$/.test(draft.maxPerHour) && Number(draft.maxPerHour) <= MAX_PER_HOUR);
 }
 
-export function mailDraftValid(draft: MailDraft): boolean {
-  return draft.host.trim() !== "" && mailPortValid(draft) && mailFromValid(draft) && mailCapValid(draft);
+/** The server reuses the saved password only for the same host, port and user name. */
+export function mailPasswordDue(draft: MailDraft, saved: MailSettings | null): boolean {
+  const username = draft.username.trim();
+  if (!saved?.password_set || !username || draft.password) return false;
+  return draft.host.trim() !== saved.host || draft.port !== saved.port || username !== saved.username;
+}
+
+export function mailDraftValid(draft: MailDraft, saved: MailSettings | null): boolean {
+  const complete = draft.host.trim() !== "" && mailPortValid(draft) && mailFromValid(draft) && mailCapValid(draft);
+  return complete && !mailPasswordDue(draft, saved);
 }

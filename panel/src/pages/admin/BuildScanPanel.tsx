@@ -3,6 +3,7 @@ import { Download, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BuildFailureDocsLink } from "@/components/BuildFailureDocsLink";
 import { MessageLine } from "@/components/MessageLine";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { saveBlob } from "@/lib/download";
@@ -140,6 +141,12 @@ function ScanReport({ scan }: { scan: BuildScan }) {
           />
         </div>
       </div>
+
+      {s.blocked && (
+        <p className="text-xs leading-relaxed text-foreground">
+          {t("scan_blocked_help")} <BuildFailureDocsLink />
+        </p>
+      )}
 
       <ul className="flex flex-wrap gap-1.5" aria-label={t("scan_counts_label")}>
         {SEVERITIES.map((sev) => {

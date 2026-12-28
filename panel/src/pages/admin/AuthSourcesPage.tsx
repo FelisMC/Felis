@@ -9,9 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import {
+  LITTLESKIN,
   countEnabledAuthItems,
   emptyCustomSource,
   fromUnifiedAuthItems,
+  hasLittleSkin,
   isAuthSourcesConfigValid,
   isValidCustomSource,
   moveAuthItem,
@@ -119,6 +121,11 @@ export function AuthSourcesPage() {
     setMessage(null);
   }
 
+  function addSource(source: AuthSourceConfig) {
+    if (!draft) return;
+    editItems([...draft.items, { kind: "custom", source: { ...source, expanded: true } }]);
+  }
+
   function discard() {
     if (!draft) return;
     const saved = JSON.parse(draft.original) as { mojang: MojangAuthSourceConfig; sources: AuthSourceConfig[] };
@@ -210,13 +217,13 @@ export function AuthSourcesPage() {
               <RefreshCw className={cn(query.loading && "animate-spin")} />
               {t("reload")}
             </Button>
-            <Button
-              size="sm"
-              disabled={!draft || busy || customCount >= 32}
-              onClick={() =>
-                draft && editItems([...draft.items, { kind: "custom", source: { ...emptyCustomSource(), expanded: true } }])
-              }
-            >
+            {currentParts && !hasLittleSkin(currentParts.sources) && (
+              <Button variant="outline" size="sm" disabled={busy || customCount >= 32} onClick={() => addSource(LITTLESKIN)}>
+                <Plus />
+                {t("add_littleskin")}
+              </Button>
+            )}
+            <Button size="sm" disabled={!draft || busy || customCount >= 32} onClick={() => addSource(emptyCustomSource())}>
               <Plus />
               {t("add")}
             </Button>

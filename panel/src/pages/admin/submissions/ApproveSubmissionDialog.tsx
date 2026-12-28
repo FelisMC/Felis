@@ -20,7 +20,6 @@ interface ApproveSubmissionDialogProps {
   reviewedDigest?: string;
   locale: string;
   now: number;
-  busy: boolean;
   approving: boolean;
   downloading: boolean;
   anyDownloading: boolean;
@@ -33,13 +32,13 @@ interface ApproveSubmissionDialogProps {
 function DownloadNote({
   submission,
   reviewedDigest,
-  busy,
+  approving,
   downloading,
   anyDownloading,
   onDownloadContext,
 }: Pick<
   ApproveSubmissionDialogProps,
-  "reviewedDigest" | "busy" | "downloading" | "anyDownloading" | "onDownloadContext"
+  "reviewedDigest" | "approving" | "downloading" | "anyDownloading" | "onDownloadContext"
 > & { submission: Submission }) {
   const { t } = useTranslation("admin");
   if (!submission.context_sha256) {
@@ -70,7 +69,7 @@ function DownloadNote({
             : t("approve_dialog_download_optional")}
         </span>
       </p>
-      <Button type="button" size="sm" variant="outline" onClick={onDownloadContext} disabled={anyDownloading || busy}>
+      <Button type="button" size="sm" variant="outline" onClick={onDownloadContext} disabled={anyDownloading || approving}>
         {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
         <span className="ml-1.5">{t("download_context_btn")}</span>
       </Button>
@@ -83,7 +82,6 @@ export function ApproveSubmissionDialog({
   reviewedDigest,
   locale,
   now,
-  busy,
   approving,
   downloading,
   anyDownloading,
@@ -136,7 +134,7 @@ export function ApproveSubmissionDialog({
             <DownloadNote
               submission={submission}
               reviewedDigest={reviewedDigest}
-              busy={busy}
+              approving={approving}
               downloading={downloading}
               anyDownloading={anyDownloading}
               onDownloadContext={onDownloadContext}
@@ -146,7 +144,7 @@ export function ApproveSubmissionDialog({
 
             <ConfirmFooter
               onCancel={() => onOpenChange(false)}
-              disabled={busy || !digest}
+              disabled={approving || !digest}
               loading={approving}
               cancelLabel={t("common:cancel")}
               confirmLabel={t("approve_dialog_submit")}

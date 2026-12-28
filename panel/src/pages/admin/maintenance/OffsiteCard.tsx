@@ -36,6 +36,19 @@ function storedForm(offsite: HostOverview["offsite"]): typeof blank {
   };
 }
 
+const keepValid = (keep: string) => /^\d+$/.test(keep) && Number(keep) >= 1 && Number(keep) <= 1000;
+
+/** fieldIssues gives the copy key of what is wrong with each filled field, and with a key whose counterpart is empty. */
+function fieldIssues(form: typeof blank): Partial<Record<keyof typeof blank, string>> {
+  const issues: Partial<Record<keyof typeof blank, string>> = {};
+  if (form.endpoint && !S3_ENDPOINT_RE.test(form.endpoint)) issues.endpoint = "storage_endpoint_invalid";
+  if (form.bucket && !BUCKET_RE.test(form.bucket)) issues.bucket = "storage_bucket_invalid";
+  if (form.dbKeep && !keepValid(form.dbKeep)) issues.dbKeep = "offsite_db_keep_invalid";
+  if (form.accessKey && !form.secretKey) issues.secretKey = "offsite_keys_both";
+  if (form.secretKey && !form.accessKey) issues.accessKey = "offsite_keys_both";
+  return issues;
+}
+
 function writerNoticeKey(displaced: boolean, writerKnown: boolean) {
   if (displaced) return "offsite_displaced";
   return writerKnown ? "offsite_standby" : "offsite_standby_unknown";
@@ -75,10 +88,8 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   }, [finished]);
 
   const needsKeys = !offsite?.configured;
-  const endpointValid = S3_ENDPOINT_RE.test(form.endpoint);
-  const valid = endpointValid && BUCKET_RE.test(form.bucket)
-    && (!form.dbKeep || (/^\d+$/.test(form.dbKeep) && Number(form.dbKeep) >= 1 && Number(form.dbKeep) <= 1000))
-    && (needsKeys ? !!form.accessKey && !!form.secretKey : (!form.accessKey) === (!form.secretKey));
+  const issues = fieldIssues(form);
+  const valid = !!form.endpoint && !!form.bucket && (!needsKeys || !!form.accessKey) && Object.keys(issues).length === 0;
   function edit(current: HostOverview["offsite"]) {
     const stored = storedForm(current);
     setForm(stored);
@@ -121,7 +132,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
     }
   }
   const field = (name: keyof typeof blank, label: string, extra: { type?: string; placeholder?: string; hint?: string } = {}) => (
-    <FormField id={`offsite-${name}`} label={label} hint={extra.hint}>
+    <FormField id={`offsite-${name}`} label={label} hint={extra.hint} error={issues[name] && t(issues[name])}>
       <Input
         id={`offsite-${name}`}
         type={extra.type ?? "text"}
@@ -130,7 +141,8 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
         autoComplete="off"
         spellCheck={false}
         disabled={host.busy}
-        onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value }))}
+        aria-invalid={!!issues[name] || undefined}
+        onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value.trim() }))}
       />
     </FormField>
   );
@@ -199,10 +211,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
         {editing ? (
           <section aria-label={t("offsite_configure")} className="space-y-4 rounded-lg border border-border p-4">
             <div className="grid gap-4 md:grid-cols-2">
-              {field("endpoint", t("offsite_endpoint"), {
-                placeholder: "https://s3.example.com",
-                hint: form.endpoint && !endpointValid ? t("storage_endpoint_invalid") : undefined,
-              })}
+              {field("endpoint", t("offsite_endpoint"), { placeholder: "https://s3.example.com" })}
               {field("bucket", t("offsite_bucket"), { placeholder: "felis-backup" })}
               {field("region", t("offsite_region"), { placeholder: "auto" })}
               {field("prefix", t("offsite_prefix"), { placeholder: "host-a/", hint: t("offsite_prefix_hint") })}
@@ -263,7 +272,14 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
               {key ? <Button size="sm" variant="outline" onClick={() => setKey(null)}><Undo2 />{t("offsite_key_hide")}</Button>
                 : <Button size="sm" variant="outline" onClick={() => void reveal()}><Eye />{t("offsite_key_show")}</Button>}
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("offsite_key_hint")}</p>
+            {finished === "offsite-configure" && key === null ? (
+              <p role="status" className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                {t("offsite_key_save_now")}
+              </p>
+            ) : (
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("offsite_key_hint")}</p>
+            )}
             {key && <CopyField text={key} label={t("offsite_key_copy")} />}
             {keyError && <MessageLine kind="error" message={keyError} />}
           </section>
@@ -300,18 +316,23 @@ export function RestoreHostCard({ overview }: { overview: AsyncState<HostOvervie
       <HostTaskCard icon={Undo2} title={t("restore_host_title")} description={t("restore_host_description")} host={host}>
         {!configured && overview.data && <p className="text-sm text-muted-foreground">{t("restore_host_needs_offsite")}</p>}
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-2 md:col-span-2">
-            <Label htmlFor="restore-bundle">{t("restore_host_bundle")}</Label>
+          <FormField
+            id="restore-bundle"
+            label={t("restore_host_bundle")}
+            hint={t("restore_host_bundle_hint")}
+            error={validBundle ? null : t("restore_host_bundle_invalid")}
+            className="md:col-span-2"
+          >
             <Input
               id="restore-bundle"
               value={bundle}
               placeholder="felis-db-20261001T033000Z-offsite.tar"
               className="font-mono text-xs"
               disabled={host.busy}
+              aria-invalid={!validBundle || undefined}
               onChange={(e) => setBundle(e.target.value.trim())}
             />
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("restore_host_bundle_hint")}</p>
-          </div>
+          </FormField>
         </div>
         <div className="flex items-start justify-between gap-4 rounded-lg border border-border p-4">
           <div className="space-y-1">
