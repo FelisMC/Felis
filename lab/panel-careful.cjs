@@ -446,7 +446,7 @@ async function carefulSettings(browser, desk) {
       await addTag(desk, "also-first");
       await saveSettings(desk);
       await second.click("button", "servers:edit_server_submit");
-      await second.see("errors:conflict");
+      await second.see("servers:settings_conflict");
       await sleep(16000);
       ok(await chip(second, "from-second").isVisible(), "the refused tag is gone from the form");
       const { tags } = await desk.status("spare");
@@ -458,7 +458,7 @@ async function carefulSettings(browser, desk) {
       await addTag(desk, "kept-tag");
       await name(desk).fill("Bad\u200bname");
       await desk.click("button", "servers:edit_server_submit");
-      await desk.see("errors:bad_display_name");
+      await desk.see({ key: "servers:settings_partial_tags", vars: { reason: desk.words.forms("errors:bad_display_name")[0] } });
       await until(async () => (await desk.status("spare")).tags?.includes("kept-tag"), 10, "the API reporting the new tag", 1000);
       const { displayName: now } = await desk.status("spare");
       ok(now === before, `the API reports the name ${now}`);
@@ -576,7 +576,7 @@ async function carefulSchedules(browser, desk) {
       await desk.see({ key: "schedules:deleted", vars });
       await label(second, box).fill("Too late");
       await save(second, box);
-      await second.see("errors:not_found", { within: box });
+      await second.see("schedules:conflict_gone", { within: box });
       ok((await label(second, box).inputValue()) === "Too late", "the typed name is gone");
       ok((await stored()) === "", `the deleted schedule is back as ${await stored()}`);
     });
@@ -919,7 +919,7 @@ async function carefulMigration(browser) {
       await mira.page.getByPlaceholder(mira.words.exact("account:migration_target_placeholder")).fill(OTTO);
       await mira.click("button", "account:migration_issue_btn");
       await mira.see("account:migration_code_title", { secs: 30 });
-      const code = (await mira.text("account:migration_code_title").locator("xpath=following-sibling::code").innerText()).trim();
+      const code = (await mira.text("account:migration_code_title").locator("xpath=following-sibling::div/code").innerText()).trim();
       ok(/^\S{4,}$/.test(code), `the page shows the code "${code}"`);
       await mira.page.reload({ waitUntil: "domcontentloaded" });
       await mira.page.getByText(mira.words.part("account:migration_code_pending")).filter({ visible: true }).first().waitFor();

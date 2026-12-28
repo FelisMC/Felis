@@ -606,7 +606,7 @@ const [YES, NO] = unknown ? ["未知", "未知"] : ["TRUE", "FALSE"];
     const box = page.locator('input[aria-label="按名称查询玩家"]');
     await box.fill(player);
     await box.press("Enter");
-    await button("移除权限组 staff").waitFor();
+    await button("移除用户组 staff").waitFor();
     await row("lab.yes", YES).waitFor();
   };
   const undo = async () => {
@@ -634,13 +634,13 @@ const [YES, NO] = unknown ? ["未知", "未知"] : ["TRUE", "FALSE"];
 
     await page.locator("#lp-group-name").fill("vip");
     await button("添加用户组").click();
-    await button("移除权限组 vip").waitFor();
+    await button("移除用户组 vip").waitFor();
     await undo();
-    await button("移除权限组 vip").waitFor({ state: "detached" });
+    await button("移除用户组 vip").waitFor({ state: "detached" });
 
     await look();
     if (await row("lab.page", YES).count()) throw new Error("lab.page is back after a reload");
-    if (await button("移除权限组 vip").count()) throw new Error("vip is back after a reload");
+    if (await button("移除用户组 vip").count()) throw new Error("vip is back after a reload");
     console.log("shown, changed and taken back");
   } catch (e) {
     await page.screenshot({ path: out + "-failed.png", fullPage: true }).catch(() => {});

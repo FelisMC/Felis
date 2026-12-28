@@ -1,3 +1,5 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: four-areas
-panel rocky9 admin
+panel ubuntu2404 flows
+panel ubuntu2404 careful
+software rocky9 luckperms

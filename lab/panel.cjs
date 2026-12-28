@@ -140,11 +140,20 @@ class Words {
 const NET_CHANGED = "net::ERR_NETWORK_CHANGED";
 
 async function visit(page, to, timeout = 30000) {
+  let dropped = false;
+  const watch = (req) => {
+    dropped ||= req.failure()?.errorText === NET_CHANGED;
+  };
   const open = () => page.goto(BASE + to, { waitUntil: "domcontentloaded", timeout });
+  page.on("requestfailed", watch);
   await open().catch((err) => {
     if (!String(err).includes(NET_CHANGED)) throw err;
-    return open();
+    dropped = true;
   });
+  page.off("requestfailed", watch);
+  if (!dropped) return;
+  await sleep(2000);
+  await open();
 }
 
 class Watch {
@@ -1191,7 +1200,7 @@ async function flowWhitelist(desk) {
       if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
       await desk.page.getByPlaceholder(desk.words.exact("servers:access_player_placeholder")).filter({ visible: true }).first().fill(player);
       await desk.click("button", "servers:access_whitelist_add");
-      await desk.see(applied("servers:access_whitelist_added"), { secs: 30 });
+      await desk.see(applied("servers:access_whitelist_added_from"), { secs: 30 });
       await desk.find("button", { key: "servers:access_whitelist_remove", vars: { player } }).waitFor();
       await say(desk, FLOW, "whitelist list", /whitelisted player[^\n]*jeb_/);
     });
