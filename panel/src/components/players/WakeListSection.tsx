@@ -11,6 +11,15 @@ import { cn } from "@/lib/utils";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton, LoadError, PagerFooter, SearchBox, usePagedNames } from "./shared";
 import type { Feedback } from "./accessLists.utils";
 
+/** An account created from the game is named after its UUID, which says nothing more than the UUID. */
+function accountName(e: AllowlistEntry): string | undefined {
+  return e.username === e.mc_uuid ? undefined : e.username;
+}
+
+function knownName(e: AllowlistEntry): string | undefined {
+  return e.player_name || accountName(e);
+}
+
 // Retain revoked wake rows so joining again cannot restore permission; edits work while stopped.
 export function WakeListSection({
   name,
@@ -27,10 +36,10 @@ export function WakeListSection({
   const [fb, setFb] = useState<Feedback>(null);
 
   const entries = useMemo(() => data ?? [], [data]);
-  const label = useCallback((e: AllowlistEntry) => e.username || t("wake_list_unlinked"), [t]);
-  // The shared list engine filters strings, so each entry is keyed by its account name and UUID.
+  const label = useCallback((e: AllowlistEntry) => knownName(e) ?? t("wake_list_unlinked"), [t]);
+  // The shared list engine filters strings, so each entry is keyed by its names and UUID.
   const byKey = useMemo(
-    () => new Map(entries.map((e) => [`${e.username ?? ""}\u0000${e.mc_uuid}`, e])),
+    () => new Map(entries.map((e) => [[e.player_name, e.username, e.mc_uuid].join("\u0000"), e])),
     [entries],
   );
   const keys = useMemo(() => [...byKey.keys()], [byKey]);
@@ -109,6 +118,7 @@ export function WakeListSection({
                   pageItems.map((key) => {
                     const e = byKey.get(key)!;
                     const player = label(e);
+                    const account = accountName(e);
                     return (
                       <li
                         key={e.mc_uuid}
@@ -122,7 +132,7 @@ export function WakeListSection({
                           <span
                             className={cn(
                               "truncate text-sm font-medium",
-                              (!e.username || !e.can_wake) && "text-muted-foreground",
+                              (!knownName(e) || !e.can_wake) && "text-muted-foreground",
                             )}
                           >
                             {player}
@@ -137,6 +147,7 @@ export function WakeListSection({
                           <span className="font-mono" title={e.mc_uuid}>
                             {e.mc_uuid.slice(0, 8)}
                           </span>
+                          {account && account !== player && ` · ${t("wake_list_account", { account })}`}
                           {" · "}
                           <span title={formatAbsolute(e.added_at, i18n.language)}>
                             {t("wake_list_joined", { when: formatRelative(e.added_at, now, i18n.language) })}

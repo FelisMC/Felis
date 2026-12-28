@@ -1,12 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { MC_NAME } from "@/lib/naming";
 import { cn } from "@/lib/utils";
-import type { AccessListResult, ListedPlayer } from "@/lib/types";
+import type { AccessListResult, ListedPlayer, PlayerIdentity } from "@/lib/types";
 import {
   defaultSourceChoice,
   JOINED_SOURCE,
@@ -125,11 +126,41 @@ export function PlayerEntryRow({
   );
 }
 
-export function ListedName({ player, repeated, className }: { player: ListedPlayer; repeated: boolean; className?: string }) {
+const IDENTITY_KEY: Record<PlayerIdentity, string> = {
+  premium: "access_identity_premium",
+  third_party: "access_identity_third_party",
+  offline: "access_identity_offline",
+};
+
+export function ListedName({
+  player,
+  repeated,
+  showIdentity,
+  className,
+}: {
+  player: ListedPlayer;
+  repeated: boolean;
+  /** Only where the proxy forwards identities; elsewhere every player has an offline UUID. */
+  showIdentity: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation("servers");
+  const offline = player.identity === "offline";
   return (
-    <span className={cn("truncate font-mono text-[13px] font-medium", className)} title={`${listedName(player)}\n${player.uuid}`}>
-      {listedName(player)}
-      {repeated && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">{shortUUID(player.uuid)}</span>}
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className={cn("truncate font-mono text-[13px] font-medium", className)} title={`${listedName(player)}\n${player.uuid}`}>
+        {listedName(player)}
+        {repeated && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">{shortUUID(player.uuid)}</span>}
+      </span>
+      {showIdentity && (
+        <Badge
+          variant={offline ? "warning" : "muted"}
+          className="shrink-0 font-normal"
+          title={offline ? t("access_identity_offline_hint") : undefined}
+        >
+          {t(IDENTITY_KEY[player.identity])}
+        </Badge>
+      )}
     </span>
   );
 }

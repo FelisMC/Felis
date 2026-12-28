@@ -6,14 +6,16 @@ import { OnlineSection } from "@/components/players/OnlineSection";
 import { WhitelistSection } from "@/components/players/WhitelistSection";
 import { BansSection } from "@/components/players/BansSection";
 import { WakeListSection } from "@/components/players/WakeListSection";
-import { STATUS_POLL_SLOW_MS, STATUS_POLL_FAST_MS, usePolling } from "@/lib/hooks";
+import { RefreshContext, STATUS_POLL_SLOW_MS, STATUS_POLL_FAST_MS, usePageRefresh, usePolling } from "@/lib/hooks";
 import { useServer } from "@/pages/ServerLayout";
 
 // Direct navigation still requires ownership and readiness checks.
 export function ServerPlayers() {
-  const { name, data, reload, canOperate } = useServer();
+  const { name, data, reload, canOperate, canManage } = useServer();
   const { t } = useTranslation("servers");
   const phase = shownPhase(data);
+  const lists = usePageRefresh();
+  const showIdentity = !!data.legacyForwarding || data.software?.forwarding === "velocity";
   // The poll switches this page over once a wake lands, and back when the server stops.
   usePolling(reload, phase === "Running" ? STATUS_POLL_SLOW_MS : STATUS_POLL_FAST_MS);
 
@@ -40,8 +42,8 @@ export function ServerPlayers() {
           />
           {stopped && (
             <>
-              <WhitelistSection name={name} />
-              <BansSection name={name} />
+              <WhitelistSection name={name} canManage={canManage} showIdentity={showIdentity} />
+              <BansSection name={name} showIdentity={showIdentity} onBansChanged={lists.refresh} />
             </>
           )}
           {/* The wake list stays manageable while the server sleeps, since that is when it decides who may start it. */}
@@ -51,9 +53,9 @@ export function ServerPlayers() {
     }
     return (
       <div className="space-y-4">
-        <OnlineSection name={name} />
-        <WhitelistSection name={name} />
-        <BansSection name={name} />
+        <OnlineSection name={name} canManage={canManage} onBansChanged={lists.refresh} />
+        <WhitelistSection name={name} canManage={canManage} showIdentity={showIdentity} />
+        <BansSection name={name} showIdentity={showIdentity} onBansChanged={lists.refresh} />
         <WakeListSection name={name} policy={data.autostartPolicy} />
       </div>
     );
@@ -62,7 +64,7 @@ export function ServerPlayers() {
   return (
     <>
       <TabHeader description={t("players_link_desc")} />
-      {renderContent()}
+      <RefreshContext.Provider value={lists.scope}>{renderContent()}</RefreshContext.Provider>
     </>
   );
 }

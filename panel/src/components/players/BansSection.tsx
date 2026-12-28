@@ -4,20 +4,36 @@ import { Ban, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { InlineConfirm } from "@/components/InlineConfirm";
-import { api, humanizeError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { serverNow } from "@/lib/clock";
 import { formatAbsolute, isExpired } from "@/lib/format";
+import { useRefreshSignal } from "@/lib/hooks";
 import type { ListedPlayer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
-import { banEnd, changeFeedback, listedName } from "./accessLists.utils";
+import { addErrorText, banEnd, changeFeedback, listedName, lookupSource, pardonErrorText } from "./accessLists.utils";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton } from "./shared";
-import type { Feedback } from "./accessLists.utils";
+import type { ChangeKeys, Feedback } from "./accessLists.utils";
 
-const BANNED = { changed: "servers:access_banned", unchanged: "servers:access_ban_already" };
-const PARDONED = { changed: "servers:access_pardoned", unchanged: "servers:access_ban_absent" };
+const BANNED: ChangeKeys = {
+  changed: "servers:access_banned",
+  changedFrom: "servers:access_banned_from",
+  unchanged: "servers:access_ban_already",
+};
+const PARDONED: ChangeKeys = { changed: "servers:access_pardoned", unchanged: "servers:access_ban_absent" };
 
-export function BansSection({ name, defaultOpen = false }: { name: string; defaultOpen?: boolean }) {
+export function BansSection({
+  name,
+  showIdentity,
+  onBansChanged,
+  defaultOpen = false,
+}: {
+  name: string;
+  showIdentity: boolean;
+  /** Refreshes the page's lists, this one included. */
+  onBansChanged: () => void;
+  defaultOpen?: boolean;
+}) {
   const { t, i18n } = useTranslation("servers");
   const list = useOpenedList(() => api.accessBanList(name), name, defaultOpen);
   const entry = usePlayerEntry(name, list.opened);
@@ -25,49 +41,54 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
   const [banning, setBanning] = useState(false);
   const [pardoning, setPardoning] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [fb, setFb] = useState<Feedback>(null);
+  const [banFb, setBanFb] = useState<Feedback>(null);
+  const [pardonFb, setPardonFb] = useState<Feedback>(null);
   const { reload } = list;
+  useRefreshSignal(reload);
 
   const arm = useCallback(() => {
     if (!entry.valid) {
       entry.setTouched(true);
       return;
     }
-    setFb(null);
+    setBanFb(null);
+    setPardonFb(null);
     setArmed(true);
   }, [entry]);
 
   const ban = useCallback(async () => {
     if (!entry.valid || banning) return;
-    setFb(null);
+    setBanFb(null);
     setBanning(true);
     try {
-      setFb(changeFeedback(await api.accessBan(name, entry.player, entry.origin), BANNED, t));
+      const res = await api.accessBan(name, entry.player, entry.origin);
+      setBanFb(changeFeedback(res, BANNED, t, lookupSource(entry.choice, t)));
       entry.reset();
       setArmed(false);
-      reload();
+      onBansChanged();
     } catch (e) {
-      setFb({ kind: "err", msg: humanizeError(e) });
+      setBanFb({ kind: "err", msg: addErrorText(e, entry, t) });
     } finally {
       setBanning(false);
     }
-  }, [name, entry, banning, reload, t]);
+  }, [name, entry, banning, onBansChanged, t]);
 
   const pardon = useCallback(
     async (p: ListedPlayer) => {
-      setFb(null);
+      setBanFb(null);
+      setPardonFb(null);
       setPardoning(p.uuid);
       try {
-        setFb(changeFeedback(await api.accessPardon(name, p.uuid), PARDONED, t));
-        reload();
+        setPardonFb(changeFeedback(await api.accessPardon(name, p.uuid), PARDONED, t));
+        onBansChanged();
       } catch (e) {
-        setFb({ kind: "err", msg: humanizeError(e) });
+        setPardonFb({ kind: "err", msg: pardonErrorText(e, p, t) });
       } finally {
         setPardoning(null);
         setConfirming(null);
       }
     },
-    [name, reload, t],
+    [name, onBansChanged, t],
   );
 
   const renderRow = (p: ListedPlayer, repeated: boolean) => {
@@ -81,6 +102,7 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
             <ListedName
               player={p}
               repeated={repeated}
+              showIdentity={showIdentity}
               className={cn("text-muted-foreground", !ended && "line-through decoration-destructive/30")}
             />
             {ends && (
@@ -149,6 +171,7 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
             />
           </Callout>
         )}
+        <FeedbackLine fb={banFb} />
         <AccessListBody
           data={list.data}
           error={list.error}
@@ -158,7 +181,7 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
           emptyHint={t("access_ban_empty_hint")}
           renderRow={renderRow}
         />
-        <FeedbackLine fb={fb} />
+        <FeedbackLine fb={pardonFb} />
       </div>
     </CollapsibleSection>
   );

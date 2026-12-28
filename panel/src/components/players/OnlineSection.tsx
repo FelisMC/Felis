@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { Ban, Loader2, LogOut, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { LIST_ROW } from "./AccessListParts";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton, LoadError, PagerFooter, SearchBox, usePagedNames } from "./shared";
 import { rconReply, type Feedback } from "./accessLists.utils";
@@ -17,9 +18,21 @@ const OUTCOME: Record<RowAction, { changed: string; unchanged: string }> = {
 };
 
 // Refresh rosters manually to avoid issuing repeated RCON commands per viewer.
-export function OnlineSection({ name, defaultOpen = true }: { name: string; defaultOpen?: boolean }) {
+export function OnlineSection({
+  name,
+  canManage,
+  onBansChanged,
+  defaultOpen = true,
+}: {
+  name: string;
+  canManage: boolean;
+  /** Refreshes the page's lists, this one included. */
+  onBansChanged: () => void;
+  defaultOpen?: boolean;
+}) {
   const { t } = useTranslation("servers");
   const { data, error, loading, reload } = useAsync(() => api.accessPlayers(name), [name]);
+  useRefreshSignal(reload);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [confirming, setConfirming] = useState<{ player: string; action: RowAction } | null>(null);
   const [pending, setPending] = useState<{ player: string; action: RowAction } | null>(null);
@@ -51,7 +64,8 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
             : await api.accessBan(name, playerName, { joined: true });
         const text = OUTCOME[action][res.changed ? "changed" : "unchanged"];
         setFb({ kind: "ok", ...rconReply(res.output, t(text, { player: playerName })) });
-        reload(); // the player just left — refresh so the roster reflects it
+        if (action === "ban") onBansChanged();
+        else reload();
       } catch (e) {
         setFb({ kind: "err", msg: humanizeError(e) });
       } finally {
@@ -59,7 +73,7 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
         setConfirming(null);
       }
     },
-    [name, reload, t],
+    [name, reload, onBansChanged, t],
   );
 
   return (
@@ -82,6 +96,14 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
             </span>
           )}
         </div>
+        {canManage && (
+          <p className="text-xs text-muted-foreground">
+            {t("access_op_hint")}{" "}
+            <Link className="font-medium text-primary hover:underline" to={`/servers/${name}`}>
+              {t("access_open_console")}
+            </Link>
+          </p>
+        )}
 
         {(() => {
           if (loading && !data) {

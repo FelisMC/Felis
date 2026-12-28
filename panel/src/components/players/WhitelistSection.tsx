@@ -1,67 +1,95 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { ListChecks, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { ListedPlayer } from "@/lib/types";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
-import { changeFeedback, listedName } from "./accessLists.utils";
+import { addErrorText, changeFeedback, listedName, lookupSource } from "./accessLists.utils";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton } from "./shared";
-import type { Feedback } from "./accessLists.utils";
+import type { ChangeKeys, Feedback } from "./accessLists.utils";
 
-const ADDED = { changed: "servers:access_whitelist_added", unchanged: "servers:access_whitelist_already" };
-const REMOVED = { changed: "servers:access_whitelist_removed", unchanged: "servers:access_whitelist_absent" };
+const ADDED: ChangeKeys = {
+  changed: "servers:access_whitelist_added",
+  changedFrom: "servers:access_whitelist_added_from",
+  unchanged: "servers:access_whitelist_already",
+  applied: { live: "servers:access_whitelist_added_live" },
+};
+const REMOVED: ChangeKeys = {
+  changed: "servers:access_whitelist_removed",
+  unchanged: "servers:access_whitelist_absent",
+  applied: { live: "servers:access_whitelist_removed_live" },
+};
+const APPLIED_WHILE_OFF = { live: "servers:access_whitelist_applied_off", next_start: "servers:access_whitelist_applied_off" };
 
-export function WhitelistSection({ name, defaultOpen = false }: { name: string; defaultOpen?: boolean }) {
+export function WhitelistSection({
+  name,
+  canManage,
+  showIdentity,
+  defaultOpen = false,
+}: {
+  name: string;
+  canManage: boolean;
+  showIdentity: boolean;
+  defaultOpen?: boolean;
+}) {
   const { t } = useTranslation("servers");
   const list = useOpenedList(() => api.accessWhitelistList(name), name, defaultOpen);
   const entry = usePlayerEntry(name, list.opened);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [fb, setFb] = useState<Feedback>(null);
+  const [addFb, setAddFb] = useState<Feedback>(null);
+  const [removeFb, setRemoveFb] = useState<Feedback>(null);
   const { reload } = list;
+  const off = list.data?.enabled === false;
 
   const add = useCallback(async () => {
     if (!entry.valid || adding) {
       entry.setTouched(true);
       return;
     }
-    setFb(null);
+    setAddFb(null);
+    setRemoveFb(null);
     setAdding(true);
     try {
-      setFb(changeFeedback(await api.accessWhitelistAdd(name, entry.player, entry.origin), ADDED, t));
+      const res = await api.accessWhitelistAdd(name, entry.player, entry.origin);
+      setAddFb(changeFeedback(res, off ? { ...ADDED, applied: APPLIED_WHILE_OFF } : ADDED, t, lookupSource(entry.choice, t)));
       entry.reset();
       reload();
     } catch (e) {
-      setFb({ kind: "err", msg: humanizeError(e) });
+      setAddFb({ kind: "err", msg: addErrorText(e, entry, t) });
     } finally {
       setAdding(false);
     }
-  }, [name, entry, adding, reload, t]);
+  }, [name, entry, adding, off, reload, t]);
 
   const remove = useCallback(
     async (p: ListedPlayer) => {
-      setFb(null);
+      setAddFb(null);
+      setRemoveFb(null);
       setRemoving(p.uuid);
       try {
-        setFb(changeFeedback(await api.accessWhitelistRemove(name, p.uuid), REMOVED, t));
+        const res = await api.accessWhitelistRemove(name, p.uuid);
+        setRemoveFb(changeFeedback(res, off ? { ...REMOVED, applied: APPLIED_WHILE_OFF } : REMOVED, t));
         reload();
       } catch (e) {
-        setFb({ kind: "err", msg: humanizeError(e) });
+        setRemoveFb({ kind: "err", msg: humanizeError(e) });
       } finally {
         setRemoving(null);
         setConfirming(null);
       }
     },
-    [name, reload, t],
+    [name, off, reload, t],
   );
 
   const renderRow = (p: ListedPlayer, repeated: boolean) => (
     <div key={p.uuid} className={LIST_ROW}>
-      <ListedName player={p} repeated={repeated} />
+      <ListedName player={p} repeated={repeated} showIdentity={showIdentity} />
       {confirming === p.uuid ? (
         <InlineConfirm
           open={true}
@@ -102,12 +130,25 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
     >
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">{t("access_whitelist_desc")}</p>
+        {list.data && list.data.enabled !== true && (
+          <Callout tone={off ? "warning" : "neutral"} role="status">
+            <p className="font-medium">{t(off ? "access_whitelist_off" : "access_whitelist_unknown")}</p>
+            <p>
+              {t("access_whitelist_turn_on")}{" "}
+              <Link className="font-medium text-primary hover:underline" to={`/servers/${name}`}>
+                {t("access_open_console")}
+              </Link>
+            </p>
+            {canManage && <p>{t("access_whitelist_turn_on_file")}</p>}
+          </Callout>
+        )}
         <PlayerEntryRow entry={entry} disabled={adding} onEnter={add}>
           <Button size="default" onClick={add} loading={adding} disabled={!entry.valid}>
             {!adding && <Plus />}
             {t("access_whitelist_add")}
           </Button>
         </PlayerEntryRow>
+        <FeedbackLine fb={addFb} />
         <AccessListBody
           data={list.data}
           error={list.error}
@@ -117,7 +158,7 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
           emptyHint={t("access_whitelist_empty_hint")}
           renderRow={renderRow}
         />
-        <FeedbackLine fb={fb} />
+        <FeedbackLine fb={removeFb} />
       </div>
     </CollapsibleSection>
   );
