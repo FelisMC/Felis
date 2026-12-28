@@ -1519,7 +1519,7 @@ def observe(rnd):
         for line in (usage or "").splitlines():
             part = line.split()
             if len(part) == 3 and part[2].endswith("Mi"):
-                name = re.sub(r"(-[a-z0-9]{8,10})?-[a-z0-9]{5}$", "", part[0])
+                name = re.sub(r"(-[a-z0-9]{6,10})?-[a-z0-9]{5}$", "", part[0])
                 size, pick = int(part[2][:-2]), min if name == "node-available" else max
                 S.peaks[name] = pick(S.peaks.get(name, size), size)
         time.sleep(15)
