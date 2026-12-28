@@ -34,6 +34,7 @@ public final class ServerListSourceTest {
             noSavedListMeansNothingToRestore(dir.resolve("d"));
             aMalformedSavedListIsReportedAndIgnored(dir.resolve("e"));
             theForwardingOfAServerIsSaved(dir.resolve("f"));
+            displayNamesAreSavedAndAnOlderListStillLoads(dir.resolve("g"));
             theApiEnvelopeParses();
         } finally {
             try (Stream<Path> walk = Files.walk(dir)) {
@@ -154,6 +155,23 @@ public final class ServerListSourceTest {
         assertEq("an unmarked server stays unmarked", false, r.servers.get(1).legacyForwarding());
         assertEq("a server that takes forwarding stays one", false, r.servers.get(1).offlineIdentity());
         assertEq("a server without forwarding stays one", true, r.servers.get(2).offlineIdentity());
+    }
+
+    // A list saved by the version before this one has no display names.
+    private static void displayNamesAreSavedAndAnOlderListStillLoads(Path dir) throws Exception {
+        Path file = fresh(dir);
+        answer = List.of(ServerView.fromJson(Map.of("name", "survival", "displayName", "周末生存")), LOGIN);
+        new ServerListSource(ServerListSourceTest::fetch, file).next();
+        answer = null;
+        ServerListSource.Result r = new ServerListSource(ServerListSourceTest::fetch, file).next();
+        assertEq("the display name survives a restart", "周末生存 (survival)", r.servers.get(0).label());
+        assertEq("a server without one goes by its ID", "login", r.servers.get(1).label());
+
+        Files.writeString(file, "{\"servers\":[{\"ready\":true,\"name\":\"survival\",\"endpointAddress\":\"10.43.0.9:25565\"}]}",
+                StandardCharsets.UTF_8);
+        ServerView old = new ServerListSource(ServerListSourceTest::fetch, file).next().servers.get(0);
+        assertEq("an older list goes by the ID", "survival", old.label());
+        assertEq("... and still routes", "10.43.0.9:25565", old.endpointAddress());
     }
 
     // The exact shape GET /api/v1/servers answers with, extra fields included.

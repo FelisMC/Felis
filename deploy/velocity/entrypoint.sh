@@ -41,8 +41,10 @@ else
   gc="-Xms64M -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:G1PeriodicGCInterval=60000"
 fi
 
-mkdir -p "$DIR/plugins/viaversion"
+mkdir -p "$DIR/plugins/viaversion" "$DIR/lang"
 cp -f /opt/velocity/plugins/*.jar "$DIR/plugins/"
+# Velocity adds no missing language files to an existing lang directory, so all of them are copied.
+cp -f /opt/velocity/lang/*.properties "$DIR/lang/"
 (umask 077 && printf '%s' "$SECRET" > "$DIR/forwarding.secret")
 
 # Via rewrites its config on load, so only the block-connection switch is pinned.
@@ -57,18 +59,19 @@ fi
 cat > "$DIR/velocity.toml" <<EOF
 config-version = "2.9"
 bind = "0.0.0.0:${PORT}"
-motd = "A Felis server"
+motd = "Felis 服务器平台 / Felis server platform"
 show-max-players = 100
 
 # The proxy is the only component that talks to Mojang; every backend trusts the profile it forwards.
 online-mode = true
-force-key-authentication = true
+# Skin-site accounts on 1.19 to 1.19.2 may have no chat-signing key; hasJoined still verifies the account.
+force-key-authentication = false
 prevent-client-proxy-connections = false
 player-info-forwarding-mode = "modern"
 forwarding-secret-file = "forwarding.secret"
 
 announce-forge = false
-kick-existing-players = false
+kick-existing-players = true
 enable-player-address-logging = true
 
 [servers]
@@ -91,7 +94,9 @@ enabled = false
 EOF
 
 set -f
+# NeoForge and Fabric clients list up to 1024 known packs, while Velocity accepts 64 by default.
 # shellcheck disable=SC2086
 exec java -Xmx"$XMX" $gc \
+  -Dvelocity.max-known-packs=1024 \
   -Dmojang.sessionserver="${FELIS_API_BASE_URL%/}/session/minecraft/hasJoined" \
   -jar /opt/velocity/velocity.jar

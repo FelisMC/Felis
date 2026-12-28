@@ -45,6 +45,9 @@ final class LoginFlow {
         /** Sends the login notice; url is null when no panel address is known. */
         void showCode(LinkCode code, String url);
 
+        /** Shows the code above the hotbar, where the client fades it after about three seconds. */
+        void remindCode(LinkCode code, String url);
+
         void sendControl(byte[] frame) throws IOException;
 
         void disconnect(String reason);
@@ -157,18 +160,31 @@ final class LoginFlow {
         if (seat == null || releasing.contains(id)) {
             return; // player left or signed in during the async mint
         }
-        // Falls back to the env-built consoleUrl when the API emits no panel_url.
-        seat.showCode(code, code.panelUrl() != null ? code.panelUrl() : consoleUrl);
+        seat.showCode(code, loginUrl(code));
         long now = clock.getAsLong();
-        poll(id, deadline, now + CODE_RENEW_MILLIS, now + CODE_LIFE_MILLIS, useLobby);
+        poll(id, code, deadline, now + CODE_RENEW_MILLIS, now + CODE_LIFE_MILLIS, useLobby);
     }
 
-    private void poll(UUID id, long deadline, long renewAt, long codeDiesAt, boolean useLobby) {
-        track(id, gate.runTimerAsync(() -> pollOnce(id, deadline, renewAt, codeDiesAt, useLobby),
+    // Falls back to the env-built consoleUrl when the API emits no panel_url.
+    private String loginUrl(LinkCode code) {
+        return code.panelUrl() != null ? code.panelUrl() : consoleUrl;
+    }
+
+    private void poll(UUID id, LinkCode code, long deadline, long renewAt, long codeDiesAt, boolean useLobby) {
+        track(id, gate.runTimerAsync(() -> pollOnce(id, code, deadline, renewAt, codeDiesAt, useLobby),
                 POLL_PERIOD_TICKS, POLL_PERIOD_TICKS));
     }
 
-    private void renewCode(UUID id, long deadline, long codeDiesAt, boolean useLobby) {
+    private void remind(UUID id, LinkCode code, long codeDiesAt) {
+        gate.runSync(() -> {
+            Seat seat = gate.player(id);
+            if (seat != null && !releasing.contains(id) && clock.getAsLong() < codeDiesAt) {
+                seat.remindCode(code, loginUrl(code));
+            }
+        });
+    }
+
+    private void renewCode(UUID id, LinkCode shown, long deadline, long codeDiesAt, boolean useLobby) {
         if (!cancel(id)) {
             return; // an overlapping poll is already renewing it
         }
@@ -183,13 +199,13 @@ final class LoginFlow {
             long renewAt = retry ? clock.getAsLong() + CODE_RETRY_MILLIS : Long.MAX_VALUE;
             gate.runSync(() -> {
                 if (!releasing.contains(id)) {
-                    poll(id, until, renewAt, codeDiesAt, useLobby);
+                    poll(id, shown, until, renewAt, codeDiesAt, useLobby);
                 }
             });
         }
     }
 
-    private void pollOnce(UUID id, long deadline, long renewAt, long codeDiesAt, boolean useLobby) {
+    private void pollOnce(UUID id, LinkCode code, long deadline, long renewAt, long codeDiesAt, boolean useLobby) {
         if (gate.player(id) == null) {
             cancel(id); // player left
             return;
@@ -199,6 +215,7 @@ final class LoginFlow {
             disconnect(id, TIMED_OUT);
             return;
         }
+        remind(id, code, codeDiesAt);
         boolean linked;
         try {
             linked = api.linkStatus(id);
@@ -222,7 +239,7 @@ final class LoginFlow {
         if (linked) {
             gate.runSync(() -> startRelease(id, useLobby));
         } else if (clock.getAsLong() > renewAt) {
-            renewCode(id, deadline, codeDiesAt, useLobby);
+            renewCode(id, code, deadline, codeDiesAt, useLobby);
         }
     }
 

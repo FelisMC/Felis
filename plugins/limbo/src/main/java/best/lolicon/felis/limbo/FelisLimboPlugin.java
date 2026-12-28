@@ -90,7 +90,7 @@ public final class FelisLimboPlugin extends LimboPlugin implements Listener {
         }
         experience = ExperienceConfig.loadOrDefaults(ExperienceConfig.PATH, msg -> LOG.warning("FelisLimbo: " + msg));
         String panelHost = GateConfig.panelHost(System.getenv("FELIS_PANEL_HOSTNAME"), System.getenv("FELIS_ROOT_DOMAIN"));
-        String consoleUrl = panelHost == null ? null : "https://" + panelHost;
+        String consoleUrl = panelHost == null ? null : "https://" + panelHost + "/login?tab=bind";
         String lobby = GateConfig.lobby(System.getenv("FELIS_LOBBY_SERVER"));
         long timeoutMillis = GateConfig.loginTimeoutSeconds(System.getenv("FELIS_LOGIN_TIMEOUT_SECONDS") != null
                 ? System.getenv("FELIS_LOGIN_TIMEOUT_SECONDS")
@@ -167,6 +167,11 @@ public final class FelisLimboPlugin extends LimboPlugin implements Listener {
         @Override
         public void showCode(LinkCode code, String url) {
             LoginNotice.lines(code.code(), url, experience).forEach(player::sendMessage);
+        }
+
+        @Override
+        public void remindCode(LinkCode code, String url) {
+            player.sendActionBar(LoginNotice.reminder(code.code(), url));
         }
 
         @Override

@@ -1,23 +1,28 @@
 package best.lolicon.felis.velocity;
 
 import best.lolicon.felis.link.ConsoleUrls;
+import best.lolicon.felis.link.EntryPolicy;
 import best.lolicon.felis.link.FelisApiClient;
 import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkException;
 import best.lolicon.felis.link.MonotonicClock;
 import best.lolicon.felis.link.OpLoginView;
 import best.lolicon.felis.link.OutageTracker;
+import best.lolicon.felis.link.ServerText;
 import best.lolicon.felis.link.ServerView;
 
 import com.google.inject.Inject;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
+import com.velocitypowered.api.command.VelocityBrigadierMessage;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
@@ -29,20 +34,26 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /** Velocity side of Felis: /link, /felis, /invite and routing; routing needs online mode, and a root-domain or mode=routing. */
 @Plugin(
@@ -79,7 +90,9 @@ public final class FelisVelocityPlugin {
     private final ProxyStats stats = new ProxyStats();
     private final OutageTracker refreshOutage =
             new OutageTracker(REFRESH_OUTAGE_REPEAT_MILLIS, MonotonicClock::millis);
+    private final MenuHint menuHint = new MenuHint(name -> hasLobby() && isUserServer(name));
 
+    private volatile EntryPolicy entryPolicy = EntryPolicy.legacy();
     private FelisVelocityConfig config;
     private FelisApiClient apiClient;
     private ServerRegistry registry;
@@ -143,9 +156,10 @@ public final class FelisVelocityPlugin {
         }
         this.router = new WaitingRouter(proxy, logger, apiClient, registry, this,
                 config.loginServer(), config.lobbyServer());
-        MotdResponder motd = new MotdResponder(registry);
+        MotdResponder motd = new MotdResponder(registry, () -> entryPolicy, config.loginServer(), config.lobbyServer());
         proxy.getEventManager().register(this, router);
         proxy.getEventManager().register(this, motd);
+        proxy.getEventManager().register(this, menuHint);
 
         ControlChannel control = new ControlChannel(proxy, logger, apiClient, router, registry, this,
                 config.loginServer(), config.lobbyServer());
@@ -192,6 +206,7 @@ public final class FelisVelocityPlugin {
         }
         commandBudget.forget(event.getPlayer().getUniqueId());
         opConfirmations.forget(event.getPlayer().getUniqueId());
+        menuHint.forget(event.getPlayer().getUniqueId());
     }
 
     @Subscribe
@@ -271,7 +286,8 @@ public final class FelisVelocityPlugin {
         if (router != null) {
             router.pruneLinks();
             try {
-                router.setEntryPolicy(apiClient.entryPolicy());
+                entryPolicy = apiClient.entryPolicy();
+                router.setEntryPolicy(entryPolicy);
             } catch (LinkException error) {
                 logger.warn("Felis: entry policy refresh failed; retaining the last policy: {}", error.getMessage());
             }
@@ -407,7 +423,8 @@ public final class FelisVelocityPlugin {
                                 return Command.SINGLE_SUCCESS;
                             }))
                     .then(BrigadierCommand.literalArgumentBuilder("go")
-                            .then(BrigadierCommand.requiredArgumentBuilder("server", StringArgumentType.word())
+                            .then(BrigadierCommand.requiredArgumentBuilder("server", StringArgumentType.greedyString())
+                                    .suggests((ctx, builder) -> suggestServers(ctx.getSource(), builder))
                                     .executes(ctx -> {
                                         doGo(ctx.getSource(), StringArgumentType.getString(ctx, "server"));
                                         return Command.SINGLE_SUCCESS;
@@ -446,8 +463,7 @@ public final class FelisVelocityPlugin {
                        : "Hold on — finish connecting before using /felis.", NamedTextColor.YELLOW));
             return false;
         }
-        boolean waiting = router != null && router.isWaiting(player.getUniqueId()); // admitted, only parked there
-        if (!config.signInOnly() && !waiting && config.loginServer().equalsIgnoreCase(current.get().getServerInfo().getName())) {
+        if (signingIn(player, current.get())) {
             player.sendMessage(Component.text(
                     zh ? "请先完成登录——登录区内无法使用 /felis。"
                        : "Finish signing in first — /felis isn't available from the login area.",
@@ -455,6 +471,16 @@ public final class FelisVelocityPlugin {
             return false;
         }
         return true;
+    }
+
+    private boolean signingIn(Player player, ServerConnection current) {
+        boolean waiting = router != null && router.isWaiting(player.getUniqueId()); // admitted, only parked there
+        return !config.signInOnly() && !waiting
+                && config.loginServer().equalsIgnoreCase(current.getServerInfo().getName());
+    }
+
+    private boolean admitted(Player player) {
+        return player.getCurrentServer().filter(on -> !signingIn(player, on)).isPresent();
     }
 
     private boolean gateInfo(CommandSource source) {
@@ -486,7 +512,8 @@ public final class FelisVelocityPlugin {
                     zh ? "  /felis help 查看命令" : "  /felis help for commands", NamedTextColor.GRAY));
             return;
         }
-        source.sendMessage(field("root-domain", config.rootDomain()));
+        source.sendMessage(field("root-domain",
+                config.rootDomain() != null ? config.rootDomain() : (zh ? "未设置" : "not set")));
         source.sendMessage(field("login", config.loginServer()));
         source.sendMessage(field("lobby", config.lobbyServer()));
         source.sendMessage(field("servers", String.valueOf(registry.all().size())));
@@ -506,30 +533,43 @@ public final class FelisVelocityPlugin {
     private void sendHelp(CommandSource source) {
         boolean zh = zh(source);
         source.sendMessage(Component.text(zh ? "Felis 命令" : "Felis commands", NamedTextColor.AQUA));
+        helpLine(source, "/link", zh ? "把游戏账号绑定到 Felis 面板账户" : "link your game account to a Felis panel account");
         if (config.signInOnly()) {
             helpLine(source, "/felis", zh ? "代理状态" : "proxy status");
-            helpLine(source, "/link", zh ? "把游戏账号绑定到网页控制台账户" : "link your game account to a web console account");
-            helpLine(source, "/felis web", zh ? "网页控制台地址" : "where the web consoles live");
-            helpLine(source, "/felis web op approve <code>",
-                    zh ? "查看并批准待处理的管理员登录" : "review and approve a pending operator sign-in");
-            return;
+        } else {
+            sendRoutingHelp(source, zh);
         }
+        helpLine(source, "/felis web",
+                zh ? "Felis 面板地址" : "Felis panel addresses");
+        helpLine(source, "/felis web op approve <code>",
+                zh ? "查看并批准待处理的管理员登录（仅管理员）"
+                   : "review and approve a pending operator sign-in (administrators only)");
+    }
+
+    private void sendRoutingHelp(CommandSource source, boolean zh) {
+        helpLine(source, "/invite <player>",
+                zh ? "邀请一名在线玩家来你所在的服务器" : "invite an online player to the server you're on");
         helpLine(source, "/felis",
                 zh ? "代理与路由状态" : "proxy and routing status");
         helpLine(source, "/felis server",
                 zh ? "此代理已知的 felis 服务器" : "the felis servers this proxy knows");
         helpLine(source, "/felis go <server>",
                 zh ? "启动服务器并在就绪后把你传送过去" : "start a server and move you in when it's ready");
-        helpLine(source, "/felis lobby",
-                zh ? "回到大厅" : "back to the lobby");
+        if (hasLobby()) {
+            helpLine(source, "/felis lobby",
+                    zh ? "回到大厅" : "back to the lobby");
+            helpLine(source, "/menu",
+                    zh ? "在大厅中打开服务器菜单" : "open the server menu in the lobby");
+        }
         helpLine(source, "/felis claim",
-                zh ? "认领你所在的服务器" : "take ownership of the server you're on");
+                zh ? "认领你所在的服务器（仅社区托管模式）"
+                   : "take ownership of the server you're on (community mode only)");
         helpLine(source, "/felis migrate",
                 zh ? "把你的服务器迁移到另一个账户" : "move your servers to another account");
-        helpLine(source, "/felis web",
-                zh ? "网页控制台地址" : "where the web consoles live");
-        helpLine(source, "/felis web op approve <code>",
-                zh ? "查看并批准待处理的管理员登录" : "review and approve a pending operator sign-in");
+    }
+
+    private boolean hasLobby() {
+        return router != null && !config.lobbyServer().isEmpty() && entryPolicy.useLobby();
     }
 
     private void sendServerList(CommandSource source) {
@@ -550,13 +590,41 @@ public final class FelisVelocityPlugin {
             return;
         }
         source.sendMessage(Component.text(zh ? "Felis 服务器：" : "Felis servers:", NamedTextColor.AQUA));
+        HoverEvent<Component> tip = HoverEvent.showText(Component.text(
+                zh ? "点击前往；未运行时会先启动" : "Click to go there; it is started first if it isn't running"));
         for (ServerView v : servers) {
-            String phase = v.phase() == null ? "?" : v.phase();
-            String ready = v.ready() ? (zh ? "，就绪" : ", ready") : "";
-            source.sendMessage(Component.text("  " + v.name() + " ", NamedTextColor.WHITE)
-                    .append(Component.text("[" + phase + ready + "]",
-                            v.ready() ? NamedTextColor.GREEN : NamedTextColor.GRAY)));
+            source.sendMessage(Component.text("  " + v.label() + " ", NamedTextColor.WHITE)
+                    .append(Component.text("[" + state(v, zh) + "]",
+                            v.ready() ? NamedTextColor.GREEN : NamedTextColor.GRAY))
+                    .clickEvent(ClickEvent.runCommand("/felis go " + v.name()))
+                    .hoverEvent(tip));
         }
+        source.sendMessage(Component.text(
+                zh ? "用 /felis go <名称> 加入。没有运行的服务器，在你有权限时会先启动。"
+                   : "Join one with /felis go <name>. A server that isn't running is started first if you're allowed to start it.",
+                NamedTextColor.GRAY));
+    }
+
+    // A running server the proxy cannot route to yet is still starting for the player.
+    private static String state(ServerView v, boolean zh) {
+        if (v.ready()) {
+            return ServerText.phase("Running", zh);
+        }
+        return ServerText.phase("Running".equals(v.phase()) ? "Starting" : v.phase(), zh);
+    }
+
+    private CompletableFuture<Suggestions> suggestServers(CommandSource source, SuggestionsBuilder builder) {
+        if (!routingActive || source instanceof Player player && !admitted(player)) {
+            return builder.buildFuture();
+        }
+        String typed = builder.getRemaining().toLowerCase(Locale.ROOT);
+        for (ServerView v : registry.all()) {
+            boolean matches = v.name().startsWith(typed) || v.title().toLowerCase(Locale.ROOT).startsWith(typed);
+            if (matches && !isSystemServer(v.name())) {
+                builder.suggest(v.name(), VelocityBrigadierMessage.tooltip(Component.text(v.label())));
+            }
+        }
+        return builder.buildFuture();
     }
 
     private void doGo(CommandSource source, String serverArg) {
@@ -578,35 +646,44 @@ public final class FelisVelocityPlugin {
         }
         String target = serverArg.trim();
         if (target.equalsIgnoreCase(config.lobbyServer())) {
-            // the lobby is a system server, so the loop below would not find it
+            // the lobby is a system server, so the lookup below would not find it
             router.toLobby(player);
             return true;
         }
-        ServerView match = null;
-        for (ServerView v : registry.all()) {
-            if (!isSystemServer(v.name()) && v.name().equalsIgnoreCase(target)) {
-                match = v;
-                break;
-            }
-        }
-        if (match == null) {
+        List<ServerView> matches = named(target);
+        if (matches.isEmpty()) {
             player.sendMessage(Component.text(
                     zh ? "没有名为「" + target + "」的 felis 服务器。试试 /felis server。"
                        : "No felis server named « " + target + " ». Try /felis server.", NamedTextColor.YELLOW));
             return false;
         }
-        Optional<ServerConnection> current = player.getCurrentServer();
-        if (current.isPresent() && current.get().getServerInfo().getName().equalsIgnoreCase(match.name())) {
+        String name = matches.get(0).name();
+        if (matches.size() > 1) {
+            String ids = matches.stream().map(ServerView::name).collect(Collectors.joining(zh ? "、" : ", "));
             player.sendMessage(Component.text(
-                    zh ? "你已经在「" + match.name() + "」上了。"
-                       : "You're already on « " + match.name() + " ».", NamedTextColor.GRAY));
+                    zh ? "有多台服务器叫「" + target + "」：" + ids + "。请输入标识，例如 /felis go " + name + "。"
+                       : "Several servers are called « " + target + " »: " + ids
+                         + ". Use the ID, for example /felis go " + name + ".", NamedTextColor.YELLOW));
+            return false;
+        }
+        if (router.alreadyOn(player, name)) {
             return false;
         }
         if (!budget.getAsBoolean()) {
             return false;
         }
-        router.enqueueFromCommand(player, match.name());
+        router.enqueueFromCommand(player, name);
         return true;
+    }
+
+    /** Returns the user server with this ID, or else every one with this display name. */
+    private List<ServerView> named(String text) {
+        List<ServerView> found = registry.all().stream()
+                .filter(v -> !isSystemServer(v.name()) && v.named(text))
+                .sorted(Comparator.comparing(ServerView::name))
+                .toList();
+        List<ServerView> byId = found.stream().filter(v -> v.name().equalsIgnoreCase(text)).toList();
+        return byId.isEmpty() ? found : byId;
     }
 
     private void doLobby(CommandSource source) {
@@ -649,21 +726,22 @@ public final class FelisVelocityPlugin {
             return;
         }
         UUID uuid = player.getUniqueId();
+        String label = registry.label(name);
         player.sendMessage(Component.text(
-                zh ? "正在认领「" + name + "」……" : "Claiming « " + name + " »…", NamedTextColor.GRAY));
+                zh ? "正在认领「" + label + "」……" : "Claiming « " + label + " »…", NamedTextColor.GRAY));
         async(player, () -> {
             try {
                 apiClient.claim(name, uuid);
                 player.sendMessage(Component.text(
-                        zh ? "你现在拥有「" + name + "」了。" : "You now own « " + name + " ».",
+                        zh ? "你现在拥有「" + label + "」了。" : "You now own « " + label + " ».",
                         NamedTextColor.GREEN));
             } catch (LinkException e) {
-                player.sendMessage(Component.text(claimError(e, name, zh), NamedTextColor.RED));
+                player.sendMessage(Component.text(claimError(e, label, zh), NamedTextColor.RED));
             }
         });
     }
 
-    // Opens the migration only; the player finishes it on the web console.
+    // Opens the migration only; the player finishes it in the panel.
     private void doMigrate(CommandSource source) {
         Player player = requirePlayer(source);
         if (player == null || !ensureOutOfLimbo(player)) {
@@ -686,16 +764,14 @@ public final class FelisVelocityPlugin {
                 apiClient.migrateStart(uuid);
                 String panelUrl = consoleUrls().panel();
                 player.sendMessage(Component.text(
-                        zh ? "迁移已发起——请在网页控制台完成："
-                           : "Migration started — finish it on the web console:", NamedTextColor.GREEN));
+                        zh ? "迁移已发起——请在 Felis 面板中完成："
+                           : "Migration started — finish it in the Felis panel:", NamedTextColor.GREEN));
+                player.sendMessage(Component.text("  ").append(panelUrl == null
+                        ? Component.text(zh ? "Felis 面板 → 账户" : "Felis panel → Account", NamedTextColor.WHITE)
+                        : LinkCodeCard.link(panelUrl + "/account", zh)));
                 player.sendMessage(Component.text(
-                        "  " + (panelUrl == null
-                                ? (zh ? "玩家网页控制台" : "the players' web console")
-                                : panelUrl + "/account"),
-                        NamedTextColor.WHITE));
-                player.sendMessage(Component.text(
-                        zh ? "你需要确认身份、指定接收服务器的账户，然后获得一个迁移码。"
-                           : "You'll confirm it's you, name the account to receive your servers, then get a code.",
+                        zh ? "你需要确认身份、指定接收服务器的账户，然后获得一个转移码。"
+                           : "You'll confirm it's you, name the account to receive your servers, then get a transfer code.",
                         NamedTextColor.GRAY));
                 logger.info("Felis: account migration started in-game by {} ({})", who, uuid);
             } catch (LinkException e) {
@@ -736,17 +812,17 @@ public final class FelisVelocityPlugin {
         String adminUrl = urls.admin();
         if (panelUrl == null && adminUrl == null) {
             source.sendMessage(Component.text(
-                    zh ? "此代理未配置网页控制台。"
-                       : "The web console isn't configured on this proxy.", NamedTextColor.YELLOW));
+                    zh ? "此代理未配置 Felis 面板地址。"
+                       : "No Felis panel address is configured on this proxy.", NamedTextColor.YELLOW));
             return;
         }
         source.sendMessage(Component.text(
-                zh ? "Felis 网页控制台" : "Felis web consoles", NamedTextColor.AQUA));
+                zh ? "Felis 面板地址" : "Felis panel addresses", NamedTextColor.AQUA));
         if (panelUrl != null) {
-            source.sendMessage(field(zh ? "玩家" : "players", panelUrl));
+            source.sendMessage(field(zh ? "玩家" : "players", LinkCodeCard.link(panelUrl, zh)));
         }
         if (adminUrl != null) {
-            source.sendMessage(field(zh ? "管理员" : "operators", adminUrl));
+            source.sendMessage(field(zh ? "管理员" : "operators", LinkCodeCard.link(adminUrl, zh)));
         }
         source.sendMessage(Component.text(
                 zh ? "  管理员：/felis web op approve <code> 查看并批准待处理的登录"
@@ -762,7 +838,7 @@ public final class FelisVelocityPlugin {
 
     private void showWebOpInfo(CommandSource source, String adminUrl) {
         boolean zh = zh(source);
-        String site = adminUrl != null ? adminUrl : (zh ? "管理员控制台" : "the operator console");
+        String site = adminUrl != null ? adminUrl : (zh ? "管理控制台" : "the admin console");
         source.sendMessage(Component.text(
                 zh ? "管理员登录" : "Operator sign-in", NamedTextColor.AQUA));
         source.sendMessage(Component.text(
@@ -868,7 +944,7 @@ public final class FelisVelocityPlugin {
                             doInviteAnswer(ctx.getSource(), true, null);
                             return Command.SINGLE_SUCCESS;
                         })
-                        .then(BrigadierCommand.requiredArgumentBuilder("server", StringArgumentType.word())
+                        .then(BrigadierCommand.requiredArgumentBuilder("server", StringArgumentType.greedyString())
                                 .executes(ctx -> {
                                     doInviteAnswer(ctx.getSource(), true,
                                             StringArgumentType.getString(ctx, "server"));
@@ -879,7 +955,7 @@ public final class FelisVelocityPlugin {
                             doInviteAnswer(ctx.getSource(), false, null);
                             return Command.SINGLE_SUCCESS;
                         })
-                        .then(BrigadierCommand.requiredArgumentBuilder("server", StringArgumentType.word())
+                        .then(BrigadierCommand.requiredArgumentBuilder("server", StringArgumentType.greedyString())
                                 .executes(ctx -> {
                                     doInviteAnswer(ctx.getSource(), false,
                                             StringArgumentType.getString(ctx, "server"));
@@ -939,6 +1015,7 @@ public final class FelisVelocityPlugin {
             return;
         }
         String server = current.get().getServerInfo().getName();
+        String label = registry.label(server);
 
         String target = playerArg.trim();
         Optional<Player> found = proxy.getPlayer(target);
@@ -968,8 +1045,8 @@ public final class FelisVelocityPlugin {
         }
         if (theirs.get().getServerInfo().getName().equalsIgnoreCase(server)) {
             inviter.sendMessage(Component.text(
-                    zh ? "「" + invitee.getUsername() + "」已经在「" + server + "」上了。"
-                       : "« " + invitee.getUsername() + " » is already on « " + server + " ».",
+                    zh ? "「" + invitee.getUsername() + "」已经在「" + label + "」上了。"
+                       : "« " + invitee.getUsername() + " » is already on « " + label + " ».",
                     NamedTextColor.GRAY));
             return;
         }
@@ -989,28 +1066,32 @@ public final class FelisVelocityPlugin {
         invites.put(invitee.getUniqueId(), inviter.getUniqueId(), server, now);
         sendInviteCard(invitee, inviter.getUsername(), server);
         inviter.sendMessage(Component.text(
-                zh ? "已邀请「" + invitee.getUsername() + "」前往「" + server + "」。"
-                   : "Invited « " + invitee.getUsername() + " » to « " + server + " ».",
+                zh ? "已邀请「" + invitee.getUsername() + "」前往「" + label + "」。"
+                   : "Invited « " + invitee.getUsername() + " » to « " + label + " ».",
                 NamedTextColor.GREEN));
         inviter.sendMessage(accessNotice(server, zh));
     }
 
-    /** Warns that accepting records the invitee in the allowlist, which on an {@code allowlist}-policy server lets them start it. */
+    /** Joining puts the invitee on the wake list only; the server's own whitelist is edited by its owner. */
     private Component accessNotice(String server, boolean zh) {
         ServerView view = registry.view(server);
-        boolean gatesOnAllowlist = view != null && "allowlist".equalsIgnoreCase(view.autostartPolicy());
+        boolean wakeListed = view != null && "allowlist".equalsIgnoreCase(view.autostartPolicy());
+        String label = registry.label(server);
         return Component.text(
-                gatesOnAllowlist
-                        ? (zh ? "  提示：TA 接受后会被加入「" + server + "」的白名单，之后可以自行进入并启动这台服务器。"
-                              : "  Note: accepting adds them to « " + server + " »'s allowlist — they'll then be"
-                                + " able to come back and start it themselves.")
-                        : (zh ? "  提示：TA 接受后会被记入「" + server + "」的白名单。"
-                              : "  Note: accepting records them in « " + server + " »'s allowlist."),
+                wakeListed
+                        ? (zh ? "  提示：TA 进入后会列入「" + label + "」的唤醒名单，之后可以自行启动这台服务器。"
+                                + "服务器开启了白名单时，还须由服主在面板中把 TA 加入白名单。"
+                              : "  Note: once they join, they're added to « " + label + " »'s wake list and can start it"
+                                + " themselves later. If the server's whitelist is on, its owner also has to add them to"
+                                + " the whitelist in the panel.")
+                        : (zh ? "  提示：服务器开启了白名单时，须先由服主在面板中把 TA 加入白名单。"
+                              : "  Note: if the server's whitelist is on, its owner has to add them to the whitelist"
+                                + " in the panel first."),
                 NamedTextColor.GRAY);
     }
 
     private void sendInviteCard(Player invitee, String inviterName, String server) {
-        InviteCard.lines(inviterName, server, zh(invitee), INVITE_TTL.toSeconds())
+        InviteCard.lines(inviterName, server, registry.label(server), zh(invitee), INVITE_TTL.toSeconds())
                 .forEach(invitee::sendMessage);
     }
 
@@ -1030,10 +1111,11 @@ public final class FelisVelocityPlugin {
             return;
         }
         // checked before taking: a click on a superseded card must leave the live invite alone
-        if (fromCard != null && !fromCard.equalsIgnoreCase(pending.server())) {
+        if (fromCard != null && !isNamed(pending.server(), fromCard.trim())) {
+            String current = registry.label(pending.server());
             player.sendMessage(Component.text(
-                    zh ? "这张邀请卡已被新的邀请取代——你当前的邀请是前往「" + pending.server() + "」。"
-                       : "That invite was superseded — your pending one is to « " + pending.server() + " ».",
+                    zh ? "这张邀请卡已被新的邀请取代——你当前的邀请是前往「" + current + "」。"
+                       : "That invite was superseded — your pending one is to « " + current + " ».",
                     NamedTextColor.YELLOW));
             return;
         }
@@ -1055,6 +1137,11 @@ public final class FelisVelocityPlugin {
         // go re-runs the other guards; the inviter is told after the handoff, not on the click
         notifyInviter(invite, player.getUsername(),
                 go(player, invite.server(), () -> true) ? Answer.ACCEPTED : Answer.FAILED);
+    }
+
+    // Goes through named, so a card for one server never answers an invite to another whose display name is that ID.
+    private boolean isNamed(String server, String text) {
+        return server.equalsIgnoreCase(text) || named(text).stream().anyMatch(v -> v.name().equalsIgnoreCase(server));
     }
 
     private enum Answer { ACCEPTED, DECLINED, FAILED }
@@ -1087,6 +1174,14 @@ public final class FelisVelocityPlugin {
         return locale != null && "zh".equalsIgnoreCase(locale.getLanguage());
     }
 
+    /** The line in the player's language, or in Chinese and English while the client has not reported its settings. */
+    static Component localized(Player player, Function<Boolean, Component> line) {
+        if (player.hasSentPlayerSettings()) {
+            return line.apply(zh(player));
+        }
+        return Component.text().append(line.apply(true)).append(Component.newline()).append(line.apply(false)).build();
+    }
+
     private Component routingDisabled(boolean zh) {
         String text;
         if (!onlineMode) {
@@ -1100,6 +1195,10 @@ public final class FelisVelocityPlugin {
                       : "Felis routing did not start on this proxy. Ask an administrator to check the proxy log.";
         }
         return Component.text(text, NamedTextColor.YELLOW);
+    }
+
+    private boolean isUserServer(String name) {
+        return !isSystemServer(name) && registry.isManaged(name);
     }
 
     private boolean isSystemServer(String name) {
@@ -1121,8 +1220,9 @@ public final class FelisVelocityPlugin {
                       : "« " + server + " » is being released, deleted or archived and can't be claimed now.";
         }
         if ("quota_exceeded".equals(e.errorCode())) {
-            return zh ? "「" + server + "」超出了你的配额（服务器数量、CPU、内存或存储），无法认领。"
-                      : "« " + server + " » does not fit in your quota (servers, CPU, memory or storage), so you can't claim it.";
+            return zh ? "「" + server + "」超出了你的配额（服务器数量、CPU、内存或存储），无法认领。请联系平台所有者提高配额。"
+                      : "« " + server + " » does not fit in your quota (servers, CPU, memory or storage), so you can't claim it. "
+                        + "Ask the platform owner to raise it.";
         }
         if ("claim_cpu_limit_required".equals(e.errorCode())) {
             return zh ? "你的账户设有 CPU 配额，而「" + server + "」没有 CPU 上限，无法认领。请联系管理员为它设置 CPU 上限。"
@@ -1130,14 +1230,14 @@ public final class FelisVelocityPlugin {
                         + "Ask an administrator to set its CPU limit.";
         }
         if ("link_unconfirmed".equals(e.errorCode())) {
-            return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认。请先运行 /link，并在网页控制台输入绑定码，然后再认领服务器。"
-                      : "This game account was linked from the web console without an in-game code. "
-                        + "Run /link and enter the code in the web console, then claim the server.";
+            return zh ? "此游戏账号由 Felis 面板直接关联，尚未在游戏内确认。请先运行 /link，并在 Felis 面板中输入绑定码，然后再认领服务器。"
+                      : "This game account was linked from the Felis panel without an in-game code. "
+                        + "Run /link and enter the code in the Felis panel, then claim the server.";
         }
         switch (e.statusCode()) {
             case 412:
-                return zh ? "请先在网页控制台绑定账户，再认领服务器。"
-                          : "Link your account on the web console before claiming a server.";
+                return zh ? "请先在 Felis 面板中绑定账户，再认领服务器。"
+                          : "Link your account in the Felis panel before claiming a server.";
             case 403:
                 return zh ? "你无权认领「" + server + "」。"
                           : "You're not allowed to claim « " + server + " ».";
@@ -1158,14 +1258,14 @@ public final class FelisVelocityPlugin {
 
     private static String migrateError(LinkException e, boolean zh) {
         if ("link_unconfirmed".equals(e.errorCode())) {
-            return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认。请先运行 /link，并在网页控制台输入绑定码，然后再发起迁移。"
-                      : "This game account was linked from the web console without an in-game code. "
-                        + "Run /link and enter the code in the web console, then start the migration again.";
+            return zh ? "此游戏账号由 Felis 面板直接关联，尚未在游戏内确认。请先运行 /link，并在 Felis 面板中输入绑定码，然后再发起迁移。"
+                      : "This game account was linked from the Felis panel without an in-game code. "
+                        + "Run /link and enter the code in the Felis panel, then start the migration again.";
         }
         switch (e.statusCode()) {
             case 404:
-                return zh ? "请先在网页控制台绑定账户，再进行迁移。"
-                          : "Link your account on the web console before migrating.";
+                return zh ? "请先在 Felis 面板中绑定账户，再进行迁移。"
+                          : "Link your account in the Felis panel before migrating.";
             case 409:
                 return zh ? "此账户无法发起迁移：账户已迁移、已停用，或为平台所有者账户。"
                           : "This account can't start a migration: it was already migrated or retired, or it is the platform owner's.";
@@ -1182,9 +1282,9 @@ public final class FelisVelocityPlugin {
         switch (e.statusCode()) {
             case 403:
                 if ("link_unconfirmed".equals(e.errorCode())) {
-                    return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认。请先运行 /link，并在网页控制台输入绑定码，然后再批准登录。"
-                              : "This game account was linked from the web console without an in-game code. "
-                                + "Run /link and enter the code in the web console, then approve the sign-in.";
+                    return zh ? "此游戏账号由 Felis 面板直接关联，尚未在游戏内确认。请先运行 /link，并在 Felis 面板中输入绑定码，然后再批准登录。"
+                              : "This game account was linked from the Felis panel without an in-game code. "
+                                + "Run /link and enter the code in the Felis panel, then approve the sign-in.";
                 }
                 return zh ? "只有已绑定的管理员才能批准管理员登录。"
                           : "Only a linked administrator may approve an operator sign-in.";
@@ -1214,7 +1314,10 @@ public final class FelisVelocityPlugin {
     }
 
     private static Component field(String key, String value) {
-        return Component.text("  " + key + ": ", NamedTextColor.GRAY)
-                .append(Component.text(value == null ? "<unset>" : value, NamedTextColor.WHITE));
+        return field(key, Component.text(value, NamedTextColor.WHITE));
+    }
+
+    private static Component field(String key, Component value) {
+        return Component.text("  " + key + ": ", NamedTextColor.GRAY).append(value);
     }
 }

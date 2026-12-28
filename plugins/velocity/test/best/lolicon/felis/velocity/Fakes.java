@@ -257,6 +257,8 @@ final class Fakes {
                         return name;
                     case "getPlayerSettings":
                         return settings;
+                    case "hasSentPlayerSettings":
+                        return true;
                     case "sendMessage":
                         for (Object o : a) {
                             if (o instanceof Component) {
@@ -577,7 +579,7 @@ final class Fakes {
             UUID waker = mcUuid(body);
             if (!"public".equals(policy.getOrDefault(name, "public"))
                     && (waker == null || !waker.equals(owner.get(name)))) {
-                error(ex, "403 forbidden");
+                error(ex, "403 wake_owner_only");
                 return;
             }
             if (gaveUp.contains(name) && "Running".equals(want)) {

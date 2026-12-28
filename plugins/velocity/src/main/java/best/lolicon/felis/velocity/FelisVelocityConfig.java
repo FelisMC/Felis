@@ -88,7 +88,7 @@ final class FelisVelocityConfig {
         return rootDomain;
     }
 
-    /** loginServer is the only server a fresh connection may enter. */
+    /** loginServer is where a fresh connection waits until its account link is confirmed. */
     String loginServer() {
         return loginServer;
     }

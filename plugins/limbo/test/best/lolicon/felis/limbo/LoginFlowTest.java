@@ -566,6 +566,10 @@ public final class LoginFlowTest {
         }
 
         @Override
+        public void remindCode(LinkCode code, String url) {
+        }
+
+        @Override
         public void sendControl(byte[] frame) {
             releases.add(Control.decode(frame));
         }

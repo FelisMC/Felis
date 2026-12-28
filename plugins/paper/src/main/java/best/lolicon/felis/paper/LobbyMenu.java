@@ -2,6 +2,7 @@ package best.lolicon.felis.paper;
 
 import best.lolicon.felis.link.Control;
 import best.lolicon.felis.link.ControlFrame;
+import best.lolicon.felis.link.ServerText;
 
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -154,8 +155,9 @@ final class LobbyMenu implements Listener, PluginMessageListener {
     private void openPage(Screen screen, List<String> all, Map<String, String> access, int page) {
         boolean zh = screen.zh();
         if (all.isEmpty()) {
-            screen.chat(zh ? "还没有可加入的服务器——在网页控制台创建一个吧。"
-                    : "There are no servers to join yet — create one on the web console.", Tone.NOTICE);
+            screen.chat(zh ? "还没有可加入的服务器。在 Felis 面板中创建后会显示在这里，输入 /felis web 查看面板地址。"
+                    : "There are no servers to join yet. They appear here once created in the Felis panel;"
+                      + " type /felis web for its address.", Tone.NOTICE);
             return;
         }
         int pages = MenuHolder.pageCount(all.size());
@@ -254,7 +256,8 @@ final class LobbyMenu implements Listener, PluginMessageListener {
         ControlFrame click = MenuTiles.click(tile, screen.name(), server);
         if (click == null) {
             // Refused start: say why and keep the menu open.
-            screen.chat("⚠ " + server + ": " + MenuTiles.chatReason(tile, zh), Tone.NOTICE);
+            screen.chat("⚠ " + ServerText.label(state.displayName(), server) + ": " + MenuTiles.chatReason(tile, zh),
+                    Tone.NOTICE);
             return;
         }
         screen.send(click);
@@ -273,15 +276,16 @@ final class LobbyMenu implements Listener, PluginMessageListener {
         if (code != null) {
             switch (code) {
                 case "not_linked":
-                    return zh ? "请先绑定账号——运行 /link，然后在网页控制台完成绑定。"
-                              : "Link your account first — run /link, then finish on the web console.";
+                    return zh ? "请先绑定账号——运行 /link，然后在 Felis 面板完成绑定。"
+                              : "Link your account first — run /link, then finish in the Felis panel.";
                 case "link_unconfirmed":
-                    return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认——请运行 /link，并在网页控制台输入绑定码。"
-                              : "This game account was linked from the web console without an in-game code — "
-                                + "run /link and enter the code in the web console.";
+                    return zh ? "此游戏账号由 Felis 面板直接关联，尚未在游戏内确认——请运行 /link，并在 Felis 面板中输入绑定码。"
+                              : "This game account was linked from the Felis panel without an in-game code — "
+                                + "run /link and enter the code in the Felis panel.";
                 case "quota_exceeded":
-                    return zh ? "这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。"
-                              : "That server does not fit in your quota (servers, CPU, memory or storage).";
+                    return zh ? "这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。请联系平台所有者提高配额。"
+                              : "That server does not fit in your quota (servers, CPU, memory or storage). "
+                                + "Ask the platform owner to raise it.";
                 case "claim_cpu_limit_required":
                     return zh ? "你的账户设有 CPU 配额，而这台服务器没有 CPU 上限，无法认领。请联系管理员为它设置 CPU 上限。"
                               : "Your account has a CPU quota and that server has no CPU limit, so you can't claim it. "
@@ -299,8 +303,8 @@ final class LobbyMenu implements Listener, PluginMessageListener {
                     return zh ? "此平台由管理员分配服务器，不开放认领。"
                               : "Servers on this platform are assigned by its administrators and can't be claimed.";
                 case "at_capacity":
-                    return zh ? "集群当前已满，请稍后再试。"
-                              : "The cluster is full right now — please try again later.";
+                    return zh ? "同时运行的服务器已达上限，请等其他服务器停止后再试。"
+                              : "The limit on running servers has been reached. Try again once another server stops.";
                 case "cooldown":
                     return zh ? "这台服务器刚被唤醒过，请稍候再试。"
                               : "That server was just woken — try again in a moment.";

@@ -68,6 +68,7 @@ public final class WaitingRouterTest {
 
             hostRouting();
             loginGate();
+            directEntry();
             wakeRefusals();
             queue();
             wakeAnswers();
@@ -198,8 +199,7 @@ public final class WaitingRouterTest {
         assertEq("the release checked the link", 1, api.count(LINK + p1.id));
 
         // Until the connect lands, a repeated release from the gate goes to the ready server again.
-        Fakes.FakePlayer p2 = player("BETA.mc.test", true);
-        choose(p2);
+        Fakes.FakePlayer p2 = signedIn("BETA.mc.test");
         assertEq("ready target: released to it", "beta", allowedTo(release(p2)));
         assertEq("ready target: retried release still goes to it", "beta", allowedTo(release(p2)));
         assertEq("ready target: no wake", 0, api.count("POST " + SERVERS + "beta/wake"));
@@ -207,8 +207,7 @@ public final class WaitingRouterTest {
         assertEq("after the connect the target is spent", "lobby", allowedTo(release(p2)));
 
         // login.<root> is the gate, never a destination: remembering it would loop.
-        Fakes.FakePlayer p3 = player("login.mc.test", true);
-        choose(p3);
+        Fakes.FakePlayer p3 = signedIn("login.mc.test");
         assertEq("login host: released to the lobby", "lobby", allowedTo(release(p3)));
         assertEq("login host: nothing woken", 0, api.count("POST " + SERVERS + "login/wake"));
 
@@ -225,8 +224,7 @@ public final class WaitingRouterTest {
 
         // Hosts that name no server fall through to the lobby.
         for (String host : new String[]{"nope.mc.test", "alpha.evil.test", "mc.test"}) {
-            Fakes.FakePlayer p = player(host, true);
-            assertEq(host + ": still login first", "login", choose(p));
+            Fakes.FakePlayer p = signedIn(host);
             assertEq(host + ": released to the lobby", "lobby", allowedTo(release(p)));
         }
         assertEq("no stray wake from other hosts", 1, api.count("POST " + SERVERS + "alpha/wake"));
@@ -294,16 +292,29 @@ public final class WaitingRouterTest {
         api.linkDown = false;
     }
 
+    // Only a player felis-api confirms as linked and not barred may skip the login space.
+    private static void directEntry() {
+        assertEq("linked, server running: straight to it", "beta", choose(player("beta.mc.test", true)));
+        assertEq("unlinked, server running: login space", "login", choose(player("beta.mc.test", false)));
+        Fakes.FakePlayer barred = player("beta.mc.test", true);
+        api.barred.add(barred.id);
+        assertEq("barred, server running: login space", "login", choose(barred));
+        api.linkDown = true;
+        assertEq("link unknown, server running: login space", "login", choose(player("beta.mc.test", true)));
+        api.linkDown = false;
+        assertEq("linked, server stopped: login space", "login", choose(player("alpha.mc.test", true)));
+    }
+
     private static void wakeRefusals() {
         // The first two come from the server's state, as on the real API.
         String[][] cases = {
-                {"ownerOnly, not the owner", "You're not allowed to start « gamma »", null},
+                {"ownerOnly, not the owner", "« gamma » isn't running, and only its owner, collaborators and administrators can start it", null},
                 {"retries spent", "« gamma » failed to start or stopped after crashing", null},
                 {"409 maintenance_in_progress", "« gamma » is under maintenance", null},
                 {"409 server_retiring", "« gamma » has been given up or is being deleted", null},
                 {"409 world_reclaiming", "« gamma » sat idle too long and its world is being archived", null},
                 {"409 conflict", "Couldn't start « gamma » right now", "wake gamma failed (status=409)"},
-                {"503 at_capacity", "The cluster is at capacity right now", null},
+                {"503 at_capacity", "The limit on running servers has been reached, so « gamma » can't start right now", null},
                 {"503 unavailable", "Couldn't start « gamma » right now", "wake gamma failed (status=503)"},
                 {"500 internal", "Couldn't start « gamma » right now", "wake gamma failed (status=500)"},
         };
@@ -445,8 +456,7 @@ public final class WaitingRouterTest {
         // Up since the last refresh, so the list still shows it as stopped.
         api.policy.put("omicron", "ownerOnly");
         api.ready.put("omicron", true);
-        Fakes.FakePlayer friend = player("omicron.mc.test", true);
-        choose(friend);
+        Fakes.FakePlayer friend = signedIn("omicron.mc.test");
         assertEq("up behind a stale list: released straight to it", "omicron", allowedTo(release(friend)));
         assertEq("up behind a stale list: not woken", 0, api.count("POST " + SERVERS + "omicron/wake"));
         assertEq("up behind a stale list: only the owner waits", 1, router.waitingCount());
@@ -641,7 +651,7 @@ public final class WaitingRouterTest {
         Fakes.await("friend moved (command)", () -> friend2.connects.size() == 1);
         assertEq("running server via /felis go: joined", List.of("beta"), List.copyOf(friend2.connects));
         assertEq("running server: never woken", 0, api.count("POST " + SERVERS + "beta/wake"));
-        assertEq("running server: nobody refused", false, friend.said("not allowed") || friend2.said("not allowed"));
+        assertEq("running server: nobody refused", false, friend.said("can start it") || friend2.said("can start it"));
         api.policy.remove("beta");
 
         // Asking for the server the player is on is answered at once, case-insensitively.
@@ -964,8 +974,7 @@ public final class WaitingRouterTest {
         try {
             reg.refresh(servers(true));
 
-            Fakes.FakePlayer ready = player("beta.mc.test", true);
-            assertEq("no lobby: a fresh connection lands on login", "login", choose(ready));
+            Fakes.FakePlayer ready = signedIn("beta.mc.test");
             gated(ready);
             router.releaseFromLogin(ready.player);
             Fakes.await("no lobby: released", () -> !ready.connects.isEmpty());
@@ -1011,8 +1020,7 @@ public final class WaitingRouterTest {
 
         try {
             router.setEntryPolicy(new EntryPolicy(false, Mode.DOMAIN, "", true, OfflineAction.WAKE, WaitingSpace.LOGIN, ""));
-            Fakes.FakePlayer ready = player("beta.mc.test", true);
-            assertEq("disabled lobby: fresh connection lands on login", "login", choose(ready));
+            Fakes.FakePlayer ready = signedIn("beta.mc.test");
             gated(ready);
             router.releaseFromLogin(ready.player);
             Fakes.await("disabled lobby: released straight to server", () -> !ready.connects.isEmpty());
@@ -1049,8 +1057,7 @@ public final class WaitingRouterTest {
         assertEq("release connects to the lobby", List.of("lobby"), List.copyOf(released.connects));
 
         // Discard refused remembered targets so login retries do not repeat the same backend rejection.
-        Fakes.FakePlayer banned = player("beta.mc.test", true);
-        choose(banned);
+        Fakes.FakePlayer banned = signedIn("beta.mc.test");
         gated(banned);
         banned.refusals.put("beta", "You are banned from this server");
         router.releaseFromLogin(banned.player);
@@ -1096,6 +1103,14 @@ public final class WaitingRouterTest {
         if (linked) {
             api.linked.add(p.id);
         }
+        return p;
+    }
+
+    // Connects a player who starts in the login space and links the account there.
+    private static Fakes.FakePlayer signedIn(String host) {
+        Fakes.FakePlayer p = player(host, false);
+        assertEq(host + ": login first", "login", choose(p));
+        api.linked.add(p.id);
         return p;
     }
 

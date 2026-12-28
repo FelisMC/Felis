@@ -8,6 +8,7 @@ import java.util.Map;
 // Wake responses are partial, so absent fields become null, false or zero.
 public record ServerView(
         String name,
+        String displayName, // free text its owner chose; null when there is none
         String subdomain,
         String phase,
         boolean ready, // RCON answers, so the proxy may route here
@@ -22,11 +23,13 @@ public record ServerView(
         int autoRestarts, // pods recreated for starts that timed out
         boolean startGaveUp, // a failed server without it may still retry
         boolean crashStopped, // starts only by its owner or an admin, never by a join
+        boolean awaitsResources, // the start waits for free memory or CPU; only the single-server status tells
         boolean retiring) { // waiting to be given up or deleted; refuses every start
 
     public static ServerView fromJson(Map<?, ?> o) {
         return new ServerView(
                 Json.text(o, "name"),
+                ServerText.plain(Json.text(o, "displayName")),
                 Json.text(o, "subdomain"),
                 Json.text(o, "phase"),
                 Json.flag(o, "ready"),
@@ -41,14 +44,39 @@ public record ServerView(
                 Json.integer(o, "autoRestarts"),
                 Json.flag(o, "startGaveUp"),
                 Json.flag(o, "crashStopped"),
+                awaitsResources(o),
                 o.get("retiring") instanceof Map);
+    }
+
+    private static boolean awaitsResources(Map<?, ?> o) {
+        if (o.get("hibernation") instanceof Map<?, ?> hibernation && hibernation.get("message") != null) {
+            return true;
+        }
+        return o.get("startup") instanceof Map<?, ?> startup && "scheduling".equals(startup.get("stage"))
+                && startup.get("message") instanceof String message
+                && (message.contains("Insufficient memory") || message.contains("Insufficient cpu"));
     }
 
     /** The proxy's single-server status answer leaves retiring out, so it comes from the last full list. */
     public ServerView withListFlags(ServerView listed) {
-        return new ServerView(name, subdomain, phase, ready, autostartPolicy, desiredState, endpointMode, endpointAddress,
-                playersOnline, playersMax, legacyForwarding, offlineIdentity, autoRestarts, startGaveUp, crashStopped,
-                listed.retiring);
+        return new ServerView(name, displayName, subdomain, phase, ready, autostartPolicy, desiredState, endpointMode,
+                endpointAddress, playersOnline, playersMax, legacyForwarding, offlineIdentity, autoRestarts, startGaveUp,
+                crashStopped, awaitsResources, listed.retiring);
+    }
+
+    /** The name to show where the ID is of no use to the player, such as the multiplayer list. */
+    public String title() {
+        return displayName == null ? name : displayName;
+    }
+
+    /** The name for messages: "display name (ID)", because display names may repeat and commands take the ID. */
+    public String label() {
+        return ServerText.label(displayName, name);
+    }
+
+    /** True when the text is this server's ID or display name, ignoring case. */
+    public boolean named(String text) {
+        return text.equalsIgnoreCase(name) || text.equalsIgnoreCase(displayName);
     }
 
     // Skip non-object server entries but reject malformed list envelopes.
@@ -82,6 +110,7 @@ public record ServerView(
             first = false;
             b.append("{\"ready\":").append(v.ready);
             field(b, "name", v.name);
+            field(b, "displayName", v.displayName);
             field(b, "subdomain", v.subdomain);
             field(b, "phase", v.phase);
             field(b, "autostartPolicy", v.autostartPolicy);

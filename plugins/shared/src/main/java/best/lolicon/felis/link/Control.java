@@ -29,6 +29,9 @@ public final class Control {
                 break;
             case ControlFrame.STATUS_UPDATE:
                 kv(sb, "server", frame.server());
+                if (frame.displayName() != null) {
+                    kv(sb, "displayName", frame.displayName());
+                }
                 kv(sb, "phase", frame.phase());
                 kvBool(sb, "ready", frame.ready());
                 kvInt(sb, "playersOnline", frame.playersOnline());
@@ -84,8 +87,9 @@ public final class Control {
             case ControlFrame.STATUS_QUERY:
                 return ControlFrame.statusQuery(Json.text(o, "server"));
             case ControlFrame.STATUS_UPDATE:
-                return ControlFrame.statusUpdate(Json.text(o, "server"), Json.text(o, "phase"), Json.flag(o, "ready"),
-                        Json.integer(o, "playersOnline"), Json.integer(o, "playersMax"), Json.flag(o, "claimable"));
+                return ControlFrame.statusUpdate(Json.text(o, "server"), Json.text(o, "displayName"), Json.text(o, "phase"),
+                        Json.flag(o, "ready"), Json.integer(o, "playersOnline"), Json.integer(o, "playersMax"),
+                        Json.flag(o, "claimable"));
             case ControlFrame.TRANSFER_READY:
                 return ControlFrame.transferReady(Json.text(o, "player"), Json.text(o, "server"));
             case ControlFrame.ERROR:

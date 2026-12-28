@@ -14,7 +14,7 @@ public final class ControlFrame {
     public static final String CLAIM_REQUEST = "ClaimRequest";
     /** Upstream: ask for a fresh {@link #STATUS_UPDATE} for one server (server). */
     public static final String STATUS_QUERY = "StatusQuery";
-    /** Downstream: the tile projection (server, phase, ready, players, claimable). */
+    /** Downstream: the tile projection (server, optional displayName, phase, ready, players, claimable). */
     public static final String STATUS_UPDATE = "StatusUpdate";
     /** Downstream: a parked player's backend is ready; the lobby may release them (player, server). */
     public static final String TRANSFER_READY = "TransferReady";
@@ -33,6 +33,7 @@ public final class ControlFrame {
     private final String type;
     private final String player;
     private final String server;
+    private final String displayName;
     private final String phase;
     private final boolean ready;
     private final int playersOnline;
@@ -45,15 +46,17 @@ public final class ControlFrame {
 
     private ControlFrame(String type, String player, String server, String phase, boolean ready,
                          int playersOnline, int playersMax, boolean claimable, String code, String message) {
-        this(type, player, server, phase, ready, playersOnline, playersMax, claimable, code, message, List.of(), List.of());
+        this(type, player, server, null, phase, ready, playersOnline, playersMax, claimable, code, message,
+                List.of(), List.of());
     }
 
-    private ControlFrame(String type, String player, String server, String phase, boolean ready,
+    private ControlFrame(String type, String player, String server, String displayName, String phase, boolean ready,
                          int playersOnline, int playersMax, boolean claimable, String code, String message,
                          List<String> servers, List<String> access) {
         this.type = type;
         this.player = player;
         this.server = server;
+        this.displayName = displayName;
         this.phase = phase;
         this.ready = ready;
         this.playersOnline = playersOnline;
@@ -79,7 +82,14 @@ public final class ControlFrame {
 
     public static ControlFrame statusUpdate(String server, String phase, boolean ready,
                                             int playersOnline, int playersMax, boolean claimable) {
-        return new ControlFrame(STATUS_UPDATE, null, server, phase, ready, playersOnline, playersMax, claimable, null, null);
+        return statusUpdate(server, null, phase, ready, playersOnline, playersMax, claimable);
+    }
+
+    /** displayName is null when the server has none, or when the proxy is too old to send it. */
+    public static ControlFrame statusUpdate(String server, String displayName, String phase, boolean ready,
+                                            int playersOnline, int playersMax, boolean claimable) {
+        return new ControlFrame(STATUS_UPDATE, null, server, displayName, phase, ready, playersOnline, playersMax,
+                claimable, null, null, List.of(), List.of());
     }
 
     public static ControlFrame transferReady(String player, String server) {
@@ -111,7 +121,7 @@ public final class ControlFrame {
                 anyKnown |= !v.isEmpty();
             }
         }
-        return new ControlFrame(LIST_UPDATE, null, null, null, false, 0, 0, false, null, null,
+        return new ControlFrame(LIST_UPDATE, null, null, null, null, false, 0, 0, false, null, null,
                 Collections.unmodifiableList(names),
                 anyKnown ? Collections.unmodifiableList(verdicts) : List.of());
     }
@@ -130,6 +140,11 @@ public final class ControlFrame {
 
     public String server() {
         return server;
+    }
+
+    /** displayName is the {@link #STATUS_UPDATE} name the owner chose, or null. */
+    public String displayName() {
+        return displayName;
     }
 
     public String phase() {
@@ -186,6 +201,7 @@ public final class ControlFrame {
                 && Objects.equals(type, f.type)
                 && Objects.equals(player, f.player)
                 && Objects.equals(server, f.server)
+                && Objects.equals(displayName, f.displayName)
                 && Objects.equals(phase, f.phase)
                 && Objects.equals(code, f.code)
                 && Objects.equals(message, f.message)
@@ -195,8 +211,8 @@ public final class ControlFrame {
 
     @Override
     public int hashCode() {
-        return Objects.hash(type, player, server, phase, ready, playersOnline, playersMax, claimable, code, message,
-                servers, access);
+        return Objects.hash(type, player, server, displayName, phase, ready, playersOnline, playersMax, claimable,
+                code, message, servers, access);
     }
 
     @Override

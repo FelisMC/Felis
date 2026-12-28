@@ -3,6 +3,7 @@ package best.lolicon.felis.paper;
 import best.lolicon.felis.link.Control;
 import best.lolicon.felis.link.ControlFrame;
 import best.lolicon.felis.link.ExperienceConfig;
+import best.lolicon.felis.link.ServerText;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -174,17 +175,21 @@ public final class FelisPaperPlugin extends JavaPlugin {
         }
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
-        meta.displayName(Component.text((t.mine() ? "★ " : "") + t.action() + "  ·  " + f.server(), color)
+        String title = f.displayName() == null ? f.server() : f.displayName();
+        meta.displayName(Component.text((t.mine() ? "★ " : "") + t.action() + "  ·  " + title, color)
                 .decoration(TextDecoration.ITALIC, false));
         List<Component> lore = new ArrayList<>();
         if (t.mine()) {
             lore.add(Component.text(zh ? "你的服务器" : "Your server", NamedTextColor.GOLD)
                     .decoration(TextDecoration.ITALIC, false));
         }
-        lore.add(line(zh ? "状态" : "Status", MenuTiles.phase(f.phase(), zh)));
+        if (!title.equalsIgnoreCase(f.server())) {
+            lore.add(line(zh ? "标识" : "ID", f.server()));
+        }
+        lore.add(line(zh ? "状态" : "Status", ServerText.phase(f.phase(), zh)));
         lore.add(line(zh ? "在线" : "Players", f.playersOnline() + "/" + f.playersMax()));
-        for (String r : t.reason()) {
-            lore.add(Component.text(r, NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
+        for (String note : t.notes()) {
+            lore.add(Component.text(note, NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
         }
         meta.lore(lore);
         item.setItemMeta(meta);

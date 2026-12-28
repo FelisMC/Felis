@@ -35,7 +35,7 @@ dependencies {
     compileOnly 'io.papermc.paper:paper-api:26.3.build.278-stable'
 }
 
-// Compile only lobby, codec, and experience classes; exclude API clients and credential configuration.
+// Compile only lobby, codec, wording, and experience classes; exclude API clients and credential configuration.
 sourceSets {
     main {
         java {
@@ -45,6 +45,7 @@ sourceSets {
             include 'best/lolicon/felis/link/ControlFrame.java'
             include 'best/lolicon/felis/link/Json.java'
             include 'best/lolicon/felis/link/ExperienceConfig.java'
+            include 'best/lolicon/felis/link/ServerText.java'
         }
     }
 }

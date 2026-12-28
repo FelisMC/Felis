@@ -12,6 +12,7 @@ public final class ControlRoundTripTest {
         roundTripsEveryFrameType();
         wireCarriesTypeDiscriminator();
         wireCarriesRefinedStatusFields();
+        displayNameIsOptionalOnBothSides();
         errorOmitsServerWhenAbsentButRoundTrips();
         escapesAwkwardStrings();
         listUpdateCarriesNamesInOrder();
@@ -98,6 +99,19 @@ public final class ControlRoundTripTest {
         ControlFrame g = decode(ControlFrame.statusUpdate("creative", "Stopped", false, 0, 8, true));
         assertEq("ready(false)", false, g.ready());
         assertEq("claimable(true)", true, g.claimable());
+    }
+
+    // The lobby image is updated apart from the proxy, so either side may be the older one.
+    private static void displayNameIsOptionalOnBothSides() {
+        ControlFrame named = decode(ControlFrame.statusUpdate("survival", "周末 \"生存\"", "Running", true, 3, 20, false));
+        assertEq("the display name arrives", "周末 \"生存\"", named.displayName());
+        assertEq("the ID still arrives beside it", "survival", named.server());
+
+        ControlFrame fromOldProxy = Control.decode(("{\"type\":\"StatusUpdate\",\"server\":\"survival\",\"phase\":\"Stopped\","
+                + "\"ready\":false,\"playersOnline\":0,\"playersMax\":20,\"claimable\":true}").getBytes(StandardCharsets.UTF_8));
+        assertEq("an older proxy sends no display name", null, fromOldProxy.displayName());
+        assertEq("the rest of its frame is read as before",
+                ControlFrame.statusUpdate("survival", "Stopped", false, 0, 20, true), fromOldProxy);
     }
 
     // An absent server stays off the wire and decodes to null.

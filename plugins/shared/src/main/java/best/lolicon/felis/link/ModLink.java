@@ -28,7 +28,7 @@ public final class ModLink {
             "现在无法获取绑定码，请稍后再试 / Couldn't get a link code right now. Please try again in a moment.";
 
     /** CONSOLE_HINT says where to redeem a code that came without a panel URL. */
-    public static final String CONSOLE_HINT = "在网页控制台 → 账户 中输入 / Enter it on the web console → Account.";
+    public static final String CONSOLE_HINT = "在 Felis 面板 → 账户 中输入 / Enter it in the Felis panel → Account.";
 
     /** Source is the command's caller as a mod sees it. */
     public interface Source {
@@ -95,6 +95,6 @@ public final class ModLink {
     }
 
     static String codeLine(LinkCode code) {
-        return "绑定码 / Link code: " + code.code() + "（几分钟内有效 / valid a few minutes）";
+        return "绑定码 / Link code: " + code.code() + "（10 分钟内有效 / valid for 10 minutes）";
     }
 }

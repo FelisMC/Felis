@@ -1,5 +1,6 @@
 package best.lolicon.felis.velocity;
 
+import best.lolicon.felis.link.EntryPolicy;
 import best.lolicon.felis.link.ServerView;
 
 import com.velocitypowered.api.proxy.ProxyServer;
@@ -126,8 +127,30 @@ final class ServerRegistry {
         return name == null ? Optional.empty() : Optional.ofNullable(byName.get(name));
     }
 
+    /** Returns the server that a connection to this host enters under the policy; host may be null. */
+    Optional<ServerView> entryTarget(EntryPolicy policy, String host, String loginServer, String lobbyServer) {
+        boolean lobby = !lobbyServer.isEmpty() && policy.useLobby();
+        if (lobby && policy.mode() == EntryPolicy.Mode.LOBBY) {
+            return Optional.ofNullable(view(lobbyServer));
+        }
+        if (policy.mode() == EntryPolicy.Mode.DOMAIN) {
+            Optional<ServerView> named = resolveByHost(host).filter(v -> !v.name().equalsIgnoreCase(loginServer));
+            if (named.isPresent()) {
+                return named;
+            }
+        }
+        ServerView target = view(policy.defaultServer());
+        return Optional.ofNullable(target != null || !lobby ? target : view(lobbyServer));
+    }
+
     ServerView view(String name) {
         return name == null ? null : byName.get(name);
+    }
+
+    /** The server's name as messages show it, or the given name when no server is listed under it. */
+    String label(String name) {
+        ServerView view = view(name);
+        return view == null ? name : view.label();
     }
 
     boolean isManaged(String name) {

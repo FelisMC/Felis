@@ -15,11 +15,11 @@ final class InviteCard {
     private InviteCard() {
     }
 
-    /** The buttons carry a hover tip, so a player with clicks disabled still sees the command to type. */
-    static List<Component> lines(String inviterName, String server, boolean zh, long ttlSeconds) {
+    /** The headline shows the label and the commands take the ID; a hover tip spells the command for a player with clicks disabled. */
+    static List<Component> lines(String inviterName, String server, String label, boolean zh, long ttlSeconds) {
         Component headline = Component.text(
-                zh ? inviterName + " 邀请你前往「" + server + "」服务器"
-                   : inviterName + " invites you to « " + server + " »",
+                zh ? inviterName + " 邀请你前往「" + label + "」服务器"
+                   : inviterName + " invites you to « " + label + " »",
                 NamedTextColor.AQUA);
 
         // Include the server in each button command so old chat cards cannot accept unrelated current invites.

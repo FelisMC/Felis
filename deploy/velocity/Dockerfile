@@ -31,7 +31,7 @@ RUN set -eu; \
         echo "ERROR: VELOCITY_JAR_* and VIA* build-args are required (deploy/game-stack.lock)" >&2; exit 1; \
       fi; \
     done; \
-    apt-get update && apt-get install -y --no-install-recommends curl ca-certificates; \
+    apt-get update && apt-get install -y --no-install-recommends curl ca-certificates unzip; \
     mkdir -p /opt/velocity/plugins; \
     fetch() { \
       curl -fsSL --retry 5 --retry-delay 2 "$1" -o "$2"; \
@@ -42,7 +42,16 @@ RUN set -eu; \
     fetch "$via/ViaVersion/releases/download/$VIAVERSION_VERSION/ViaVersion-$VIAVERSION_VERSION.jar" /opt/velocity/plugins/ViaVersion.jar "$VIAVERSION_SHA256"; \
     fetch "$via/ViaBackwards/releases/download/$VIABACKWARDS_VERSION/ViaBackwards-$VIABACKWARDS_VERSION.jar" /opt/velocity/plugins/ViaBackwards.jar "$VIABACKWARDS_SHA256"; \
     fetch "$via/ViaRewind/releases/download/$VIAREWIND_VERSION/ViaRewind-$VIAREWIND_VERSION.jar" /opt/velocity/plugins/ViaRewind.jar "$VIAREWIND_SHA256"; \
-    apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*; \
+    lang=/opt/velocity/lang; \
+    mkdir -p "$lang"; \
+    unzip -q -j /opt/velocity/velocity.jar 'com/velocitypowered/proxy/l10n/*.properties' -d "$lang"; \
+    refused="velocity.error.online-mode-only"; \
+    grep -q "^$refused=" "$lang/messages.properties"; \
+    zh="平台没有认可这个账号。正版账号：请重新登录启动器后再试。LittleSkin 等皮肤站账号：请服主在面板的「平台 → 认证源」中添加该站。"; \
+    en="This platform did not accept your account. Microsoft account: sign in to your launcher again, then retry."; \
+    en="$en Skin-site account such as LittleSkin: ask the owner to add the site under Platform → Authentication sources in the panel."; \
+    sed -i "s|^$refused=.*|$refused=$zh\\\\n$en|" "$lang/messages.properties"; \
+    apt-get purge -y curl unzip && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*; \
     mkdir -p /velocity && chown 1000:1000 /velocity
 COPY --from=plugin /felis-velocity.jar /opt/velocity/plugins/felis-velocity.jar
 COPY deploy/velocity/entrypoint.sh /usr/local/bin/felis-entrypoint.sh

@@ -237,8 +237,10 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         boolean taken = plugin.async(() -> {
             try {
                 MenuStatus s = api.menuStatus(server);
+                ServerView listed = registry.view(server);
                 ControlFrame frame = ControlFrame.statusUpdate(
-                        s.name(), s.phase(), s.ready(), s.playersOnline(), s.playersMax(), s.claimable());
+                        s.name(), listed == null ? null : listed.displayName(),
+                        s.phase(), s.ready(), s.playersOnline(), s.playersMax(), s.claimable());
                 statusCache.put(server, new CachedStatus(frame, MonotonicClock.millis()));
                 send(source, frame);
             } catch (LinkException e) {

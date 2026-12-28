@@ -114,7 +114,8 @@ public final class LobbyMenuTest {
 
         rig.click(s, 1);
         assertEq("a grey tile sends nothing", sent, s.sent.size());
-        assertEq("... says why in chat", "NOTICE ⚠ locked: 只有主人能启动这台服务器，它运行时任何人都能加入。", last(s.chat));
+        assertEq("... says why in chat", "NOTICE ⚠ locked: 只有服主、协作者和管理员能启动这台服务器；"
+                + "服务器运行时可以直接加入（开启白名单时除外）；如果这是你的服务器，请先运行 /link 关联面板账户。", last(s.chat));
         assertTrue("... and leaves the menu open", s.shown != null);
 
         rig.click(s, 0);
@@ -194,7 +195,8 @@ public final class LobbyMenuTest {
         rig.menu.request(s.player);
         rig.frame(s, ControlFrame.listUpdate(List.of(), List.of()));
         assertEq("no servers: no menu", 0, s.opened.size());
-        assertEq("... and a pointer to the console", List.of("NOTICE 还没有可加入的服务器——在网页控制台创建一个吧。"), s.chat);
+        assertEq("... and a pointer to the panel",
+                List.of("NOTICE 还没有可加入的服务器。在 Felis 面板中创建后会显示在这里，输入 /felis web 查看面板地址。"), s.chat);
         assertEq("a chest just big enough: 1, 9, 10, 45 tiles", List.of(9, 9, 18, 45),
                 List.of(LobbyMenu.invSize(1), LobbyMenu.invSize(9), LobbyMenu.invSize(10), LobbyMenu.invSize(45)));
     }
@@ -254,13 +256,13 @@ public final class LobbyMenuTest {
         assertEq("... and keeps the tile", MenuTiles.Kind.JOIN, kind(s, 1));
 
         rig.frame(s, ControlFrame.error("quota_exceeded", "quota", null));
-        assertEq("a refusal naming no server goes to chat", "ERROR ⚠ 这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。",
-                last(s.chat));
+        assertEq("a refusal naming no server goes to chat",
+                "ERROR ⚠ 这台服务器超出了你的配额（服务器数量、CPU、内存或存储）。请联系平台所有者提高配额。", last(s.chat));
         rig.frame(s, ControlFrame.error("already_claimed", "claimed", "elsewhere"));
         assertEq("a refusal for a server not on the page goes to chat", "ERROR ⚠ 该服务器已被认领。", last(s.chat));
         s.close();
         rig.frame(s, ControlFrame.error("at_capacity", "full", "gone"));
-        assertEq("with the menu closed it goes to chat", "ERROR ⚠ 集群当前已满，请稍后再试。", last(s.chat));
+        assertEq("with the menu closed it goes to chat", "ERROR ⚠ 同时运行的服务器已达上限，请等其他服务器停止后再试。", last(s.chat));
     }
 
     private static void errorTextInEachLanguage() {
