@@ -32,5 +32,6 @@ WARNING: PostgreSQL was down when this upgrade began. Unless it answered within 
    On the worker host, install worker software and bind to this controller:
      curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker{{ if hasPrefix "0.0.0-main." .Chart.Version }} --dev{{ end }}
      sudo felis node join
-   Then approve the node in the Felis Web panel (Nodes -> Approve).
+   If the installer set up this controller, run its install command again to turn on multi-node mode.
+   Then approve the node in the Felis Web panel (Platform settings -> Distributed -> Cluster nodes).
    Rerunning the worker install command on a joined worker updates its k3s; the node stays joined.

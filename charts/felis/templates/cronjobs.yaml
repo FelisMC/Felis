@@ -302,6 +302,19 @@ spec:
 ---
 {{- end }}
 {{- if .Values.cronjobs.buildTools.enabled }}
+{{- with .Values.cronjobs.buildTools.httpsProxy }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: felis-build-tools-proxy
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "felis.labels" $ | nindent 4 }}
+type: Opaque
+data:
+  https: {{ . | b64enc | quote }}
+---
+{{- end }}
 # Servers run on the Java runtimes this copies into the platform registry.
 apiVersion: batch/v1
 kind: CronJob
@@ -348,6 +361,13 @@ spec:
                     secretKeyRef:
                       name: felis-registry-auth
                       key: platform
+                {{- if .Values.cronjobs.buildTools.httpsProxy }}
+                - name: HTTPS_PROXY
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-build-tools-proxy
+                      key: https
+                {{- end }}
               securityContext:
                 {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:

@@ -292,8 +292,9 @@ spec:
         variables.pod.containers[0].command == ['/usr/local/bin/felis'] &&
         variables.args == ['mirror-build-tools', '-config', '/etc/felis/felis.toml', '-endpoint', '{{ printf "registry.%s.svc:5000" .Release.Namespace }}', '-status', '', '-secrets-env', ''] &&
         has(variables.pod.containers[0].env) && variables.pod.containers[0].env.all(e,
-          has(e.valueFrom) && has(e.valueFrom.secretKeyRef) &&
-          e.valueFrom.secretKeyRef.name == 'felis-registry-auth' && e.valueFrom.secretKeyRef.key == 'platform')
+          has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && (
+            (e.valueFrom.secretKeyRef.name == 'felis-registry-auth' && e.valueFrom.secretKeyRef.key == 'platform') ||
+            (e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-build-tools-proxy' && e.valueFrom.secretKeyRef.key == 'https')))
       {{- else }}
       expression: "false"
       {{- end }}
@@ -371,7 +372,7 @@ spec:
           !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom) || variables.buildTools ||
             (variables.offsite && has(e.valueFrom.secretKeyRef) &&
              e.valueFrom.secretKeyRef.name in ['felis-offsite', 'felis-archive-key', 'felis-registry-auth', 'felis-ops-token', 'felis-factor-key']))))
-      message: "felis-api's Jobs run unprivileged, mount only scratch space, felis-config, felis-backups and, off-site, felis-uploads, and read only the off-site Jobs' own Secrets and the build-tools copy's registry token."
+      message: "felis-api's Jobs run unprivileged, mount only scratch space, felis-config, felis-backups and, off-site, felis-uploads, and read only the off-site Jobs' own Secrets and the build-tools copy's registry token and proxy."
     - expression: >-
         variables.buildTools ||
         has(variables.pod.initContainers) && size(variables.pod.initContainers) == 1 &&

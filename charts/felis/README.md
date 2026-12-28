@@ -18,7 +18,8 @@ The installer sets up k3s, Helm, `/etc/profile.d/felis.sh` (`KUBECONFIG`), and `
 ```bash
 sudo felis setup-link            # print the one-time Web /setup link on first use
 sudo felis setup-link -new-link  # replace an expired or lost /setup link
-sudo felis status                # check control-plane pods, services & cronjobs
+sudo felis status                # check control-plane pods, services, cronjobs & the state of each server
+sudo felis doctor                # run every health check
 sudo felis logs                  # tail felis-api logs (or: sudo felis logs operator / postgres)
 sudo felis node token            # generate a worker join token
 sudo felis node list             # list cluster nodes
@@ -71,7 +72,9 @@ curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.s
 sudo felis node join
 ```
 
-Then approve the worker node in the Felis Web panel (**Nodes -> Approve**).
+Then run the install command again on the controller, with `--dev` or `--version` as before. It turns on multi-node mode and lets the worker pull server images; with `--dev` it also updates to the latest snapshot, and an update disconnects online players.
+
+Finally, approve the worker node in the Felis Web panel under **Platform settings -> Distributed -> Cluster nodes**.
 
 Rerunning the worker install command on a joined worker updates its k3s; the node stays joined and needs no new token or approval.
 
