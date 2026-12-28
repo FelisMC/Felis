@@ -1,36 +1,7 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: four-areas
-newcomer rocky10
-newcomer ubuntu2404
-panel ubuntu2404 flows
-panel ubuntu2404 careful
-panel ubuntu2404 walk community
-panel rocky9 walk team
-panel rocky9 admin
-coverage ubuntu2404 community
-coverage rocky9 team
-upgrade ubuntu2404
-upgrade rocky9
-access ubuntu2404 caddy
-access rocky9 nginx
-dirty rocky9 killed
-dirty rocky9 busy
-dirty ubuntu2404 twice
-distro rocky10 bare
-nano ubuntu2404
-software debian13 old
-software rocky9 luckperms
-software ubuntu2404 jump
-ops rocky9 credentials
-ops debian13 database
-ops rocky9 platform
-offsite rocky9 ubuntu2404
-multinode rocky10 ubuntu2404 rocky9
-ha ubuntu2404 ubuntu2404 debian13
-worlds ubuntu2404
-worlds rocky9
-chaos rocky9 services
-crowd ubuntu2404 team
-images ubuntu2404 storage
-images rocky9 build
-images rocky9 mail
+proxy ubuntu2404
+proxy rocky9
+ufw ubuntu2404
+ufw debian13
+signals rocky10
