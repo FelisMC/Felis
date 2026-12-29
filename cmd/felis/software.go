@@ -202,6 +202,9 @@ func cmdLaunch(args []string, stdout, stderr io.Writer) int {
 		// Paper's own watchdog has no server.properties switch, only this property.
 		flags = strings.TrimSpace(flags + " -Ddisable.watchdog=true")
 	}
+	if software.MayLoseRCON(spec) {
+		flags = strings.TrimSpace(flags + " " + rconStartAgentFlag())
+	}
 	java, err := javaBinary()
 	if err != nil {
 		fmt.Fprintf(stderr, "felis launch: no java in this image: %v\n", err)
@@ -223,6 +226,22 @@ func cmdLaunch(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// rconStartAgentJar lies beside the felis binary in a server's pod.
+const rconStartAgentJar = "rcon-start.jar"
+
+// rconStartAgentFlag is empty where install-self found no agent in the felis image.
+func rconStartAgentFlag() string {
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	jar := filepath.Join(filepath.Dir(self), rconStartAgentJar)
+	if _, err := os.Stat(jar); err != nil {
+		return ""
+	}
+	return "-javaagent:" + jar
 }
 
 // quitPatience keeps part of the default grace period for SIGTERM, in case the game ignores its stop command.
@@ -338,9 +357,11 @@ func cmdInstallSelf(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis install-self: %v\n", err)
 		return 1
 	}
-	// Images without a CA bundle reach TLS endpoints through this copy, named by SSL_CERT_FILE.
-	if _, err := os.Stat(imageCABundle); err == nil {
-		if err := copyFileMode(imageCABundle, filepath.Join(*to, "ca-certificates.crt"), 0o444); err != nil {
+	for _, file := range []string{imageCABundle, imageRconStartAgent} {
+		if _, err := os.Stat(file); err != nil {
+			continue
+		}
+		if err := copyFileMode(file, filepath.Join(*to, filepath.Base(file)), 0o444); err != nil {
 			fmt.Fprintf(stderr, "felis install-self: %v\n", err)
 			return 1
 		}
@@ -349,7 +370,11 @@ func cmdInstallSelf(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-const imageCABundle = "/etc/ssl/certs/ca-certificates.crt"
+const (
+	// Runtime images without a CA bundle reach TLS endpoints through a copy of this one, named by SSL_CERT_FILE.
+	imageCABundle       = "/etc/ssl/certs/ca-certificates.crt"
+	imageRconStartAgent = "/usr/local/share/felis/" + rconStartAgentJar
+)
 
 func copyFileMode(src, dest string, mode os.FileMode) error {
 	in, err := os.Open(src)

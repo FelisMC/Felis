@@ -109,6 +109,13 @@ javac -cp "$adventure_api:$adventure_key" -d "$work/op-classes" \
   plugins/velocity/test/best/lolicon/felis/velocity/OpApprovalTest.java
 java -cp "$work/op-classes:$adventure_api:$adventure_key" best.lolicon.felis.velocity.OpApprovalTest
 
+echo "==> RconStartAgentTest (RCON threads of old Minecraft are marked before they start, agent)"
+mkdir -p "$work/agent-classes" "$work/agent-test-classes"
+javac --release 8 -Xlint:-options -d "$work/agent-classes" plugins/agent/src/main/java/best/lolicon/felis/agent/*.java
+jar --create --file "$work/rcon-start.jar" --manifest plugins/agent/manifest.txt -C "$work/agent-classes" .
+javac --release 8 -Xlint:-options -d "$work/agent-test-classes" plugins/agent/test/best/lolicon/felis/agent/RconStartAgentTest.java
+java -javaagent:"$work/rcon-start.jar" -cp "$work/agent-test-classes" best.lolicon.felis.agent.RconStartAgentTest
+
 velocity_sha256="$(sed -n 's/^VELOCITY_JAR_SHA256=//p' deploy/game-stack.lock)"
 if ! grep -qF "'${velocity_sha256:?}'" plugins/velocity/build.gradle; then
   echo "plugins/velocity/build.gradle compiles against another Velocity than deploy/game-stack.lock ships" >&2

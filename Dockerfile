@@ -24,12 +24,20 @@ RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
     && install -d -m 0755 /out/licenses /out/licenses/felis \
     && install -m 0644 LICENSE /out/licenses/felis/LICENSE
 
+# The agent runs inside servers of Minecraft before 1.16, on Java 8.
+FROM --platform=$BUILDPLATFORM gradle:9.9.4-jdk25@sha256:252142bf1c383d09281569bafad41e4cd4e5bb1e08f275fe3e735adb761e20e4 AS agent
+WORKDIR /src
+COPY plugins/agent/ ./
+RUN javac --release 8 -Xlint:-options -d classes src/main/java/best/lolicon/felis/agent/*.java \
+    && jar --create --file /rcon-start.jar --manifest manifest.txt -C classes .
+
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 ENV PATH=/usr/local/bin:/usr/bin:/bin
 COPY --from=build /out/licenses /usr/share/licenses
 COPY --chmod=0755 --from=build /out/felis /usr/local/bin/felis
+COPY --chmod=0644 --from=agent /rcon-start.jar /usr/local/share/felis/rcon-start.jar
 # The static binary supports both distroless UID 65532 and the operator's UID 1000 on a read-only root filesystem.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/felis"]

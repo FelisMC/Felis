@@ -2,8 +2,9 @@
 .git
 .claude
 **/node_modules
-# The proxy, login and lobby images compile these four plugin source trees.
+# The images compile these plugin source trees.
 plugins/*
+!plugins/agent
 !plugins/limbo
 !plugins/paper
 !plugins/shared

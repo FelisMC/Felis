@@ -244,6 +244,11 @@ func HangsOnStop(version string) bool {
 	return strings.HasPrefix(version, "1.14") || strings.HasPrefix(version, "1.15")
 }
 
+// MayLoseRCON reports software whose RCON may end while it starts: Minecraft before 1.16, and custom jars, whose version is unknown.
+func MayLoseRCON(s Spec) bool {
+	return s.Type == Custom || !AtLeast(log4jRelease(s.MinecraftVersion), "1.16")
+}
+
 func (r *Resolver) purpurBuilds(ctx context.Context, mc string) ([]Build, error) {
 	var v struct {
 		Builds struct {
