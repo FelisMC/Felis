@@ -176,7 +176,7 @@ def spawn(loader, version, *more):
     leave()
     if not os.path.exists(INPUT):
         os.mkfifo(INPUT)
-    agent = f"-Xmx{os.environ.get('LAB_HEAP', '2500M')} -javaagent:{PROCESS}={ACCOUNTS} -Dauthlibinjector.noLogFile"
+    agent = f"-Xms256M -Xmx{os.environ.get('LAB_HEAP', '2500M')} -javaagent:{PROCESS}={ACCOUNTS} -Dauthlibinjector.noLogFile"
     screen = str(100 + sum(NAME.encode()) % 300)  # clients that start together would pick the same free number
     # The parent forks and ends, so that the client outlives this command and is nobody's zombie.
     if os.fork():
