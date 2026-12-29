@@ -180,6 +180,54 @@ func TestAnUpgradedPaperKnowsEveryBlockInTheAntiXrayLists(t *testing.T) {
 	}
 }
 
+func TestPlayersJoinOldBukkitServersCloseTogether(t *testing.T) {
+	const written = "settings:\n  connection-throttle: 4000\n  shutdown-message: Bye\n"
+	paper := software.Spec{Type: software.Paper, MinecraftVersion: "1.12.2", Java: 8, Forwarding: software.ForwardingNone}
+	custom := software.Spec{Type: software.Custom, Jar: "spigot.jar", Java: 8, Forwarding: software.ForwardingNone}
+	for name, c := range map[string]struct {
+		spec     software.Spec
+		old      string
+		throttle any
+	}{
+		"new Paper":              {paper, "", json.Number("-1")},
+		"Paper started before":   {paper, written, json.Number("-1")},
+		"Spigot started before":  {custom, written, json.Number("-1")},
+		"wait the owner chose":   {paper, strings.Replace(written, "4000", "1500", 1), json.Number("1500")},
+		"custom jar, no Bukkit":  {custom, "", nil},
+		"file the owner damaged": {paper, "settings: [unclosed\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "bukkit.yml")
+			if c.old != "" {
+				if err := os.WriteFile(path, []byte(c.old), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := writeSoftwareForwarding(dir, c.spec, "current-secret"); err != nil {
+				t.Fatal(err)
+			}
+			if c.throttle == nil {
+				if got, _ := os.ReadFile(path); string(got) != c.old {
+					t.Fatalf("bukkit.yml became %q", got)
+				}
+				return
+			}
+			root, err := readYAMLMap(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings := childMap(root, "settings")
+			if settings["connection-throttle"] != c.throttle {
+				t.Fatalf("throttle is %v", settings["connection-throttle"])
+			}
+			if c.old != "" && settings["shutdown-message"] != "Bye" {
+				t.Fatalf("the owner's settings changed: %v", root)
+			}
+		})
+	}
+}
+
 func TestCustomJarGetsTheRotatedSecretAndKeepsItsOtherConfiguration(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {

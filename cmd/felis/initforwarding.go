@@ -273,9 +273,19 @@ func writeSoftwareForwarding(dataDir string, s software.Spec, secret string) (st
 		return "no forwarding secret set; leaving config untouched", nil
 	}
 	if s.Type == software.Custom {
+		if _, err := os.Stat(filepath.Join(dataDir, "bukkit.yml")); err == nil {
+			if err := liftConnectionThrottle(dataDir); err != nil {
+				return "", err
+			}
+		}
 		return renewForwardingSecret(dataDir, secret)
 	}
 	if s.Forwarding != software.ForwardingVelocity {
+		if s.Type == software.Paper {
+			if err := liftConnectionThrottle(dataDir); err != nil {
+				return "", err
+			}
+		}
 		return "this server takes no forwarding; players join under offline-mode UUIDs", nil
 	}
 	switch s.Type {
@@ -293,6 +303,28 @@ func writeSoftwareForwarding(dataDir string, s software.Spec, secret string) (st
 	default:
 		return "", fmt.Errorf("unsupported software type %q for Velocity forwarding", s.Type)
 	}
+}
+
+// liftConnectionThrottle replaces Bukkit's default wait between two joins from one address, since every player comes from the proxy's.
+func liftConnectionThrottle(dataDir string) error {
+	path := filepath.Join(dataDir, "bukkit.yml")
+	root, err := readYAMLMap(path)
+	if errors.Is(err, errBrokenYAML) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	settings := childMap(root, "settings")
+	if wait, set := settings["connection-throttle"]; set && wait != json.Number("4000") {
+		return nil
+	}
+	settings["connection-throttle"] = -1
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", path, err)
+	}
+	return writeFileMode(path, out)
 }
 
 // renewForwardingSecret puts the current secret into the config files of a custom jar that already have Velocity forwarding on.
