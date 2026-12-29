@@ -750,7 +750,7 @@
   "edit_server_crash_off_hint": "After a crash, the server stays stopped until it is started by hand.",
   "edit_server_notify": "Email notifications",
   "edit_server_notify_problems": "Problems",
-  "edit_server_notify_problems_hint": "Crashes, failed starts, host restarts, host memory or disk shortages and disk quota warnings.",
+  "edit_server_notify_problems_hint": "Crashes, failed starts, host restarts, host memory or disk shortages, disk quota warnings and failed schedules.",
   "edit_server_notify_started": "Server started",
   "edit_server_notify_stopped": "Server stopped",
   "edit_server_notify_hint": "Sent to the verified email of the server's owner; for an unclaimed server, to the platform owners. The platform needs a mail relay.",

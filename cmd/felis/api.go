@@ -759,6 +759,7 @@ func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Cli
 		loop(time.Minute, "jobs that never started", func(ctx context.Context) error { return jobStatus.EndUnstartedJobs(ctx, time.Now()) })
 		loop(15*time.Second, "scheduled tasks", a.RunSchedules)
 		loop(15*time.Second, "lifecycle mail", a.NotifyServerEvents)
+		loop(15*time.Second, "mail about failed tasks", a.MailFailedTasks)
 		if backuper != nil {
 			scheduler := &api.BackupScheduler{API: a, Store: repo, Jobs: jobStatus, Every: rcfg.ScheduledEvery}
 			loop(2*time.Minute, "scheduled backups", scheduler.Tick)

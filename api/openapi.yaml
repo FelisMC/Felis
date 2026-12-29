@@ -1501,7 +1501,7 @@ components:
         stopped: { type: boolean }
         problems:
           type: boolean
-          description: Crashes, failed starts, host restarts, host memory or disk shortages and disk quota warnings.
+          description: Crashes, failed starts, host restarts, host memory or disk shortages, disk quota warnings and failed or missed schedules.
 
     CrashInfo:
       type: object

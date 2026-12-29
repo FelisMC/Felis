@@ -5207,7 +5207,7 @@ export interface components {
         ServerNotify: {
             started: boolean;
             stopped: boolean;
-            /** @description Crashes, failed starts, host restarts, host memory or disk shortages and disk quota warnings. */
+            /** @description Crashes, failed starts, host restarts, host memory or disk shortages, disk quota warnings and failed or missed schedules. */
             problems: boolean;
         };
         /** @description The latest unexpected exit of the server process. */

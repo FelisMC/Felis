@@ -374,6 +374,66 @@ func TestOnlyATaskWithRunsLeftGetsItsMissingNextRun(t *testing.T) {
 	}
 }
 
+func TestAFailingTaskIsMailedOncePerStreakAndDay(t *testing.T) {
+	ctx := context.Background()
+	u, successor := newUser(t, "user", "sch-mail"), newUser(t, "user", "sch-heir")
+	name := "sch-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	due := mustNow().Truncate(time.Second)
+	s := mustCreateSchedule(t, newSchedule(name, u.ID, api.StepBackup, &due))
+	finish := func(result string) {
+		t.Helper()
+		ok, err := mustClaim(t, s.ID, nil, nil, due)
+		applied(t, "claim", ok, err, true)
+		ok, err = repo.FinishScheduleRun(ctx, s.ID, claimed, result, "", nil, due)
+		applied(t, "finish as "+result, ok, err, true)
+	}
+	awaits := func(when string, want bool) {
+		t.Helper()
+		waiting, err := repo.UnmailedFailures(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(waiting, func(w api.Schedule) bool { return w.ID == s.ID }); got != want {
+			t.Fatalf("%s: awaits a mail = %v, want %v", when, got, want)
+		}
+	}
+	settle := func(mailed bool) {
+		t.Helper()
+		if err := repo.SettleFailures(ctx, []int64{s.ID}, mailed); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	finish(api.ScheduleFailed)
+	awaits("first failure", true)
+	settle(false)
+	awaits("failure while notifications are off", false)
+	finish(api.ScheduleFailed)
+	awaits("next failure after notifications were off", true)
+	settle(true)
+	finish(api.ScheduleFailed)
+	awaits("later failure of a mailed streak", false)
+	finish(api.ScheduleOK)
+	finish(api.ScheduleFailed)
+	awaits("new streak on the day of the last mail", false)
+	mustExec(t, `UPDATE server_schedules SET failure_mailed_at = now() - interval '25 hours' WHERE id = $1`, s.ID)
+	finish(api.ScheduleFailed)
+	awaits("streak that outlasts the day of the last mail", true)
+
+	mustExec(t, `UPDATE servers SET owner_id = $2 WHERE name = $1`, name, successor.ID)
+	awaits("server handed to another owner", false)
+	mustExec(t, `UPDATE servers SET owner_id = $2 WHERE name = $1`, name, u.ID)
+	finish(api.ScheduleOK)
+	awaits("success before the mail was sent", false)
+
+	current := mustGetSchedule(t, name, s.ID)
+	next := due.Add(time.Hour)
+	ok, err := repo.MissScheduleRun(ctx, s.ID, *current.NextRunAt, &next, "")
+	applied(t, "miss", ok, err, true)
+	awaits("missed run", true)
+}
+
 func TestASaveFromBeforeTheLastRunDoesNotSwitchTheTaskOn(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, "user", "sch-last")

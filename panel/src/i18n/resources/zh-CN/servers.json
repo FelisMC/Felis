@@ -747,7 +747,7 @@
   "edit_server_crash_off_hint": "服务器崩溃后保持停止，需手动启动。",
   "edit_server_notify": "邮件通知",
   "edit_server_notify_problems": "运行异常",
-  "edit_server_notify_problems_hint": "进程崩溃、启动失败、主机重启、主机内存或磁盘空间不足及磁盘配额告警。",
+  "edit_server_notify_problems_hint": "进程崩溃、启动失败、主机重启、主机内存或磁盘空间不足、磁盘配额告警及计划任务执行失败。",
   "edit_server_notify_started": "服务器启动",
   "edit_server_notify_stopped": "服务器停止",
   "edit_server_notify_hint": "通知发送至服务器所有者已验证的邮箱；未认领的服务器发送至平台所有者。平台需已配置邮件服务。",

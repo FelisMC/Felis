@@ -20,6 +20,10 @@ const (
 	crashMailHold = 3 * time.Minute
 	// serverNoticeRetryEvery spaces the attempts for a server whose mail reached no recipient.
 	serverNoticeRetryEvery = 2 * time.Minute
+
+	noticeTime       = "2006-01-02 15:04 MST"
+	noticeSettingsZh = "通知设置位于服务器页面的「设置」标签页。\n"
+	noticeSettingsEn = "Notification settings are in the Settings tab of the server's page.\n"
 )
 
 var (
@@ -85,7 +89,8 @@ func (a *API) mailServerEvents(ctx context.Context, f *ServerEventFeed, now time
 		if !a.otpLimiter().allowed(retryKey, serverNoticeRetryEvery) {
 			return nil
 		}
-		err := a.sendServerNotice(ctx, f, mail)
+		subject, body := renderServerNotice(f, mail, a.panelURL())
+		_, err := a.sendServerNotice(ctx, f.Name, subject, body)
 		// The budget of one server drops the mails of a crash loop, but never the one that needs a person.
 		if err != nil && (!errors.Is(err, errServerMailBudget) || staysDown(mail)) {
 			a.otpLimiter().record(retryKey)
@@ -121,25 +126,23 @@ func mailWorthy(n ServerNotify, batch []ServerEvent, i int) bool {
 	return n.Problems && isProblem(ev)
 }
 
-// sendServerNotice fails only when no recipient got the mail; only delivered mail spends the budgets.
-func (a *API) sendServerNotice(ctx context.Context, f *ServerEventFeed, events []ServerEvent) error {
-	to, err := a.Repo.ServerNoticeRecipients(ctx, f.Name)
+// sendServerNotice fails only when a mail was due and no recipient got it; only delivered mail spends the budgets.
+func (a *API) sendServerNotice(ctx context.Context, server, subject, body string) (delivered bool, err error) {
+	to, err := a.Repo.ServerNoticeRecipients(ctx, server)
 	if err != nil {
-		return fmt.Errorf("resolve recipients: %w", err)
+		return false, fmt.Errorf("resolve recipients: %w", err)
 	}
 	if len(to) == 0 {
-		return nil
+		return false, nil
 	}
 	sender, ok := a.mailer(ctx).(noticeSender)
 	if !ok {
-		return nil
+		return false, nil
 	}
-	if ok, _ := a.serverNoticeGate().peek(f.Name); !ok {
+	if ok, _ := a.serverNoticeGate().peek(server); !ok {
 		metrics.MailTotal.WithLabelValues("notice", "limited").Inc()
-		return errServerMailBudget
+		return false, errServerMailBudget
 	}
-	subject, body := renderServerNotice(f, events, a.panelURL())
-	delivered := false
 	var failed error
 	for _, addr := range to {
 		if ok, _ := a.takeMail(mailServerNotice); !ok {
@@ -157,13 +160,20 @@ func (a *API) sendServerNotice(ctx context.Context, f *ServerEventFeed, events [
 		delivered = true
 	}
 	if !delivered {
-		return failed
+		return false, failed
 	}
-	a.serverNoticeGate().take(f.Name)
+	a.serverNoticeGate().take(server)
 	if failed != nil {
-		log.Printf("api: lifecycle mail for %s missed a recipient: %v", f.Name, failed)
+		log.Printf("api: mail about %s missed a recipient: %v", server, failed)
 	}
-	return nil
+	return true, nil
+}
+
+func serverLabel(name, displayName string) string {
+	if displayName == "" || displayName == name {
+		return name
+	}
+	return displayName + " (" + name + ")"
 }
 
 // eventRank orders events by how much a subject line should lead with them.
@@ -197,17 +207,14 @@ func renderServerNotice(f *ServerEventFeed, events []ServerEvent, panel string) 
 		}
 	}
 	zhHead, enHead := eventHeadline(lead)
-	label := f.Name
-	if f.DisplayName != "" && f.DisplayName != f.Name {
-		label = f.DisplayName + " (" + f.Name + ")"
-	}
+	label := serverLabel(f.Name, f.DisplayName)
 	subject = "Felis 服务器 " + label + " " + zhHead + " · Server " + label + " " + enHead
 
 	var zh, en strings.Builder
 	fmt.Fprintf(&zh, "服务器 %s：\n", label)
 	fmt.Fprintf(&en, "Server %s:\n", label)
 	for _, ev := range events {
-		when := ev.At.UTC().Format("2006-01-02 15:04 MST")
+		when := ev.At.UTC().Format(noticeTime)
 		zhLine, enLine := eventLine(ev)
 		fmt.Fprintf(&zh, "· %s %s\n", when, zhLine)
 		fmt.Fprintf(&en, "· %s %s\n", when, enLine)
@@ -216,8 +223,8 @@ func renderServerNotice(f *ServerEventFeed, events []ServerEvent, panel string) 
 		fmt.Fprintf(&zh, "在控制台查看：%s/servers/%s\n", panel, f.Name)
 		fmt.Fprintf(&en, "Open it in the console: %s/servers/%s\n", panel, f.Name)
 	}
-	zh.WriteString("通知设置位于服务器页面的「设置」标签页。\n")
-	en.WriteString("Notification settings are in the Settings tab of the server's page.\n")
+	zh.WriteString(noticeSettingsZh)
+	en.WriteString(noticeSettingsEn)
 	return subject, zh.String() + "\n" + en.String()
 }
 

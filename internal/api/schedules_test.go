@@ -864,6 +864,10 @@ func (f *fakeSchedules) WarnScheduleRun(_ context.Context, id int64, due time.Ti
 	return true, nil
 }
 
+func (f *fakeSchedules) UnmailedFailures(context.Context) ([]Schedule, error) { return nil, nil }
+
+func (f *fakeSchedules) SettleFailures(context.Context, []int64, bool) error { return nil }
+
 func (f *fakeSchedules) DisableSchedule(_ context.Context, id int64, detail string) (bool, error) {
 	r, ok := f.rows[id]
 	if !ok || r.RunState != "" || !r.Enabled {

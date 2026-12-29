@@ -22,6 +22,10 @@ const scheduleFinal = `(run_once_at IS NOT NULL OR (max_runs > 0 AND run_count >
 // scheduleWaiting is true while a run waits and nothing it began is unfinished.
 const scheduleWaiting = `run_state IN ('queued', 'delaying', 'restart_notice')`
 
+// scheduleFailureDue asks for a mail when a streak of failed runs begins, at most once a day for a schedule that fails now and then.
+const scheduleFailureDue = `CASE WHEN failure_notice = '' AND (failure_mailed_at IS NULL OR failure_mailed_at < now() - interval '24 hours')
+	THEN 'due' ELSE failure_notice END`
+
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanSchedule(row rowScanner, extra ...any) (*Schedule, error) {
@@ -154,7 +158,7 @@ func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 		   every_minutes = $6, minute_of_day = $7, weekdays = $8, timezone = $9, run_once_at = $10,
 		   max_runs = $11, warn_minutes = $12, enabled = $13, next_run_at = $14, warned_for = NULL,
 		   run_count = CASE WHEN $13 AND NOT enabled THEN 0 ELSE run_count END,
-		   author_id = NULLIF($15, ''), updated_at = now(),
+		   author_id = NULLIF($15, ''), updated_at = now(), failure_notice = '', failure_mailed_at = NULL,
 		   run_state = CASE WHEN run_resume THEN 'returning' ELSE '' END, run_step = 0,
 		   run_step_at = CASE WHEN run_resume THEN now() END,
 		   last_result = CASE WHEN run_state = '' THEN last_result ELSE 'skipped' END,
@@ -210,7 +214,7 @@ func (p *PGRepo) RescheduleRun(ctx context.Context, id int64, from *time.Time, t
 func (p *PGRepo) RestoreMissedOnce(ctx context.Context, now time.Time) error {
 	_, err := p.db.ExecContext(ctx,
 		`UPDATE server_schedules SET enabled = true, next_run_at = run_once_at, warned_for = NULL,
-		   last_run_at = NULL, last_result = '', last_detail = '', updated_at = now()
+		   last_run_at = NULL, last_result = '', last_detail = '', failure_notice = '', updated_at = now()
 		 WHERE run_state = '' AND NOT enabled AND last_result = 'missed'
 		   AND run_once_at > $1 AND updated_at > run_once_at`, now)
 	return err
@@ -321,6 +325,7 @@ func (p *PGRepo) AdvanceScheduleRun(ctx context.Context, id int64, from, to RunP
 
 const finishScheduleRun = `UPDATE server_schedules SET run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
 	   last_result = $4, last_detail = $5,
+	   failure_notice = CASE $4::text WHEN 'ok' THEN '' WHEN 'failed' THEN ` + scheduleFailureDue + ` ELSE failure_notice END,
 	   updated_at = CASE WHEN enabled AND ` + scheduleFinal + ` THEN now() ELSE updated_at END,
 	   enabled = enabled AND NOT ` + scheduleFinal + `,
 	   next_run_at = CASE WHEN ` + scheduleFinal + ` THEN NULL
@@ -361,7 +366,7 @@ func (p *PGRepo) CallOffRestarts(ctx context.Context, server, detail string) err
 func (p *PGRepo) MissScheduleRun(ctx context.Context, id int64, due time.Time, next *time.Time, detail string) (bool, error) {
 	return p.execApplied(ctx,
 		`UPDATE server_schedules SET next_run_at = $3, enabled = $3::timestamptz IS NOT NULL, warned_for = NULL,
-		   last_run_at = $2, last_result = 'missed', last_detail = $4,
+		   last_run_at = $2, last_result = 'missed', last_detail = $4, failure_notice = `+scheduleFailureDue+`,
 		   updated_at = CASE WHEN $3::timestamptz IS NULL THEN now() ELSE updated_at END
 		 WHERE id = $1 AND run_state = '' AND enabled AND next_run_at = $2`, id, due, next, detail)
 }
@@ -378,6 +383,20 @@ func (p *PGRepo) DisableSchedule(ctx context.Context, id int64, detail string) (
 		`UPDATE server_schedules SET enabled = false, next_run_at = NULL, warned_for = NULL,
 		   last_result = 'skipped', last_detail = $2, updated_at = now()
 		 WHERE id = $1 AND run_state = '' AND enabled`, id, detail)
+}
+
+func (p *PGRepo) UnmailedFailures(ctx context.Context) ([]Schedule, error) {
+	return querySchedules(ctx, p.db,
+		`s.failure_notice = 'due' AND s.run_state = '' AND EXISTS (SELECT 1 FROM servers v
+		   WHERE v.name = s.server_name AND v.deleted_at IS NULL AND v.owner_id IS NOT DISTINCT FROM s.owner_id) ORDER BY s.id`)
+}
+
+func (p *PGRepo) SettleFailures(ctx context.Context, ids []int64, mailed bool) error {
+	_, err := p.db.ExecContext(ctx,
+		`UPDATE server_schedules SET failure_notice = CASE WHEN $2 THEN 'sent' ELSE '' END,
+		   failure_mailed_at = CASE WHEN $2 THEN now() ELSE failure_mailed_at END
+		 WHERE id = ANY($1::bigint[]) AND failure_notice = 'due'`, ids, mailed)
+	return err
 }
 
 // switchOffSchedules ends their runs too; one that took its server down stays in returning until the server is started again.

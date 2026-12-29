@@ -154,6 +154,11 @@ type ServerSchedules interface {
 	WarnScheduleRun(ctx context.Context, id int64, due time.Time) (bool, error)
 	// DisableSchedule applies only when enabled and idle, recording the reason.
 	DisableSchedule(ctx context.Context, id int64, detail string) (bool, error)
+
+	// UnmailedFailures lists the idle schedules, saved under the present owner of their server, whose failed or missed runs await a mail.
+	UnmailedFailures(ctx context.Context) ([]Schedule, error)
+	// SettleFailures ends that wait: after a mail until a later run succeeds, without one until the next run fails.
+	SettleFailures(ctx context.Context, ids []int64, mailed bool) error
 }
 
 // scheduleInput defaults Enabled to true.
