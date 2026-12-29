@@ -44,7 +44,7 @@ final class NeoForgeGreeting extends ChannelInboundHandlerAdapter {
         this.keyed = player.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_5);
     }
 
-    /** Call once the server has admitted the player; its connection is the one of the context. */
+    /** Call once Velocity has handled the server's admission of the player; its connection is the one of the context. */
     static void prepare(ChannelHandlerContext server, ConnectedPlayer player) {
         // A client with an address mark negotiates during its login instead.
         if (player.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_3) && BackendLogins.forgeMark(player).isEmpty()) {

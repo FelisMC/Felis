@@ -58,6 +58,7 @@ public final class BackendLoginsTest {
     private static final IdentifiedKey PLAYER_KEY = Fakes.fake(IdentifiedKey.class, (m, a) -> Fakes.UNANSWERED);
     private static final byte[] SECRET = "test-secret".getBytes(StandardCharsets.UTF_8);
     private static final UUID STEVE = UUID.fromString("8667ba71-b85a-4004-af54-457a9734eed7");
+    private static final UUID OTHER_SERVICE = UUID.nameUUIDFromBytes("skin-site:steve".getBytes(StandardCharsets.UTF_8));
     private static final String FORGE = "fml:loginwrapper";
     private static final String SPACE = "login";
     private static final ServerView VANILLA = server("none");
@@ -112,9 +113,8 @@ public final class BackendLoginsTest {
             assertEq(version + ": the chat session passes", true, paper.passes(chatSession()));
         }
 
-        UUID namespaced = UUID.nameUUIDFromBytes("skin-site:steve".getBytes(StandardCharsets.UTF_8));
         for (ServerView view : List.of(VANILLA, PAPER)) {
-            Login thirdParty = new Login(view, new Client(ProtocolVersion.MINECRAFT_1_20, "mc.test", namespaced));
+            Login thirdParty = new Login(view, new Client(ProtocolVersion.MINECRAFT_1_20, "mc.test", OTHER_SERVICE));
             thirdParty.sentKey();
             thirdParty.ask(9, "velocity:player_info", (byte) 1);
             thirdParty.succeed();
@@ -337,6 +337,11 @@ public final class BackendLoginsTest {
                     recent.message());
         }
         assertEq("the server's packets arrive in order", List.of("brand", "features"), second.received.subList(1, 3));
+
+        Client thirdParty = new Client(ProtocolVersion.MINECRAFT_1_21, "mc.test", OTHER_SERVICE);
+        thirdParty.brand("neoforge");
+        space(thirdParty);
+        assertEq("an account of another service: asked nothing by the login alone", null, thirdParty.channel.readOutbound());
     }
 
     private static void ungreeted() throws Exception {

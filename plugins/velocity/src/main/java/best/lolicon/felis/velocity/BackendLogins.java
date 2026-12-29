@@ -154,10 +154,10 @@ final class BackendLogins extends ChannelDuplexHandler {
         }
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
         CommandTrees.watch(ctx.pipeline(), connection.getProtocolVersion());
+        ctx.fireChannelRead(msg);
         if (spaces.contains(backend.getServerInfo().getName())) {
             NeoForgeGreeting.prepare(ctx, backend.getPlayer());
         }
-        ctx.fireChannelRead(msg);
     }
 
     private static Identity identityOn(ServerView server) {
