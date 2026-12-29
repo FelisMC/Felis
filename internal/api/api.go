@@ -159,6 +159,7 @@ type API struct {
 	liveConfirmMu sync.Mutex
 	ticks         scheduleTicks
 	failingChains sync.Map // snapshot Job → when its restore first failed to start
+	panelUses     sync.Map // server → when its use in the panel was last noted
 
 	auditMu      sync.Mutex
 	auditKept    []AuditEntry // entries the database has not taken yet, oldest first
@@ -720,6 +721,9 @@ func (a *API) buildFace(face apiFace, routes []apiRoute, guard func(http.Handler
 			continue
 		}
 		h := rt.h
+		if isPanelUse(rt) {
+			h = a.notesPanelUse(h)
+		}
 		if (face == faceInternal) != (len(rt.Callers) > 0) {
 			panic(fmt.Sprintf("%s route %s %s: internal routes list their callers, external ones none", face, rt.Method, rt.Pattern))
 		}

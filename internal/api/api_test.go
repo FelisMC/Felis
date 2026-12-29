@@ -2818,6 +2818,8 @@ func (c *fakeCluster) MarkEventsMailed(_ context.Context, name string, seq int64
 	return nil
 }
 
+func (c *fakeCluster) NotePanelUse(context.Context, string, time.Time) error { return nil }
+
 func (c *fakeCluster) WorldVolumeExists(_ context.Context, n string) (bool, error) {
 	if c.orphanWorld[n] {
 		return true, nil

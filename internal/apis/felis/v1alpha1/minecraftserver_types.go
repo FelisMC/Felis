@@ -34,6 +34,8 @@ const (
 	AnnotationLiveBackup = GroupName + "/live-backup"
 	// AnnotationWorldLost carries WorldLostValue of the deletion request whose world may be deleted without an archive.
 	AnnotationWorldLost = GroupName + "/world-lost"
+	// AnnotationPanelUsed is the RFC 3339 time someone last worked on the server in the panel; the idle timer restarts from it.
+	AnnotationPanelUsed = GroupName + "/panel-used"
 )
 
 // WorldLostValue binds a confirmation to one deletion request, so it is void after a cancellation.

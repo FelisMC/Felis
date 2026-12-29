@@ -492,6 +492,10 @@ func (r *Reconciler) reconcileIdleTimer(ctx context.Context, server *v1alpha1.Mi
 		}
 		return ctrl.Result{}, false, nil
 	}
+	if used, err := time.Parse(time.RFC3339, server.Annotations[v1alpha1.AnnotationPanelUsed]); err == nil &&
+		used.After(server.Status.EmptySince.Time) && !used.After(r.now().Time) {
+		server.Status.EmptySince = &metav1.Time{Time: used}
+	}
 	if !idleDeadlineReached(server.Status.EmptySince, r.now().Time, server.Spec.Idle.EmptySecondsBeforeStop) {
 		return ctrl.Result{}, false, nil
 	}

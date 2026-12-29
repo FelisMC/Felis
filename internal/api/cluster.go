@@ -264,6 +264,8 @@ type Cluster interface {
 	ClearOwnerSettings(ctx context.Context, name, uid string) error
 	ServerEventFeeds(ctx context.Context) ([]ServerEventFeed, error)
 	MarkEventsMailed(ctx context.Context, name string, seq int64) error
+	// NotePanelUse restarts the idle timer of a running server at the given time.
+	NotePanelUse(ctx context.Context, name string, at time.Time) error
 }
 
 type ServerSoftware struct {

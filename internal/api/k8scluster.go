@@ -962,7 +962,22 @@ func (k *K8sCluster) ServerEventFeeds(ctx context.Context) ([]ServerEventFeed, e
 }
 
 func (k *K8sCluster) MarkEventsMailed(ctx context.Context, name string, seq int64) error {
-	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{AnnotationEventsMailed: strconv.FormatInt(seq, 10)}}})
+	return k.annotate(ctx, name, AnnotationEventsMailed, strconv.FormatInt(seq, 10))
+}
+
+func (k *K8sCluster) NotePanelUse(ctx context.Context, name string, at time.Time) error {
+	var ms v1alpha1.MinecraftServer
+	if err := k.getServer(ctx, name, &ms); err != nil {
+		return err
+	}
+	if ms.Status.Phase != v1alpha1.PhaseRunning || idleStopSeconds(&ms) == 0 {
+		return nil
+	}
+	return k.annotate(ctx, name, v1alpha1.AnnotationPanelUsed, at.UTC().Format(time.RFC3339))
+}
+
+func (k *K8sCluster) annotate(ctx context.Context, name, key, value string) error {
+	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}})
 	if err != nil {
 		return err
 	}

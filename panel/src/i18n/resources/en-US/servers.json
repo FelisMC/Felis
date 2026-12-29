@@ -416,7 +416,7 @@
   "edit_server_cpu_invalid": "The CPU limit must be greater than zero, expressed as cores with at most three decimals (for example, 1 or 1.5) or millicores (for example, 500m).",
   "owned_filter_mine": "me",
   "edit_server_idle": "Idle handling",
-  "edit_server_idle_hint": "When the online count remains zero for the configured duration, the server hibernates or stops as selected. Subsequent joins resume it according to the autostart policy.",
+  "edit_server_idle_hint": "When the online count remains zero for the configured duration, the server hibernates or stops as selected. Changing files or sending console commands in the panel restarts the timer. Subsequent joins resume it according to the autostart policy.",
   "edit_server_idle_unknown": "The online player count could not be read. Idle handling is paused until player count retrieval resumes.",
   "edit_server_idle_action": "Idle action",
   "edit_server_idle_action_hibernate_hint": "Freezes the process and writes its memory to swap. Resuming continues from the frozen state with redstone and entities unchanged. A hibernated server uses no CPU and little memory. When the node lacks swap space, the server stops instead.",
