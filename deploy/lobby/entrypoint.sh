@@ -61,6 +61,11 @@ fi
 if ! grep -q '^enforce-secure-profile=' "$PROPS"; then
   set_prop enforce-secure-profile false
 fi
+# Minecraft 26.3 turns the whitelist on by itself; one that already names players, or is turned on later, stays.
+if [ ! -e .felis-whitelist-default ]; then
+  grep -qs '"name"' whitelist.json || set_prop white-list false
+  : > .felis-whitelist-default
+fi
 
 # Regenerate RCON properties from Secrets each boot; absent passwords disable RCON without blocking server startup.
 if [ -n "${RCON_PASSWORD:-}" ]; then

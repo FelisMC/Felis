@@ -197,6 +197,10 @@ func proxiedProperties(content []byte) []byte {
 	if _, set := propertyValue(content, "enforce-secure-profile"); !set {
 		content = upsertProperty(content, "enforce-secure-profile", "false")
 	}
+	// Minecraft 26.3 and later turn the whitelist on when the key is missing.
+	if !whitelistKey.Match(content) {
+		content = upsertProperty(content, "white-list", "false")
+	}
 	return upsertProperty(content, "server-ip", "")
 }
 

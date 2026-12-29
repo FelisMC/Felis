@@ -300,10 +300,6 @@ func writeServerSettings(dataDir, worldSeed, rconPort, rconPassword string) erro
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	if !whitelistKey.Match(content) {
-		// Vanilla 26.3 and later turn the whitelist on when the key is missing.
-		content = upsertProperty(content, "white-list", "false")
-	}
 	// The game writes level-seed at its first start, so a later change or removal of the seed stays.
 	if _, set := propertyValue(content, "level-seed"); !set && worldSeed != "" {
 		content = upsertProperty(content, "level-seed", escapeProperty(worldSeed))
