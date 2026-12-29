@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # players IMAGE PART: what the panel does to players, judged by the screens of several real clients that play at the same time.
-# PART is lists, power, entry or rights, or: kinds TYPE VERSION [TYPE VERSION]...
+# PART is lists, power, entry, rights or tasks, or: kinds TYPE VERSION [TYPE VERSION]...
 image="$1" part="$2"
 h=host1
 loader=fabric
@@ -669,6 +669,116 @@ part_rights() {
   check "no link needed" policy
 }
 
+# plans USER TASK STEPS [WARN] [SECONDS] saves a task that is due once in so many seconds, or in twelve hours so that it runs only by hand.
+plans() {
+  local due=null
+  [ -z "${5:-}" ] || due="\"$(date -u -d "+$5 seconds" +%FT%TZ)\""
+  jq -nc --arg label "$2" --argjson steps "$3" --argjson warn "${4:-0}" --argjson due "$due" --argjson minute $((($(date -u +%s) / 60 + 720) % 1440)) \
+    '{label: $label, steps: $steps, warn_minutes: $warn, weekdays: 127, timezone: "UTC", enabled: true}
+      + if $due then {run_once_at: $due} else {minute_of_day: $minute} end' > "$OUT/plan-$2.json"
+  felis api "$1" POST "$a/schedules" "$(cat "$OUT/plan-$2.json")" | tee /dev/stderr | head -1 > "$OUT/task-$2.json"
+  jq -e .id "$OUT/task-$2.json"
+}
+task_url() { echo "$a/schedules/$(jq .id "$OUT/task-$1.json")"; }
+runs_now() { felis api "$1" POST "$(task_url "$2")/run"; }
+switches_off() { felis api "$1" PUT "$(task_url "$2")" "$(jq -c '.enabled = false' "$OUT/plan-$2.json")"; }
+deletes() { felis api "$1" DELETE "$(task_url "$2")"; }
+
+# ended TASK RESULT [SECONDS] waits until the task's last run ended this way.
+ended() {
+  local now end=$((SECONDS + ${3:-300}))
+  while ((SECONDS < end)); do
+    now="$(answer olga "$a/schedules" | jq -c --arg l "$1" '.schedules[] | select(.label == $l) | {run_state, last_result, last_detail, enabled}')"
+    [ "$(jq -r '.run_state + .last_result' <<< "$now")" != "$2" ] || { echo "$now"; return 0; }
+    sleep 3
+  done
+  echo "$now"
+  return 1
+}
+
+part_tasks() {
+  local restart='[{"type":"restart"}]' stop='[{"type":"stop"}]'
+  world paper 1.21.11 || return
+  must "the three enter" each "anna boris cleo" enters || return
+  check "otto, an operator, may not plan tasks" forbidden otto POST "$a/schedules" "{\"steps\":$stop,\"minute_of_day\":0,\"weekdays\":127,\"timezone\":\"UTC\"}"
+
+  say "a restart at its time"
+  mark_all
+  check "mira plans an announcement and a restart" plans mira break '[{"type":"command","command":"say time for a break"},{"type":"delay","seconds":5},{"type":"restart"}]' 1 130
+  check "the three are told a minute before" each "anna boris cleo" hears 'restarts in 1 min' 100
+  check "they hear the announcement" each "anna boris cleo" hears 'time for a break' 90
+  check "they are warned once more" each "anna boris cleo" hears "$restarting" 60
+  check "they are told that they will be moved back" each "anna boris cleo" hears "$moved_later" 90
+  check "all of them are back by themselves" all_back 300
+  check "the task is done" ended break ok
+
+  say "a task that is switched off or deleted after its warning"
+  mark_all
+  check "mira plans a stop" plans mira curfew "$stop" 1 130
+  check "the three are told a minute before" each "anna boris cleo" hears 'stops in 1 min' 100
+  check "mira switches it off" switches_off mira curfew
+  check "the three are told" each "anna boris cleo" hears 'stop was called off' 20
+  check "they play on past its time" each "anna boris cleo" stays alpha 90
+  mark_all
+  check "mira plans a restart" plans mira noon "$restart" 1 130
+  check "the three are told a minute before" each "anna boris cleo" hears 'restarts in 1 min' 100
+  check "mira deletes it" deletes mira noon
+  check "the three are told" each "anna boris cleo" hears 'restart was called off' 20
+  check "they play on past its time" each "anna boris cleo" stays alpha 90
+
+  say "a task that is called off in its last 30 seconds"
+  mark_all
+  check "mira plans a restart for later" plans mira nightly "$restart"
+  check "mira runs it now" runs_now mira nightly
+  check "the three are warned" each "anna boris cleo" hears "$restarting"
+  check "mira switches it off" switches_off mira nightly
+  check "the three are told" each "anna boris cleo" hears 'restart was called off' 20
+  check "they play on well past the 30 seconds" each "anna boris cleo" stays alpha 40
+  check "the run counts as skipped" ended nightly skipped
+  mark_all
+  check "mira plans a stop for later" plans mira evening "$stop"
+  check "mira runs it now" runs_now mira evening
+  check "the three are warned" each "anna boris cleo" hears "$stopping"
+  check "otto calls the stop off" felis api otto DELETE "$a/stop"
+  check "the three are told" each "anna boris cleo" hears 'stop was called off'
+  check "they play on well past the 30 seconds" each "anna boris cleo" stays alpha 40
+
+  say "a backup by a task while they play"
+  mark_all
+  check "mira plans a backup" plans mira copy '[{"type":"backup"}]' 1 130
+  check "the three are told a minute before" each "anna boris cleo" hears 'backup runs in 1 min' 100
+  check "nobody is thrown out by it" each "anna boris cleo" stays alpha 90
+  check "the task is done" ended copy ok 420
+
+  say "a stop and a start by tasks"
+  mark_all
+  check "mira runs the stop" runs_now mira evening
+  check "the three are warned" each "anna boris cleo" hears "$stopping"
+  check "the three learn that alpha has stopped" each "anna boris cleo" is_out 'alpha.*(has.stopped|disconnected.you)' 120
+  check "alpha is stopped" felis wait alpha Stopped 120
+  check "mira plans a start" plans mira morning '[{"type":"start"}]'
+  check "mira runs it now" runs_now mira morning
+  check "alpha runs" client running alpha 400
+  check "the task is done" ended morning ok
+  check "the three enter" each "anna boris cleo" enters
+
+  say "a backup for which a task stops the server"
+  mark_all
+  check "mira plans a stop, a backup and a start" plans mira weekly '[{"type":"stop"},{"type":"backup"},{"type":"start"}]'
+  check "mira runs it now" runs_now mira weekly
+  check "the three are warned" each "anna boris cleo" hears "$stopping" 60
+  check "the three are out and see why" each "anna boris cleo" is_out 'alpha.*(has.stopped|disconnected.you)' 120
+  check "the task is done" ended weekly ok 600
+  check "the three enter" each "anna boris cleo" enters
+
+  say "a force stop by a task"
+  mark_all
+  check "mira plans a force stop" plans mira axe '[{"type":"kill"}]'
+  check "mira runs it now" runs_now mira axe
+  check "the three are out at once and see why" each "anna boris cleo" is_out 'alpha.*(has.stopped|disconnected.you)' 60
+  check "alpha is stopped" felis wait alpha Stopped 120
+}
+
 # kind TYPE VERSION runs the panel's player operations once on this software with three players.
 kind() {
   local title="$1 $2"
@@ -721,7 +831,7 @@ part_kinds() {
 
 kinds=()
 case "$part" in
-  lists|power) ;;
+  lists|power|tasks) ;;
   entry|rights) memory=7680 ;;
   kinds)
     memory=6656
