@@ -17,13 +17,14 @@ import (
 	xproxy "golang.org/x/net/proxy"
 )
 
-// tunnelHosts are the hosts a server's installation looks things up on, besides those the cache downloads from.
+// tunnelHosts are the hosts a server's installation needs besides those the cache downloads from.
 var tunnelHosts = []string{
 	"fill.papermc.io",
 	"meta.fabricmc.net",
 	"meta.quiltmc.org",
 	"api.modrinth.com",
 	"files.minecraftforge.net",
+	"maven.creeperhost.net", // Forge's installers pick it from Forge's own list of mirrors.
 	"launchermeta.mojang.com",
 }
 
