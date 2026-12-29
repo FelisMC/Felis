@@ -67,6 +67,7 @@ public final class BackendLoginsTest {
         identities();
         refusals();
         forgeNegotiation();
+        forgeSettings();
         acknowledgedLogin();
         forgeMarks();
         neoForgeGreeting();
@@ -156,6 +157,35 @@ public final class BackendLoginsTest {
         declined.ask(1, FORGE, (byte) 10);
         assertEq("a client without Forge: Velocity declines the query", 1, declined.received.size());
         assertEq("and the player stays", List.of(), declined.reconnects);
+    }
+
+    private static void forgeSettings() throws Exception {
+        Client client = new Client(ProtocolVersion.MINECRAFT_1_16_4, "mc.test\0FML2\0");
+        HeldLogin.hold(client.channel, false);
+        client.channel.writeOutbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.SUCCESS, 1}));
+        Login first = new Login(PAPER, client);
+        first.sentKey();
+        first.ask(1, FORGE, settings("\n[server]\n\t#Range: 1 ~ 9\n\tlimit = 3\n\tnames = [\"b\", \"a\"]\n\n[world]\n\tlimit = 5\n"));
+        client.reply((byte) "fml:handshake".length(), (byte) 20);
+        first.answer(1);
+        client.channel.writeOutbound(Unpooled.wrappedBuffer(new byte[] {0x28}));
+
+        Login again = new Login(PAPER, client);
+        again.sentKey();
+        again.ask(5, FORGE, settings("\n[world]\n\tlimit = 5\n\n[server]\n\tnames = [\"b\", \"a\"]\n\t#Range: 1 ~ 9\n\tlimit = 3\n"));
+        assertEq("the same settings in another order: answered as before", (byte) 20, again.answer(5).readByte());
+        assertEq("the player stays", List.of(), again.reconnects);
+        again.ask(6, FORGE, settings("\n[server]\n\t#Range: 1 ~ 9\n\tlimit = 5\n\tnames = [\"b\", \"a\"]\n\n[world]\n\tlimit = 3\n"));
+        assertEq("other settings: the player reconnects", List.of("backend"), again.reconnects);
+        again.ask(7, FORGE, settings("\n[server\n"));
+        assertEq("unreadable settings count as other ones", 2, again.reconnects.size());
+    }
+
+    private static byte[] settings(String toml) {
+        ByteBuf message = text(text(Unpooled.buffer().writeByte(4), "forge-server.toml"), toml);
+        ByteBuf wrapped = text(Unpooled.buffer(), "fml:handshake");
+        ProtocolUtils.writeVarInt(wrapped, message.readableBytes());
+        return ByteBufUtil.getBytes(wrapped.writeBytes(message));
     }
 
     // NeoForge 1.20.2, whose client confirms the end of its login.
@@ -449,12 +479,12 @@ public final class BackendLoginsTest {
             return ((ServerLoginPacket) channel.readOutbound()).getPlayerKey();
         }
 
-        void ask(int id, String about, byte data) {
+        void ask(int id, String about, byte... data) {
             ByteBuf query = Unpooled.buffer();
             ProtocolUtils.writeVarInt(query, HeldLogin.QUERY);
             ProtocolUtils.writeVarInt(query, id);
             ProtocolUtils.writeString(query, about);
-            channel.writeInbound(query.writeByte(data));
+            channel.writeInbound(query.writeBytes(data));
         }
 
         ByteBuf answer(int id) {

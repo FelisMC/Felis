@@ -1,5 +1,11 @@
 package best.lolicon.felis.velocity;
 
+import com.electronwill.nightconfig.core.CommentedConfig;
+import com.electronwill.nightconfig.core.io.ParsingException;
+import com.electronwill.nightconfig.core.io.ParsingMode;
+import com.electronwill.nightconfig.toml.TomlFormat;
+import com.electronwill.nightconfig.toml.TomlParser;
+import com.electronwill.nightconfig.toml.TomlWriter;
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
@@ -7,6 +13,7 @@ import com.velocitypowered.proxy.network.Connections;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
@@ -18,11 +25,14 @@ import io.netty.util.ReferenceCountUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -42,6 +52,9 @@ final class HeldLogin {
     private static final int MEMORY_BYTES = 4 << 20;
     private static final int ENTRY_BYTES = 128;
     private static final byte[] NO_ANSWER = new byte[0]; // some of Forge's queries expect none
+    // Both channel names come with their length in front.
+    private static final byte[] FORGE_HANDSHAKE = "\20fml:loginwrapper\15fml:handshake".getBytes(StandardCharsets.US_ASCII);
+    private static final int FORGE_SETTINGS = 4;
     private static final Set<UUID> WANTED = ConcurrentHashMap.newKeySet();
 
     // Everything runs on the client's event loop, which Velocity uses for its server connections too.
@@ -143,10 +156,31 @@ final class HeldLogin {
 
     private static ByteBuffer digest(byte[] query) {
         try {
-            return ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(query));
+            return ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(sorted(query)));
         } catch (NoSuchAlgorithmException e) {
             throw new AssertionError(e);
         }
+    }
+
+    /** The query with a server's settings in alphabetical order, because Forge writes them in another one after the first start. */
+    private static byte[] sorted(byte[] query) {
+        if (Arrays.mismatch(query, FORGE_HANDSHAKE) != FORGE_HANDSHAKE.length) {
+            return query;
+        }
+        ByteBuf in = Unpooled.wrappedBuffer(query).skipBytes(FORGE_HANDSHAKE.length);
+        ProtocolUtils.readVarInt(in);
+        if (in.readByte() != FORGE_SETTINGS) {
+            return query;
+        }
+        String file = ProtocolUtils.readString(in);
+        ProtocolUtils.readVarInt(in);
+        CommentedConfig settings = TomlFormat.newConfig(TreeMap::new);
+        try {
+            new TomlParser().parse(in.toString(StandardCharsets.UTF_8), settings, ParsingMode.REPLACE);
+        } catch (ParsingException e) {
+            return query;
+        }
+        return (file + '\n' + new TomlWriter().writeToString(settings)).getBytes(StandardCharsets.UTF_8);
     }
 
     private record Question(ByteBuffer key, Consumer<byte[]> reply) {
