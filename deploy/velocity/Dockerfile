@@ -47,9 +47,10 @@ RUN set -eu; \
     unzip -q -j /opt/velocity/velocity.jar 'com/velocitypowered/proxy/l10n/*.properties' -d "$lang"; \
     refused="velocity.error.online-mode-only"; \
     grep -q "^$refused=" "$lang/messages.properties"; \
-    zh="平台没有认可这个账号。正版账号：请重新登录启动器后再试。LittleSkin 等皮肤站账号：请服主在面板的「平台 → 认证源」中添加该站。"; \
+    zh="平台没有认可这个账号。正版账号：请重新登录启动器后再试。LittleSkin 等皮肤站账号：请服主在面板的「平台 → 认证源」中添加该站。仍无法进入：请联系服主，该账号可能在全局黑名单中。"; \
     en="This platform did not accept your account. Microsoft account: sign in to your launcher again, then retry."; \
     en="$en Skin-site account such as LittleSkin: ask the owner to add the site under Platform → Authentication sources in the panel."; \
+    en="$en Still refused: contact the owner, because the account may be on the global blacklist."; \
     sed -i "s|^$refused=.*|$refused=$zh\\\\n$en|" "$lang/messages.properties"; \
     apt-get purge -y curl unzip && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*; \
     mkdir -p /velocity && chown 1000:1000 /velocity
