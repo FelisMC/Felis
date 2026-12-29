@@ -91,11 +91,14 @@ def sign_in(player):
 
 def once(*args):
     command, options = headlessmc(*args, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=900)
-    done = subprocess.run(command, **options)
-    print("$", *args, "->", done.returncode)
-    print((done.stdout + done.stderr)[-3000:])
-    if done.returncode:
-        sys.exit(1)
+    for _ in range(3):  # single files of a download come back empty at times
+        done = subprocess.run(command, **options)
+        print("$", *args, "->", done.returncode)
+        print((done.stdout + done.stderr)[-3000:])
+        if not done.returncode:
+            return
+        time.sleep(10)
+    sys.exit(1)
 
 
 def install(loader, version, player, mod_dir):
@@ -288,8 +291,30 @@ def join(loader, version, host):
                 return
             log("the client is refused for logging in too fast and connects again")
         return
+    if re.match(r"1\.1[45](\.|$)", version):  # started with an address, they enter before their textures are loaded and crash
+        return picks(loader, version, host)
     spawn(loader, version, "--server", f"{host}:25565")
     print("started with the address")
+
+
+def picks(loader, version, host):
+    """Goes through Multiplayer and Direct Connect with the mouse."""
+    leave()
+    with open(f"{GAME}/options.txt", "a") as f:
+        f.write(f"lastServer:{host}\n")
+    since = os.path.getsize(OUTPUT) if os.path.exists(OUTPUT) else 0
+    spawn(loader, version)
+    end = time.time() + 180
+    while "textures-atlas" not in (text := shown(since)) and "block-atlas" not in text and "blocks.png-atlas" not in text:
+        if time.time() > end:
+            sys.exit(f"the client does not finish loading\n{tail()}")
+        time.sleep(2)
+    time.sleep(10)
+    for step, y in (("menu", 284), ("servers", 396), ("address", 356)):
+        picture(f"{version}-{step}")
+        on_screen("xdotool", "mousemove", "427", str(y), "sleep", "1", "click", "1")
+        time.sleep(3)
+    print("connects from the menu")
 
 
 def seen():

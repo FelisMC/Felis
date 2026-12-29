@@ -529,6 +529,8 @@ part_entry() {
   say "the lobby"
   check "the Owner turns the lobby on" policy useLobby=true acceptLobbyEula=true mode=lobby
   must "the lobby runs" felis wait lobby Running 600 || return
+  check "boris, who came in before, plays on" stays boris
+  check "boris comes in again at alpha's own address" enters boris
   check "anna and cleo land in the lobby" both "enters anna lobby nothing" "sleep 1; enters cleo lobby nothing"
   game cleo command menu
   check "cleo's menu lists alpha" is_out cleo alpha 20
@@ -563,7 +565,7 @@ part_entry() {
   mark_all
   check "the Owner turns the lobby off" policy useLobby=false mode=domain
   check "the three in the lobby are warned" each "anna boris cleo" hears '30 seconds' 40
-  check "then they are out" each "anna boris cleo" is_out '[Dd]isconnect|lobby|closed' 90
+  check "then they are out" each "anna boris cleo" is_out '[Dd]isconnect|[Ll]obby.*stopped|closed' 90
 }
 
 # kind TYPE VERSION runs the panel's player operations once on this software with three players.

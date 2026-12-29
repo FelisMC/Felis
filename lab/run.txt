@@ -1,3 +1,4 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: approved-features
-approved debian13
+players debian13 entry
+software debian13 lobby 1.14.4 1.20.4 1.15.2 1.13.2
