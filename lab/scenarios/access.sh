@@ -17,15 +17,21 @@ check "first run" first_run install-1
 check "a server" felis mksrv alpha
 never_idle alpha
 check "running" awake alpha
+check "a second server" felis mksrv beta
+
+default_server_is() { felis api main GET /api/v1/settings/entry-policy | head -1 | jq -r .defaultServer | tee -a /dev/stderr | grep -x "$1"; }
 
 say "a domain through the command line"
 check "a dry run names what would change" on "$h" 'sudo felis domain set play.test | grep "Nothing was changed"'
+check "it says that players at the address of the host would be refused" on "$h" 'sudo felis domain set play.test | grep -e "-default-server <name>"'
+check "a default server that does not exist is refused" refused on "$h" 'sudo felis domain set -yes -default-server nobody play.test'
 check "the panel still answers by address after the dry run" felis api main GET /api/v1/users
 check "an address instead of a domain is refused" refused on "$h" 'sudo felis domain set -yes "http://play.test/"'
 check "localhost is refused" refused on "$h" 'sudo felis domain set -yes localhost'
-on "$h" 'sudo felis domain set -yes play.test'
+on "$h" 'sudo felis domain set -yes -default-server beta play.test'
 at https://op.console.play.test:30443
 check "panel at the new address" api_back "$h"
+check "the server named with the domain is the default one" default_server_is beta
 check "every surface uses the new domain" within 300 domain_ok play.test
 check "admin work at the admin address" felis api main GET /api/v1/users
 at https://console.play.test:30443
@@ -135,10 +141,19 @@ check "every surface uses the first domain again" within 300 domain_ok play.test
 check "the old passkey works again" bash "$HERE/browser.sh" passkey-again https://op.console.play.test
 
 say "direct access with an own certificate"
-check "sign in before the switch" signed_in 120
-check "switch back to direct access" node_task '{"action":"connection-configure","params":{"mode":"local","panelHost":"","adminHost":""},"confirmMaintenance":true}'
+if [ "$front" = nginx ]; then
+  check "the reverse proxy is gone" on "$h" 'sudo systemctl disable --now nginx'
+  check "the panel cannot be opened" refused panel_up 10
+  check "the command says what it would do" on "$h" 'sudo felis access local | tee -a /dev/stderr | grep "Nothing was changed"'
+  on "$h" 'sudo felis access local -yes' | tee "$OUT/access-local.txt"
+  check "it names the address to open" grep -F https://op.console.play.test:30443 "$OUT/access-local.txt"
+else
+  check "sign in before the switch" signed_in 120
+  check "switch back to direct access" node_task '{"action":"connection-configure","params":{"mode":"local","panelHost":"","adminHost":""},"confirmMaintenance":true}'
+fi
 at https://op.console.play.test:30443
 check "panel after the switch" api_back "$h"
+check "the command finds direct access in use" within 120 on "$h" 'sudo felis access local | grep "already uses direct access"'
 root "$h" 'openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=lab own certificate" -addext "subjectAltName=DNS:console.play.test,DNS:op.console.play.test" -keyout /root/panel.key -out /root/panel.crt 2>/dev/null'
 check "install the certificate by the docs" on "$h" 'sudo sh -c "cd /root && k3s kubectl -n felis create secret tls felis-api-tls --cert=panel.crt --key=panel.key --dry-run=client -o yaml | k3s kubectl apply -f - && k3s kubectl -n felis rollout restart deployment/felis-api && k3s kubectl -n felis rollout status deployment/felis-api --timeout=5m"'
 check "panel" panel_up 300

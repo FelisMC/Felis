@@ -82,16 +82,49 @@ listing() {
       body="{\"action\":\"$3\",\"uuid\":\"$id\"}"
       ;;
   esac
+  [ "$2" = ban ] || { patiently felis api "$1" POST "$a/access/$2" "$body"; return; }
   felis api "$1" POST "$a/access/$2" "$body"
+}
+
+# patiently COMMAND... repeats what is refused while a backup copies the world.
+patiently() {
+  local out end=$((SECONDS + 120))
+  until out="$("$@")"; do
+    [[ "$out" == *maintenance_in_progress* ]] && ((SECONDS < end)) || { echo "$out"; return 1; }
+    sleep 3
+  done
+  echo "$out"
 }
 
 on_list() { uuid_of olga "$1" "$2"; }
 kicks() { felis api "$1" POST "$a/access/kick" "{\"player\":\"$2\"}"; }
 kicks_nobody() { kicks "$1" "$2" | head -1 | jq -e '.changed == false'; }
-whitelist() { felis api "$1" PUT "$a/access/whitelist" "{\"enabled\":$2}"; }
+whitelist() { patiently felis api "$1" PUT "$a/access/whitelist" "{\"enabled\":$2}"; }
 whitelist_is_off_and_empty() { answer olga "$a/access/whitelist" | jq -e '.enabled == false and (.players | length) == 0'; }
 types() { felis api "$1" POST "$a/command" "$(jq -nc --arg c "$2" '{command: $c}')"; }
 forbidden() { felis refusal "$1" "$2" "$3" "${4:-}" 403 "${5:-forbidden|not allowed|permission}"; }
+
+# fill_world adds so many files that a backup needs a while to copy them.
+fill_world() {
+  root "$h" "cd /var/lib/rancher/k3s/storage/*_minecraft_world-$srv-0 && mkdir lab-filler && head -c 240000000 /dev/urandom | split -a 4 -b 4000 - lab-filler/f- && chown -R --reference=. lab-filler && ls lab-filler | wc -l"
+}
+
+# copying: a backup copies the world right now, which is the only time when saving it is refused.
+copying() { felis refusal olga POST "$a/command" '{"command":"save-all"}' 409 maintenance_in_progress; }
+
+# amid_copy COMMAND... runs the command while a backup copies the world, and wants the copy to outlast it.
+amid_copy() {
+  local end=$((SECONDS + 150))
+  patiently felis api main POST "$a/backup" || return
+  until copying > /dev/null; do
+    ((SECONDS < end)) || { echo "no backup copied the world"; return 1; }
+  done
+  "$@" && copying
+}
+
+moderates() {
+  kicks otto LabAnna && listing otto ban ban LabCleo && on_list ban LabCleo && types otto 'say the world is being copied'
+}
 
 # online PLAYER... wants the panel to list exactly these players on the server.
 online() {
@@ -233,6 +266,19 @@ part_lists() {
   check "cleo is refused" is_refused cleo banned
   check "olga pardons cleo" listing olga ban pardon LabCleo
   check "cleo may come back" enters cleo
+
+  say "while a backup copies the world"
+  check "the world gets many files" fill_world
+  mark_all
+  check "otto kicks anna, bans cleo and speaks through the console" amid_copy moderates
+  check "anna is out" is_out anna '[Kk]icked'
+  check "cleo is out" is_out cleo 'alpha.*disconnected.you.*banned'
+  check "boris hears otto" hears boris 'the world is being copied'
+  check "boris plays on" stays boris
+  check "cleo is refused" is_refused cleo banned
+  check "otto pardons cleo" listing otto ban pardon LabCleo
+  check "both come back" each "anna cleo" enters
+  root "$h" "rm -r /var/lib/rancher/k3s/storage/*_minecraft_world-$srv-0/lab-filler"
 
   say "whitelist"
   check "otto lists boris while the whitelist is off" listing otto whitelist add LabBoris
