@@ -135,7 +135,7 @@ type fakeReplicaBackuper struct {
 	owners []string
 }
 
-func (b *fakeReplicaBackuper) BackupReplica(_ context.Context, _, owner string) error {
+func (b *fakeReplicaBackuper) BackupInBackground(_ context.Context, _, owner, _ string) error {
 	b.owners = append(b.owners, owner)
 	return nil
 }

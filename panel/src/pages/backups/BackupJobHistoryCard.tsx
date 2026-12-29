@@ -25,10 +25,11 @@ const JOB_KIND_KEY: Record<string, string> = {
 
 function backupJobLabel(
   t: (key: string) => string,
-  j: { kind: string; then_restore?: string | boolean; scheduled?: boolean },
+  j: { kind: string; then_restore?: string | boolean; scheduled?: boolean; task?: boolean },
 ): string {
   if (j.kind === "backup") {
     if (j.then_restore) return t("job_pre_restore");
+    if (j.task) return t("job_task");
     return t(j.scheduled ? "job_scheduled" : "job_backup");
   }
   const key = JOB_KIND_KEY[j.kind];

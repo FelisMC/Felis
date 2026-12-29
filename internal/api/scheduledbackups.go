@@ -12,10 +12,9 @@ import (
 	"felis.lolicon.best/internal/maintenance"
 )
 
-// Scheduled backups use separate retention and keep limits so they cannot replace the owner's manual backups.
-
-type ScheduledBackuper interface {
-	BackupScheduled(ctx context.Context, serverName, formerOwner string) error
+// BackgroundBackuper copies the world of a server that is stopped or frozen.
+type BackgroundBackuper interface {
+	BackupInBackground(ctx context.Context, serverName, formerOwner, reason string) error
 }
 
 type ScheduledCandidate struct {
@@ -39,7 +38,7 @@ const (
 	scheduledBackupAction = "backup.scheduled"
 )
 
-// BackupScheduler starts at most one backup per tick and waits for running scheduled and replica backups.
+// BackupScheduler starts at most one backup per tick and waits for the background backups that run.
 type BackupScheduler struct {
 	API   *API
 	Store ScheduleStore
@@ -75,7 +74,7 @@ func (s *BackupScheduler) storeIsFull(ctx context.Context) (bool, error) {
 	return full, nil
 }
 
-func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper, c ScheduledCandidate, now time.Time) (bool, error) {
+func (s *BackupScheduler) tryCandidate(ctx context.Context, b BackgroundBackuper, c ScheduledCandidate, now time.Time) (bool, error) {
 	exists, err := s.API.Cluster.WorldVolumeExists(ctx, c.Name)
 	if err != nil {
 		return false, fmt.Errorf("look up the world volume of %s: %w", c.Name, err)
@@ -99,7 +98,7 @@ func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper,
 	}
 	owner, err := s.API.lockedWorldOwner(ctx, c.Name)
 	if err == nil {
-		err = b.BackupScheduled(ctx, c.Name, owner)
+		err = b.BackupInBackground(ctx, c.Name, owner, backupjob.ReasonScheduled)
 	}
 	// The Job holds the volume after creation; the annotation protects only the admission gap.
 	s.API.releaseMaintenance(ctx, c.Name, lock)
@@ -116,7 +115,7 @@ func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper,
 }
 
 func (s *BackupScheduler) Tick(ctx context.Context) error {
-	b, ok := s.API.Backuper.(ScheduledBackuper)
+	b, ok := s.API.Backuper.(BackgroundBackuper)
 	every, keep := s.Every, 0
 	if s.API.ArchivePolicy != nil {
 		policy := s.API.ArchivePolicy.Reaper(ctx)

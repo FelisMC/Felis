@@ -626,8 +626,10 @@ export interface ServerJob {
   then_restore?: string;
   then_restore_reason?: string;
   restore_backup_id?: string;
-  /** The restore point felis-api takes daily once a world played since its last one stops. */
+  /** The daily backup of a played world, or the backup step of a scheduled task. */
   scheduled?: boolean;
+  /** Only the backup step of a scheduled task. */
+  task?: boolean;
 }
 
 // Export tickets are single-use and bound to the requesting viewer.
@@ -1425,6 +1427,8 @@ export interface ArchivePolicy {
   /** 0 turns the scheduled restore points off. */
   scheduledEveryHours: number;
   scheduledKeep: number;
+  /** Counts the backups made by scheduled tasks. */
+  taskKeep: number;
   scheduledRetentionDays: number;
   releasedRetentionDays: number;
   /** 0 for no cap. */

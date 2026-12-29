@@ -682,11 +682,6 @@ func (a *API) replicaDue(ctx context.Context, c distributed.ReplicaCandidate, ev
 	return !copied || ahead || newest.CreatedAt.Before(changed), err
 }
 
-// ReplicaBackuper copies the world of a server that is stopped or frozen.
-type ReplicaBackuper interface {
-	BackupReplica(ctx context.Context, serverName, formerOwner string) error
-}
-
 var errNoReplicaSource = errors.New("the world has no volume to copy")
 
 func (a *API) startReplicaLive(ctx context.Context, name string) error {
@@ -694,7 +689,7 @@ func (a *API) startReplicaLive(ctx context.Context, name string) error {
 }
 
 func (a *API) startReplicaAtRest(ctx context.Context, name string) error {
-	b, ok := a.Backuper.(ReplicaBackuper)
+	b, ok := a.Backuper.(BackgroundBackuper)
 	if !ok {
 		return errNoReplicaSource
 	}
@@ -714,5 +709,5 @@ func (a *API) startReplicaAtRest(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	return b.BackupReplica(ctx, name, owner)
+	return b.BackupInBackground(ctx, name, owner, backupjob.ReasonReplica)
 }

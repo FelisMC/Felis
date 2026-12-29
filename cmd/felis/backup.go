@@ -31,7 +31,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	server := fs.String("server", "", "server name whose world is being backed up")
 	formerOwner := fs.String("former-owner", "", "owner recorded on the backup row (empty for an unowned server)")
 	worldsRoot := fs.String("worlds-root", "/world", "mount path of the world PVC being archived")
-	reason := fs.String("reason", backupjob.ReasonManual, "world_backups reason: manual, pre_restore for the safety snapshot in front of a restore, migration for the copy taken when a server moves to another node, scheduled for felis-api's daily restore point, or replica for the frequent copy of a world on a worker")
+	reason := fs.String("reason", backupjob.ReasonManual, "world_backups reason: manual, pre_restore for the safety snapshot in front of a restore, migration for the copy taken when a server moves to another node, scheduled for felis-api's daily restore point, task for the backup step of a scheduled task, or replica for the frequent copy of a world on a worker")
 	protect := fs.String("protect", "", "backup id the prune must keep (the one a chained restore extracts)")
 	id := fs.String("id", "", "backup id to record (default: a random one)")
 	awaitConfirmed := fs.Bool("await-confirmation", false, "record the backup only once felis-api has confirmed that --id is an intact copy of a running server's world")
@@ -48,7 +48,8 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if _, _, ok := backupPolicy(*reason, reaper.DefaultConfig()); !ok {
-		fmt.Fprintf(stderr, "felis backup: unknown --reason %q (manual, %s, %s, %s or %s)\n", *reason, backupjob.ReasonPreRestore, backupjob.ReasonMigration, backupjob.ReasonScheduled, backupjob.ReasonReplica)
+		fmt.Fprintf(stderr, "felis backup: unknown --reason %q (manual, %s, %s, %s, %s or %s)\n", *reason,
+			backupjob.ReasonPreRestore, backupjob.ReasonMigration, backupjob.ReasonScheduled, backupjob.ReasonTask, backupjob.ReasonReplica)
 		return 2
 	}
 
@@ -243,6 +244,8 @@ func backupPolicy(reason string, rcfg reaper.Config) (keep int, retention time.D
 		return preRestoreKeep, rcfg.ManualRetention, true
 	case backupjob.ReasonScheduled:
 		return rcfg.ScheduledKeep, rcfg.ScheduledRetention, true
+	case backupjob.ReasonTask:
+		return rcfg.TaskKeep, rcfg.ScheduledRetention, true
 	case backupjob.ReasonReplica:
 		return replicaKeep, replicaRetention, true
 	default:

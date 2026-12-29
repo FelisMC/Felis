@@ -593,14 +593,15 @@ components:
       description: >-
         The backup and audit retention in force. source is panel when the Owner saved it
         here, host when felis.toml's [archive] and [audit] stand.
-      required: [manualKeep, manualRetentionDays, manualCooldownMinutes, scheduledEveryHours, scheduledKeep, scheduledRetentionDays, releasedRetentionDays, maxStoreGiB, auditRetentionDays, source, revision]
+      required: [manualKeep, manualRetentionDays, manualCooldownMinutes, scheduledEveryHours, scheduledKeep, taskKeep, scheduledRetentionDays, releasedRetentionDays, maxStoreGiB, auditRetentionDays, source, revision]
       properties:
         manualKeep: { type: integer, minimum: 1, maximum: 100 }
         manualRetentionDays: { type: integer, minimum: 1, maximum: 3650 }
         manualCooldownMinutes: { type: integer, minimum: 0, maximum: 1440 }
         scheduledEveryHours: { type: integer, minimum: 0, maximum: 720, description: "0 turns the scheduled restore points off." }
         scheduledKeep: { type: integer, minimum: 1, maximum: 100 }
-        scheduledRetentionDays: { type: integer, minimum: 1, maximum: 3650 }
+        taskKeep: { type: integer, minimum: 1, maximum: 100, description: Backups made by scheduled tasks kept per server. }
+        scheduledRetentionDays: { type: integer, minimum: 1, maximum: 3650, description: Covers the daily backups and those of scheduled tasks. }
         releasedRetentionDays: { type: integer, minimum: 1, maximum: 3650, description: How long the archive of a released world is kept. }
         maxStoreGiB: { type: integer, minimum: 0, description: "The backup store's soft cap; 0 for none." }
         auditRetentionDays: { type: integer, minimum: 0, maximum: 3650, description: "0 keeps every audit row; otherwise at least 30." }
@@ -1991,7 +1992,7 @@ components:
         size_bytes: { type: integer, format: int64 }
         reason:
           type: string
-          description: inactive_15d (idle reclaim), released (the world of a server its owner gave up or an admin deleted), manual (on demand), pre_restore (the safety snapshot in front of a restore), migration (the copy taken when the server moved to another node), replica (the frequent copy of a world on a worker) or scheduled (the daily restore point felis-api takes of a world played since its last one, once the server stops).
+          description: inactive_15d (idle reclaim), released (the world of a server its owner gave up or an admin deleted), manual (on demand), pre_restore (the safety snapshot in front of a restore), migration (the copy taken when the server moved to another node), replica (the frequent copy of a world on a worker), task (the backup step of a scheduled task) or scheduled (the daily restore point felis-api takes of a world played since its last one, once the server stops).
         status: { type: string }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -8222,13 +8223,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [manualKeep, manualRetentionDays, manualCooldownMinutes, scheduledEveryHours, scheduledKeep, scheduledRetentionDays, releasedRetentionDays, maxStoreGiB, auditRetentionDays, revision]
+              required: [manualKeep, manualRetentionDays, manualCooldownMinutes, scheduledEveryHours, scheduledKeep, taskKeep, scheduledRetentionDays, releasedRetentionDays, maxStoreGiB, auditRetentionDays, revision]
               properties:
                 manualKeep: { type: integer, minimum: 1, maximum: 100 }
                 manualRetentionDays: { type: integer, minimum: 1, maximum: 3650 }
                 manualCooldownMinutes: { type: integer, minimum: 0, maximum: 1440 }
                 scheduledEveryHours: { type: integer, minimum: 0, maximum: 720 }
                 scheduledKeep: { type: integer, minimum: 1, maximum: 100 }
+                taskKeep: { type: integer, minimum: 1, maximum: 100 }
                 scheduledRetentionDays: { type: integer, minimum: 1, maximum: 3650 }
                 releasedRetentionDays: { type: integer, minimum: 1, maximum: 3650 }
                 maxStoreGiB: { type: integer, minimum: 0, maximum: 1048576 }
@@ -9437,7 +9439,11 @@ paths:
                           type: boolean
                           description: >-
                             A backup felis-api took on its own: the daily restore
-                            point of a played world. Omitted when false.
+                            point of a played world, or the backup step of a
+                            scheduled task. Omitted when false.
+                        task:
+                          type: boolean
+                          description: The backup step of a scheduled task. Omitted when false.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

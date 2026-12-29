@@ -532,6 +532,7 @@ func configSummary(c *config.Config, path string) []byte {
 	line("archive.retention", c.Archive.Retention)
 	line("archive.scheduled_every", c.Archive.ScheduledEvery)
 	line("archive.scheduled_keep", c.Archive.ScheduledKeep)
+	line("archive.task_keep", c.Archive.TaskKeep)
 	line("offsite (configured)", c.Offsite.Enabled())
 	if c.Offsite.Enabled() {
 		line("offsite.endpoint", c.Offsite.Endpoint)

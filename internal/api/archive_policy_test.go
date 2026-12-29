@@ -38,6 +38,15 @@ func TestAnUnreadablePolicyRemovesNothing(t *testing.T) {
 	}
 }
 
+func TestAPolicySavedByAnEarlierReleaseStaysInForce(t *testing.T) {
+	a, repo := archiveAPI()
+	repo.settings[archivepolicy.Key] = []byte(`{"manualKeep":4,"manualRetentionDays":20,"manualCooldownMinutes":5,"scheduledEveryHours":12,
+		"scheduledKeep":30,"scheduledRetentionDays":60,"releasedRetentionDays":120,"maxStoreGiB":0,"auditRetentionDays":0}`)
+	if rc, err := a.ArchivePolicy.Limits(t.Context()); err != nil || rc.ScheduledKeep != 30 || rc.TaskKeep != 30 {
+		t.Fatalf("limits = %d daily and %d task backups (%v), want the saved 30 for each", rc.ScheduledKeep, rc.TaskKeep, err)
+	}
+}
+
 func TestResettingAnUnreadablePolicyRestoresTheHostLimits(t *testing.T) {
 	a, repo := archiveAPI()
 	repo.settings[archivepolicy.Key] = []byte(`{"manualKeep":-1}`)

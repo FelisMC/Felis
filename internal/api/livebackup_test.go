@@ -120,11 +120,7 @@ func (b *liveBackuper) BackupLive(_ context.Context, name, formerOwner, reason s
 	return "backup-" + name + "-live", nil
 }
 
-func (b *liveBackuper) BackupScheduled(ctx context.Context, name, formerOwner string) error {
-	return b.Backup(ctx, name, formerOwner)
-}
-
-func (b *liveBackuper) BackupReplica(ctx context.Context, name, formerOwner string) error {
+func (b *liveBackuper) BackupInBackground(ctx context.Context, name, formerOwner, _ string) error {
 	return b.Backup(ctx, name, formerOwner)
 }
 

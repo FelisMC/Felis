@@ -112,7 +112,7 @@
   "warn_option_other": "{{count}} minutes before",
   "warn_hint": "Before the run begins, posts a message in game chat, in Chinese and English, while the server is running. The wording follows the first step that stops, force stops, restarts or backs up the server.",
   "backup_note": "A backup step backs up a running server without stopping it when that is possible. Otherwise the server is stopped first, which disconnects online players, and started again after the backup. A stopped server stays stopped.",
-  "backup_keep_note": "Backups made by tasks share one limit with the daily automatic backup: 7 per server by default, after which the oldest is removed. More frequent backups cover a shorter time: by default, hourly backups reach back only about 7 hours.",
+  "backup_keep_note": "Backups made by tasks have a limit of their own: 7 per server by default, after which the oldest is removed. Daily automatic backups are not affected. More frequent backups cover a shorter time: by default, hourly backups reach back only about 7 hours.",
   "field_label": "Name (optional)",
   "label_placeholder": "Nightly restart",
   "field_enabled": "Enabled",

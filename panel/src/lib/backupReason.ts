@@ -6,6 +6,7 @@ const BACKUP_REASON_KEY: Record<string, string> = {
   manual: "reason_manual",
   pre_restore: "reason_pre_restore",
   scheduled: "reason_scheduled",
+  task: "reason_task",
   replica: "reason_replica",
   migration: "reason_migration",
 };

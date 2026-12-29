@@ -311,6 +311,7 @@ type ArchiveConfig struct {
 	ManualCooldown     string          `toml:"manual_cooldown"`
 	ScheduledEvery     string          `toml:"scheduled_every"`
 	ScheduledKeep      int             `toml:"scheduled_keep"`
+	TaskKeep           int             `toml:"task_keep"` // zero uses scheduled_keep
 	ScheduledRetention string          `toml:"scheduled_retention"`
 	S3                 ArchiveS3Config `toml:"s3"`
 }

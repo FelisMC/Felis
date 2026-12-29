@@ -2282,7 +2282,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
 
 // hostArchivePolicy returns the felis.toml default retention (reaper.DefaultConfig).
 function hostArchivePolicy(): ArchivePolicySettings {
-  return { manualKeep: 5, manualRetentionDays: 30, manualCooldownMinutes: 10, scheduledEveryHours: 24, scheduledKeep: 7, scheduledRetentionDays: 90, releasedRetentionDays: 90, maxStoreGiB: 0, auditRetentionDays: 365, source: "host", revision: "" };
+  return { manualKeep: 5, manualRetentionDays: 30, manualCooldownMinutes: 10, scheduledEveryHours: 24, scheduledKeep: 7, taskKeep: 7, scheduledRetentionDays: 90, releasedRetentionDays: 90, maxStoreGiB: 0, auditRetentionDays: 365, source: "host", revision: "" };
 }
 
 function mockHostOverview(state: MockState): HostOverview {

@@ -72,8 +72,10 @@ type Config struct {
 	ManualKeep      int
 	ManualCooldown  time.Duration
 	// ScheduledEvery=0 disables scheduled points; their keep and retention limits are separate from manual backups.
-	ScheduledEvery     time.Duration
-	ScheduledKeep      int
+	ScheduledEvery time.Duration
+	ScheduledKeep  int
+	// TaskKeep counts the backups made by scheduled tasks; ScheduledRetention covers them too.
+	TaskKeep           int
 	ScheduledRetention time.Duration
 	// RequireOffsite delays PVC deletion until the archive's offsite copy is recorded.
 	RequireOffsite bool
@@ -96,6 +98,7 @@ func DefaultConfig() Config {
 
 		ScheduledEvery:     Day,
 		ScheduledKeep:      7,
+		TaskKeep:           7,
 		ScheduledRetention: 90 * Day,
 
 		VerifyEvery:  7 * Day,

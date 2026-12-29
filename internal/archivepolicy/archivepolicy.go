@@ -2,6 +2,7 @@
 package archivepolicy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,8 +22,10 @@ type Policy struct {
 	// ManualCooldownMinutes is the shortest interval between owner backups.
 	ManualCooldownMinutes int `json:"manualCooldownMinutes"`
 	// ScheduledEveryHours=0 disables scheduled restore points.
-	ScheduledEveryHours    int `json:"scheduledEveryHours"`
-	ScheduledKeep          int `json:"scheduledKeep"`
+	ScheduledEveryHours int `json:"scheduledEveryHours"`
+	ScheduledKeep       int `json:"scheduledKeep"`
+	// TaskKeep counts the backups made by scheduled tasks; ScheduledRetentionDays covers them too.
+	TaskKeep               int `json:"taskKeep"`
 	ScheduledRetentionDays int `json:"scheduledRetentionDays"`
 	ReleasedRetentionDays  int `json:"releasedRetentionDays"`
 	// MaxStoreGiB is the backup store's soft cap: owners' backups pause at it (0 = none).
@@ -45,6 +48,7 @@ func (p Policy) Validate() error {
 	check("manualCooldownMinutes", p.ManualCooldownMinutes, 0, 1440)
 	check("scheduledEveryHours", p.ScheduledEveryHours, 0, 720)
 	check("scheduledKeep", p.ScheduledKeep, 1, 100)
+	check("taskKeep", p.TaskKeep, 1, 100)
 	check("scheduledRetentionDays", p.ScheduledRetentionDays, 1, 3650)
 	check("releasedRetentionDays", p.ReleasedRetentionDays, 1, 3650)
 	check("maxStoreGiB", p.MaxStoreGiB, 0, 1<<20)
@@ -65,6 +69,7 @@ func FromConfig(rc reaper.Config, audit time.Duration) Policy {
 		ManualCooldownMinutes:  roundTo(rc.ManualCooldown, time.Minute),
 		ScheduledEveryHours:    roundTo(rc.ScheduledEvery, time.Hour),
 		ScheduledKeep:          rc.ScheduledKeep,
+		TaskKeep:               rc.TaskKeep,
 		ScheduledRetentionDays: roundTo(rc.ScheduledRetention, day),
 		ReleasedRetentionDays:  roundTo(rc.Retention, day),
 		MaxStoreGiB:            int((rc.MaxLocalBytes + 1<<30 - 1) >> 30),
@@ -86,6 +91,7 @@ func (p Policy) Apply(rc *reaper.Config) {
 	rc.ManualCooldown = time.Duration(p.ManualCooldownMinutes) * time.Minute
 	rc.ScheduledEvery = time.Duration(p.ScheduledEveryHours) * time.Hour
 	rc.ScheduledKeep = p.ScheduledKeep
+	rc.TaskKeep = p.TaskKeep
 	rc.ScheduledRetention = time.Duration(p.ScheduledRetentionDays) * day
 	rc.Retention = time.Duration(p.ReleasedRetentionDays) * day
 	rc.MaxLocalBytes = int64(p.MaxStoreGiB) << 30
@@ -105,6 +111,8 @@ func Parse(raw []byte) (*Policy, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("retention policy: stored row does not parse: %w", err)
 	}
+	// Rows of earlier releases limit both kinds with one number.
+	p.TaskKeep = cmp.Or(p.TaskKeep, p.ScheduledKeep)
 	if err := p.Validate(); err != nil {
 		return nil, fmt.Errorf("retention policy: stored row is invalid: %w", err)
 	}

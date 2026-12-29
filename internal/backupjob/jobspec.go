@@ -31,9 +31,11 @@ const (
 	ReasonManual     = "manual"
 	ReasonPreRestore = "pre_restore"
 	ReasonScheduled  = "scheduled"
+	ReasonTask       = "task"
 	ReasonReplica    = "replica"
 	ReasonMigration  = "migration"
-	LabelReason      = "felis.lolicon.best/backup-reason"
+	// LabelReason is set only on the Jobs of background backups.
+	LabelReason = "felis.lolicon.best/backup-reason"
 	// LabelLive lets recovery observe copy completion and restore game saving.
 	LabelLive      = "felis.lolicon.best/live-backup"
 	StageContainer = "stage"
@@ -48,7 +50,9 @@ const (
 )
 
 // SkipsEmptyWorld keeps copies without a world from pushing out the older backups that hold one.
-func SkipsEmptyWorld(reason string) bool { return reason == ReasonManual || reason == ReasonScheduled }
+func SkipsEmptyWorld(reason string) bool {
+	return reason == ReasonManual || reason == ReasonScheduled || reason == ReasonTask
+}
 
 type JobParams struct {
 	Server string
@@ -80,10 +84,8 @@ type JobParams struct {
 	// TakenAt dates the backup by the state it holds, which is older than the end of the copy.
 	TakenAt time.Time
 
-	// Scheduled uses independent retention and cannot carry a restore.
-	Scheduled bool
-	// Replica cannot carry a restore.
-	Replica bool
+	// Background is the reason of a backup no user asked for just now (scheduled, task or replica); it cannot carry a restore.
+	Background string
 
 	TTLAfterFinished time.Duration
 }
@@ -119,8 +121,8 @@ func validateBackupJobParams(p JobParams) error {
 	if p.RestoreRef != "" && p.RestoreBackupID == "" {
 		return fmt.Errorf("backup: a chained restore needs the backup id")
 	}
-	if p.RestoreRef != "" && p.Scheduled {
-		return fmt.Errorf("backup: a scheduled backup carries no restore")
+	if p.RestoreRef != "" && p.Background != "" {
+		return fmt.Errorf("backup: a %s backup carries no restore", p.Background)
 	}
 	return nil
 }
@@ -143,11 +145,8 @@ func buildBackupArgs(p JobParams) []string {
 	if p.RestoreRef != "" {
 		args = append(args, "--reason", ReasonPreRestore, "--protect", p.RestoreBackupID)
 	}
-	if p.Scheduled {
-		args = append(args, "--reason", ReasonScheduled)
-	}
-	if p.Replica {
-		args = append(args, "--reason", ReasonReplica)
+	if p.Background != "" {
+		args = append(args, "--reason", p.Background)
 	}
 	return args
 }
@@ -201,11 +200,8 @@ func buildBackupJobMeta(p JobParams) metav1.ObjectMeta {
 			meta.Annotations[annotationRestoreSHA256] = p.RestoreSHA256
 		}
 	}
-	if p.Scheduled {
-		meta.Labels[LabelReason] = ReasonScheduled
-	}
-	if p.Replica {
-		meta.Labels[LabelReason] = ReasonReplica
+	if p.Background != "" {
+		meta.Labels[LabelReason] = p.Background
 	}
 	return meta
 }
@@ -249,7 +245,7 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 	if ttl <= 0 {
 		ttl = int32(defaultTTL / time.Second)
 	}
-	if p.Replica {
+	if p.Background == ReasonReplica {
 		ttl = int32(maintenance.ReplicaHistory / time.Second)
 	}
 	podSpec := corev1.PodSpec{

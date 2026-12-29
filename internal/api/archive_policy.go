@@ -257,6 +257,7 @@ func (a *API) writeArchivePolicy(w http.ResponseWriter, r *http.Request, stored 
 		backupjob.ReasonPreRestore: rc.ManualRetention,
 		backupjob.ReasonMigration:  rc.ManualRetention,
 		backupjob.ReasonScheduled:  rc.ScheduledRetention,
+		backupjob.ReasonTask:       rc.ScheduledRetention,
 		reaper.ReasonInactive:      rc.Retention,
 		reaper.ReasonReleased:      rc.Retention,
 	}); err != nil {

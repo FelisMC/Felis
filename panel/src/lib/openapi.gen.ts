@@ -4469,6 +4469,9 @@ export interface components {
             /** @description 0 turns the scheduled restore points off. */
             scheduledEveryHours: number;
             scheduledKeep: number;
+            /** @description Backups made by scheduled tasks kept per server. */
+            taskKeep: number;
+            /** @description Covers the daily backups and those of scheduled tasks. */
             scheduledRetentionDays: number;
             /** @description How long the archive of a released world is kept. */
             releasedRetentionDays: number;
@@ -5601,7 +5604,7 @@ export interface components {
             former_owner_name?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @description inactive_15d (idle reclaim), released (the world of a server its owner gave up or an admin deleted), manual (on demand), pre_restore (the safety snapshot in front of a restore), migration (the copy taken when the server moved to another node), replica (the frequent copy of a world on a worker) or scheduled (the daily restore point felis-api takes of a world played since its last one, once the server stops). */
+            /** @description inactive_15d (idle reclaim), released (the world of a server its owner gave up or an admin deleted), manual (on demand), pre_restore (the safety snapshot in front of a restore), migration (the copy taken when the server moved to another node), replica (the frequent copy of a world on a worker), task (the backup step of a scheduled task) or scheduled (the daily restore point felis-api takes of a world played since its last one, once the server stops). */
             reason: string;
             status: string;
             /** Format: date-time */
@@ -11994,6 +11997,7 @@ export interface operations {
                     manualCooldownMinutes: number;
                     scheduledEveryHours: number;
                     scheduledKeep: number;
+                    taskKeep: number;
                     scheduledRetentionDays: number;
                     releasedRetentionDays: number;
                     maxStoreGiB: number;
@@ -13247,8 +13251,10 @@ export interface operations {
                             then_restore_reason?: "snapshot_failed" | "not_configured" | "server_gone" | "server_started" | "restore_busy" | "backup_corrupt" | "restore_not_started";
                             /** @description The backup the chained restore extracts. */
                             restore_backup_id?: string;
-                            /** @description A backup felis-api took on its own: the daily restore point of a played world. Omitted when false. */
+                            /** @description A backup felis-api took on its own: the daily restore point of a played world, or the backup step of a scheduled task. Omitted when false. */
                             scheduled?: boolean;
+                            /** @description The backup step of a scheduled task. Omitted when false. */
+                            task?: boolean;
                         }[];
                     };
                 };

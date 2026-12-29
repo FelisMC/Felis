@@ -10,6 +10,7 @@ export const RETENTION_BOUNDS: Record<RetentionKey, { min: number; max: number; 
   manualCooldownMinutes: { min: 0, max: 1440 },
   scheduledEveryHours: { min: 0, max: 720 },
   scheduledKeep: { min: 1, max: 100 },
+  taskKeep: { min: 1, max: 100 },
   scheduledRetentionDays: { min: 1, max: 3650 },
   releasedRetentionDays: { min: 1, max: 3650 },
   maxStoreGiB: { min: 0, max: 2 ** 20 },

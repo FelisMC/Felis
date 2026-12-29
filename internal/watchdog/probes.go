@@ -341,10 +341,10 @@ func jobFindings(jobs []batchv1.Job, now time.Time) []Finding {
 	return out
 }
 
-// jobFinding reports a dropped live copy only when it was a scheduled or replica copy that timed out or during which saving was turned on.
+// jobFinding reports a dropped live copy only when it was a background copy that timed out or during which saving was turned on.
 func jobFinding(j *batchv1.Job, now time.Time) *Finding {
 	dropped := j.Annotations[maintenance.AnnotationBackupDropped]
-	background := j.Labels[backupjob.LabelReason] == backupjob.ReasonScheduled || j.Labels[backupjob.LabelReason] == backupjob.ReasonReplica
+	background := j.Labels[backupjob.LabelReason] != ""
 	unusable := dropped == maintenance.BackupDroppedCopyTimeout || dropped == maintenance.BackupDroppedSavingResumed
 	if dropped != "" && !(background && unusable) {
 		return nil

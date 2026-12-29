@@ -2,6 +2,7 @@
 package distributed
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,13 +66,7 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	if err != nil {
 		return err
 	}
-	reason := backupjob.ReasonManual
-	if p.Scheduled {
-		reason = backupjob.ReasonScheduled
-	}
-	if p.Replica {
-		reason = backupjob.ReasonReplica
-	}
+	reason := cmp.Or(p.Background, backupjob.ReasonManual)
 	halfRestored := worldexport.HalfRestoredRefuse
 	if p.RestoreRef != "" {
 		reason = backupjob.ReasonPreRestore
@@ -105,8 +100,8 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	if p.Live {
 		job.Labels[maintenance.LabelWorldCopied] = maintenance.WorldCopyUnconfirmed
 	}
-	if reason == backupjob.ReasonScheduled || reason == backupjob.ReasonReplica {
-		job.Labels[backupjob.LabelReason] = reason
+	if p.Background != "" {
+		job.Labels[backupjob.LabelReason] = p.Background
 	}
 	if p.RestoreRef != "" {
 		job.Labels[maintenance.LabelThenRestore] = maintenance.ThenRestorePending

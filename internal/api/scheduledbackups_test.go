@@ -11,7 +11,7 @@ import (
 	"felis.lolicon.best/internal/reaper"
 )
 
-var _ ScheduledBackuper = (*backupjob.Backuper)(nil)
+var _ BackgroundBackuper = (*backupjob.Backuper)(nil)
 
 type dueServers []ScheduledCandidate
 
@@ -28,7 +28,7 @@ type rotatingBackuper struct {
 	started []string
 }
 
-func (b *rotatingBackuper) BackupScheduled(_ context.Context, name, _ string) error {
+func (b *rotatingBackuper) BackupInBackground(_ context.Context, name, _, _ string) error {
 	b.started = append(b.started, name)
 	return nil
 }

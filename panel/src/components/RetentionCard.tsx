@@ -20,7 +20,7 @@ import {
 
 const GROUPS: { title: string; keys: RetentionKey[] }[] = [
   { title: "retention_group_manual", keys: ["manualKeep", "manualRetentionDays", "manualCooldownMinutes"] },
-  { title: "retention_group_scheduled", keys: ["scheduledEveryHours", "scheduledKeep", "scheduledRetentionDays"] },
+  { title: "retention_group_scheduled", keys: ["scheduledEveryHours", "scheduledKeep", "taskKeep", "scheduledRetentionDays"] },
   { title: "retention_group_store", keys: ["releasedRetentionDays", "maxStoreGiB", "auditRetentionDays"] },
 ];
 
@@ -68,7 +68,7 @@ export function RetentionCard() {
         {GROUPS.map((group) => (
           <fieldset key={group.title} className="space-y-3 border-t border-border/60 pt-4 first-of-type:border-t-0 first-of-type:pt-0">
             <legend className="text-sm font-medium">{t(group.title)}</legend>
-            <div className="grid gap-5 md:grid-cols-3">
+            <div className={cn("grid gap-5", group.keys.length > 3 ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3")}>
               {group.keys.map((key) => {
                 const { min, max, allowZero } = RETENTION_BOUNDS[key];
                 const bad = invalid.includes(key);

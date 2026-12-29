@@ -112,23 +112,13 @@ func (b *Backuper) BackupThenRestore(ctx context.Context, serverName, formerOwne
 	return b.enqueue(ctx, p)
 }
 
-// BackupScheduled uses separate keep limits so scheduled points do not displace manual backups.
-func (b *Backuper) BackupScheduled(ctx context.Context, serverName, formerOwner string) error {
+// BackupInBackground gives each reason its own keep limit, so that no kind displaces another or the manual backups.
+func (b *Backuper) BackupInBackground(ctx context.Context, serverName, formerOwner, reason string) error {
 	p, err := b.jobParams(ctx, serverName, formerOwner)
 	if err != nil {
 		return err
 	}
-	p.Scheduled = true
-	return b.enqueue(ctx, p)
-}
-
-// BackupReplica copies a world at rest off its node.
-func (b *Backuper) BackupReplica(ctx context.Context, serverName, formerOwner string) error {
-	p, err := b.jobParams(ctx, serverName, formerOwner)
-	if err != nil {
-		return err
-	}
-	p.Replica = true
+	p.Background = reason
 	return b.enqueue(ctx, p)
 }
 
@@ -138,8 +128,7 @@ func (b *Backuper) BackupLive(ctx context.Context, serverName, formerOwner, reas
 	if err != nil {
 		return "", err
 	}
-	p.Live = true
-	p.Scheduled, p.Replica = reason == ReasonScheduled, reason == ReasonReplica
+	p.Live, p.Background = true, reason
 	if err := b.Jobs.CreateBackupJob(ctx, p); err != nil {
 		return "", err
 	}

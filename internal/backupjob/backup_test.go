@@ -38,7 +38,7 @@ func TestOnlyTheBackupOfARunningServerAwaitsConfirmation(t *testing.T) {
 	ctx, jobs := context.Background(), &captureJobs{}
 	b := &Backuper{Jobs: jobs, Config: Config{Image: "img", BackupPVC: "pvc"}}
 	_, err := b.BackupLive(ctx, "survival", "usr-1", ReasonScheduled)
-	if err := errors.Join(err, b.Backup(ctx, "survival", "usr-1"), b.BackupScheduled(ctx, "survival", "usr-1")); err != nil {
+	if err := errors.Join(err, b.Backup(ctx, "survival", "usr-1"), b.BackupInBackground(ctx, "survival", "usr-1", ReasonScheduled)); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []bool{true, false, false} {

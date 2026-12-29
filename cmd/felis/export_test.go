@@ -116,15 +116,15 @@ func TestAnUploadedEmptyWorldPushesOutNoOlderBackup(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		what         string
-		scheduled    bool
-		replica      bool
+		background   string
 		file         string
 		wantRecorded bool
 	}{
 		{what: "a manual backup of an empty world"},
-		{what: "a scheduled backup of an empty world", scheduled: true},
-		{what: "a failover copy of an empty world", replica: true, wantRecorded: true},
-		{what: "a scheduled backup of a played world", scheduled: true, file: "level.dat", wantRecorded: true},
+		{what: "a scheduled backup of an empty world", background: backupjob.ReasonScheduled},
+		{what: "a task's backup of an empty world", background: backupjob.ReasonTask},
+		{what: "a failover copy of an empty world", background: backupjob.ReasonReplica, wantRecorded: true},
+		{what: "a scheduled backup of a played world", background: backupjob.ReasonScheduled, file: "level.dat", wantRecorded: true},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			world, archives := t.TempDir(), t.TempDir()
@@ -145,7 +145,7 @@ func TestAnUploadedEmptyWorldPushesOutNoOlderBackup(t *testing.T) {
 				},
 				Record: func(context.Context, distributed.Backup) error { recorded = true; return nil },
 			}
-			if err := m.CreateBackupJob(ctx, backupjob.JobParams{Server: "survival", JobName: "backup-survival-1", Scheduled: tc.scheduled, Replica: tc.replica}); err != nil {
+			if err := m.CreateBackupJob(ctx, backupjob.JobParams{Server: "survival", JobName: "backup-survival-1", Background: tc.background}); err != nil {
 				t.Fatal(err)
 			}
 			var job batchv1.Job

@@ -40,6 +40,7 @@ const (
 
 	jobBackupReasonLabel     = "felis.lolicon.best/backup-reason"
 	jobBackupReasonScheduled = "scheduled"
+	jobBackupReasonTask      = "task"
 	jobBackupReasonReplica   = "replica"
 )
 
@@ -144,8 +145,11 @@ func jobToAsyncJob(j *batchv1.Job) (AsyncJob, bool) {
 	if aj.Kind == "restore" {
 		aj.RestoreRef = j.Annotations[jobRestoreRefAnnotation]
 	}
-	aj.Scheduled = aj.Kind == "backup" && j.Labels[jobBackupReasonLabel] == jobBackupReasonScheduled
-	aj.Replica = aj.Kind == "backup" && j.Labels[jobBackupReasonLabel] == jobBackupReasonReplica
+	if aj.Kind == "backup" {
+		reason := j.Labels[jobBackupReasonLabel]
+		aj.Task, aj.Replica = reason == jobBackupReasonTask, reason == jobBackupReasonReplica
+		aj.Scheduled = aj.Task || reason == jobBackupReasonScheduled
+	}
 	if cause := j.Annotations[maintenance.AnnotationBackupDropped]; cause != "" {
 		aj.State, aj.Dropped = string(JobStateFailed), cause
 		aj.Message = cmp.Or(backupDroppedText[cause], cause)
@@ -183,8 +187,7 @@ func (k *K8sJobStatus) RunningWorldJobs(ctx context.Context) (int, error) {
 		if j.Labels[jobManagedByLabel] != jobManagedByBackup || maintenance.JobFinished(j) {
 			continue
 		}
-		reason := j.Labels[jobBackupReasonLabel]
-		if reason == jobBackupReasonScheduled || reason == jobBackupReasonReplica {
+		if j.Labels[jobBackupReasonLabel] != "" {
 			n++
 		}
 	}

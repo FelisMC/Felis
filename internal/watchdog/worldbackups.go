@@ -69,8 +69,8 @@ func BackupStoreFinding(stored, limit int64) *Finding {
 	used, most := offsite.HumanBytes(stored), offsite.HumanBytes(limit)
 	return &Finding{
 		Key: "backup-store-full", Severity: Warning, For: storeFullFor,
-		Summary:   fmt.Sprintf("世界备份已达到备份存储上限（%s / %s）：手动备份已暂停，定时备份仅在可以替换同一服务器的旧备份时创建", used, most),
-		SummaryEN: fmt.Sprintf("the world backups have reached the backup store cap (%s of %s): manual backups are paused, and a scheduled backup is made only where it replaces an older one of the same server", used, most),
+		Summary:   fmt.Sprintf("世界备份已达到备份存储上限（%s / %s）：手动备份与计划任务备份已暂停，自动备份仅在可以替换同一服务器的旧备份时创建", used, most),
+		SummaryEN: fmt.Sprintf("the world backups have reached the backup store cap (%s of %s): manual backups and those of scheduled tasks are paused, and an automatic backup is made only where it replaces an older one of the same server", used, most),
 		Hint:      "in the panel's retention settings raise the backup store cap or lower the number of backups kept per server, or delete backups (https://docs.felismc.com/en/operations/backup#retention)",
 		HintZH:    "在面板的「备份与审计保留」中提高备份存储上限，或减少每台服务器保留的份数，也可以删除部分备份（https://docs.felismc.com/operations/backup#retention）",
 	}

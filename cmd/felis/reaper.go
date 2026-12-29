@@ -385,6 +385,14 @@ func reaperConfig(cfg *config.Config) (reaper.Config, error) {
 	case n > 0:
 		rc.ScheduledKeep = n
 	}
+	switch n := cfg.Archive.TaskKeep; {
+	case n < 0:
+		return rc, fmt.Errorf("[archive] task_keep %d: want 1 or more", n)
+	case n > 0:
+		rc.TaskKeep = n
+	default:
+		rc.TaskKeep = rc.ScheduledKeep
+	}
 	if v := cfg.Archive.ScheduledRetention; v != "" {
 		d, err := parseSpanDuration(v)
 		if err != nil || d <= 0 {

@@ -279,7 +279,7 @@ func (a *API) beginPowerDownStep(ctx context.Context, s *Schedule, pos RunPos, s
 }
 
 func (a *API) beginBackupStep(ctx context.Context, s *Schedule, pos RunPos, info *ServerInfo, running bool) error {
-	if _, ok := a.Backuper.(ScheduledBackuper); !ok {
+	if _, ok := a.Backuper.(BackgroundBackuper); !ok {
 		return a.failRun(ctx, s, pos, "backups are not configured")
 	}
 	if a.backupStoreCap(ctx) > 0 {
@@ -620,7 +620,7 @@ func (a *API) advanceStopping(ctx context.Context, s *Schedule, pos RunPos, wait
 
 // startBackupJob hands the stopped world to a backup Job, then waits in phase then.
 func (a *API) startBackupJob(ctx context.Context, s *Schedule, pos RunPos, then string, waited time.Duration) error {
-	b, ok := a.Backuper.(ScheduledBackuper)
+	b, ok := a.Backuper.(BackgroundBackuper)
 	if !ok {
 		return a.failRun(ctx, s, pos, "backups are not configured")
 	}
@@ -647,7 +647,7 @@ func (a *API) startBackupJob(ctx context.Context, s *Schedule, pos RunPos, then 
 		releaseMaint()
 		return oerr
 	}
-	err = b.BackupScheduled(ctx, s.Server, owner)
+	err = b.BackupInBackground(ctx, s.Server, owner, backupjob.ReasonTask)
 	// The Job holds the world volume after creation; the lock protects only the handoff gap.
 	releaseMaint()
 	if err != nil {
@@ -929,7 +929,7 @@ func (a *API) backUpRunning(ctx context.Context, s *Schedule, pos RunPos, info *
 	if _, _, ok := a.liveBackupParts(); !ok {
 		return a.stopForBackup(ctx, s, pos, info, false)
 	}
-	err = a.startLiveBackup(ctx, s.Server, backupjob.ReasonScheduled)
+	err = a.startLiveBackup(ctx, s.Server, backupjob.ReasonTask)
 	if err == nil {
 		log.Printf("api: schedule %d started a backup of %s while it runs", s.ID, s.Server)
 		return a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseBackingUp}, "", "")

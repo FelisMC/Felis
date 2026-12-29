@@ -20,8 +20,10 @@ type AsyncJob struct {
 	RestoreBackupID   string `json:"restore_backup_id,omitempty"`
 	RestoreRef        string `json:"-"`
 	Server            string `json:"-"`
-	Scheduled         bool   `json:"scheduled,omitempty"`
-	Replica           bool   `json:"-"`
+	// Scheduled marks the daily backup and those of scheduled tasks, Task only the latter.
+	Scheduled bool `json:"scheduled,omitempty"`
+	Task      bool `json:"task,omitempty"`
+	Replica   bool `json:"-"`
 }
 
 type JobStatusReader interface {
