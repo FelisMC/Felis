@@ -311,7 +311,10 @@ public final class WaitingRouterTest {
         assertEq("the connection after that: the address decides", "lobby", choose(back));
         router.reconnect(back.player, "beta");
         back.virtualHost = "alpha.mc.test";
-        assertEq("back at another address: that address decides", "login", choose(back));
+        assertEq("back at the address of another server: that address decides", "login", choose(back));
+        router.reconnect(back.player, "beta");
+        back.virtualHost = "203.0.113.5";
+        assertEq("back at an address that names no server: straight to the server", "beta", choose(back));
         Fakes.FakePlayer stranger = player("lobby.mc.test", false);
         router.reconnect(stranger.player, "beta");
         assertEq("asked to reconnect, unlinked: login space", "login", choose(stranger));

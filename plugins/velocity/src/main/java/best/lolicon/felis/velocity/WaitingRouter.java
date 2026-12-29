@@ -415,10 +415,16 @@ public final class WaitingRouter {
 
     private Optional<ServerView> policyTarget(Player player, EntryPolicy policy) {
         Return back = returns.remove(player.getUniqueId());
-        boolean returning = back != null && back.host().equals(virtualHost(player)) && clock.getAsLong() < back.untilMillis();
+        Optional<String> host = virtualHost(player);
+        boolean returning = back != null && clock.getAsLong() < back.untilMillis()
+                && (back.host().equals(host) || !namesAnotherServer(host, back.serverName()));
         ServerView left = returning ? registry.view(back.serverName()) : null;
         return left != null ? Optional.of(left)
-                : registry.entryTarget(policy, virtualHost(player).orElse(null), loginServer, lobbyServer);
+                : registry.entryTarget(policy, host.orElse(null), loginServer, lobbyServer);
+    }
+
+    private boolean namesAnotherServer(Optional<String> host, String serverName) {
+        return host.flatMap(registry::resolveByHost).filter(named -> !named.name().equalsIgnoreCase(serverName)).isPresent();
     }
 
     /** Has a player connect again to enter the server, because Forge up to 1.20.1 compares mods only while a client connects. */
