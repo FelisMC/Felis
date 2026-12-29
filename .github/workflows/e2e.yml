@@ -83,11 +83,11 @@ jobs:
           build-args: |
             VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
             VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
-            VIAVERSION_VERSION=${{ steps.lock.outputs.VIAVERSION_VERSION }}
+            VIAVERSION_JAR_URL=${{ steps.lock.outputs.VIAVERSION_JAR_URL }}
             VIAVERSION_SHA256=${{ steps.lock.outputs.VIAVERSION_SHA256 }}
-            VIABACKWARDS_VERSION=${{ steps.lock.outputs.VIABACKWARDS_VERSION }}
+            VIABACKWARDS_JAR_URL=${{ steps.lock.outputs.VIABACKWARDS_JAR_URL }}
             VIABACKWARDS_SHA256=${{ steps.lock.outputs.VIABACKWARDS_SHA256 }}
-            VIAREWIND_VERSION=${{ steps.lock.outputs.VIAREWIND_VERSION }}
+            VIAREWIND_JAR_URL=${{ steps.lock.outputs.VIAREWIND_JAR_URL }}
             VIAREWIND_SHA256=${{ steps.lock.outputs.VIAREWIND_SHA256 }}
           cache-from: type=gha,scope=e2e-velocity
 
@@ -174,11 +174,11 @@ jobs:
           build-args: |
             VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
             VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
-            VIAVERSION_VERSION=${{ steps.lock.outputs.VIAVERSION_VERSION }}
+            VIAVERSION_JAR_URL=${{ steps.lock.outputs.VIAVERSION_JAR_URL }}
             VIAVERSION_SHA256=${{ steps.lock.outputs.VIAVERSION_SHA256 }}
-            VIABACKWARDS_VERSION=${{ steps.lock.outputs.VIABACKWARDS_VERSION }}
+            VIABACKWARDS_JAR_URL=${{ steps.lock.outputs.VIABACKWARDS_JAR_URL }}
             VIABACKWARDS_SHA256=${{ steps.lock.outputs.VIABACKWARDS_SHA256 }}
-            VIAREWIND_VERSION=${{ steps.lock.outputs.VIAREWIND_VERSION }}
+            VIAREWIND_JAR_URL=${{ steps.lock.outputs.VIAREWIND_JAR_URL }}
             VIAREWIND_SHA256=${{ steps.lock.outputs.VIAREWIND_SHA256 }}
           outputs: type=docker,dest=/tmp/felis-velocity-e2e.tar
           cache-from: type=gha,scope=e2e-velocity
@@ -1565,11 +1565,11 @@ jobs:
           build-args: |
             VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
             VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
-            VIAVERSION_VERSION=${{ steps.lock.outputs.VIAVERSION_VERSION }}
+            VIAVERSION_JAR_URL=${{ steps.lock.outputs.VIAVERSION_JAR_URL }}
             VIAVERSION_SHA256=${{ steps.lock.outputs.VIAVERSION_SHA256 }}
-            VIABACKWARDS_VERSION=${{ steps.lock.outputs.VIABACKWARDS_VERSION }}
+            VIABACKWARDS_JAR_URL=${{ steps.lock.outputs.VIABACKWARDS_JAR_URL }}
             VIABACKWARDS_SHA256=${{ steps.lock.outputs.VIABACKWARDS_SHA256 }}
-            VIAREWIND_VERSION=${{ steps.lock.outputs.VIAREWIND_VERSION }}
+            VIAREWIND_JAR_URL=${{ steps.lock.outputs.VIAREWIND_JAR_URL }}
             VIAREWIND_SHA256=${{ steps.lock.outputs.VIAREWIND_SHA256 }}
           outputs: type=docker,dest=/tmp/felis-velocity-e2e.tar
           cache-from: type=gha,scope=e2e-velocity

@@ -15,18 +15,18 @@ FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f1
 ARG VELOCITY_JAR_URL
 ARG VELOCITY_JAR_SHA256
 # Via versions supporting the locked game protocol; passed from deploy/game-stack.lock.
-ARG VIAVERSION_VERSION
+ARG VIAVERSION_JAR_URL
 ARG VIAVERSION_SHA256
-ARG VIABACKWARDS_VERSION
+ARG VIABACKWARDS_JAR_URL
 ARG VIABACKWARDS_SHA256
-ARG VIAREWIND_VERSION
+ARG VIAREWIND_JAR_URL
 ARG VIAREWIND_SHA256
 RUN set -eu; \
     for v in \
       "${VELOCITY_JAR_URL:-}" "${VELOCITY_JAR_SHA256:-}" \
-      "${VIAVERSION_VERSION:-}" "${VIAVERSION_SHA256:-}" \
-      "${VIABACKWARDS_VERSION:-}" "${VIABACKWARDS_SHA256:-}" \
-      "${VIAREWIND_VERSION:-}" "${VIAREWIND_SHA256:-}"; do \
+      "${VIAVERSION_JAR_URL:-}" "${VIAVERSION_SHA256:-}" \
+      "${VIABACKWARDS_JAR_URL:-}" "${VIABACKWARDS_SHA256:-}" \
+      "${VIAREWIND_JAR_URL:-}" "${VIAREWIND_SHA256:-}"; do \
       if [ -z "$v" ]; then \
         echo "ERROR: VELOCITY_JAR_* and VIA* build-args are required (deploy/game-stack.lock)" >&2; exit 1; \
       fi; \
@@ -38,10 +38,9 @@ RUN set -eu; \
       echo "$3  $2" | sha256sum -c; \
     }; \
     fetch "$VELOCITY_JAR_URL" /opt/velocity/velocity.jar "$VELOCITY_JAR_SHA256"; \
-    via="https://github.com/ViaVersion"; \
-    fetch "$via/ViaVersion/releases/download/$VIAVERSION_VERSION/ViaVersion-$VIAVERSION_VERSION.jar" /opt/velocity/plugins/ViaVersion.jar "$VIAVERSION_SHA256"; \
-    fetch "$via/ViaBackwards/releases/download/$VIABACKWARDS_VERSION/ViaBackwards-$VIABACKWARDS_VERSION.jar" /opt/velocity/plugins/ViaBackwards.jar "$VIABACKWARDS_SHA256"; \
-    fetch "$via/ViaRewind/releases/download/$VIAREWIND_VERSION/ViaRewind-$VIAREWIND_VERSION.jar" /opt/velocity/plugins/ViaRewind.jar "$VIAREWIND_SHA256"; \
+    fetch "$VIAVERSION_JAR_URL" /opt/velocity/plugins/ViaVersion.jar "$VIAVERSION_SHA256"; \
+    fetch "$VIABACKWARDS_JAR_URL" /opt/velocity/plugins/ViaBackwards.jar "$VIABACKWARDS_SHA256"; \
+    fetch "$VIAREWIND_JAR_URL" /opt/velocity/plugins/ViaRewind.jar "$VIAREWIND_SHA256"; \
     lang=/opt/velocity/lang; \
     mkdir -p "$lang"; \
     unzip -q -j /opt/velocity/velocity.jar 'com/velocitypowered/proxy/l10n/*.properties' -d "$lang"; \

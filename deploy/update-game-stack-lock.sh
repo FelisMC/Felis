@@ -110,7 +110,19 @@ print(obj.get("type", ""), obj.get("sha", ""), obj.get("url", ""))
   is_hex "$obj_sha" 40 || return 1
   sha="$(url_sha256 "$url")" || return 1
   is_hex "$sha" 64 || return 1
-  printf '%s %s %s\n' "$tag" "$sha" "$obj_sha"
+  printf '%s %s %s %s\n' "$tag" "$url" "$sha" "$obj_sha"
+}
+
+# via_pinned_snapshot prints the locked build when it is a snapshot newer than RELEASE.
+via_pinned_snapshot() {
+  local key="$1" release="$2" version url sha commit
+  version="$(sed -n "s/^${key}_VERSION=//p" "$LOCK")"
+  [[ "$version" == *-SNAPSHOT* ]] || return 0
+  [ "$(printf '%s\n' "${version%%-*}" "$release" | sort -V | tail -1)" != "$release" ] || return 0
+  url="$(sed -n "s/^${key}_JAR_URL=//p" "$LOCK")"
+  sha="$(sed -n "s/^${key}_SHA256=//p" "$LOCK")"
+  commit="$(sed -n "s/^${key}_SOURCE_COMMIT=//p" "$LOCK")"
+  printf '%s %s %s %s\n' "$version" "$url" "$sha" "$commit"
 }
 
 resolve_latest_game_jars() {
@@ -175,7 +187,8 @@ log "resolving the newest ViaVersion / ViaBackwards / ViaRewind releases"
 for via in ViaVersion ViaBackwards ViaRewind; do
   key="${via^^}"
   release="$(via_latest_release "$via")" || die "could not resolve ${via}"
-  read -r "${key}_VERSION" "${key}_SHA256" "${key}_SOURCE_COMMIT" <<< "$release"
+  snapshot="$(via_pinned_snapshot "$key" "${release%% *}")"
+  read -r "${key}_VERSION" "${key}_JAR_URL" "${key}_SHA256" "${key}_SOURCE_COMMIT" <<< "${snapshot:-$release}"
 done
 
 tmp="$(mktemp)"
@@ -188,9 +201,9 @@ for key in MC_VERSION \
   PAPER_JAR_URL PAPER_JAR_SHA256 PAPER_SOURCE_COMMIT \
   LUCKPERMS_VERSION LUCKPERMS_JAR_URL LUCKPERMS_JAR_SHA256 LUCKPERMS_SOURCE_COMMIT \
   VELOCITY_VERSION VELOCITY_JAR_URL VELOCITY_JAR_SHA256 VELOCITY_SOURCE_COMMIT \
-  VIAVERSION_VERSION VIAVERSION_SHA256 VIAVERSION_SOURCE_COMMIT \
-  VIABACKWARDS_VERSION VIABACKWARDS_SHA256 VIABACKWARDS_SOURCE_COMMIT \
-  VIAREWIND_VERSION VIAREWIND_SHA256 VIAREWIND_SOURCE_COMMIT; do
+  VIAVERSION_VERSION VIAVERSION_JAR_URL VIAVERSION_SHA256 VIAVERSION_SOURCE_COMMIT \
+  VIABACKWARDS_VERSION VIABACKWARDS_JAR_URL VIABACKWARDS_SHA256 VIABACKWARDS_SOURCE_COMMIT \
+  VIAREWIND_VERSION VIAREWIND_JAR_URL VIAREWIND_SHA256 VIAREWIND_SOURCE_COMMIT; do
   printf '%s=%s\n' "$key" "${!key}" >> "$tmp"
 done
 

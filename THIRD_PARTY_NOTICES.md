@@ -18,19 +18,19 @@ For GPL-3.0-only components, exact upstream source archives at the commits liste
 - **Corresponding Source (commit)**: https://github.com/PaperMC/Velocity/tree/5138b837334144ed45e0584ac96f87c174b7883d
 - **Corresponding Source (archive)**: https://github.com/PaperMC/Velocity/archive/5138b837334144ed45e0584ac96f87c174b7883d.tar.gz
 
-### ViaVersion (5.13.2)
+### ViaVersion (5.13.3-SNAPSHOT+1187)
 
 - **License**: GPL-3.0-only (`deploy/licenses/GPL-3.0.txt`)
-- **Artifact SHA-256**: `89272f936bc2248a0329a35962f1d8ef56ce0fb4f1bab203ecb6145502f4dc00`
-- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaVersion/tree/66d297686744a8ea195b136c948237bc608299e4
-- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaVersion/archive/66d297686744a8ea195b136c948237bc608299e4.tar.gz
+- **Artifact SHA-256**: `5561defb8cc436f390de59af47eab9a25f6b74031d40b1cbc64e3462cb3a14df`
+- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaVersion/tree/701dfb6a7e7a2f50f744e4daf8bb3fc5e09a8339
+- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaVersion/archive/701dfb6a7e7a2f50f744e4daf8bb3fc5e09a8339.tar.gz
 
-### ViaBackwards (5.13.2)
+### ViaBackwards (5.13.3-SNAPSHOT+698)
 
 - **License**: GPL-3.0-only (`deploy/licenses/GPL-3.0.txt`)
-- **Artifact SHA-256**: `5fa205c1fc9d2c87553bae9ef6f97a1519f4c17c71b5438ae58a46ac0e600dc0`
-- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaBackwards/tree/c6f0041a73dabe8b627c6be5fcaf73c9ce4aa69d
-- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaBackwards/archive/c6f0041a73dabe8b627c6be5fcaf73c9ce4aa69d.tar.gz
+- **Artifact SHA-256**: `ad57873d3485f27ecb3140996d778baf0d4d65671246f2d79d7b156c6cc9fd98`
+- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaBackwards/tree/6ab5d3c1960d9e6da9787ce0b0dc01cad86ca04a
+- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaBackwards/archive/6ab5d3c1960d9e6da9787ce0b0dc01cad86ca04a.tar.gz
 
 ### ViaRewind (4.2.1)
 
