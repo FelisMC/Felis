@@ -97,9 +97,11 @@ EOF
 echo "felis-velocity: servers receive each player's own UUID and address; Velocity's warning about disabled forwarding does not apply"
 
 set -f
-# NeoForge and Fabric clients list up to 1024 known packs, while Velocity accepts 64 by default.
+# By default Velocity accepts 64 known packs and plugin messages of 32 KiB from a client; large modpacks exceed both.
 # shellcheck disable=SC2086
 exec java -Xmx"$XMX" $gc \
   -Dvelocity.max-known-packs=1024 \
+  -Dvelocity.max-plugin-message-payload-size.serverbound=1048576 \
+  -Dvelocity.max-plugin-message-payload-size.clientbound=8388608 \
   -Dmojang.sessionserver="${FELIS_API_BASE_URL%/}/session/minecraft/hasJoined" \
   -jar /opt/velocity/velocity.jar
