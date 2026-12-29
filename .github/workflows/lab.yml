@@ -173,6 +173,7 @@ jobs:
           python3 -m py_compile lab/*.py
           sudo chmod 666 /dev/kvm
           sudo bash lab/vm.sh net
+          sudo fallocate -l 8G /lab-swap && sudo chmod 600 /lab-swap && sudo mkswap /lab-swap && sudo swapon /lab-swap
           df -h / /mnt || true
           free -m; nproc
 

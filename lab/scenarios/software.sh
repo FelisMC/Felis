@@ -832,6 +832,7 @@ if [ "$(type -t "group_$group")" != function ]; then
 else
   if [ "$group" = modded ]; then
     memory=10240
+    export LAB_HEAP=2000M
     gamer mods "$3" "$4" "$LAB/mods" "${@:5}" > "$OUT/client-install.txt" 2>&1 &
     fetching=$!
   fi
