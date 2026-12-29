@@ -1,12 +1,7 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: approved-features
-players debian13 lists
-players debian13 entry
-players debian13 kinds paper 1.12.2 vanilla 1.8.9
-players debian13 kinds purpur 1.16.5 vanilla 26.4.1
-players debian13 kinds vanilla 1.21.11 fabric 1.21.11 quilt 1.21.11
-software debian13 clients 26.1.2 26.2 26.3 26.4.1
-software debian13 clients 1.16.5 1.17.1 1.18.2
-software debian13 modded forge 1.17.1 biomes-o-plenty
-proxy debian13
-proxy rocky10
+software debian13 modded forge 26.4.1 biomes-o-plenty
+software debian13 modded neoforge 26.4.1 advanced-netherite biomes-o-plenty waystones
+software debian13 modded fabric 26.4.1 advanced-netherite biomes-o-plenty waystones
+software debian13 modded fabric 26.3 biomes-o-plenty
+software debian13 modded neoforge 26.2 biomes-o-plenty
