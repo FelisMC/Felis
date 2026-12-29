@@ -279,8 +279,13 @@ def begin(loader, version, secs="420"):
 def join(loader, version, host):
     """Sends the client to the address, the way a player picks it in the server list."""
     if controlled() and alive():
-        ask("disconnect", wait=3)
-        return print(ask(f"connect {host} 25565", wait=1)[-600:])
+        for _ in range(3):
+            ask("disconnect", wait=3)
+            print(ask(f"connect {host} 25565", wait=5)[-600:])
+            if "logging in too fast" not in ask("gui"):
+                return
+            log("the client is refused for logging in too fast and connects again")
+        return
     spawn(loader, version, "--server", f"{host}:25565")
     print("started with the address")
 
