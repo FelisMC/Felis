@@ -117,7 +117,7 @@ def install(loader, version, player, mod_dir):
 
 def prepare(loader, version):
     """Downloads the game and what draws it on a virtual screen, because without a real OpenGL context most versions fail at the first block they draw."""
-    if not shutil.which("xvfb-run"):
+    if not shutil.which("xrandr"):
         subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "x11-xserver-utils", "libgl1-mesa-dri", "libglx-mesa0", "libopenal1", "mesa-vulkan-drivers"], check=True, capture_output=True)
     once("version", "install", loader, version)
     once("launch", "--dry-run", "--headless", loader, version)

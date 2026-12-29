@@ -1,4 +1,4 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: approved-features
-software debian13 modded forge 1.12.2 biomes-o-plenty quark
 software debian13 clients 1.8.9 1.12.2
+software debian13 modded forge 1.12.2 biomes-o-plenty quark
