@@ -131,7 +131,7 @@ prepare_host() {
       ;;
     fedora*) on "$host" 'sudo dnf install -y -q tar firewalld >/dev/null && sudo systemctl enable --now firewalld' ;;
     ubuntu*|debian*)
-      on "$host" 'sudo apt-get -o DPkg::Lock::Timeout=300 update -q >/dev/null; sudo apt-get -o DPkg::Lock::Timeout=300 install -yq ufw curl tar >/dev/null; sudo ufw allow OpenSSH >/dev/null || sudo ufw allow 22/tcp; sudo ufw allow 25565/tcp; sudo ufw allow 30443/tcp; sudo ufw allow from 10.42.0.0/16; sudo ufw allow from 10.43.0.0/16; sudo ufw --force enable'
+      on "$host" 'sudo apt-get -o DPkg::Lock::Timeout=300 update -q >/dev/null; sudo apt-get -o DPkg::Lock::Timeout=300 install -yq ufw curl tar >/dev/null; sudo ufw allow OpenSSH >/dev/null || sudo ufw allow 22/tcp; sudo ufw --force enable'
       ;;
     opensuse*) on "$host" 'sudo zypper -n -q install tar gzip curl >/dev/null || true' ;;
     arch*) on "$host" 'sudo pacman -Sy --noconfirm --needed tar curl >/dev/null || true' ;;

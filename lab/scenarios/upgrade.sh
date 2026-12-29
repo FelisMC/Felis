@@ -3,6 +3,7 @@
 h=host1
 machine "$h" "$1" 11 6144 4 60G
 prepare_host "$h"
+on "$h" '! command -v ufw >/dev/null || for rule in "allow 25565/tcp" "allow 30443/tcp" "allow from 10.42.0.0/16" "allow from 10.43.0.0/16"; do sudo ufw $rule; done'
 use_host "$h"
 
 game_pod() { root "$h" 'k3s kubectl -n minecraft get pod alpha-0 -o jsonpath="{.metadata.uid} {.status.containerStatuses[*].restartCount}"'; }

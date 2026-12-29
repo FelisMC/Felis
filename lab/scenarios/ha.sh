@@ -42,14 +42,7 @@ add_controller() {
   local new="$1" have peers=""
   shift
   for have in "$@"; do
-    if uses_ufw "$have"; then
-      check "open $have for $new" on "$have" "sudo ufw allow from $(ip_of "$new") to any port 6443,2379:2380,10250 proto tcp; sudo ufw allow from $(ip_of "$new") to any port 8472 proto udp"
-    else
-      check "open $have for $new" on "$have" "sudo felis node allow-controller $(ip_of "$new")"
-    fi
-    if uses_ufw "$new"; then
-      check "open $new for $have" on "$new" "sudo ufw allow from $(ip_of "$have") to any port 6443,2379:2380,10250 proto tcp; sudo ufw allow from $(ip_of "$have") to any port 8472 proto udp"
-    fi
+    check "open $have for $new" on "$have" "sudo felis node allow-controller $(ip_of "$new")"
     peers="$peers --peer $(ip_of "$have")"
   done
   root "$1" 'cat /var/lib/rancher/k3s/server/token' | root "$new" 'umask 077; cat > /root/server.token'
@@ -217,11 +210,8 @@ check "its world is kept for copying by hand" root c3 'find /var/lib/felis/retai
 check "the uninstaller says where" grep -F '/var/lib/felis/retained' "$OUT/uninstall-c3.log"
 check "delete the node" on c1 'sudo k3s kubectl delete node c3'
 for h in c1 c2; do
-  if uses_ufw "$h"; then
-    check "take back the firewall rules on $h" on "$h" "sudo ufw delete allow from $(ip_of c3) to any port 6443,2379:2380,10250 proto tcp; sudo ufw delete allow from $(ip_of c3) to any port 8472 proto udp"
-  else
-    check "take back the firewall rules on $h" on "$h" "sudo felis node revoke-controller $(ip_of c3)"
-  fi
+  check "take back the firewall rules on $h" on "$h" "sudo felis node revoke-controller $(ip_of c3)"
+  check "$h admits it no more" refused firewall_names "$h" c3
 done
 controllers=(c1 c2)
 panel=c1

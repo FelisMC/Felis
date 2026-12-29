@@ -222,11 +222,9 @@ check "the migration ends well" migration_ends three succeeded
 check "uninstall the worker" uninstall_felis w1 uninstall-w1 "--remove-k3s --yes"
 check "k3s is gone from it" root w1 '! command -v k3s && ! systemctl is-active k3s-agent && ! ls -d /var/lib/rancher/k3s'
 check "delete the node" on ctl 'sudo k3s kubectl delete node w1'
-if uses_ufw ctl; then
-  check "take back the firewall rules" on ctl "sudo ufw delete allow from $(ip_of w1) to any port 6443 proto tcp; sudo ufw delete allow from $(ip_of w1) to any port 8472 proto udp"
-else
-  check "take back the firewall rules" on ctl "sudo felis node revoke-peer $(ip_of w1)"
-fi
+check "take back the firewall rules" on ctl "sudo felis node revoke-peer $(ip_of w1)"
+check "the controller admits it no more" refused firewall_names ctl w1
+check "the removed worker admits the controller no more" refused firewall_names w1 ctl
 picture w1 2-after
 diff "$OUT/picture-w1-1-before.txt" "$OUT/picture-w1-2-after.txt" | head -60
 check "two was copied again after 15 minutes" within 600 two_copies two

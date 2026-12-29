@@ -3,32 +3,24 @@
 
 copy_file() { root "$1" "cat $2" | root "$3" "umask 077; cat > $2"; }
 
-uses_ufw() { root "$1" 'command -v ufw >/dev/null && ufw status | grep -q active'; }
+# firewall_of MACHINE prints its rules, to see in the log what Felis opened.
+firewall_of() { root "$1" 'if command -v ufw >/dev/null; then ufw show added; else firewall-cmd --list-all; fi'; }
 
-# open_ports CONTROLLER WORKER follows step 1 of adding a worker.
-open_ports() {
-  local ctl="$1" w="$2" ci wi
-  ci="$(ip_of "$ctl")" wi="$(ip_of "$w")"
-  if uses_ufw "$ctl"; then
-    on "$ctl" "sudo ufw allow from $wi to any port 6443 proto tcp; sudo ufw allow from $wi to any port 8472 proto udp" || return 1
-  else
-    on "$ctl" "sudo felis node allow-peer $wi" || return 1
-  fi
-  if uses_ufw "$w"; then
-    on "$w" "sudo ufw allow from $ci to any port 8472 proto udp; sudo ufw allow from 10.42.0.0/16; sudo ufw allow from 10.43.0.0/16"
-  fi
-}
+# firewall_names MACHINE OTHER wants a rule for the address of the other machine.
+firewall_names() { firewall_of "$1" | tee /dev/stderr | grep -F "$(ip_of "$2")"; }
 
 # add_worker CONTROLLER WORKER [WORKER ARGS] follows steps 1 to 5.
 add_worker() {
   local ctl="$1" w="$2" extra="${3:-}"
-  check "open the ports for $w" open_ports "$ctl" "$w"
+  check "open the ports for $w" on "$ctl" "sudo felis node allow-peer $(ip_of "$w")"
   check "create a join token" on "$ctl" 'sudo rm -f /root/worker.token; sudo felis node token --ttl 30m --out /root/worker.token'
   copy_file "$ctl" /root/worker.token "$w"
   check "install the worker software on $w" install_felis "$w" "install-$w" "--worker $extra"
   check "$w joins" on "$w" "sudo felis node join --server https://$(ip_of "$ctl"):6443 --token-file /root/worker.token"
   root "$w" 'rm -f /root/worker.token'
   root "$ctl" 'rm -f /root/worker.token'
+  firewall_of "$ctl"
+  firewall_of "$w"
   check "felis node list shows $w" on "$ctl" "sudo felis node list | grep $w"
 }
 
