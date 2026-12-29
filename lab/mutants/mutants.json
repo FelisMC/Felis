@@ -149,7 +149,7 @@
     "package": "internal/api",
     "test": "TestRemovedManagerLosesOpenTransfers",
     "file": "internal/api/exports.go",
-    "old": "return e, a.accessRecheck(e.server, ActionManage)(r.Context(), p)",
+    "old": "return e, a.exportRecheck(e)(r.Context(), p)",
     "new": "return e, nil"
   },
   {
@@ -1535,8 +1535,8 @@
     "package": "plugins/velocity",
     "test": "BackendLoginsTest",
     "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/BackendLogins.java",
-    "old": "|| informationForwarded.getBoolean(login)) {",
-    "new": "|| informationForwarded.getBoolean(login) && false) {"
+    "old": "if (!asked && identity == Identity.SIGNED) {",
+    "new": "if (!asked && identity == Identity.SIGNED && false) {"
   },
   {
     "name": "TestOnlyTheRebuildRestoresWorldsWhileItRuns in handlers_node_control.go",
@@ -4775,8 +4775,8 @@
     "package": "cmd/felis",
     "test": "TestAdmissionLetsTheAPIRunTheBuildToolsCopyOnlyAsItsCronJobDoes",
     "file": "charts/felis/templates/admission.yaml",
-    "old": "(e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-build-tools-proxy' && e.valueFrom.secretKeyRef.key == 'https')))",
-    "new": "(e.name == 'HTTPS_PROXY')))"
+    "old": "(e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-download-proxy' && e.valueFrom.secretKeyRef.key == 'https'))))",
+    "new": "(e.name == 'HTTPS_PROXY'))))"
   },
   {
     "name": "an owner reset closes the sign-in page to users",
@@ -4966,5 +4966,347 @@
     "file": "internal/api/handlers_internal.go",
     "old": "return uuidStanding{}, a.wakeRefusal(ctx, info, rec)",
     "new": "return uuidStanding{}, errForbidden"
+  },
+  {
+    "name": "old Bukkit servers keep their pause between players",
+    "kind": "go",
+    "package": "cmd/felis",
+    "test": "TestPlayersJoinOldBukkitServersCloseTogether",
+    "file": "cmd/felis/initforwarding.go",
+    "old": "settings[\"connection-throttle\"] = -1",
+    "new": "settings[\"connection-throttle\"] = 4000"
+  },
+  {
+    "name": "a policy of an earlier release gets another number of task backups",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAPolicySavedByAnEarlierReleaseStaysInForce",
+    "file": "internal/archivepolicy/archivepolicy.go",
+    "old": "p.TaskKeep = cmp.Or(p.TaskKeep, p.ScheduledKeep)",
+    "new": "p.TaskKeep = cmp.Or(p.TaskKeep, p.ScheduledKeep+1)"
+  },
+  {
+    "name": "the command line may set any access method",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOpsTokenChangesTheAccessMethodOnlyToDirectAccess",
+    "file": "internal/api/handlers_node_control.go",
+    "old": "return maps.Equal(req.Params, map[string]string{\"mode\": \"local\"})",
+    "new": "return req.Params[\"mode\"] != \"\" || maps.Equal(req.Params, map[string]string{\"mode\": \"local\"})"
+  },
+  {
+    "name": "a refused domain change keeps its new default server",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestDefaultServerOfARefusedDomainChangeIsTakenBack",
+    "file": "internal/api/handlers_node_control.go",
+    "old": "if undoErr := undo(); undoErr != nil {",
+    "new": "if undoErr := error(nil); undo == nil && undoErr != nil {"
+  },
+  {
+    "name": "a ban during a backup changes the files of a stopped server",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestBanDuringABackupReachesOnlyARunningGame",
+    "file": "internal/api/handlers_access_lists.go",
+    "old": "if serverIsRunning(*info) {\n\t\terr = besidesBackup(err)",
+    "new": "if true {\n\t\terr = besidesBackup(err)"
+  },
+  {
+    "name": "a ban waits for the backup of a running server",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestBanDuringABackupReachesOnlyARunningGame",
+    "file": "internal/api/handlers_access_lists.go",
+    "old": "if serverIsRunning(*info) {\n\t\terr = besidesBackup(err)",
+    "new": "if false {\n\t\terr = besidesBackup(err)"
+  },
+  {
+    "name": "a console command switches saving on during a backup",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestConsoleCommand",
+    "file": "internal/api/handlers_console.go",
+    "old": "if !savingCommand.MatchString(command) {",
+    "new": "if true || !savingCommand.MatchString(command) {"
+  },
+  {
+    "name": "a console command goes out during any maintenance",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestConsoleCommand",
+    "file": "internal/api/maintenance.go",
+    "old": "if errors.As(err, &busy) && busy.Kind == maintenance.KindBackup {",
+    "new": "if errors.As(err, &busy) && (busy.Kind == maintenance.KindBackup || busy.Kind != \"\") {"
+  },
+  {
+    "name": "a join during a backup is refused",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestAJoinWaitsForABackupAndIsRefusedDuringARestore",
+    "file": "internal/api/handlers_internal.go",
+    "old": "case maintenance.KindBackup, maintenance.KindExport, maintenance.KindFileWrite,",
+    "new": "case maintenance.KindExport, maintenance.KindFileWrite,"
+  },
+  {
+    "name": "the whitelist switch cuts off the settings behind it",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestWhitelistSwitchKeepsTheOtherSettingsAndRefusesStrangers",
+    "file": "internal/api/access_lists.go",
+    "old": "return slices.Concat(props[:last[2]], []byte(value), props[last[3]:])",
+    "new": "return slices.Concat(props[:last[2]], []byte(value))"
+  },
+  {
+    "name": "the whitelist switch loses settings that wait for a restart",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestWhitelistSwitchKeepsSettingsWaitingForARestart",
+    "file": "internal/api/handlers_access_lists.go",
+    "old": "if err == nil && !whitelistSaved(before, after, enabled) {",
+    "new": "if err == nil && !whitelistSaved(before, after, enabled) && false {"
+  },
+  {
+    "name": "a cancelled restart takes the server down after all",
+    "kind": "go",
+    "package": "internal/operator",
+    "test": "TestCancelledRestartAtTheEndOfTheCountdownKeepsTheServerUp",
+    "file": "internal/operator/restart_notice.go",
+    "old": "patch := client.MergeFromWithOptions(server.DeepCopy(), client.MergeFromWithOptimisticLock{})",
+    "new": "patch := client.MergeFrom(server.DeepCopy())"
+  },
+  {
+    "name": "a tunnel leads to any host",
+    "kind": "go",
+    "package": "internal/artifactcache",
+    "test": "TestTunnelsLeadOnlyToOfficialHosts",
+    "file": "internal/artifactcache/tunnel.go",
+    "old": "port == \"443\" && (HostAllowed(host) ||",
+    "new": "port == \"443\" && (host != \"\" || HostAllowed(host) ||"
+  },
+  {
+    "name": "a tunnel leads to any port",
+    "kind": "go",
+    "package": "internal/artifactcache",
+    "test": "TestTunnelsLeadOnlyToOfficialHosts",
+    "file": "internal/artifactcache/tunnel.go",
+    "old": "port == \"443\" && (HostAllowed(host) ||",
+    "new": "port != \"\" && (HostAllowed(host) ||"
+  },
+  {
+    "name": "anyone downloads the archive of a deleted server",
+    "kind": "go",
+    "package": "internal/api",
+    "test": "TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer",
+    "file": "internal/api/handlers_backups.go",
+    "old": "return backup, a.authorizeBackup(r.Context(), principalFromContext(r.Context()), backup)",
+    "new": "return backup, nil"
+  },
+  {
+    "name": "the proxy gets the mod tags of a deleted server",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestModTagsEndWithTheirServer",
+    "file": "internal/api/mod_tags.go",
+    "old": "WHERE s.deleted_at IS NULL AND t.tags <> '{}'::jsonb",
+    "new": "WHERE t.tags <> '{}'::jsonb"
+  },
+  {
+    "name": "a failing task sends a mail every day only for its first failure",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAFailingTaskIsMailedOncePerStreakAndDay",
+    "file": "internal/api/pgschedules.go",
+    "old": "failure_mailed_at < now() - interval '24 hours')",
+    "new": "false)"
+  },
+  {
+    "name": "a task that fails now and then sends a mail each time",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAFailingTaskIsMailedOncePerStreakAndDay",
+    "file": "internal/api/pgschedules.go",
+    "old": "failure_mailed_at < now() - interval '24 hours')",
+    "new": "true)"
+  },
+  {
+    "name": "a failure while the mails are off silences the next one",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAFailingTaskIsMailedOncePerStreakAndDay",
+    "file": "internal/api/pgschedules.go",
+    "old": "failure_notice = CASE WHEN $2 THEN 'sent' ELSE '' END",
+    "new": "failure_notice = CASE WHEN $2 THEN 'sent' ELSE 'sent' END"
+  },
+  {
+    "name": "the new owner gets a mail about a failure of the former one",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestAFailingTaskIsMailedOncePerStreakAndDay",
+    "file": "internal/api/pgschedules.go",
+    "old": "v.deleted_at IS NULL AND v.owner_id IS NOT DISTINCT FROM s.owner_id) ORDER BY s.id",
+    "new": "v.deleted_at IS NULL) ORDER BY s.id"
+  },
+  {
+    "name": "the API's build-tools copy may name any mirror",
+    "kind": "k8sint",
+    "package": "cmd/felis",
+    "test": "TestAdmissionLetsTheAPIRunTheBuildToolsCopyOnlyAsItsCronJobDoes",
+    "file": "charts/felis/templates/admission.yaml",
+    "old": "(e.name == 'FELIS_DOCKER_MIRROR' && has(e.value) && e.value == {{ squote . }}) ||",
+    "new": "(e.name == 'FELIS_DOCKER_MIRROR' && has(e.value)) ||"
+  },
+  {
+    "name": "a Vanilla server gets the chat key of an online account",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/BackendLogins.java",
+    "old": "if (identity == Identity.NAME && msg instanceof ServerLoginPacket login) {",
+    "new": "if (identity == Identity.NAME && msg instanceof ServerLoginPacket login && false) {"
+  },
+  {
+    "name": "a server gets the chat session of a third-party account",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/BackendLogins.java",
+    "old": "|| backend.getPlayer().getUniqueId().version() != MOJANG_UUID_VERSION;",
+    "new": "|| backend.getPlayer().getUniqueId().version() == 0;"
+  },
+  {
+    "name": "Forge of 26.4 gets the mark of earlier versions",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/BackendLogins.java",
+    "old": "? address.split(\"\\0\", 2)[0] + \"?FORGE=\" + property.group(1)",
+    "new": "? address"
+  },
+  {
+    "name": "packet watchers of 26.4 clients see compressed data",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/BackendLogins.java",
+    "old": "        ctx.fireChannelRead(msg); // for clients of 26.4 this adds the decompression, which goes ahead of what follows\n        String server = backend.getServerInfo().getName();\n        ProtocolVersion client = connection.getProtocolVersion();\n        ProtocolVersion spoken = versions.apply(server);\n        CommandTrees.watch(ctx.pipeline(), client);",
+    "new": "        String server = backend.getServerInfo().getName();\n        ProtocolVersion client = connection.getProtocolVersion();\n        ProtocolVersion spoken = versions.apply(server);\n        CommandTrees.watch(ctx.pipeline(), client);\n        ctx.fireChannelRead(msg);"
+  },
+  {
+    "name": "a client without a configuration phase misses keep-alives",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/ConfigurationPings.java",
+    "old": "if (id == keepAlive) {",
+    "new": "if (id == keepAlive && id == finish) {"
+  },
+  {
+    "name": "login space and lobby leave out the tags of mods",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/SpaceTags.java",
+    "old": ".forEach(name -> members.putIfAbsent(name, NOTHING));",
+    "new": ".forEach(name -> members.getOrDefault(name, NOTHING));"
+  },
+  {
+    "name": "the answer about data packs goes through Via",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/SpaceEntries.java",
+    "old": "ctx.pipeline().context(BackendLogins.VIA_ENCODER).writeAndFlush(none);",
+    "new": "ctx.pipeline().writeAndFlush(none);"
+  },
+  {
+    "name": "added registry entries are not counted",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/SpaceEntries.java",
+    "old": "ProtocolUtils.writeVarInt(out, count + missing.size());",
+    "new": "ProtocolUtils.writeVarInt(out, count);"
+  },
+  {
+    "name": "a command tree with types of mods disconnects the player",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/CommandTrees.java",
+    "old": "isTree(ctx, packet) && !readable(packet)",
+    "new": "isTree(ctx, packet) && !readable(packet) && false"
+  },
+  {
+    "name": "NeoForge clients are not greeted in the login space",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/NeoForgeGreeting.java",
+    "old": "if (!BRAND.equals(player.getClientBrand())) {",
+    "new": "if (BRAND.equals(player.getClientBrand())) {"
+  },
+  {
+    "name": "NeoForge clients get no default settings",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "BackendLoginsTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/NeoForgeGreeting.java",
+    "old": "if (keyed && channels.contains(CONFIG_FILE)) {",
+    "new": "if (!keyed && channels.contains(CONFIG_FILE)) {"
+  },
+  {
+    "name": "a player who reconnects at another server's address is sent back",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "WaitingRouterTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/WaitingRouter.java",
+    "old": "(back.host().equals(host) || !namesAnotherServer(host, back.serverName()));",
+    "new": "(back.host().equals(host) || !namesAnotherServer(host, back.serverName()) || true);"
+  },
+  {
+    "name": "a player who reconnects has to use the same address",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "WaitingRouterTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/WaitingRouter.java",
+    "old": "(back.host().equals(host) || !namesAnotherServer(host, back.serverName()));",
+    "new": "(back.host().equals(host) || !namesAnotherServer(host, back.serverName()) && false);"
+  },
+  {
+    "name": "a chat key that Mojang did not sign reaches Velocity",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "UnsignedKeyTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/UnsignedKey.java",
+    "old": "if (login.getPlayerKey() == null || signedByMojang(login)) {",
+    "new": "if (login.getPlayerKey() == null || signedByMojang(login) || true) {"
+  },
+  {
+    "name": "an answer signed with a foreign key is taken for the player's",
+    "kind": "java",
+    "package": "plugins/velocity",
+    "test": "UnsignedKeyTest",
+    "file": "plugins/velocity/src/main/java/best/lolicon/felis/velocity/UnsignedKey.java",
+    "old": "ctx.fireChannelRead(isSigned(answer) ? withoutSignature(answer) : answer);",
+    "new": "ctx.fireChannelRead(isSigned(answer) || true ? withoutSignature(answer) : answer);"
+  },
+  {
+    "name": "the login space leaves out the tags that 26.4 clients look up",
+    "kind": "java",
+    "package": "plugins/limbo",
+    "test": "clientDataTest",
+    "file": "plugins/limbo/src/main/java/best/lolicon/felis/limbo/ClientTags.java",
+    "old": "registries.addAll(added);",
+    "new": "registries.addAll(List.of());"
+  },
+  {
+    "name": "the login space names blocks in a dimension that older clients expect a tag for",
+    "kind": "java",
+    "package": "plugins/limbo",
+    "test": "clientDataTest",
+    "file": "plugins/limbo/src/main/java/best/lolicon/felis/limbo/ClientTags.java",
+    "old": "fields.putString(INFINIBURN, \"#\" + tag.asString());",
+    "new": "fields.putString(INFINIBURN, tag.asString());"
   }
 ]
