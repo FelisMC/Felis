@@ -104,6 +104,12 @@ public final class FelisApiClient {
         return new ConsoleUrls(nonEmpty(obj, "panel_url"), nonEmpty(obj, "admin_url"));
     }
 
+    /** modTags returns known itself while felis-api still has that revision. */
+    public ModTags modTags(ModTags known) throws LinkException {
+        Map<?, ?> obj = getObject("/api/v1/internal/mod-tags?known=" + known.revision(), 200);
+        return known.revision().equals(Json.text(obj, "revision")) ? known : ModTags.fromJson(obj);
+    }
+
     private static String nonEmpty(Map<?, ?> obj, String key) {
         String value = Json.text(obj, key);
         return value == null || value.isEmpty() ? null : value;

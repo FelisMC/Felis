@@ -1,5 +1,6 @@
 package best.lolicon.felis.velocity;
 
+import best.lolicon.felis.link.ModTags;
 import best.lolicon.felis.link.ServerView;
 
 import com.velocitypowered.api.network.HandshakeIntent;
@@ -26,6 +27,7 @@ import com.velocitypowered.proxy.protocol.packet.HandshakePacket;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.ServerLoginPacket;
 import com.velocitypowered.proxy.protocol.packet.ServerLoginSuccessPacket;
+import com.velocitypowered.proxy.protocol.packet.config.TagsUpdatePacket;
 import com.velocitypowered.proxy.server.VelocityRegisteredServer;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
@@ -47,6 +49,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -61,6 +64,8 @@ public final class BackendLoginsTest {
     private static final UUID OTHER_SERVICE = UUID.nameUUIDFromBytes("skin-site:steve".getBytes(StandardCharsets.UTF_8));
     private static final String FORGE = "fml:loginwrapper";
     private static final String SPACE = "login";
+    private static final String LOBBY = "lobby";
+    private static final ModTags MOD_TAGS = new ModTags("1", Map.of("item", List.of("minecraft:swords", "tools:mallets")));
     private static final ServerView VANILLA = server("none");
     private static final ServerView PAPER = server("velocity");
 
@@ -75,6 +80,7 @@ public final class BackendLoginsTest {
         acknowledgedLogin();
         lateCompression();
         configurationPings();
+        spaceTags();
         forgeMarks();
         neoForgeGreeting();
         ungreeted();
@@ -314,8 +320,42 @@ public final class BackendLoginsTest {
                 translated(ProtocolVersion.MINECRAFT_1_20_2, ProtocolVersion.MINECRAFT_1_21_11).exchange(keepAlive));
     }
 
+    // Clients of 1.16 to 1.18.1 compare every list that arrives with the tags of their mods; those of 26.1 and later look each one up.
+    private static void spaceTags() throws Exception {
+        String stock = tagsPacket(Map.of("minecraft:swords", new int[] {5}));
+        String completed = tagsPacket(new TreeMap<>(Map.of("minecraft:swords", new int[] {5}, "tools:mallets", new int[0])));
+
+        Login old = translated(SPACE, ProtocolVersion.MINECRAFT_1_18, ProtocolVersion.MINECRAFT_26_3);
+        old.exchange(stock);
+        assertEq("the login space sends a client that compares no list", true, old.received.getLast() instanceof ServerLoginSuccessPacket);
+        old.exchange("03");
+        assertEq("the end of the phase arrives", "03", old.last());
+        assertEq("the lobby's list has the mods' tags", completed,
+                translated(LOBBY, ProtocolVersion.MINECRAFT_1_16, ProtocolVersion.MINECRAFT_26_3).receives(stock));
+        assertEq("and so has the login space's", completed,
+                translated(SPACE, ProtocolVersion.MINECRAFT_26_4_1, ProtocolVersion.MINECRAFT_26_3).receives(stock));
+
+        assertEq("a client that needs none gets the list as it is", stock,
+                translated(SPACE, ProtocolVersion.MINECRAFT_1_18_2, ProtocolVersion.MINECRAFT_26_3).receives(stock));
+        assertEq("another server's list is its own", stock,
+                translated("backend", ProtocolVersion.MINECRAFT_26_4_1, ProtocolVersion.MINECRAFT_26_3).receives(stock));
+    }
+
+    private static String tagsPacket(Map<String, int[]> items) {
+        ByteBuf packet = Unpooled.buffer().writeByte(0x0e); // of 26.3
+        new TagsUpdatePacket(Map.of("minecraft:item", items))
+                .encode(packet, ProtocolUtils.Direction.CLIENTBOUND, ProtocolVersion.MINECRAFT_26_3);
+        return ByteBufUtil.hexDump(packet);
+    }
+
     private static Login translated(ProtocolVersion client, ProtocolVersion server) throws Exception {
-        Login login = new Login(PAPER, new Client(client, "mc.test"));
+        return translated("backend", client, server);
+    }
+
+    private static Login translated(String name, ProtocolVersion client, ProtocolVersion server) throws Exception {
+        Client player = new Client(client, "mc.test");
+        player.brand("vanilla");
+        Login login = new Login(PAPER, name, player);
         login.spoken = server;
         login.channel.pipeline().addFirst("via-encoder", new ChannelOutboundHandlerAdapter());
         login.channel.pipeline().addFirst("via-decoder", new ChannelInboundHandlerAdapter());
@@ -588,7 +628,7 @@ public final class BackendLoginsTest {
                 }
             };
             addCodecs(channel);
-            channel.pipeline().addLast(new BackendLogins(() -> SECRET, name -> view, name -> spoken, List.of(SPACE),
+            channel.pipeline().addLast(new BackendLogins(() -> SECRET, name -> view, name -> spoken, new Spaces(SPACE, LOBBY, () -> MOD_TAGS),
                     (player, name) -> reconnects.add(name), informationForwarded));
             channel.pipeline().addLast(Connections.HANDLER, end);
             MinecraftConnection connection = connection(channel, client.player.getProtocolVersion());
@@ -635,6 +675,16 @@ public final class BackendLoginsTest {
             channel.writeInbound(Unpooled.wrappedBuffer(ByteBufUtil.decodeHexDump(packet)));
             ByteBuf answer = channel.readOutbound();
             return answer == null ? null : ByteBufUtil.hexDump(answer);
+        }
+
+        /** What the player's side of the proxy gets for a packet of the server. */
+        String receives(String packet) {
+            exchange(packet);
+            return last();
+        }
+
+        String last() {
+            return ByteBufUtil.hexDump((ByteBuf) received.getLast());
         }
 
         /** Enters the server, with Velocity's own decoder in the pipeline. */

@@ -5,6 +5,7 @@ import best.lolicon.felis.link.EntryPolicy;
 import best.lolicon.felis.link.FelisApiClient;
 import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkException;
+import best.lolicon.felis.link.ModTags;
 import best.lolicon.felis.link.MonotonicClock;
 import best.lolicon.felis.link.OpLoginView;
 import best.lolicon.felis.link.OutageTracker;
@@ -93,6 +94,7 @@ public final class FelisVelocityPlugin {
     private final MenuHint menuHint = new MenuHint(name -> hasLobby() && isUserServer(name));
 
     private volatile EntryPolicy entryPolicy = EntryPolicy.legacy();
+    private volatile ModTags modTags = ModTags.NONE;
     private FelisVelocityConfig config;
     private FelisApiClient apiClient;
     private ServerRegistry registry;
@@ -153,7 +155,7 @@ public final class FelisVelocityPlugin {
                 config.loginServer(), config.lobbyServer());
         try {
             BackendLogins.install(proxy, this, registry::view, protocols::spokenBy,
-                    List.of(config.loginServer(), config.lobbyServer()), router::reconnect);
+                    new Spaces(config.loginServer(), config.lobbyServer(), () -> modTags), router::reconnect);
             UnsignedKey.install(proxy);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             logger.error("Felis: this Velocity build differs from the supported one, so it cannot sign players in to "
@@ -170,7 +172,9 @@ public final class FelisVelocityPlugin {
         proxy.getEventManager().register(this, control);
 
         refreshRegistrations();
+        refreshModTags();
         repeating(REGISTRATION_REFRESH, this::refreshRegistrations);
+        repeating(REGISTRATION_REFRESH, this::refreshModTags);
         repeating(WAIT_POLL, router::tick);
         repeating(STATS_INTERVAL, this::logStats);
 
@@ -283,6 +287,14 @@ public final class FelisVelocityPlugin {
                         + "move any player on the network. Set 'bungee-plugin-message-channel = false' under "
                         + "[advanced] in velocity.toml (re-running the installer writes it) and restart.",
                 open == null ? "in an unknown state" : "ENABLED");
+    }
+
+    private void refreshModTags() {
+        try {
+            modTags = apiClient.modTags(modTags);
+        } catch (LinkException error) {
+            logger.warn("Felis: reading the tags of the servers' mods failed; keeping the last ones: {}", error.getMessage());
+        }
     }
 
     private void refreshRegistrations() {

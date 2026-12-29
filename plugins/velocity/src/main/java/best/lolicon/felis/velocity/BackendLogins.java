@@ -66,7 +66,7 @@ final class BackendLogins extends ChannelDuplexHandler {
     private final Supplier<byte[]> secret;
     private final Function<String, ServerView> servers;
     private final Function<String, ProtocolVersion> versions;
-    private final List<String> spaces;
+    private final Spaces spaces;
     private final BiConsumer<Player, String> reconnect;
     private final Field informationForwarded;
     private Identity identity = Identity.SIGNED;
@@ -75,7 +75,7 @@ final class BackendLogins extends ChannelDuplexHandler {
     private boolean missed; // a mod on the backend got no answer, which the client could have given during its own login
 
     BackendLogins(Supplier<byte[]> secret, Function<String, ServerView> servers, Function<String, ProtocolVersion> versions,
-                  List<String> spaces, BiConsumer<Player, String> reconnect, Field informationForwarded) {
+                  Spaces spaces, BiConsumer<Player, String> reconnect, Field informationForwarded) {
         this.secret = secret;
         this.servers = servers;
         this.versions = versions;
@@ -84,12 +84,9 @@ final class BackendLogins extends ChannelDuplexHandler {
         this.informationForwarded = informationForwarded;
     }
 
-    /**
-     * spaces are Felis' own servers, which run without mods and admit clients that have some;
-     * reconnect ends the connection of a player who can enter the named server only right after connecting.
-     */
+    /** reconnect ends the connection of a player who can enter the named server only right after connecting. */
     static void install(ProxyServer proxy, Object plugin, Function<String, ServerView> servers,
-                        Function<String, ProtocolVersion> versions, List<String> spaces,
+                        Function<String, ProtocolVersion> versions, Spaces spaces,
                         BiConsumer<Player, String> reconnect) throws ReflectiveOperationException {
         Field informationForwarded = informationForwarded();
         Supplier<byte[]> secret = () -> ((VelocityServer) proxy).getConfiguration().getForwardingSecret();
@@ -161,13 +158,18 @@ final class BackendLogins extends ChannelDuplexHandler {
             return;
         }
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
-        CommandTrees.watch(ctx.pipeline(), connection.getProtocolVersion());
-        ConfigurationPings.watch(ctx.pipeline(), connection.getProtocolVersion(),
-                versions.apply(backend.getServerInfo().getName()));
-        ctx.fireChannelRead(msg);
-        if (spaces.contains(backend.getServerInfo().getName())) {
-            NeoForgeGreeting.prepare(ctx, backend.getPlayer());
+        String server = backend.getServerInfo().getName();
+        ProtocolVersion client = connection.getProtocolVersion();
+        CommandTrees.watch(ctx.pipeline(), client);
+        ConfigurationPings.watch(ctx.pipeline(), client, versions.apply(server));
+        if (!spaces.contains(server)) {
+            ctx.fireChannelRead(msg);
+            return;
         }
+        SpaceTags.watch(ctx.pipeline(), client, versions.apply(server), server.equals(spaces.login()),
+                spaces.modTags().get().names());
+        ctx.fireChannelRead(msg);
+        NeoForgeGreeting.prepare(ctx, backend.getPlayer());
     }
 
     private static Identity identityOn(ServerView server) {

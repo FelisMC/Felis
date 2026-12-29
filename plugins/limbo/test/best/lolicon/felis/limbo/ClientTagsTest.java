@@ -17,11 +17,11 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-// A client older than 26.2 needs a tag name in every dimension, a newer one needs each named tag to arrive, and 1.16 to 1.18.1 need every vanilla tag.
+// A client older than 26.2 needs a tag name in every dimension, a newer one needs each tag that a dimension or an item names to arrive.
 public final class ClientTagsTest {
-    private static final Map<String, Integer> VANILLA_TAGS_1_16_TO_1_18_1 = Map.of(
-            "minecraft:block", 133, "minecraft:item", 72, "minecraft:fluid", 2,
-            "minecraft:entity_type", 10, "minecraft:game_event", 2);
+    // The tags that the item components of the official 26.4.1 server ask for, and the three of the dimensions.
+    private static final Map<String, Integer> NAMED_TAGS = Map.of(
+            "minecraft:block", 16 + 3, "minecraft:item", 16, "minecraft:entity_type", 4);
 
     public static void main(String[] args) throws Exception {
         ClientTags tags = new ClientTags();
@@ -29,10 +29,13 @@ public final class ClientTagsTest {
         Map<String, Map<String, Integer>> before = sizes(stock);
         Map<String, Map<String, Integer>> after = sizes(tags.complete(stock));
         Map<String, Integer> blocks = new HashMap<>(after.get("minecraft:block"));
-        VANILLA_TAGS_1_16_TO_1_18_1.forEach((registry, count) -> {
+        NAMED_TAGS.forEach((registry, count) -> {
             Map<String, Integer> sent = after.remove(registry);
-            check(registry + " has every vanilla tag: " + sent, sent != null && sent.size() == count);
+            check(registry + " has every tag that is named: " + sent, sent != null && sent.size() == count);
         });
+        check("Limbo sends the banner patterns and damage types that items name",
+                after.get("minecraft:banner_pattern").containsKey("minecraft:pattern_item/globe")
+                        && after.get("minecraft:damage_type").containsKey("minecraft:bypasses_shield"));
         check("the other tags stay as they were", before.equals(after));
         blocks.values().removeIf(size -> size == 0);
 

@@ -26,7 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Adds the tags that Limbo leaves out: before 26.2 dimensions name the blocks that burn forever by tag, and 1.16 to 1.18.1 leave unless every vanilla tag exists. */
+/** Adds the tags that Limbo leaves out: before 26.2 dimensions name the blocks that burn forever by tag, and from 26.4 on every tag that a vanilla item names must exist. */
 public final class ClientTags extends ChannelPacketHandler implements Listener {
     private static final Key HANDLER = Key.key("felis", "tags");
     private static final String BLOCK = "block";
