@@ -1,4 +1,24 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: approved-features
-software debian13 clients 1.8.9 1.12.2
-software debian13 modded forge 1.12.2 biomes-o-plenty quark
+software debian13 clients 1.8.9 1.14.4 1.15.2
+software debian13 clients 1.16.5 1.17.1 1.18.2
+software debian13 clients 1.19.2 1.19.4 1.21.11
+software debian13 clients 26.4.1
+software debian13 chat 1.21.11 1.16.5 1.19.2 1.19.4 1.21.11
+software debian13 chat 1.19.2 1.19.2 1.20.6 1.21.11
+software debian13 modded forge 1.13.2 biomes-o-plenty
+software debian13 modded forge 1.14.4 biomes-o-plenty
+software debian13 modded forge 1.16.5 biomes-o-plenty waystones
+software debian13 modded forge 1.17.1 biomes-o-plenty
+software debian13 modded forge 1.18.2 biomes-o-plenty waystones
+software debian13 modded forge 1.19.2 biomes-o-plenty waystones
+software debian13 modded forge 1.20.1 biomes-o-plenty waystones
+software debian13 modded forge 1.21.11 biomes-o-plenty
+software debian13 modded forge 26.4.1 biomes-o-plenty
+software debian13 modded fabric 1.16.5 fabric-api origins
+software debian13 modded fabric 1.19.2 fabric-api origins
+software debian13 modded fabric 1.21.1 fabric-api toms-storage waystones
+software debian13 modded fabric 26.4.1 fabric-api toms-storage
+software debian13 modded neoforge 1.20.2 waystones
+software debian13 modded neoforge 1.21.11 biomes-o-plenty waystones
+software debian13 modded neoforge 26.4.1 biomes-o-plenty waystones
