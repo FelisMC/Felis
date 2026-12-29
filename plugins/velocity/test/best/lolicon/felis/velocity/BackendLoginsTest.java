@@ -7,6 +7,7 @@ import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.crypto.IdentifiedKey;
 import com.velocitypowered.api.proxy.server.ServerInfo;
 import com.velocitypowered.api.util.GameProfile;
+import com.velocitypowered.natives.util.Natives;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.backend.LoginSessionHandler;
@@ -16,7 +17,9 @@ import com.velocitypowered.proxy.network.ConnectionManager;
 import com.velocitypowered.proxy.network.Connections;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.StateRegistry;
+import com.velocitypowered.proxy.protocol.netty.MinecraftCompressorAndLengthEncoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftDecoder;
+import com.velocitypowered.proxy.protocol.netty.MinecraftVarintLengthEncoder;
 import com.velocitypowered.proxy.protocol.packet.AvailableCommandsPacket;
 import com.velocitypowered.proxy.protocol.packet.DisconnectPacket;
 import com.velocitypowered.proxy.protocol.packet.HandshakePacket;
@@ -69,6 +72,7 @@ public final class BackendLoginsTest {
         forgeNegotiation();
         forgeSettings();
         acknowledgedLogin();
+        lateCompression();
         forgeMarks();
         neoForgeGreeting();
         ungreeted();
@@ -182,7 +186,10 @@ public final class BackendLoginsTest {
     }
 
     private static byte[] settings(String toml) {
-        ByteBuf message = text(text(Unpooled.buffer().writeByte(4), "forge-server.toml"), toml);
+        return handshake(text(text(Unpooled.buffer().writeByte(4), "forge-server.toml"), toml));
+    }
+
+    private static byte[] handshake(ByteBuf message) {
         ByteBuf wrapped = text(Unpooled.buffer(), "fml:handshake");
         ProtocolUtils.writeVarInt(wrapped, message.readableBytes());
         return ByteBufUtil.getBytes(wrapped.writeBytes(message));
@@ -200,9 +207,17 @@ public final class BackendLoginsTest {
 
         Login login = new Login(PAPER, client);
         login.sentKey();
-        login.ask(1, FORGE, (byte) 10);
-        client.reply((byte) 10, (byte) 20);
-        assertEq("the server gets the client's answer", (byte) 20, login.answer(1).readByte());
+        login.ask(3, FORGE, numbered(3, settings("\nlimit = 3\nname = \"a\"\n")));
+        assertEq("the query reaches the client", HeldLogin.QUERY, ProtocolUtils.readVarInt(client.channel.readOutbound()));
+        client.answer(3, (byte) 20);
+        assertEq("the answer goes no further than the relay", null, client.channel.readInbound());
+        assertEq("the server gets it", (byte) 20, login.answer(3).readByte());
+        login.ask(1, FORGE, numbered(1, mods("waystones", "minecraft:block", "minecraft:item")));
+        client.channel.readOutbound();
+        client.answer(1, (byte) 21);
+        login.answer(1);
+        login.ask(5,FORGE, numbered(5, new byte[] {5}));
+        client.channel.readOutbound();
 
         ByteBuf brand = Unpooled.wrappedBuffer(new byte[] {0x00, 1});
         ByteBuf registries = Unpooled.wrappedBuffer(new byte[] {0x05, 1});
@@ -217,6 +232,59 @@ public final class BackendLoginsTest {
         assertEq("and all later ones", registries, client.channel.readOutbound());
         client.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.ACKNOWLEDGED, 1}));
         assertEq("later packets of the client pass", true, client.channel.readInbound() != null);
+        client.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.ANSWER, 5}));
+        assertEq("also one that looks like an answer still missing", true, client.channel.readInbound() != null);
+
+        Login again = new Login(PAPER, client);
+        again.sentKey();
+        again.ask(3, FORGE, numbered(3, settings("\nname = \"a\"\nlimit = 3\n")));
+        assertEq("the same settings in another order: answered as before", (byte) 20, again.answer(3).readByte());
+        again.ask(1, FORGE, numbered(1, mods("waystones", "minecraft:item", "minecraft:block")));
+        assertEq("the same mods with the registries in another order", (byte) 21, again.answer(1).readByte());
+        assertEq("the player stays", List.of(), again.reconnects);
+        again.ask(1, FORGE, numbered(1, mods("botania", "minecraft:item", "minecraft:block")));
+        assertEq("other mods: the player reconnects", List.of("backend"), again.reconnects);
+    }
+
+    private static byte[] mods(String mod, String... registries) {
+        ByteBuf message = text(Unpooled.buffer().writeByte(1).writeByte(1), mod);
+        text(text(message.writeByte(1), mod + ":network"), "1.0").writeByte(registries.length);
+        for (String registry : registries) {
+            text(message, registry);
+        }
+        return handshake(message.writeByte(0));
+    }
+
+    // NeoForge of 1.20.2 only; its client takes the number of its answer from inside the query.
+    private static byte[] numbered(int number, byte[] handshake) {
+        return ByteBufUtil.getBytes(text(Unpooled.buffer().writeByte(number), FORGE).writeBytes(handshake));
+    }
+
+    // From 26.4 on, both sides compress what follows the client's acknowledgement, and nothing before.
+    private static void lateCompression() throws Exception {
+        Client client = new Client(ProtocolVersion.MINECRAFT_26_4, "mc.test");
+        client.channel.pipeline().addBefore(Connections.MINECRAFT_DECODER, Connections.FRAME_ENCODER, MinecraftVarintLengthEncoder.INSTANCE);
+        client.channel.pipeline().addBefore(Connections.HANDLER, null, new ChannelInboundHandlerAdapter() {
+            @Override
+            public void channelRead(ChannelHandlerContext ctx, Object msg) {
+                ctx.pipeline().remove(Connections.FRAME_ENCODER); // these two are Velocity's reaction to the acknowledgement
+                ctx.pipeline().addBefore(Connections.MINECRAFT_ENCODER, Connections.COMPRESSION_ENCODER,
+                        new MinecraftCompressorAndLengthEncoder(256, Natives.compress.get().create(-1)));
+            }
+        });
+        HeldLogin.hold(client.channel, true);
+        client.channel.writeOutbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.SUCCESS, 1}));
+
+        Login login = new Login(PAPER, client);
+        login.sentKey();
+        login.ask(7, "mod:hi", (byte) 1);
+        assertEq("the query has a length in front", "0a0407066d6f643a686901", client.sent());
+        client.answer(7, (byte) 20);
+        assertEq("the server gets the answer", (byte) 20, login.answer(7).readByte());
+        client.channel.writeOutbound(Unpooled.wrappedBuffer(new byte[] {0x05, 1}));
+        assertEq("so has the end of the login", "020201", client.sent());
+        client.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.ACKNOWLEDGED}));
+        assertEq("the rest is in the compressed form", "03000501", client.sent());
     }
 
     // The messages follow NeoForge's sources: ModdedNetworkQueryPayload and ModdedNetworkPayload of 1.20.4 and of 1.21.1.
@@ -416,10 +484,23 @@ public final class BackendLoginsTest {
             int id = ProtocolUtils.readVarInt(query);
             assertEq("on Forge's channel", FORGE, ProtocolUtils.readString(query));
             assertEq("unchanged", asked, query.readByte());
+            answer(id, answer);
+        }
+
+        void answer(int id, byte answer) {
             ByteBuf reply = Unpooled.buffer();
             ProtocolUtils.writeVarInt(reply, HeldLogin.ANSWER);
             ProtocolUtils.writeVarInt(reply, id);
             channel.writeInbound(reply.writeBoolean(true).writeByte(answer));
+        }
+
+        /** All bytes that went to the client since the last call. */
+        String sent() {
+            StringBuilder hex = new StringBuilder();
+            for (ByteBuf part = channel.readOutbound(); part != null; part = channel.readOutbound()) {
+                hex.append(ByteBufUtil.hexDump(part));
+            }
+            return hex.toString();
         }
 
         /** The next message to NeoForge's network in the client. */

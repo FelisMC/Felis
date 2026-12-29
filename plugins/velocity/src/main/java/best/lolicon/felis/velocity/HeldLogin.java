@@ -11,6 +11,7 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.network.Connections;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
+import com.velocitypowered.proxy.protocol.netty.MinecraftVarintLengthEncoder;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
@@ -18,8 +19,10 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPipeline;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.PendingWriteQueue;
+import io.netty.handler.codec.DecoderException;
 import io.netty.util.AttributeKey;
 import io.netty.util.ReferenceCountUtil;
 
@@ -28,11 +31,14 @@ import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -47,26 +53,31 @@ final class HeldLogin {
 
     private static final AttributeKey<HeldLogin> KEY = AttributeKey.valueOf("felis-held-login");
     private static final String HOLDER = "felis-login-holder";
+    private static final String FRAMES = "felis-login-frames";
     private static final int FIRST_ID = 0x0F000000; // no play packet that may arrive late starts with such a number
     private static final int MAX_OPEN = 4096;
     private static final int MEMORY_BYTES = 4 << 20;
     private static final int ENTRY_BYTES = 128;
     private static final byte[] NO_ANSWER = new byte[0]; // some of Forge's queries expect none
-    // Both channel names come with their length in front.
+    // The channel names come with their length in front.
+    private static final byte[] FORGE_CHANNEL = "\20fml:loginwrapper".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] FORGE_HANDSHAKE = "\20fml:loginwrapper\15fml:handshake".getBytes(StandardCharsets.US_ASCII);
+    private static final int FORGE_MODS = 1;
     private static final int FORGE_SETTINGS = 4;
     private static final Set<UUID> WANTED = ConcurrentHashMap.newKeySet();
 
     // Everything runs on the client's event loop, which Velocity uses for its server connections too.
     private final Channel client;
+    private final boolean acknowledges; // the client confirms the end of its login, and Velocity contacts no server before that
     private final Map<Integer, Question> open = new HashMap<>();
     private final Map<ByteBuffer, byte[]> answers = new HashMap<>();
     private int memory = MEMORY_BYTES;
     private int nextId = FIRST_ID;
     private boolean released;
 
-    private HeldLogin(Channel client) {
+    private HeldLogin(Channel client, boolean acknowledges) {
         this.client = client;
+        this.acknowledges = acknowledges;
     }
 
     /** Call before Velocity completes the login. */
@@ -88,10 +99,9 @@ final class HeldLogin {
         return true;
     }
 
-    /** acknowledges: the client confirms the end of its login, and Velocity contacts no server before that. */
     static void hold(Channel client, boolean acknowledges) {
-        HeldLogin login = new HeldLogin(client);
-        Holder holder = login.new Holder(acknowledges);
+        HeldLogin login = new HeldLogin(client, acknowledges);
+        Holder holder = login.new Holder();
         client.attr(KEY).set(login);
         client.pipeline().addBefore(Connections.MINECRAFT_ENCODER, HOLDER, holder);
         client.pipeline().addBefore(Connections.MINECRAFT_DECODER, null, login.new Answers(holder));
@@ -102,7 +112,7 @@ final class HeldLogin {
     }
 
     /** Passes a server's query to the client, or repeats what the client answered during its login; false when it can do neither. */
-    boolean ask(byte[] query, Consumer<byte[]> reply) {
+    boolean ask(int number, byte[] query, Consumer<byte[]> reply) {
         ByteBuffer key = digest(query);
         if (released) {
             byte[] earlier = answers.get(key);
@@ -111,10 +121,11 @@ final class HeldLogin {
             }
             return earlier != null;
         }
-        if (!client.isActive() || open.size() >= MAX_OPEN) {
+        // NeoForge of 1.20.2 repeats the server's number inside the query and answers with that one.
+        int id = acknowledges ? number : nextId++;
+        if (!client.isActive() || open.size() >= MAX_OPEN || open.containsKey(id)) {
             return false;
         }
-        int id = nextId++;
         remember(key, NO_ANSWER);
         open.put(id, new Question(key, reply));
         ByteBuf packet = client.alloc().ioBuffer(query.length + 6);
@@ -154,7 +165,11 @@ final class HeldLogin {
         return msg instanceof ByteBuf packet && packet.isReadable() && packet.getByte(packet.readerIndex()) == id;
     }
 
-    private static ByteBuffer digest(byte[] query) {
+    private static boolean at(byte[] data, int from, byte[] part) {
+        return Arrays.mismatch(data, from, data.length, part, 0, part.length) == part.length;
+    }
+
+    private ByteBuffer digest(byte[] query) {
         try {
             return ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(sorted(query)));
         } catch (NoSuchAlgorithmException e) {
@@ -162,37 +177,59 @@ final class HeldLogin {
         }
     }
 
-    /** The query with a server's settings in alphabetical order, because Forge writes them in another one after the first start. */
-    private static byte[] sorted(byte[] query) {
-        if (Arrays.mismatch(query, FORGE_HANDSHAKE) != FORGE_HANDSHAKE.length) {
+    /** The query in alphabetical order where a restart changes the order: Forge's settings, and the registries of NeoForge 1.20.2. */
+    private byte[] sorted(byte[] query) {
+        ByteBuf in = Unpooled.wrappedBuffer(query);
+        if (acknowledges && at(query, 0, FORGE_CHANNEL)) {
+            ProtocolUtils.readVarInt(in.skipBytes(FORGE_CHANNEL.length)); // the number of NeoForge 1.20.2, which then repeats the channel
+        }
+        if (!at(query, in.readerIndex(), FORGE_HANDSHAKE)) {
             return query;
         }
-        ByteBuf in = Unpooled.wrappedBuffer(query).skipBytes(FORGE_HANDSHAKE.length);
+        in.skipBytes(FORGE_HANDSHAKE.length);
+        String head = ByteBufUtil.hexDump(in, 0, in.readerIndex());
         ProtocolUtils.readVarInt(in);
-        if (in.readByte() != FORGE_SETTINGS) {
+        try {
+            return switch (in.readByte()) {
+                case FORGE_MODS -> (head + sortedRegistries(in)).getBytes(StandardCharsets.UTF_8);
+                case FORGE_SETTINGS -> (head + sortedSettings(in)).getBytes(StandardCharsets.UTF_8);
+                default -> query;
+            };
+        } catch (ParsingException | DecoderException | IndexOutOfBoundsException e) {
             return query;
         }
+    }
+
+    // The mods and the channels with their versions come first and keep their order.
+    private static String sortedRegistries(ByteBuf in) {
+        StringBuilder out = new StringBuilder().append(strings(in, 1)).append(strings(in, 2));
+        while (in.isReadable()) {
+            out.append(new TreeSet<>(strings(in, 1)));
+        }
+        return out.toString();
+    }
+
+    private static List<String> strings(ByteBuf in, int perEntry) {
+        List<String> read = new ArrayList<>();
+        for (long left = (long) perEntry * ProtocolUtils.readVarInt(in); left > 0; left--) {
+            read.add(ProtocolUtils.readString(in));
+        }
+        return read;
+    }
+
+    private static String sortedSettings(ByteBuf in) {
         String file = ProtocolUtils.readString(in);
         ProtocolUtils.readVarInt(in);
         CommentedConfig settings = TomlFormat.newConfig(TreeMap::new);
-        try {
-            new TomlParser().parse(in.toString(StandardCharsets.UTF_8), settings, ParsingMode.REPLACE);
-        } catch (ParsingException e) {
-            return query;
-        }
-        return (file + '\n' + new TomlWriter().writeToString(settings)).getBytes(StandardCharsets.UTF_8);
+        new TomlParser().parse(in.toString(StandardCharsets.UTF_8), settings, ParsingMode.REPLACE);
+        return file + '\n' + new TomlWriter().writeToString(settings);
     }
 
     private record Question(ByteBuffer key, Consumer<byte[]> reply) {
     }
 
     private final class Holder extends ChannelOutboundHandlerAdapter {
-        private final boolean acknowledges;
         private PendingWriteQueue held;
-
-        Holder(boolean acknowledges) {
-            this.acknowledges = acknowledges;
-        }
 
         @Override
         public void handlerAdded(ChannelHandlerContext ctx) {
@@ -222,8 +259,15 @@ final class HeldLogin {
         }
 
         private void acknowledgeEarly() {
-            if (client.isActive()) {
-                client.pipeline().context(Answers.class).fireChannelRead(client.alloc().buffer(1).writeByte(ACKNOWLEDGED));
+            if (!client.isActive()) {
+                return;
+            }
+            ChannelPipeline pipeline = client.pipeline();
+            boolean framed = pipeline.get(Connections.FRAME_ENCODER) != null;
+            pipeline.context(Answers.class).fireChannelRead(client.alloc().buffer(1).writeByte(ACKNOWLEDGED));
+            // For 26.4 Velocity turns to compressed frames here, but the client only at its own acknowledgement.
+            if (framed && pipeline.get(Connections.FRAME_ENCODER) == null) {
+                pipeline.addBefore(HOLDER, FRAMES, MinecraftVarintLengthEncoder.INSTANCE);
             }
         }
 
@@ -256,6 +300,10 @@ final class HeldLogin {
 
         private boolean taken(ChannelHandlerContext ctx, Object msg) {
             if (released && ctx.pipeline().context(holder) != null && starts(msg, ACKNOWLEDGED)) {
+                open.clear();
+                if (ctx.pipeline().get(FRAMES) != null) {
+                    ctx.pipeline().remove(FRAMES);
+                }
                 ctx.pipeline().remove(holder);
                 return true;
             }

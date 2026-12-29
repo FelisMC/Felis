@@ -253,7 +253,7 @@ final class BackendLogins extends ChannelDuplexHandler {
                 return true;
             }
             HeldLogin client = HeldLogin.of(player.getConnection().getChannel());
-            if (client != null && client.ask(query, reply -> answer(channel, id, Unpooled.wrappedBuffer(reply)))) {
+            if (client != null && client.ask(id, query, reply -> answer(channel, id, Unpooled.wrappedBuffer(reply)))) {
                 return true;
             }
             boolean forge = FORGE_CHANNEL.equals(about);
