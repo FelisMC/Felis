@@ -59,8 +59,30 @@ def headlessmc(*args, **kwargs):
     return [f"{java(25)}/bin/java", "-jar", f"{ROOT}/headlessmc.jar", *args], dict(cwd=ROOT, env=env, **kwargs)
 
 
-def once(*args, answers=""):
-    command, options = headlessmc(*args, input=answers, text=True, capture_output=True, timeout=900)
+def sign_in(player):
+    """Answers each question of the login after it appears, because the launcher drops lines that arrive earlier."""
+    command, options = headlessmc("account", "-p", "yggdrasil", "login", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    process, said = subprocess.Popen(command, **options), b""
+    signal.alarm(120)
+    for question, answer in ((b"server url", ACCOUNTS), (b"sername", player), (b"assword", "lab")):
+        while question not in said:
+            byte = process.stdout.read(1)
+            if not byte:
+                sys.exit(f"the login ended before it asked for {question}: {said}")
+            said += byte
+        said = b""
+        time.sleep(0.5)
+        process.stdin.write(f"{answer}\n".encode())
+        process.stdin.flush()
+    rest = process.communicate()[0].decode(errors="replace")
+    signal.alarm(0)
+    print("signed in ->", process.returncode, rest[-2000:])
+    if process.returncode:
+        sys.exit(1)
+
+
+def once(*args):
+    command, options = headlessmc(*args, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=900)
     done = subprocess.run(command, **options)
     print("$", *args, "->", done.returncode)
     print((done.stdout + done.stderr)[-3000:])
@@ -88,7 +110,7 @@ def install(loader, version, player, mod_dir):
         fetch(SPECIFICS.format(version, "lexforge" if loader == "forge" else loader), f"{GAME}/mods/hmc-specifics.jar")
     except OSError:
         print("this version has no control mod")
-    once("account", "-p", "yggdrasil", "login", answers=f"{ACCOUNTS}\n{player}\nlab\n")
+    sign_in(player)
     once("version", "install", loader, version)
     once("launch", "--dry-run", "--headless", loader, version)
 

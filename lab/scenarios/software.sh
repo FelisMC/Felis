@@ -730,6 +730,7 @@ else
     fetching=$!
   fi
   ! platform || "group_$group" "${@:3}"
+  [ ! -e "$LAB/client/out/client.txt" ] || cp "$LAB/client/out/client.txt" "$OUT/"
 fi
 [ -z "${tunnel:-}" ] || kill "$tunnel" 2>/dev/null
 [ "${#background[@]}" -eq 0 ] || kill "${background[@]}" 2>/dev/null
