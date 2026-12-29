@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # players IMAGE PART: what the panel does to players, judged by the screens of several real clients that play at the same time.
-# PART is lists, power, entry, rights or tasks, or: kinds TYPE VERSION [TYPE VERSION]...
+# PART is lists, power, entry or rights, or: tasks [TYPE VERSION], or: kinds TYPE VERSION [TYPE VERSION]...
 image="$1" part="$2"
 h=host1
 loader=fabric
@@ -698,16 +698,17 @@ ended() {
 
 part_tasks() {
   local restart='[{"type":"restart"}]' stop='[{"type":"stop"}]'
-  world paper 1.21.11 || return
+  world "${1:-paper}" "${2:-1.21.11}" || return
   must "the three enter" each "anna boris cleo" enters || return
   check "otto, an operator, may not plan tasks" forbidden otto POST "$a/schedules" "{\"steps\":$stop,\"minute_of_day\":0,\"weekdays\":127,\"timezone\":\"UTC\"}"
 
   say "a restart at its time"
   mark_all
   check "mira plans an announcement and a restart" plans mira break '[{"type":"command","command":"say time for a break"},{"type":"delay","seconds":5},{"type":"restart"}]' 1 130
-  check "the three are told a minute before" each "anna boris cleo" hears 'restarts in 1 min' 100
+  check "the three are told a minute before" each "anna boris cleo" hears '服务器将在 1 分钟后重启 / Server restarts in 1 min' 100
   check "they hear the announcement" each "anna boris cleo" hears 'time for a break' 90
-  check "they are warned once more" each "anna boris cleo" hears "$restarting" 60
+  check "they are warned once more" each "anna boris cleo" hears "服务器将在 30 秒后重启.*$restarting" 60
+  check "no notice names the console" each "anna boris cleo" hears_nothing '\[Rcon\] \[Felis\]'
   check "they are told that they will be moved back" each "anna boris cleo" hears "$moved_later" 90
   check "all of them are back by themselves" all_back 300
   check "the task is done" ended break ok
