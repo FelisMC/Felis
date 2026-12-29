@@ -738,6 +738,8 @@ export interface CreateServerRequest {
   software?: SoftwareRequest;
   /** Required with software: the Minecraft EULA it runs under. */
   acceptEula?: boolean;
+  /** Only with software; omitted, the game picks a random seed. */
+  seed?: string;
   memory: string;
   storage: string;
   autostartPolicy?: AutostartPolicy;
@@ -764,6 +766,8 @@ export interface SelfCreateRequest {
   storage: string;
   autostartPolicy?: AutostartPolicy;
   acceptEula: boolean;
+  /** Omitted, the game picks a random seed. */
+  seed?: string;
 }
 
 export interface MinecraftAuthSource {

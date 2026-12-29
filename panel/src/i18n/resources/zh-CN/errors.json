@@ -225,6 +225,7 @@
   "node_not_lost": "该节点未失联，操作未执行。节点须已离线；主控还须启用主控高可用，并有其他主控在线。",
   "bad_heartbeat_url": "心跳地址须为以 http:// 或 https:// 开头的完整网址。",
   "bad_image": "文件不是有效的 PNG 或 WebP 图片，或 PNG 的宽度或高度超过 4096 像素。",
+  "bad_seed": "世界种子最多 64 个字符，不能含换行、制表符或不可见的控制字符。",
   "eula_required": "使用服务端软件的服务器须先同意 Minecraft 最终用户许可协议（EULA）。",
   "software_unavailable": "当前平台未启用服务端软件。",
   "software_not_found": "所选服务端软件不提供该版本或构建。请重新选择。",

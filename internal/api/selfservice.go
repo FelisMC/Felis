@@ -299,6 +299,7 @@ type selfCreateRequest struct {
 	Storage         string          `json:"storage"`
 	AutostartPolicy string          `json:"autostartPolicy,omitempty"`
 	AcceptEULA      bool            `json:"acceptEula"`
+	Seed            string          `json:"seed,omitempty"`
 }
 
 func (a *API) seedSelfOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error) {
@@ -338,6 +339,11 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	displayName, err := parseServerCreateIdentity(body.Name, body.Subdomain, body.DisplayName)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	seed, err := parseWorldSeed(body.Seed)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -404,7 +410,7 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 	in := CreateServerInput{
 		NodeName: node, Name: body.Name, Subdomain: body.Subdomain,
 		DisplayName: displayName, Image: image, JavaMemory: javaMemory,
-		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw,
+		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw, WorldSeed: seed,
 	}
 	if err := a.createSeededServer(ctx, in, p.UserID, seededAt); err != nil {
 		writeError(w, r, err)

@@ -30,6 +30,7 @@ import (
 // These must match the environment internal/operator gives a runtime-image server.
 const (
 	softwareEnv      = "FELIS_SOFTWARE"
+	worldSeedEnv     = "FELIS_WORLD_SEED"
 	artifactCacheEnv = "FELIS_ARTIFACT_CACHE"
 	// gamePort must match internal/operator.GamePort.
 	gamePort = 25565
@@ -133,6 +134,22 @@ func unescapeProperty(v string) string {
 	return string(utf16.Decode(units))
 }
 
+// escapeProperty writes v in ASCII, because the game reads server.properties as ISO-8859-1 before 1.20.
+func escapeProperty(v string) string {
+	var b strings.Builder
+	for _, u := range utf16.Encode([]rune(v)) {
+		switch {
+		case u == '\\':
+			b.WriteString(`\\`)
+		case u < ' ' || u > '~':
+			fmt.Fprintf(&b, `\u%04x`, u)
+		default:
+			b.WriteByte(byte(u))
+		}
+	}
+	return b.String()
+}
+
 func describeLaunch(l software.Launch) string {
 	switch {
 	case l.Jar != "":
@@ -165,7 +182,7 @@ func cmdLaunch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "felis launch: the server software is not installed for this spec; the install step has not run")
 		return 1
 	}
-	if err := writeServerSettings(*dataDir, os.Getenv("RCON_PORT"), os.Getenv("RCON_PASSWORD")); err != nil {
+	if err := writeServerSettings(*dataDir, os.Getenv(worldSeedEnv), os.Getenv("RCON_PORT"), os.Getenv("RCON_PASSWORD")); err != nil {
 		fmt.Fprintf(stderr, "felis launch: %v\n", err)
 		return 1
 	}
@@ -268,7 +285,7 @@ func launchEnv(env []string, s software.Spec) []string {
 	return env
 }
 
-func writeServerSettings(dataDir, rconPort, rconPassword string) error {
+func writeServerSettings(dataDir, worldSeed, rconPort, rconPassword string) error {
 	if err := writeFileMode(filepath.Join(dataDir, "eula.txt"), []byte("eula=true\n")); err != nil {
 		return err
 	}
@@ -280,6 +297,10 @@ func writeServerSettings(dataDir, rconPort, rconPassword string) error {
 	if !whitelistKey.Match(content) {
 		// Vanilla 26.3 and later turn the whitelist on when the key is missing.
 		content = upsertProperty(content, "white-list", "false")
+	}
+	// The game writes level-seed at its first start, so a later change or removal of the seed stays.
+	if _, set := propertyValue(content, "level-seed"); !set && worldSeed != "" {
+		content = upsertProperty(content, "level-seed", escapeProperty(worldSeed))
 	}
 	content = upsertProperty(content, "server-port", strconv.Itoa(gamePort))
 	content = proxiedProperties(content)

@@ -557,7 +557,8 @@ type createServerRequest struct {
 	Resources       *resourceRequest `json:"resources,omitempty"`
 	Software        *softwareRequest `json:"software,omitempty"`
 	// AcceptEULA authorizes writing eula=true on every start of runtime server software.
-	AcceptEULA bool `json:"acceptEula,omitempty"`
+	AcceptEULA bool   `json:"acceptEula,omitempty"`
+	Seed       string `json:"seed,omitempty"`
 	// OwnerID gives the new server to an account; empty leaves it unclaimed.
 	OwnerID string `json:"ownerId,omitempty"`
 }
@@ -567,6 +568,16 @@ type resourceRequest struct {
 	CPURequest    string `json:"cpuRequest,omitempty"`
 	Memory        string `json:"memory,omitempty"`
 	MemoryRequest string `json:"memoryRequest,omitempty"`
+}
+
+const maxWorldSeed = 64
+
+func parseWorldSeed(raw string) (string, error) {
+	seed, err := naming.CleanLabel(raw, maxWorldSeed)
+	if err != nil {
+		return "", newError(http.StatusBadRequest, "bad_seed", "a world seed has at most %d visible characters", maxWorldSeed)
+	}
+	return seed, nil
 }
 
 // parseServerCreateIdentity accepts an empty name next to a display name, and an empty subdomain; reserveServerName fills both in.
@@ -687,6 +698,15 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	seed, err := parseWorldSeed(body.Seed)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if seed != "" && body.Software == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a world seed needs server software; a server image sets its own"))
+		return
+	}
 	rawPolicy := body.AutostartPolicy
 	if rawPolicy == "" && mode == ModeTeam {
 		rawPolicy = string(v1alpha1.AutostartPublic)
@@ -740,7 +760,7 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	in := CreateServerInput{
 		NodeName: body.NodeName, Name: body.Name, Subdomain: body.Subdomain,
 		DisplayName: displayName, Image: image, JavaMemory: javaMemory,
-		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw,
+		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw, WorldSeed: seed,
 	}
 	if err := a.createSeededServer(r.Context(), in, "", time.Time{}); err != nil {
 		writeError(w, r, err)

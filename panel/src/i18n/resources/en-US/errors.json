@@ -225,6 +225,7 @@
   "node_not_lost": "This node is not lost, so nothing was changed. The node must be offline; a controller also requires controller high availability and another controller online.",
   "bad_heartbeat_url": "The heartbeat URL must be a full address starting with http:// or https://.",
   "bad_image": "The file is not a valid PNG or WebP image, or a PNG is wider or higher than 4096 pixels.",
+  "bad_seed": "Invalid world seed. Use at most 64 visible characters or spaces, excluding line breaks, tabs, and control characters.",
   "eula_required": "A server that runs server software requires accepting the Minecraft End User License Agreement (EULA).",
   "software_unavailable": "Server software is not enabled on this platform.",
   "software_not_found": "The selected server software does not offer this version or build. Select another.",

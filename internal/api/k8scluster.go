@@ -221,6 +221,7 @@ func (k *K8sCluster) CreateServer(ctx context.Context, in CreateServerInput) err
 			Storage:         v1alpha1.StorageSpec{Size: in.StorageSize},
 			Resources:       in.Resources,
 			Software:        in.Software,
+			WorldSeed:       in.WorldSeed,
 			Idle:            v1alpha1.DefaultIdle(),
 			// Enable RCON for readiness and commands; the operator supplies the default port and creates the password Secret.
 			Rcon: v1alpha1.RconSpec{

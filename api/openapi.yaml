@@ -3267,6 +3267,13 @@ paths:
                 acceptEula:
                   type: boolean
                   description: Accepts the Minecraft EULA, which server software runs under; required with software.
+                seed:
+                  type: string
+                  maxLength: 64
+                  description: >-
+                    The seed of the world the first start generates; only with software. Trimmed; at most
+                    64 characters, all visible ones or spaces (400 bad_seed otherwise). Omitted or empty,
+                    the game picks a random one.
                 memory: { type: string, description: "The memory limit, a Kubernetes quantity of at least 768Mi (400 bad_request otherwise)." }
                 storage: { type: string, description: "The world's storage quota, a Kubernetes quantity of at least 1Gi such as 20Gi (400 bad_request otherwise)." }
                 autostartPolicy: { type: string, enum: [ownerOnly, public, allowlist] }
@@ -7145,6 +7152,13 @@ paths:
                 storage: { type: string, description: "The world's storage quota, a Kubernetes quantity of at least 1Gi such as 20Gi (400 bad_request otherwise)." }
                 autostartPolicy: { type: string, enum: [ownerOnly, public, allowlist] }
                 acceptEula: { type: boolean }
+                seed:
+                  type: string
+                  maxLength: 64
+                  description: >-
+                    The seed of the world the first start generates. Trimmed; at most 64 characters, all
+                    visible ones or spaces (400 bad_seed otherwise). Omitted or empty, the game picks a
+                    random one.
       responses:
         '201':
           description: Created; starts Stopped and owned by the caller.

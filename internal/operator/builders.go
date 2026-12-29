@@ -319,6 +319,7 @@ const (
 	felisBinCopy   = felisBinDir + "/felis"
 	installTmp     = "install-tmp"
 	envSoftware    = "FELIS_SOFTWARE"
+	envWorldSeed   = "FELIS_WORLD_SEED"
 	envArtifacts   = "FELIS_ARTIFACT_CACHE"
 )
 
@@ -395,6 +396,9 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 	main.Command = []string{felisBinCopy, "launch", "--data", dataMountPath, "--"}
 	main.WorkingDir = dataMountPath
 	main.Env = append(main.Env, corev1.EnvVar{Name: envSoftware, Value: spec})
+	if seed := server.Spec.WorldSeed; seed != "" {
+		main.Env = append(main.Env, corev1.EnvVar{Name: envWorldSeed, Value: jobpod.Literal(seed)})
+	}
 	if hibernates(server) {
 		main.Env = append(main.Env, corev1.EnvVar{Name: envHibernate, Value: "1"})
 		// A frozen process cannot answer the kubelet, so the operator's RCON checks stand in for the liveness probe.

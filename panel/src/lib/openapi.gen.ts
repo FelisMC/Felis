@@ -6930,6 +6930,8 @@ export interface operations {
                     software?: components["schemas"]["SoftwareRequest"];
                     /** @description Accepts the Minecraft EULA, which server software runs under; required with software. */
                     acceptEula?: boolean;
+                    /** @description The seed of the world the first start generates; only with software. Trimmed; at most 64 characters, all visible ones or spaces (400 bad_seed otherwise). Omitted or empty, the game picks a random one. */
+                    seed?: string;
                     /** @description The memory limit, a Kubernetes quantity of at least 768Mi (400 bad_request otherwise). */
                     memory: string;
                     /** @description The world's storage quota, a Kubernetes quantity of at least 1Gi such as 20Gi (400 bad_request otherwise). */
@@ -10692,6 +10694,8 @@ export interface operations {
                     /** @enum {string} */
                     autostartPolicy?: "ownerOnly" | "public" | "allowlist";
                     acceptEula: boolean;
+                    /** @description The seed of the world the first start generates. Trimmed; at most 64 characters, all visible ones or spaces (400 bad_seed otherwise). Omitted or empty, the game picks a random one. */
+                    seed?: string;
                 };
             };
         };

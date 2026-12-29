@@ -169,6 +169,9 @@ type MinecraftServerSpec struct {
 	Image string `json:"image"`
 	// Software installs onto the world volume before each start; absent Software means a complete server image.
 	Software *SoftwareSpec `json:"software,omitempty"`
+	// WorldSeed becomes level-seed when the software first starts without one in server.properties.
+	// +kubebuilder:validation:MaxLength=64
+	WorldSeed string `json:"worldSeed,omitempty"`
 	// Jar is the server jar inside the image, if the entrypoint needs it explicitly.
 	Jar string `json:"jar,omitempty"`
 	// JavaMemory is the maximum heap sizing passed as -Xmx (e.g. "4G").

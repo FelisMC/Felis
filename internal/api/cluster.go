@@ -141,6 +141,8 @@ type CreateServerInput struct {
 	Resources corev1.ResourceRequirements
 	// Software makes Image the Java runtime image, with server software stored on the world volume.
 	Software *v1alpha1.SoftwareSpec
+	// WorldSeed needs Software, which writes it at the first start; empty leaves the seed to the game.
+	WorldSeed string
 }
 
 type serverSize struct {

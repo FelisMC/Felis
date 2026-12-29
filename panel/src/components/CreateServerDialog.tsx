@@ -28,6 +28,7 @@ import { ServerOwnerField } from "./create-server/ServerOwnerField";
 import { ServerResourcesFields } from "./create-server/ServerResourcesFields";
 import { ServerSourceField } from "./create-server/ServerSourceField";
 import { StartCheckbox } from "./create-server/StartCheckbox";
+import { WorldSeedField } from "./create-server/WorldSeedField";
 import {
   buildAdminServerPayload,
   buildMyServerPayload,
@@ -144,6 +145,7 @@ export function CreateServerDialog({ cfg, onOutcomeUnknown, onOpenChange, self, 
       subdomain: "",
       displayName: "",
       cpu: null,
+      seed: "",
     }));
     setSlugTouched(false);
     setSubTouched(false);
@@ -390,6 +392,8 @@ export function CreateServerDialog({ cfg, onOutcomeUnknown, onOpenChange, self, 
             onStorageChange={(v) => set("storage", v)}
             onPolicyChange={(v: AutostartPolicy) => { setPolicyTouched(true); set("autostartPolicy", v); }}
           />
+
+          {useSoftware && <WorldSeedField value={form.seed} onChange={(v) => set("seed", v)} />}
 
           <StartCheckbox checked={start} jarMissing={jarMissing} onChange={setStart} />
           {useSoftware && <EulaCheckbox checked={eula} onChange={(v) => { setEula(v); setError(null); }} />}

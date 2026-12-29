@@ -414,6 +414,11 @@ spec:
                 description: Subdomain is the per-server label under the deployment
                   zone and the only routing identity.
                 type: string
+              worldSeed:
+                description: WorldSeed becomes level-seed when the software first
+                  starts without one in server.properties.
+                maxLength: 64
+                type: string
             required:
             - image
             - subdomain

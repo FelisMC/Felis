@@ -15,6 +15,8 @@ const CPU_DEFAULT_MILLI = 1000;
 const MEMORY_DEFAULT_GIB = 4;
 const MEMORY_STEP_GIB = 0.5;
 const MIN_GAME_HOST_BYTES = 3584 * 2 ** 20;
+/** Matches maxWorldSeed in internal/api/handlers_user.go. */
+export const WORLD_SEED_MAX = 64;
 
 export const DEFAULT_SOFTWARE: SoftwareChoice = { ...EMPTY_SOFTWARE, type: "paper" };
 
@@ -38,6 +40,8 @@ export interface CreateServerForm {
   /** Cores as typed; null until the person changes the suggested value. */
   cpu: string | null;
   autostartPolicy: AutostartPolicy;
+  /** Empty leaves the seed to the game. */
+  seed: string;
 }
 
 /** identityIssue checks a typed name or subdomain; an empty one is filled in by the server. */
@@ -228,6 +232,7 @@ export function createInitialForm(staff: boolean, teamMode: boolean): CreateServ
     storage: "10",
     cpu: null,
     autostartPolicy: defaultPolicy(!staff, teamMode),
+    seed: "",
   };
 }
 
@@ -318,6 +323,11 @@ function ownDisplayName(form: CreateServerForm): string | undefined {
   return trimmed && trimmed !== form.name ? trimmed : undefined;
 }
 
+function seedField(form: CreateServerForm): { seed?: string } {
+  const seed = form.seed.trim();
+  return seed ? { seed } : {};
+}
+
 export function buildMyServerPayload(
   form: CreateServerForm,
   software: SoftwareChoice,
@@ -334,6 +344,7 @@ export function buildMyServerPayload(
     ...(resources.cpu && { cpu: `${resources.cpu.milli}m` }),
     autostartPolicy: form.autostartPolicy,
     acceptEula: eula,
+    ...seedField(form),
   };
 }
 
@@ -365,7 +376,7 @@ export function buildAdminServerPayload({
     storage: gibQuantity(resources.storageGiB!),
     ...(resources.cpu?.milli ? { resources: { cpu: `${resources.cpu.milli}m` } } : {}),
     autostartPolicy: form.autostartPolicy,
-    ...(useSoftware ? { software: softwareRequest(software), acceptEula: eula } : { image }),
+    ...(useSoftware ? { software: softwareRequest(software), acceptEula: eula, ...seedField(form) } : { image }),
     ...(ownerId ? { ownerId } : {}),
   };
 }
