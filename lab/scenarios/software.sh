@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # software IMAGE GROUP: every server software, version changes, player lists, Log4Shell and LuckPerms.
-# GROUP is one of paper vanilla fabric forge old change jump downgrade log4shell luckperms.
+# GROUP is one of paper vanilla fabric forge old change jump downgrade log4shell luckperms, or: modded LOADER VERSION MOD...
 image="$1" group="$2"
 h=host1
 port=25600
@@ -655,9 +655,57 @@ EOF
   permissions fabric mods https://cdn.modrinth.com/data/Vebnzrzj/versions/DzQPkkXY/LuckPerms-Fabric-5.5.85.jar unknown
 }
 
+gamer() { python3 "$HERE/modded.py" "$@"; }
+
+# with_mods SERVER LOADER VERSION creates a server with the mods of $LAB/mods and starts it.
+with_mods() {
+  local file
+  must "create $1" client make "$1" "$2" "$3" memory=3Gi || return
+  check "make the folder mods on $1" client folder "$1" mods
+  for file in "$LAB"/mods/*.jar; do
+    check "upload $(basename "$file")" client upload "$1" "mods/$(basename "$file")" "$file"
+  done
+  must "$1 starts with its mods" client up "$1" 900 || { console_of "$1"; tail -n 60 "$OUT/console-$1.txt"; return 1; }
+}
+
+# group_modded LOADER VERSION MOD... walks a real client with mods through every way into a server that needs the same mods.
+group_modded() {
+  local loader="$1" version="$2" player=LabAnna
+  wait "$fetching" || { check "the client and the mods are here" cat "$OUT/client-install.txt"; return; }
+  with_mods alpha "$loader" "$version" || return
+  must "$player's account is ready" gamer install "$loader" "$version" "$player" "$LAB/mods" || return
+  if [ -e "$LAB/client/game/mods/hmc-specifics.jar" ]; then
+    must "the client reaches its main menu" gamer begin "$loader" "$version" || return
+  fi
+
+  say "a running server"
+  gamer join "$loader" "$version" alpha.play.test
+  if ! must "$player enters alpha and stays" gamer inside "$player" alpha 300; then
+    root "$h" 'k3s kubectl -n minecraft logs deploy/velocity --since=10m' > "$OUT/velocity-alpha.txt" 2>&1
+    grep -a "$player" "$OUT/velocity-alpha.txt" | tail -n 15
+  fi
+  check "alpha knows $player by the promised identity" gamer identity "$player" alpha
+
+  say "a stopped server"
+  gamer leave
+  check "alpha stops" client down alpha
+  [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "the client reaches its main menu again" gamer begin "$loader" "$version"
+  gamer join "$loader" "$version" alpha.play.test
+  check "$player waits for alpha and gets in" gamer inside "$player" alpha 600
+
+  say "the account link"
+  gamer leave
+  check "players must link their account" gamer entry true
+  [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "the client reaches its main menu once more" gamer begin "$loader" "$version"
+  gamer join "$loader" "$version" alpha.play.test
+  check "$player is given a code, and the panel takes it" gamer link "$player"
+  check "$player gets in after that" gamer inside "$player" alpha 240 || gamer join "$loader" "$version" alpha.play.test
+  gamer leave
+}
+
 platform() {
-  sudo tee -a /etc/hosts > /dev/null <<< "$LAB_HOST console.play.test op.console.play.test"
-  machine "$h" "$image" 11 8192 4 60G
+  sudo tee -a /etc/hosts > /dev/null <<< "$LAB_HOST console.play.test op.console.play.test alpha.play.test beta.play.test"
+  machine "$h" "$image" 11 "${memory:-8192}" 4 60G
   prepare_host "$h"
   use_host "$h"
   must "install" install_felis "$h" install-1 || return
@@ -675,8 +723,13 @@ platform() {
 
 if [ "$(type -t "group_$group")" != function ]; then
   check "a group named $group" false
-elif platform; then
-  "group_$group"
+else
+  if [ "$group" = modded ]; then
+    memory=10240
+    gamer mods "$3" "$4" "$LAB/mods" "${@:5}" > "$OUT/client-install.txt" 2>&1 &
+    fetching=$!
+  fi
+  ! platform || "group_$group" "${@:3}"
 fi
 [ -z "${tunnel:-}" ] || kill "$tunnel" 2>/dev/null
 [ "${#background[@]}" -eq 0 ] || kill "${background[@]}" 2>/dev/null

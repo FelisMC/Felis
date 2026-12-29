@@ -1,4 +1,7 @@
 # "source:" names the branch to build and test, then one scenario per line below it
-source: four-areas
-pages debian13
-pages rocky9
+source: main
+software debian13 modded forge 1.12.2 biomes-o-plenty quark
+software debian13 modded forge 1.16.5 biomes-o-plenty waystones
+software debian13 modded forge 1.18.2 biomes-o-plenty
+software debian13 modded forge 1.20.1 biomes-o-plenty waystones
+software debian13 modded neoforge 1.21.1 biomes-o-plenty waystones

@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Real Minecraft clients with mods for the group modded of software.sh: HeadlessMC starts them, authlib-injector sends them to the lab's account server."""
+import glob, json, os, re, signal, subprocess, sys, time, urllib.parse, urllib.request
+
+import software
+from software import ACCOUNTS, log
+
+ROOT = "/var/lib/lab/client"
+HMC = "https://github.com/headlesshq/headlessmc/releases/download/3.0.0-RC9/headlessmc.jar"
+SPECIFICS = "https://github.com/headlesshq/hmc-specifics/releases/download/3.0.1/hmc-specifics-{}-3.0.1-{}-release.jar"
+AUTHLIB = "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar"
+MODRINTH = "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}"
+GAME, OUTPUT, INPUT = f"{ROOT}/game", f"{ROOT}/out/client.txt", f"{ROOT}/input"
+READY = r"Screen: \S*(MainMenu|TitleScreen)"
+
+
+def get(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "lab-check/1"}), timeout=90) as res:
+        return res.read()
+
+
+def fetch(url, path):
+    for attempt in range(4):
+        try:
+            data = get(url)
+            break
+        except OSError as err:
+            if attempt == 3 or getattr(err, "code", 0) == 404:
+                raise
+            time.sleep(5)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    print(os.path.basename(path), len(data))
+
+
+def mods(loader, version, target, *slugs):
+    """Downloads the newest file of each project for this loader and version, with everything it requires."""
+    todo, seen = list(slugs), set()
+    while todo:
+        project = todo.pop()
+        if project in seen:
+            continue
+        seen.add(project)
+        rows = json.loads(get(MODRINTH.format(project, *(urllib.parse.quote(json.dumps([v])) for v in (loader, version)))))
+        if not rows:
+            sys.exit(f"{project} has no file for {loader} {version}")
+        file = next((f for f in rows[0]["files"] if f["primary"]), rows[0]["files"][0])
+        fetch(file["url"], os.path.join(target, file["filename"]))
+        todo += [d["project_id"] for d in rows[0]["dependencies"] if d["dependency_type"] == "required" and d["project_id"]]
+
+
+def java(major):
+    return os.environ[f"JAVA_HOME_{major}_X64"]
+
+
+def headlessmc(*args, **kwargs):
+    env = dict(os.environ, HMC_FILES_LOCATION=f"{ROOT}/hmc")
+    return [f"{java(25)}/bin/java", "-jar", f"{ROOT}/headlessmc.jar", *args], dict(cwd=ROOT, env=env, **kwargs)
+
+
+def once(*args, answers=""):
+    command, options = headlessmc(*args, input=answers, text=True, capture_output=True, timeout=900)
+    done = subprocess.run(command, **options)
+    print("$", *args, "->", done.returncode)
+    print((done.stdout + done.stderr)[-3000:])
+    if done.returncode:
+        sys.exit(1)
+
+
+def install(loader, version, player, mod_dir):
+    """Prepares a client with the mods and an account of the lab's account server."""
+    fetch(HMC, f"{ROOT}/headlessmc.jar")
+    fetch(AUTHLIB, f"{ROOT}/authlib-injector.jar")
+    for folder in ("hmc", "out", "game/mods"):
+        os.makedirs(f"{ROOT}/{folder}", exist_ok=True)
+    settings = {
+        "hmc.java.versions": ",".join(java(v) for v in (8, 17, 21, 25)), "hmc.files.game": GAME, "hmc.files.game-for-each-version": "false",
+        "hmc.files.mc": f"{ROOT}/minecraft", "hmc.jline.enabled": "false", "hmc.assets.dummy": "true", "hmc.updater.enabled": "false",
+        "hmc.auth.yggdrasil.url": ACCOUNTS}
+    with open(f"{ROOT}/hmc/config.properties", "w") as f:
+        f.writelines(f"{k}={v}\n" for k, v in settings.items())
+    with open(f"{GAME}/options.txt", "w") as f:
+        f.write("onboardAccessibility:false\npauseOnLostFocus:false\nnarrator:0\nskipMultiplayerWarning:true\njoinedFirstServer:true\nrenderDistance:4\nlang:en_us\n")
+    for file in glob.glob(f"{mod_dir}/*.jar"):
+        os.link(file, f"{GAME}/mods/{os.path.basename(file)}")
+    try:
+        fetch(SPECIFICS.format(version, "lexforge" if loader == "forge" else loader), f"{GAME}/mods/hmc-specifics.jar")
+    except OSError:
+        print("this version has no control mod")
+    once("account", "-p", "yggdrasil", "login", answers=f"{ACCOUNTS}\n{player}\nlab\n")
+    once("version", "install", loader, version)
+    once("launch", "--dry-run", "--headless", loader, version)
+
+
+def controlled():
+    return os.path.exists(f"{GAME}/mods/hmc-specifics.jar")
+
+
+def alive():
+    try:
+        with open(f"{ROOT}/pid") as f:
+            pid = int(f.read())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return 0
+
+
+def leave():
+    """Ends the client."""
+    pid = alive()
+    if not pid:
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        os.killpg(pid, sig)
+        for _ in range(20):
+            if not alive():
+                return
+            time.sleep(0.5)
+
+
+def spawn(loader, version, *more):
+    leave()
+    if not os.path.exists(INPUT):
+        os.mkfifo(INPUT)
+    agent = f"-Xmx2500M -javaagent:{ROOT}/authlib-injector.jar={ACCOUNTS} -Dauthlibinjector.noLogFile"
+    # The parent forks and ends, so that the client outlives this command and is nobody's zombie.
+    if os.fork():
+        os.wait()
+        return
+    os.setsid()
+    typing = os.open(INPUT, os.O_RDWR)
+    with open(OUTPUT, "a") as out:
+        command, options = headlessmc("launch", "--headless", "--jvm", agent, *more, loader, version, stdin=typing, stdout=out, stderr=out)
+        process = subprocess.Popen(command, start_new_session=True, **options)
+    with open(f"{ROOT}/pid", "w") as f:
+        f.write(str(process.pid))
+    os._exit(0)
+
+
+def shown(since=0):
+    with open(OUTPUT, errors="replace") as f:
+        f.seek(since)
+        return f.read()
+
+
+def ask(*commands, wait=2.0):
+    """Types commands into the running client and returns what it printed meanwhile."""
+    since = os.path.getsize(OUTPUT)
+    with open(INPUT, "w") as f:
+        for command in commands:
+            f.write(command + "\n")
+    time.sleep(wait)
+    return shown(since)
+
+
+def tail(lines=40):
+    text = "\n".join(line[:300] for line in shown().splitlines()[-lines:])
+    return re.sub(r"(--accessToken,? )\S+", r"\1…", text)
+
+
+def begin(loader, version, secs="420"):
+    """Starts the client and waits for its main menu."""
+    spawn(loader, version)
+    start = time.time()
+    while time.time() - start < float(secs):
+        time.sleep(4)
+        if not alive():
+            sys.exit(f"the client ended\n{tail()}")
+        if re.search(READY, ask("gui", wait=3)):
+            return print(f"in the main menu after {time.time() - start:.0f}s")
+    sys.exit(f"no main menu\n{tail()}")
+
+
+def join(loader, version, host):
+    """Sends the client to the address, the way a player picks it in the server list."""
+    if controlled() and alive():
+        ask("disconnect", wait=3)
+        return print(ask(f"connect {host} 25565", wait=1)[-600:])
+    spawn(loader, version, "--server", f"{host}:25565")
+    print("started with the address")
+
+
+def seen():
+    """What the client shows now."""
+    if not alive():
+        return "the client has ended"
+    return ask("gui", "render 700", wait=3) if controlled() else tail(15)
+
+
+def where(player, names):
+    for name in names:
+        if any(str(entry).endswith(player) for entry in software.online(name)):
+            return name
+    return ""
+
+
+def inside(player, name, secs="240", stay="30", *others):
+    """Waits until the server lists the player and then wants the player to stay."""
+    start, last = time.time(), ""
+    while where(player, [name]) != name:
+        if time.time() - start > float(secs):
+            sys.exit(f"{player} is not on {name} after {secs}s\n{seen()}\n---\n{tail()}")
+        if not alive():
+            sys.exit(f"the client ended\n{tail()}")
+        if controlled():
+            screen = re.search(r"Screen: (\S+)", ask("gui", wait=1.5))
+            if screen and screen[1] != last:
+                last = screen[1]
+                log("the client shows", last)
+        time.sleep(1.5)
+    print(f"on {name} after {time.time() - start:.0f}s")
+    end = time.time() + float(stay)
+    while time.time() < end:
+        time.sleep(3)
+        if where(player, [name]) != name:
+            sys.exit(f"{player} left {name} again\n{seen()}\n---\n{tail()}")
+    print(f"still there after {stay}s")
+
+
+def identity(player, name):
+    """The server knows the player by the account's id where the panel promises that."""
+    promised = software.status(name)["software"]["forwarding"]
+    rows = [row for row in json.loads(software.read(name, "usercache.json")) if row["name"].endswith(player)]
+    print(f"forwarding {promised}: {rows}")
+    if not rows or (promised != "none") != (rows[0]["uuid"] != str(software.offline_id(rows[0]["name"]))):
+        sys.exit(1)
+
+
+def turned_away(want, secs="150"):
+    """Waits until the client shows a text that matches."""
+    end = time.time() + float(secs)
+    while time.time() < end:
+        text = seen()
+        if re.search(want, text, re.S):
+            return print(text)
+        time.sleep(3)
+    sys.exit(f"nothing on the screen matches {want!r}\n{seen()}\n---\n{tail()}")
+
+
+def link(player, code=""):
+    """Takes the code that the client shows into the panel, as the Owner."""
+    end = time.time() + 150
+    while not code and time.time() < end:
+        found = re.findall(r"(?:Code|code|绑定码)\W{1,12}([A-Z0-9]{4,12})\b", seen() + shown())
+        code = found[-1] if found else ""
+        time.sleep(2)
+    if not code:
+        sys.exit(f"the client shows no code\n{seen()}\n---\n{tail()}")
+    print(software.must("POST", "/api/v1/account/link/verify", {"code": code}))
+
+
+def entry(account_link):
+    url = "/api/v1/settings/entry-policy"
+    now = software.must("GET", url)
+    software.must("PUT", url, {**{k: now[k] for k in ("useLobby", "mode", "defaultServer", "offlineAction", "waitingSpace", "fallbackServer", "revision")},
+                               "requireAccountLink": account_link == "true"})
+    time.sleep(20)
+    print("saved")
+
+
+def command(text):
+    """A command of the player in the game."""
+    print(ask(f"/ {text}", wait=2))
+
+
+commands = {f.__name__: f for f in (mods, install, begin, join, inside, identity, turned_away, link, leave, entry, command)}
+if __name__ == "__main__":
+    commands[sys.argv[1]](*sys.argv[2:])

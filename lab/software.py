@@ -397,7 +397,7 @@ def marked(name):
 # Account server
 
 class Accounts(http.server.BaseHTTPRequestHandler):
-    """A Yggdrasil session server that knows every name."""
+    """A Yggdrasil account and session server that knows every name and accepts every password."""
     joined, names = {}, {}
 
     def profile(self, name):
@@ -417,12 +417,22 @@ class Accounts(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
         if self.path.endswith("/join"):
-            self.joined[body["serverId"]] = body["name"]
+            self.joined[body["serverId"]] = body.get("name") or self.names[body["selectedProfile"].replace("-", "")]
+            return self.answer()
+        if self.path.endswith("/authenticate"):
+            profile = self.profile(body["username"])
+            return self.answer({"accessToken": "lab-" + profile["id"], "clientToken": "lab", "availableProfiles": [profile], "selectedProfile": profile})
+        if self.path.endswith("/refresh"):
+            profile = self.profile(self.names[body["accessToken"].removeprefix("lab-")])
+            return self.answer({"accessToken": body["accessToken"], "clientToken": "lab", "selectedProfile": profile})
+        if not isinstance(body, list):
             return self.answer()
         self.answer([self.profile(n) for n in body if re.fullmatch(r"\w{1,16}", n)])
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
+        if url.path.rstrip("/") == urllib.parse.urlparse(ACCOUNTS).path:
+            return self.answer({"meta": {"serverName": "lab"}, "skinDomains": []})
         if url.path.endswith("/hasJoined"):
             query = dict(urllib.parse.parse_qsl(url.query))
             name = self.joined.get(query.get("serverId"))
