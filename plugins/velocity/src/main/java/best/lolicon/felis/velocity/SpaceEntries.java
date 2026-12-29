@@ -68,7 +68,7 @@ final class SpaceEntries extends ChannelInboundHandlerAdapter {
             ByteBuf none = ctx.alloc().ioBuffer();
             ProtocolUtils.writeVarInt(none, answer);
             ProtocolUtils.writeVarInt(none, 0);
-            ctx.writeAndFlush(none);
+            ctx.pipeline().context(BackendLogins.VIA_ENCODER).writeAndFlush(none);
         } finally {
             ReferenceCountUtil.release(msg);
         }

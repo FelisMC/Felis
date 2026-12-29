@@ -398,6 +398,8 @@ public final class BackendLoginsTest {
         login.answer(1);
         login.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.SUCCESS}));
         login.succeed();
+        login.channel.pipeline().addBefore("via-encoder", Connections.COMPRESSION_ENCODER,
+                new MinecraftCompressorAndLengthEncoder(256, Natives.compress.get().create(-1)));
         return login;
     }
 
@@ -714,7 +716,12 @@ public final class BackendLoginsTest {
         String exchange(String packet) {
             channel.writeInbound(Unpooled.wrappedBuffer(ByteBufUtil.decodeHexDump(packet)));
             ByteBuf answer = channel.readOutbound();
-            return answer == null ? null : ByteBufUtil.hexDump(answer);
+            if (answer == null) {
+                return null;
+            }
+            assertEq("the answer is sent with its length", answer.readableBytes() - 1, (int) answer.readByte());
+            assertEq("and marked as uncompressed", (byte) 0, answer.readByte());
+            return ByteBufUtil.hexDump(answer);
         }
 
         /** What the player's side of the proxy gets for a packet of the server. */
