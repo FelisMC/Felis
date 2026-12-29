@@ -42,6 +42,8 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Signs players in to backends: gives each the identity it takes, and lets the mods of its client negotiate. */
 final class BackendLogins extends ChannelDuplexHandler {
@@ -54,6 +56,8 @@ final class BackendLogins extends ChannelDuplexHandler {
     private static final byte[] KEY_HEADER = HexFormat.of().parseHex("a60230820122300d06092a864886f70d01010105000382010f00");
     // How Forge of 1.13 to 1.20.1 and NeoForge of 1.20.2 mark the address they connect to; Velocity itself passes on other marks.
     private static final List<String> FORGE_MARKS = List.of("\0FML2\0", "\0FML3\0", "\0FML3");
+    // Forge's own mark since Minecraft 26.4, in place of which Velocity passes on the one of earlier versions.
+    private static final Pattern FORGE_PROPERTY = Pattern.compile("[?&]FORGE=(\\d*)");
     private static final String FORGE_CHANNEL = "fml:loginwrapper";
     private static final String LIBRARY_QUERY = ":early_registration"; // of Fabric API and Quilt, which take no answer as well
 
@@ -123,7 +127,7 @@ final class BackendLogins extends ChannelDuplexHandler {
             identity = identityOn(servers.apply(backend.getServerInfo().getName()));
             handshake.setServerAddress(identity == Identity.HANDSHAKE
                     ? bungeeCordAddress(backend)
-                    : handshake.getServerAddress() + forgeMark(backend.getPlayer()));
+                    : markedAddress(handshake.getServerAddress(), backend.getPlayer()));
             new Queries(backend).insert(ctx.pipeline());
         }
         // Mojang signs the key for the online UUID, so a backend that derived an offline one refuses it.
@@ -190,6 +194,13 @@ final class BackendLogins extends ChannelDuplexHandler {
 
     private static String address(Player player) {
         return player.getRemoteAddress().getAddress().getHostAddress().replaceFirst("%.*", "");
+    }
+
+    private static String markedAddress(String address, Player player) {
+        Matcher property = FORGE_PROPERTY.matcher(player.getRawVirtualHost().orElse(""));
+        return property.find()
+                ? address.split("\0", 2)[0] + "?FORGE=" + property.group(1)
+                : address + forgeMark(player);
     }
 
     static String forgeMark(Player player) {

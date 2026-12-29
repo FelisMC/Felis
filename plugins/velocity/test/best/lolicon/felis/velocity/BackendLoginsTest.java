@@ -519,6 +519,8 @@ public final class BackendLoginsTest {
             Login login = new Login(VANILLA, new Client(ProtocolVersion.MINECRAFT_1_20, address.getKey()));
             assertEq("only Forge's mark is passed on", address.getValue(), login.sentAddress());
         }
+        Client client = new Client(ProtocolVersion.MINECRAFT_26_3, "mc.test?_o=mc.test%3A25565&FORGE=0");
+        assertEq("Forge of 26.4 is marked its own way", "mc.test?FORGE=0", new Login(VANILLA, client).sentAddress("mc.test\0FORGE"));
     }
 
     private static ServerView server(String forwarding) {
@@ -638,8 +640,12 @@ public final class BackendLoginsTest {
         }
 
         String sentAddress() {
+            return sentAddress("mc.test");
+        }
+
+        String sentAddress(String fromVelocity) {
             HandshakePacket handshake = new HandshakePacket();
-            handshake.setServerAddress("mc.test");
+            handshake.setServerAddress(fromVelocity);
             channel.writeOutbound(handshake);
             return ((HandshakePacket) channel.readOutbound()).getServerAddress();
         }
