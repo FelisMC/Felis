@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real Minecraft clients with mods for the group modded of software.sh: HeadlessMC starts them, authlib-injector sends them to the lab's account server."""
-import glob, json, os, re, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request
+import glob, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 import software
 from software import ACCOUNTS, log
@@ -11,7 +11,9 @@ SPECIFICS = "https://github.com/headlesshq/hmc-specifics/releases/download/3.0.1
 AUTHLIB = "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar"
 MODRINTH = "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}"
 GAME, OUTPUT, INPUT = f"{ROOT}/game", f"{ROOT}/out/client.txt", f"{ROOT}/input"
-READY = r"Screen: \S*(MainMenu|TitleScreen)"
+CONTROL = f"{GAME}/mods/hmc-specifics.jar"
+PICTURES = f"{os.path.dirname(ROOT)}/out"
+READY = r"Screen: \S*(MainMenu|TitleScreen|class_442)"  # the last one is Fabric's name of it
 CODE = r"(?:Code|code|绑定码)\W{1,12}([A-Z0-9]{4,12})\b"
 
 
@@ -107,24 +109,39 @@ def install(loader, version, player, mod_dir):
         f.write("onboardAccessibility:false\npauseOnLostFocus:false\nnarrator:0\nskipMultiplayerWarning:true\njoinedFirstServer:true\nrenderDistance:4\nmaxFps:10\nlang:en_us\n")
     for file in glob.glob(f"{mod_dir}/*.jar"):
         os.link(file, f"{GAME}/mods/{os.path.basename(file)}")
+    sign_in(player)
+    equip(loader, version)
+
+
+def equip(loader, version):
+    """Gives the client another version of the game, with the mod that takes commands where one exists."""
+    leave()
+    if controlled():
+        os.remove(CONTROL)
     try:
-        fetch(SPECIFICS.format(version, "lexforge" if loader == "forge" else loader), f"{GAME}/mods/hmc-specifics.jar")
+        fetch(SPECIFICS.format(version, "lexforge" if loader == "forge" else loader), CONTROL)
     except OSError:
         print("this version has no control mod")
-    sign_in(player)
     prepare(loader, version)
 
 
 def prepare(loader, version):
     """Downloads the game and what draws it on a virtual screen, because without a real OpenGL context most versions fail at the first block they draw."""
     if not shutil.which("xrandr"):
-        subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "x11-xserver-utils", "libgl1-mesa-dri", "libglx-mesa0", "libopenal1", "mesa-vulkan-drivers"], check=True, capture_output=True)
+        subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "x11-xserver-utils", "xdotool", "imagemagick", "libgl1-mesa-dri", "libglx-mesa0", "libopenal1", "mesa-vulkan-drivers"], check=True, capture_output=True)
     once("version", "install", loader, version)
+    # HMCL names accounts of other services like Microsoft's as well, upon which the game asks for a chat key.
+    for path in glob.glob(f"{ROOT}/minecraft/versions/*/*.json"):
+        with open(path) as f:
+            text = f.read()
+        if "${user_type}" in text:
+            with open(path, "w") as f:
+                f.write(text.replace("${user_type}", "msa"))
     once("launch", "--dry-run", "--headless", loader, version)
 
 
 def controlled():
-    return os.path.exists(f"{GAME}/mods/hmc-specifics.jar")
+    return os.path.exists(CONTROL)
 
 
 def alive():
@@ -172,11 +189,44 @@ def spawn(loader, version, *more):
 def shown(since=0):
     with open(OUTPUT, errors="replace") as f:
         f.seek(since)
-        return re.sub("§.", "", f.read())
+        return re.sub("§.|\x1b\\[[0-9;]*m", "", f.read())
+
+
+def on_screen(*args):
+    """Runs a program on the virtual screen of the client."""
+    pid = subprocess.run(["pgrep", "-nf", "authlib-injector.jar"], text=True, capture_output=True).stdout.strip()
+    try:
+        with open(f"/proc/{pid}/environ") as f:
+            env = dict(entry.split("=", 1) for entry in f.read().split("\0") if "=" in entry)
+        subprocess.run(args, env=env, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        print(f"{args[0]} failed:", err)
+
+
+def picture(name):
+    """Saves what the client draws."""
+    on_screen("import", "-window", "root", f"{PICTURES}/client-{name}.png")
+
+
+def say(player, name, text):
+    """The player says something in the game, and the server's log shows it as chat."""
+    if controlled():
+        ask(f"msg {text}")
+    else:
+        on_screen("xdotool", "mousemove", "427", "240", "key", "t", "sleep", "1", "type", "--delay", "60", text)
+        on_screen("xdotool", "key", "Return")
+    end = time.time() + 20
+    while time.time() < end:
+        if found := re.search(rf"^.*<[^>]*{player}> {re.escape(text)}$", software.read(name, "logs/latest.log").decode(errors="replace"), re.M):
+            picture(f"chat-{int(time.time())}")
+            return print(found[0])
+        time.sleep(2)
+    give_up(f"{name} logged no such message")
 
 
 def give_up(why):
     """Ends this command after the client has written what each of its threads does."""
+    picture(f"failed-{int(time.time())}")
     subprocess.run(["pkill", "-QUIT", "-f", "authlib-injector.jar"])
     last = tail()
     time.sleep(3)
@@ -296,6 +346,32 @@ def gate(version, host, stay="40"):
     time.sleep(float(stay))
     if not alive():
         sys.exit(f"{version} ended\n{tail()}")
+    picture(version)
+
+
+def pump(source, target):
+    try:
+        while data := source.recv(65536):
+            target.sendall(data)
+    except OSError:
+        pass
+    for end in (source, target):
+        end.close()
+
+
+def passed_on(client, host, hold):
+    time.sleep(hold)
+    server = socket.create_connection((host, 25565))
+    threading.Thread(target=pump, args=(server, client), daemon=True).start()
+    pump(client, server)
+
+
+def relay(host, hold="20"):
+    """Passes connections on after a pause, because a client started with an address connects before it has loaded what it draws."""
+    with socket.create_server(("127.0.0.2", 25565)) as entrance:
+        while True:
+            client = entrance.accept()[0]
+            threading.Thread(target=passed_on, args=(client, host, float(hold)), daemon=True).start()
 
 
 def link(player, code=""):
@@ -307,6 +383,7 @@ def link(player, code=""):
         time.sleep(2)
     if not code:
         sys.exit(f"the client shows no code\n{seen()}\n---\n{tail()}")
+    picture("code")
     print(software.must("POST", "/api/v1/account/link/verify", {"code": code}))
 
 
@@ -324,6 +401,6 @@ def command(text):
     print(ask(f"/ {text}", wait=2))
 
 
-commands = {f.__name__: f for f in (mods, install, begin, join, inside, identity, turned_away, gate, link, leave, entry, command)}
+commands = {f.__name__: f for f in (mods, install, equip, begin, join, inside, say, identity, turned_away, gate, relay, link, leave, entry, command)}
 if __name__ == "__main__":
     commands[sys.argv[1]](*sys.argv[2:])

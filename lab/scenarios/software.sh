@@ -668,7 +668,7 @@ with_mods() {
   must "$1 starts with its mods" client up "$1" 900 || { console_of "$1"; tail -n 60 "$OUT/console-$1.txt"; return 1; }
 }
 
-proxy_log() { root "$h" "k3s kubectl -n felis logs deploy/felis-velocity --since=$((SECONDS - began))s" > "$OUT/velocity-alpha.txt" 2>&1; }
+proxy_log() { root "$h" "k3s kubectl -n felis logs deploy/felis-velocity --since=$((SECONDS - began + 1))s" > "$OUT/velocity-alpha.txt" 2>&1; }
 
 # sent_to_reconnect SECONDS waits until the proxy has the player connect again.
 sent_to_reconnect() {
@@ -759,6 +759,8 @@ stayed() {
 group_clients() {
   local version player=LabAnna began
   mkdir -p "$LAB/none"
+  gamer relay "$LAB_HOST" > "$OUT/relay.log" 2>&1 &
+  background+=($!)
   must "create alpha" client make alpha paper 1.21.11 || return
   check "players must link their account" gamer entry true
   must "$player's account is ready" gamer install vanilla "$1" "$player" "$LAB/none" || return
@@ -772,8 +774,31 @@ group_clients() {
   gamer leave
 }
 
+# group_chat SERVER CLIENT... lets a real client of each version enter a Paper server that has the default settings, and talk there.
+group_chat() {
+  local version player=LabAnna
+  mkdir -p "$LAB/none"
+  gamer relay "$LAB_HOST" > "$OUT/relay.log" 2>&1 &
+  background+=($!)
+  must "create alpha" client make alpha paper "$1" || return
+  must "alpha starts" client up alpha || return
+  must "$player's account is ready" gamer install fabric "$2" "$player" "$LAB/none" || return
+  for version in "${@:2}"; do
+    must "the client $version is ready" gamer equip fabric "$version" || continue
+    [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "the client $version reaches its main menu" gamer begin fabric "$version"
+    gamer join fabric "$version" alpha.play.test
+    must "the client $version enters alpha and stays" gamer inside "$player" alpha 300 || continue
+    check "the client $version can talk" gamer say "$player" alpha "hello from $version"
+  done
+  gamer leave
+  console_of alpha
+}
+
 platform() {
-  sudo tee -a /etc/hosts > /dev/null <<< "$LAB_HOST console.play.test op.console.play.test alpha.play.test beta.play.test"
+  local alpha="$LAB_HOST"
+  [ "$group" != clients ] && [ "$group" != chat ] || alpha=127.0.0.2  # where gamer relay listens
+  sudo tee -a /etc/hosts > /dev/null <<< "$LAB_HOST console.play.test op.console.play.test beta.play.test
+$alpha alpha.play.test"
   machine "$h" "$image" 11 "${memory:-8192}" 4 60G
   prepare_host "$h"
   use_host "$h"
