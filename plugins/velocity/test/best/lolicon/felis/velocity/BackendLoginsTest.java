@@ -36,6 +36,7 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 
@@ -401,6 +402,12 @@ public final class BackendLoginsTest {
         login.succeed();
         login.channel.pipeline().addBefore("via-encoder", Connections.COMPRESSION_ENCODER,
                 new MinecraftCompressorAndLengthEncoder(256, Natives.compress.get().create(-1)));
+        login.channel.pipeline().replace("via-encoder", "via-encoder", new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void write(ChannelHandlerContext ctx, Object packet, ChannelPromise promise) {
+                promise.setFailure(new IllegalStateException("not a packet of the client's version: " + packet));
+            }
+        });
         return login;
     }
 
