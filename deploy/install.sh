@@ -1264,6 +1264,7 @@ USAGE
   felis domain check             Check every surface that carries the domain
   felis domain set [-yes] [-default-server <name>] <root-domain>
                                  Move the installation to a new root domain
+  felis access local [-yes]      Open the panel on its own port again when its reverse proxy or Cloudflare Tunnel no longer works
   felis server-migrate start|status|retry|abort -name <server> ...
                                  Move a stopped server to another worker
   felis db recover [-yes] [<backup>]

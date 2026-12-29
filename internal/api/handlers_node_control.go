@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -218,6 +219,14 @@ func AuditRestoredTask(ctx context.Context, repo Repo, t nodecontrol.Task) error
 // commandLineActions are the tasks the felis command inside the cluster starts with the ops token.
 var commandLineActions = []nodecontrol.Action{nodecontrol.ActionConverge, nodecontrol.ActionApprove, nodecontrol.ActionFence, nodecontrol.ActionDomainCheck, nodecontrol.ActionDomainSet}
 
+// commandLineStarts admits an access change only back to direct access, so the ops token opens no way in through someone else's tunnel or proxy.
+func commandLineStarts(req nodecontrol.Request) bool {
+	if req.Action == nodecontrol.ActionConnectionConfigure {
+		return maps.Equal(req.Params, map[string]string{"mode": "local"})
+	}
+	return slices.Contains(commandLineActions, req.Action)
+}
+
 const commandLineActor = "command-line"
 
 func (a *API) handleInternalNodeTasks(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +254,7 @@ func (a *API) handleInternalStartNodeTask(w http.ResponseWriter, r *http.Request
 		writeError(w, r, err)
 		return
 	}
-	if !slices.Contains(commandLineActions, req.Action) {
+	if !commandLineStarts(req) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "the command line does not start %q", req.Action))
 		return
 	}

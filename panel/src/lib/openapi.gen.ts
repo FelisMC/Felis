@@ -628,7 +628,7 @@ export interface paths {
         put?: never;
         /**
          * Start a host task for the felis command inside the cluster (ops token).
-         * @description The felis command run in the felis-api container starts converge, approve, fence, domain-check and domain-set here. The task shares the panel's task slot and is audited under platform.host.* or platform.node.* with the actor "command-line".
+         * @description The felis command run in the felis-api container starts converge, approve, fence, domain-check, domain-set and connection-configure here, the last one only with params.mode "local" and no other parameter. The task shares the panel's task slot and is audited under platform.host.* or platform.node.* with the actor "command-line".
          */
         post: operations["internalStartNodeTask"];
         delete?: never;
@@ -8039,7 +8039,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description The command line does not start this action (forbidden). */
+            /** @description The command line does not start this action */
             403: {
                 headers: {
                     [name: string]: unknown;

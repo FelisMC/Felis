@@ -41,6 +41,7 @@ Commands:
   setup-link        Alias of setup: print or regenerate the one-time Web setup link
   converge          Fill in fields a newer desired spec added to already-installed system servers
   domain            Move the install to a new root domain on every surface that carries it, or check each one (set|check)
+  access            Open the panel on its own port again when its reverse proxy or Cloudflare Tunnel no longer works (local)
   doctor            Run every health check once, grouped by area, with where to look next; mails nothing
   watchdog          Check the platform once and mail the owners what has gone wrong (the felis-watchdog CronJob runs it)
   version           Print the build stamp of this binary
@@ -81,6 +82,7 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"setup-link":         cmdSetup,
 	"converge":           cmdConverge,
 	"domain":             cmdDomain,
+	"access":             cmdAccess,
 	"break-glass":        cmdBreakGlass,
 	"init-forwarding":    cmdInitForwarding,
 	"init-volume":        cmdInitVolume,
