@@ -1,0 +1,593 @@
+# shellcheck shell=bash
+# players IMAGE PART: what the panel does to players, judged by the screens of several real clients that play at the same time.
+# PART is lists, power or entry, or: kinds TYPE VERSION [TYPE VERSION]...
+image="$1" part="$2"
+h=host1
+loader=fabric
+background=()
+people=(anna boris cleo)
+declare -A called=([anna]=LabAnna [boris]=LabBoris [cleo]=LabCleo) version=([anna]=26.3 [boris]=1.21.11 [cleo]=1.16.5) ids=()
+export LAB_HOST="$NET.11" LAB_MINECRAFT="$LAB/minecraft" LAB_HEAP=1400M LP_NUM_THREADS=1
+
+stopping='This server stops in 30 seconds'
+restarting='This server restarts in 30 seconds'
+moved_later="moved back in once it's up"
+
+client() { python3 "$HERE/software.py" "$@"; }
+
+# must TITLE COMMAND... is a check that tells its caller how it ended.
+must() {
+  local failed=$FAIL
+  check "$@"
+  [ "$FAIL" -eq "$failed" ]
+}
+
+# about SERVER makes this the server that the functions below speak of.
+about() { srv="$1" a="/api/v1/servers/$1"; }
+about alpha
+
+# game PLAYER COMMAND... drives the client of that player.
+game() { LAB_CLIENT="$LAB/$1" python3 "$HERE/modded.py" "${@:2}"; }
+
+joins() { game "$1" join "$loader" "${version[$1]}" "${2:-$srv}.play.test"; }
+arrives() { game "$1" inside "${called[$1]}" "${2:-$srv}" "${3:-120}" "${4:-5}"; }
+enters() { joins "$1" "${3:-${2:-$srv}}" && arrives "$1" "${2:-$srv}"; }
+stays() { game "$1" inside "${called[$1]}" "${2:-$srv}" 5 "${3:-8}"; }
+is_out() { game "$1" turned_away "$2" "${3:-60}"; }
+is_refused() { joins "$1" "${3:-$srv}" && is_out "$1" "$2"; }
+hears() { game "$1" hears "${@:2}"; }
+hears_nothing() { game "$1" hears_nothing "$2"; }
+marks() { game "$1" mark; }
+main_menu() { game "$1" begin "$loader" "${version[$1]}"; }
+
+# each "PLAYER..." COMMAND [ARG]... runs the command for these players at once and wants it to succeed for all of them.
+each() {
+  local i rc=0 jobs=() players
+  read -ra players <<< "$1"
+  for i in "${players[@]}"; do
+    "$2" "$i" "${@:3}" > "$OUT/each-$i.txt" 2>&1 &
+    jobs+=("$!")
+    sleep 1
+  done
+  for i in "${!jobs[@]}"; do
+    wait "${jobs[i]}" || { rc=1; echo "${players[i]}: failed"; }
+    tail -n 30 "$OUT/each-${players[i]}.txt"
+  done
+  return $rc
+}
+
+# both COMMAND1 COMMAND2 runs two command lines at once.
+both() {
+  local first rc=0
+  eval "$1" & first=$!
+  eval "$2" || rc=1
+  wait "$first" || rc=1
+  return $rc
+}
+
+mark_all() { each "${people[*]}" marks > /dev/null; }
+
+# answer USER URL prints the JSON that the panel gives this user.
+answer() { felis api "$1" GET "$2" | head -1; }
+
+# uuid_of USER LIST PLAYER prints the id that the list has for the player.
+uuid_of() { answer "$1" "$a/access/$2" | jq -re --arg n "$3" '.players[] | select(.name == $n) | .uuid'; }
+
+# listing USER whitelist|ban add|remove|ban|pardon PLAYER changes a list the way the page does.
+listing() {
+  local id body="{\"action\":\"$3\",\"player\":\"$4\",\"joined\":true}"
+  case "$3" in
+    remove|pardon)
+      id="$(uuid_of "$1" "$2" "$4")" || { echo "$4 is not on the list"; return 1; }
+      body="{\"action\":\"$3\",\"uuid\":\"$id\"}"
+      ;;
+  esac
+  felis api "$1" POST "$a/access/$2" "$body"
+}
+
+on_list() { uuid_of olga "$1" "$2"; }
+kicks() { felis api "$1" POST "$a/access/kick" "{\"player\":\"$2\"}"; }
+kicks_nobody() { kicks "$1" "$2" | head -1 | jq -e '.changed == false'; }
+whitelist() { felis api "$1" PUT "$a/access/whitelist" "{\"enabled\":$2}"; }
+whitelist_is_off_and_empty() { answer olga "$a/access/whitelist" | jq -e '.enabled == false and (.players | length) == 0'; }
+types() { felis api "$1" POST "$a/command" "$(jq -nc --arg c "$2" '{command: $c}')"; }
+forbidden() { felis refusal "$1" "$2" "$3" "${4:-}" 403 "${5:-forbidden|not allowed|permission}"; }
+
+# online PLAYER... wants the panel to list exactly these players on the server.
+online() {
+  local want got
+  want="$(printf '%s\n' "$@" | sort | paste -sd' ')"
+  got="$(answer olga "$a/access/players" | jq -r '.players[]' | sort | paste -sd' ')"
+  echo "online: $got"
+  [ "$got" = "$want" ]
+}
+
+never_left() {
+  local times
+  times="$(client latest_log "$srv" | grep -ac "${called[$1]} left the game")"
+  echo "$times"
+  [ "$times" = 0 ]
+}
+
+phase() { answer main "$a/status" | jq -r .phase; }
+still_stopped() {
+  local end=$((SECONDS + 20))
+  while ((SECONDS < end)); do
+    [ "$(phase)" = Stopped ] || { phase; return 1; }
+    sleep 3
+  done
+}
+
+all_back() { each "${people[*]}" arrives "$srv" "$1" 10; }
+
+# accounts_of creates the people who use the panel: olga owns the server, otto and mira help, stan has nothing to do with it.
+accounts_of() {
+  local one
+  check "community mode, in which every account may sign in" felis feature mode=community
+  for one in olga otto mira stan; do
+    must "an account $one" felis mkuser "$one" user || return
+    ids[$one]="$(sed -n 's/.* id //p' "$OUT/last.txt")"
+  done
+}
+
+hand_over() {
+  must "$srv belongs to olga" felis api main POST "$a/assignment" "{\"user_id\":\"${ids[olga]}\",\"allow_over_quota\":true}" || return
+  check "otto is its operator" felis api main PUT "$a/collaborators/${ids[otto]}" '{"role":"operator"}'
+  check "mira is its manager" felis api main PUT "$a/collaborators/${ids[mira]}" '{"role":"manager"}'
+}
+
+clients_installed() {
+  local who
+  mkdir -p "$LAB/none"
+  for who in "${people[@]}"; do
+    game "$who" install "$loader" "${version[$who]}" "${called[$who]}" "$LAB/none" || return
+  done
+}
+
+clients_ready() {
+  wait "$fetching" || { tail -n 30 "$OUT/clients-install.txt"; return 1; }
+  each "${people[*]}" main_menu
+}
+
+platform() {
+  local host names="play.test"
+  for host in console op.console alpha beta nothing "${kinds[@]}"; do names+=" $host.play.test"; done
+  sudo tee -a /etc/hosts > /dev/null <<< "$LAB_HOST $names"
+  machine "$h" "$image" 11 "${memory:-6144}" 4 60G
+  client accounts 8000 > "$OUT/accounts.log" 2>&1 &
+  background+=("$!")
+  sleep 2
+  clients_installed > "$OUT/clients-install.txt" 2>&1 &
+  fetching=$!
+  prepare_host "$h"
+  use_host "$h"
+  must "install" install_felis "$h" install-1 || return
+  check "panel answers" panel_up 300
+  must "first run" first_run install-1 || return
+  check "set the domain" on "$h" 'sudo felis domain set -yes play.test || [ $? = 137 ]'  # the command says that the restart can end it
+  export FELIS_BASE=https://op.console.play.test:30443 FELIS_USER_BASE=https://console.play.test:30443
+  check "panel at the new address" panel_up 420
+  must "sign in at the new address" felis owner || return
+  must "players of the lab's account server may enter by server name" client policy || return
+  accounts_of || return
+  must "three clients reach their main menu" clients_ready
+}
+
+# world TYPE VERSION [MEMORY] creates the server, gives it to olga and starts it.
+world() {
+  must "create $srv with $1 $2" client make "$srv" "$1" "$2" "memory=${3:-1536Mi}" || return
+  hand_over || return
+  must "$srv starts" client up "$srv" 900
+}
+
+part_lists() {
+  local barred
+  world paper 1.21.11 || return
+
+  say "three players on one server"
+  must "the three enter" each "anna boris cleo" enters || return
+  check "olga sees the three online" online LabAnna LabBoris LabCleo
+  mark_all
+  check "otto speaks through the console" types otto 'say good evening'
+  check "the three hear it" each "anna boris cleo" hears 'good evening'
+  check "boris can talk" game boris say LabBoris alpha "hello everyone"
+  check "the others hear him" each "anna cleo" hears 'LabBoris.*hello everyone'
+
+  say "who may do it"
+  check "stan cannot see who plays" forbidden stan GET "$a/access/players"
+  check "stan cannot kick" forbidden stan POST "$a/access/kick" '{"player":"LabCleo"}'
+  check "stan cannot ban" forbidden stan POST "$a/access/ban" '{"action":"ban","player":"LabCleo","joined":true}'
+  check "stan cannot switch the whitelist" forbidden stan PUT "$a/access/whitelist" '{"enabled":true}'
+  check "stan cannot use the console" forbidden stan POST "$a/command" '{"command":"kick LabCleo"}'
+  check "nobody noticed" each "anna boris cleo" stays
+
+  say "kick"
+  check "otto kicks cleo" kicks otto LabCleo
+  check "cleo's game says who ended it and why" is_out cleo 'alpha.*disconnected.you.*[Kk]icked'
+  check "anna and boris play on" each "anna boris" stays
+  check "olga sees two online" online LabAnna LabBoris
+  check "cleo may come back" enters cleo
+  check "olga and mira each kick one player at the same moment" both "kicks olga LabAnna" "kicks mira LabCleo"
+  check "both are out" each "anna cleo" is_out '[Kk]icked'
+  check "boris plays on" stays boris
+  check "both come back" each "anna cleo" enters
+  check "kicking somebody who is not here changes nothing" kicks_nobody otto LabNobody
+
+  say "ban"
+  check "otto bans cleo" listing otto ban ban LabCleo
+  check "cleo's game says so" is_out cleo 'alpha.*disconnected.you.*banned'
+  check "banned cleo is refused" is_refused cleo banned
+  check "anna and boris play on" each "anna boris" stays
+  check "olga pardons cleo" listing olga ban pardon LabCleo
+  check "cleo may come back" enters cleo
+  check "mira bans cleo in the console, with a reason" types mira 'ban LabCleo broke the bridge'
+  check "cleo's game shows the reason" is_out cleo 'broke.the.bridge'
+  check "the page lists this ban" on_list ban LabCleo
+  check "otto pardons cleo on the page" listing otto ban pardon LabCleo
+  check "cleo may come back" enters cleo
+  game cleo leave
+  sleep 5
+  check "olga bans cleo, who is not online" listing olga ban ban LabCleo
+  must "cleo's client starts again" main_menu cleo || return
+  check "cleo is refused" is_refused cleo banned
+  check "olga pardons cleo" listing olga ban pardon LabCleo
+  check "cleo may come back" enters cleo
+
+  say "whitelist"
+  check "otto lists boris while the whitelist is off" listing otto whitelist add LabBoris
+  check "that turns nobody away" each "anna boris cleo" stays
+  check "otto turns the whitelist on" whitelist otto true
+  check "nobody is thrown out by that" each "anna boris cleo" stays alpha 12
+  check "cleo, who is not listed, cannot come back" is_refused cleo 'white-?listed'
+  check "otto lists cleo" listing otto whitelist add LabCleo
+  check "cleo comes in at once" enters cleo
+  check "olga takes cleo off the list" listing olga whitelist remove LabCleo
+  check "cleo, still online, plays on" stays cleo alpha 12
+  check "otto kicks cleo" kicks otto LabCleo
+  check "cleo is out" is_out cleo '[Kk]icked'
+  check "and stays out" is_refused cleo 'white-?listed'
+  check "boris, who is listed, plays on" stays boris
+
+  say "OP"
+  check "otto, an operator, may not make anyone OP" forbidden otto POST "$a/command" '{"command":"op LabAnna"}' permission_command_needs_manager
+  mark_all
+  check "mira, a manager, may" types mira 'op LabAnna'
+  check "anna's game says so" hears anna 'server operator'
+  check "anna, OP and not listed, may leave and come back" enters anna
+  check "olga takes OP from anna" types olga 'deop LabAnna'
+  check "now the whitelist holds for anna too" is_refused anna 'white-?listed'
+  check "olga turns the whitelist off" whitelist olga false
+  check "anna and cleo come in" each "anna cleo" enters
+
+  say "the blacklist of the platform"
+  check "olga cannot bar anyone from the platform" forbidden olga POST /api/v1/settings/player-blacklist '{"source":"lab","player":"LabCleo","reason":"lab"}'
+  check "the Owner bars cleo" felis api main POST /api/v1/settings/player-blacklist '{"source":"lab","player":"LabCleo","reason":"lab"}'
+  check "cleo, still online, plays on" stays cleo
+  check "cleo cannot come back" is_refused cleo 'did.not.accept.your|barred'
+  barred="$(answer main /api/v1/settings/player-blacklist | jq -r '.entries[] | select(.username == "LabCleo") | .mc_uuid')"
+  check "the Owner lifts it" felis api main DELETE "/api/v1/settings/player-blacklist/$barred"
+  check "cleo may come back" enters cleo
+
+  say "rights that end while somebody uses them"
+  check "otto is no longer a collaborator" felis api main DELETE "$a/collaborators/${ids[otto]}"
+  check "otto cannot kick any more" forbidden otto POST "$a/access/kick" '{"player":"LabCleo"}'
+  check "mira becomes an operator" felis api main PUT "$a/collaborators/${ids[mira]}" '{"role":"operator"}'
+  check "mira cannot make anyone OP any more" forbidden mira POST "$a/command" '{"command":"op LabCleo"}' permission_command_needs_manager
+  check "mira can still kick" kicks mira LabCleo
+  check "cleo is out" is_out cleo '[Kk]icked'
+  check "anna and boris play on" each "anna boris" stays
+  check "in all this time boris never left the server" never_left boris
+}
+
+part_power() {
+  local copy
+  world paper 1.21.11 || return
+  must "the three enter" each "anna boris cleo" enters || return
+
+  say "a stop that is called off"
+  mark_all
+  check "stan cannot stop alpha" forbidden stan POST "$a/stop"
+  check "olga stops alpha" felis api olga POST "$a/stop"
+  check "the three are warned" each "anna boris cleo" hears "$stopping"
+  check "stan cannot call it off" forbidden stan DELETE "$a/stop"
+  check "otto calls it off" felis api otto DELETE "$a/stop"
+  check "the three are told" each "anna boris cleo" hears 'stop was called off'
+  check "they play on well past the 30 seconds" each "anna boris cleo" stays alpha 40
+
+  say "a restart with notice"
+  mark_all
+  check "otto restarts with notice" felis api otto POST "$a/restart" '{"notice":true}'
+  check "the three are warned" each "anna boris cleo" hears "$restarting"
+  check "olga calls it off" felis api olga DELETE "$a/restart"
+  check "the three are told" each "anna boris cleo" hears 'restart was called off'
+  check "they play on well past the 30 seconds" each "anna boris cleo" stays alpha 40
+  mark_all
+  check "olga restarts with notice" felis api olga POST "$a/restart" '{"notice":true}'
+  check "the three are warned" each "anna boris cleo" hears "$restarting"
+  check "they are told that they will be moved back" each "anna boris cleo" hears "$moved_later" 90
+  check "all of them are back by themselves" all_back 300
+
+  say "a restart at once"
+  mark_all
+  check "mira restarts" felis api mira POST "$a/restart"
+  check "the three are told that they will be moved back" each "anna boris cleo" hears "$moved_later" 60
+  check "without a warning before" each "anna boris cleo" hears_nothing "$restarting"
+  check "all of them are back by themselves" all_back 300
+  mark_all
+  check "otto types restart in the console" types otto restart
+  check "the three are told that they will be moved back" each "anna boris cleo" hears "$moved_later" 60
+  check "all of them are back by themselves" all_back 300
+
+  say "a backup while they play"
+  check "otto takes a backup" felis api otto POST "$a/backup"
+  check "nobody is thrown out" each "anna boris cleo" stays alpha 20
+  check "the backup is stored" backed_up alpha manual
+  copy="$(backups_of alpha | jq -r '[.[] | select(.status == "present")][0].id')"
+  check "a restore is refused while alpha runs" felis refusal olga POST "$a/restore-backup" "{\"backup_id\":\"$copy\"}" 409 'stop'
+  check "and nobody is thrown out" each "anna boris cleo" stays
+
+  say "a new owner while they play"
+  check "the Owner gives alpha to stan" felis api main POST "$a/assignment" "{\"user_id\":\"${ids[stan]}\",\"allow_over_quota\":true}"
+  check "nobody is thrown out" each "anna boris cleo" stays
+  check "olga cannot kick any more" forbidden olga POST "$a/access/kick" '{"player":"LabCleo"}'
+  check "stan can kick" kicks stan LabCleo
+  check "cleo is out" is_out cleo '[Kk]icked'
+  check "cleo may come back" enters cleo
+  hand_over
+
+  say "a stop"
+  mark_all
+  check "otto types stop in the console" types otto stop
+  check "the three are warned" each "anna boris cleo" hears "$stopping"
+  check "the three learn that alpha has stopped" each "anna boris cleo" is_out 'alpha.*(has.stopped|disconnected.you)' 120
+  check "alpha is stopped" felis wait alpha Stopped 120
+
+  say "changes while it is stopped"
+  check "olga lists boris" listing olga whitelist add LabBoris
+  check "olga turns the whitelist on" whitelist olga true
+  check "olga bans cleo" listing olga ban ban LabCleo
+  check "the backup is restored" client restore alpha "$copy"
+  check "with it the lists of its time: the whitelist is off and empty" whitelist_is_off_and_empty
+  check "olga lists boris" listing olga whitelist add LabBoris
+  check "olga turns the whitelist on" whitelist olga true
+  check "olga bans cleo" listing olga ban ban LabCleo
+
+  say "everyone comes at once while it starts"
+  check "olga starts alpha" felis api olga POST "$a/wake"
+  each "anna boris cleo" joins > /dev/null
+  check "boris, who is listed, gets in once it runs" arrives boris alpha 300
+  check "anna, who is not listed, is told why" is_out anna 'white-?listed' 120
+  check "banned cleo is told why" is_out cleo banned 120
+  check "olga turns the whitelist off" whitelist olga false
+  check "olga pardons cleo" listing olga ban pardon LabCleo
+  check "both come in" each "anna cleo" enters
+
+  say "stopped at once by the Owner"
+  check "olga may not use the emergency stop" forbidden olga POST "$a/emergency-stop" '{"confirm":"alpha"}'
+  check "the Owner uses it" felis api main POST "$a/emergency-stop" '{"confirm":"alpha"}'
+  check "the three learn that alpha has stopped" each "anna boris cleo" is_out 'alpha.*(has.stopped|disconnected.you)|offline|closed' 120
+  check "alpha is stopped" felis wait alpha Stopped 180
+}
+
+policy() { game anna entry false "$@"; }
+
+# wake_right PLAYER true|false gives or takes the right to start the server, as olga.
+wake_right() {
+  local id
+  id="$(answer olga "$a/allowlist" | tee /dev/stderr | jq -re --arg n "$1" '.entries[] | select(.player_name == $n) | .mc_uuid')" || return
+  felis api olga PUT "$a/allowlist/$id" "{\"can_wake\":$2}"
+}
+
+# linked USER PLAYER takes the code that the player's game shows into the account of the user.
+linked() {
+  local code
+  code="$(game "$2" code)" || { echo "$code"; return 1; }
+  felis api "$1" POST /api/v1/account/link/verify "{\"code\":\"$code\"}"
+}
+
+part_entry() {
+  world paper 1.21.11 || return
+  must "create beta" client make beta vanilla 1.21.11 memory=1Gi || return
+  must "beta starts" client up beta 900 || return
+
+  say "by the name of the server"
+  must "anna enters alpha and boris enters beta" both "enters anna alpha" "sleep 1; enters boris beta" || return
+  check "an address without a server turns cleo away and says why" is_refused cleo 'leads.to.no.server' nothing
+  check "a default server for such addresses" policy defaultServer=beta
+  check "now cleo lands on beta" enters cleo beta nothing
+  check "everything leads to beta" policy mode=direct defaultServer=beta
+  check "anna and boris stay where they are" both "stays anna alpha" "stays boris beta"
+  check "cleo asks for alpha and lands on beta" enters cleo beta alpha
+  check "by the name again" policy mode=domain defaultServer=
+
+  say "from one server to another"
+  mark_all
+  game cleo command "felis server"
+  check "cleo sees both servers" hears cleo alpha
+  game cleo command "felis go alpha"
+  check "cleo goes to alpha" arrives cleo alpha 60
+  mark_all
+  game cleo command "invite LabBoris"
+  check "boris hears of the invitation" hears boris 'LabCleo.*alpha|alpha.*LabCleo'
+  game boris command "invite accept"
+  check "boris accepts and lands on alpha" arrives boris alpha 60
+  check "olga sees the three on alpha" online LabAnna LabBoris LabCleo
+
+  say "a server that does not run"
+  check "alpha for everyone" felis api olga PATCH "$a" '{"autostartPolicy":"public"}'
+  check "alpha stops" client down alpha 240
+  check "no start by players" policy offlineAction=disconnect
+  check "anna is told that alpha is offline" is_refused anna 'offline'
+  check "alpha is still stopped" still_stopped
+  check "beta instead" policy offlineAction=fallback fallbackServer=beta
+  check "boris asks for alpha and lands on beta" enters boris beta alpha
+  check "started by players" policy offlineAction=wake fallbackServer=
+  joins anna
+  check "anna starts alpha, waits and gets in" arrives anna alpha 300
+
+  say "the wake list"
+  check "olga chooses the wake list" felis api olga PATCH "$a" '{"autostartPolicy":"allowlist"}'
+  check "boris and cleo enter while alpha runs" each "boris cleo" enters
+  sleep 10
+  check "olga takes the right to wake from cleo" wake_right LabCleo false
+  check "cleo plays on" stays cleo
+  check "alpha stops" client down alpha 240
+  check "cleo cannot start it and is told why" is_refused cleo 'wake.list'
+  check "alpha is still stopped" still_stopped
+  joins boris
+  check "boris can" arrives boris alpha 300
+  check "cleo may enter while it runs" enters cleo
+  check "olga gives the right back" wake_right LabCleo true
+  check "alpha stops" client down alpha 240
+  joins cleo
+  check "now cleo can start it" arrives cleo alpha 300
+
+  say "only the owner"
+  check "olga keeps the start to herself" felis api olga PATCH "$a" '{"autostartPolicy":"ownerOnly"}'
+  check "boris enters beta" enters boris beta
+  mark_all
+  game boris command link
+  check "olga links boris to her account with the code from the game" linked olga boris
+  check "alpha stops" client down alpha 240
+  check "cleo cannot start it and is told why" is_refused cleo 'only.its.owner'
+  check "alpha is still stopped" still_stopped
+  joins boris
+  check "boris, the owner's player, can" arrives boris alpha 300
+  check "cleo may enter while it runs" enters cleo
+
+  say "players must link their account"
+  check "the account link is wanted" game anna entry true
+  check "those who are in the game stay" each "boris cleo" stays
+  mark_all
+  joins cleo
+  sleep 20
+  check "olga does not see cleo on alpha" online LabBoris
+  check "stan links cleo with the code from the login space" linked stan cleo
+  check "cleo is let in by itself" arrives cleo alpha 120
+  check "boris, linked before, comes back without a code" enters boris
+  check "the Owner disables stan" felis api main POST "/api/v1/users/${ids[stan]}/disable" '{"disabled":true}'
+  check "cleo plays on" stays cleo
+  joins cleo
+  sleep 20
+  note "after stan was disabled, cleo sees: $(game cleo looks | tr '\n' ' ' | cut -c1-400)"
+  check "the Owner enables stan" felis api main POST "/api/v1/users/${ids[stan]}/disable" '{"disabled":false}'
+  check "no link needed" policy
+  check "cleo enters" enters cleo
+
+  say "the lobby"
+  check "the Owner turns the lobby on" policy useLobby=true acceptLobbyEula=true mode=lobby
+  must "the lobby runs" felis wait lobby Running 600 || return
+  check "anna and cleo land in the lobby" both "enters anna lobby nothing" "sleep 1; enters cleo lobby nothing"
+  game cleo command menu
+  check "cleo's menu lists alpha" is_out cleo alpha 20
+  game cleo command "felis go alpha"
+  check "cleo goes to alpha" arrives cleo alpha 60
+  mark_all
+  check "olga kicks cleo" kicks olga LabCleo
+  check "cleo is back in the lobby" arrives cleo lobby 60
+  check "and is told why" hears cleo 'back in the lobby.*[Kk]icked'
+  game cleo command "felis go alpha"
+  check "cleo may go back" arrives cleo alpha 60
+  mark_all
+  check "olga bans cleo" listing olga ban ban LabCleo
+  check "cleo is back in the lobby" arrives cleo lobby 60
+  check "and is told why" hears cleo 'back in the lobby.*banned'
+  mark_all
+  game cleo command "felis go alpha"
+  check "banned cleo is refused and told why" hears cleo banned
+  check "and stays in the lobby" stays cleo lobby
+  check "olga pardons cleo" listing olga ban pardon LabCleo
+  game cleo command "felis go alpha"
+  check "cleo gets in" arrives cleo alpha 60
+  mark_all
+  check "olga restarts alpha" felis api olga POST "$a/restart"
+  check "boris and cleo are told that they will be moved back" each "boris cleo" hears "$moved_later" 60
+  check "both are back by themselves" each "boris cleo" arrives alpha 300 10
+  mark_all
+  check "alpha stops" client down alpha 240
+  check "boris and cleo are back in the lobby" each "boris cleo" arrives lobby 60
+  check "and are told why" each "boris cleo" hears 'alpha.*has stopped.*back in the lobby'
+  mark_all
+  check "the Owner turns the lobby off" policy useLobby=false mode=domain
+  check "the three in the lobby are warned" each "anna boris cleo" hears '30 seconds' 40
+  check "then they are out" each "anna boris cleo" is_out '[Dd]isconnect|lobby|closed' 90
+}
+
+# kind TYPE VERSION runs the panel's player operations once on this software with three players.
+kind() {
+  local title="$1 $2"
+  about "${1}${2//./}"
+  say "$title"
+  world "$1" "$2" 2Gi || return
+  must "$title: the three enter" each "anna boris cleo" enters || return
+  check "$title: olga sees the three online" online LabAnna LabBoris LabCleo
+  mark_all
+  check "$title: otto speaks through the console" types otto 'say good evening'
+  check "$title: the three hear it" each "anna boris cleo" hears 'good evening'
+  check "$title: otto kicks cleo" kicks otto LabCleo
+  check "$title: cleo is out and sees why" is_out cleo "$srv.*disconnected.you.*[Kk]icked"
+  check "$title: cleo may come back" enters cleo
+  check "$title: otto bans cleo" listing otto ban ban LabCleo
+  check "$title: cleo is out and sees why" is_out cleo banned
+  check "$title: banned cleo is refused" is_refused cleo banned
+  check "$title: olga pardons cleo" listing olga ban pardon LabCleo
+  check "$title: cleo may come back" enters cleo
+  check "$title: olga lists boris" listing olga whitelist add LabBoris
+  check "$title: olga turns the whitelist on" whitelist olga true
+  check "$title: nobody is thrown out by that" each "anna boris cleo" stays
+  check "$title: cleo, who is not listed, cannot come back" is_refused cleo 'white-?listed'
+  check "$title: olga lists cleo" listing olga whitelist add LabCleo
+  check "$title: cleo comes in" enters cleo
+  check "$title: olga takes cleo off the list" listing olga whitelist remove LabCleo
+  check "$title: cleo cannot come back" is_refused cleo 'white-?listed'
+  check "$title: olga turns the whitelist off" whitelist olga false
+  check "$title: cleo comes in" enters cleo
+  mark_all
+  check "$title: olga restarts with notice" felis api olga POST "$a/restart" '{"notice":true}'
+  check "$title: the three are warned" each "anna boris cleo" hears "$restarting"
+  check "$title: they are told that they will be moved back" each "anna boris cleo" hears "$moved_later" 90
+  check "$title: all of them are back by themselves" all_back 400
+  mark_all
+  check "$title: otto stops it" felis api otto POST "$a/stop"
+  check "$title: the three are warned" each "anna boris cleo" hears "$stopping"
+  check "$title: the three are out" each "anna boris cleo" is_out "$srv.*(has.stopped|disconnected.you)" 120
+  check "$title: it is stopped" felis wait "$srv" Stopped 240
+}
+
+part_kinds() {
+  while [ $# -ge 2 ]; do
+    kind "$1" "$2"
+    client latest_log "$srv" > "$OUT/$srv.txt" 2>&1
+    client down "$srv" 240 > /dev/null 2>&1
+    shift 2
+  done
+}
+
+kinds=()
+case "$part" in
+  lists|power) ;;
+  entry) memory=7680 ;;
+  kinds)
+    memory=6656
+    for ((i = 3; i < $#; i += 2)); do
+      next=$((i + 1))
+      kinds+=("${!i}$(tr -d . <<< "${!next}")")
+    done
+    if [ "$3" = forge ] || [ "$3" = neoforge ]; then
+      loader="$3"
+      for who in "${people[@]}"; do version[$who]="$4"; done
+    fi
+    ;;
+  *) check "a part named $part" false ;;
+esac
+if [ "$(type -t "part_$part")" = function ]; then
+  ! platform || "part_$part" "${@:3}"
+fi
+for who in "${people[@]}"; do
+  game "$who" leave
+  [ ! -e "$LAB/$who/out/client.txt" ] || cp "$LAB/$who/out/client.txt" "$OUT/client-$who.txt"
+done
+root "$h" "k3s kubectl -n felis logs deploy/felis-velocity --tail=4000" > "$OUT/velocity.txt" 2>&1
+[ "$part" = kinds ] || client latest_log alpha > "$OUT/alpha.txt" 2>&1
+kill "${background[@]}" 2>/dev/null
+true

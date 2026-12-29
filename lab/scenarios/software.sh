@@ -744,6 +744,18 @@ group_modded() {
   check "$player is given a code, and the panel takes it" gamer link "$player"
   comes_in "after the link" 240
   proxy_log
+
+  say "the lobby"
+  gamer leave
+  check "the Owner turns the lobby on" gamer entry false useLobby=true acceptLobbyEula=true mode=lobby
+  must "the lobby runs" felis wait lobby Running 600 || return
+  [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "the client reaches its main menu for the lobby" gamer begin "$loader" "$version"
+  gamer join "$loader" "$version" play.test
+  must "$player lands in the lobby and stays" gamer inside "$player" lobby 240 || return
+  began=$SECONDS
+  gamer command "felis go alpha"
+  comes_in "from the lobby" 240
+  proxy_log
   gamer leave
 }
 
@@ -797,7 +809,7 @@ group_chat() {
 platform() {
   local alpha="$LAB_HOST"
   [ "$group" != clients ] && [ "$group" != chat ] || alpha=127.0.0.2  # where gamer relay listens
-  sudo tee -a /etc/hosts > /dev/null <<< "$LAB_HOST console.play.test op.console.play.test beta.play.test
+  sudo tee -a /etc/hosts > /dev/null <<< "$LAB_HOST play.test console.play.test op.console.play.test beta.play.test
 $alpha alpha.play.test"
   machine "$h" "$image" 11 "${memory:-8192}" 4 60G
   prepare_host "$h"

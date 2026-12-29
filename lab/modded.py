@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Real Minecraft clients with mods for the group modded of software.sh: HeadlessMC starts them, authlib-injector sends them to the lab's account server."""
+"""Real Minecraft clients for software.sh and players.sh: HeadlessMC starts them, authlib-injector sends them to the lab's account server.
+LAB_CLIENT is the folder of one client, so that several run at once; LAB_MINECRAFT holds the game files they share."""
 import glob, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 
 import software
 from software import ACCOUNTS, log
 
-ROOT = "/var/lib/lab/client"
+ROOT = os.environ.get("LAB_CLIENT", "/var/lib/lab/client")
+NAME = os.path.basename(ROOT)
+MINECRAFT = os.environ.get("LAB_MINECRAFT", f"{ROOT}/minecraft")
+PROCESS = f"{ROOT}/authlib-injector.jar"
 HMC = "https://github.com/headlesshq/headlessmc/releases/download/3.0.0-RC9/headlessmc.jar"
 SPECIFICS = "https://github.com/headlesshq/hmc-specifics/releases/download/3.0.1/hmc-specifics-{}-3.0.1-{}-release.jar"
 AUTHLIB = "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar"
@@ -97,12 +101,12 @@ def once(*args):
 def install(loader, version, player, mod_dir):
     """Prepares a client with the mods and an account of the lab's account server."""
     fetch(HMC, f"{ROOT}/headlessmc.jar")
-    fetch(AUTHLIB, f"{ROOT}/authlib-injector.jar")
+    fetch(AUTHLIB, PROCESS)
     for folder in ("hmc", "out", "game/mods"):
         os.makedirs(f"{ROOT}/{folder}", exist_ok=True)
     settings = {
         "hmc.java.versions": ",".join(java(v) for v in (8, 17, 21, 25)), "hmc.files.game": GAME, "hmc.files.game-for-each-version": "false",
-        "hmc.files.mc": f"{ROOT}/minecraft", "hmc.jline.enabled": "false", "hmc.assets.dummy": "true", "hmc.updater.enabled": "false",
+        "hmc.files.mc": MINECRAFT, "hmc.jline.enabled": "false", "hmc.assets.dummy": "true", "hmc.updater.enabled": "false",
         "hmc.auth.yggdrasil.url": ACCOUNTS, "hmc.xvfb.check": "true"}
     with open(f"{ROOT}/hmc/config.properties", "w") as f:
         f.writelines(f"{k}={v}\n" for k, v in settings.items())
@@ -132,7 +136,7 @@ def prepare(loader, version):
         subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "x11-xserver-utils", "xdotool", "imagemagick", "libgl1-mesa-dri", "libglx-mesa0", "libegl1", "libegl-mesa0", "libopenal1", "mesa-vulkan-drivers"], check=True, capture_output=True)
     once("version", "install", loader, version)
     # HMCL names accounts of other services like Microsoft's as well, upon which the game asks for a chat key.
-    for path in glob.glob(f"{ROOT}/minecraft/versions/*/*.json"):
+    for path in glob.glob(f"{MINECRAFT}/versions/*/*.json"):
         with open(path) as f:
             text = f.read()
         if "${user_type}" in text:
@@ -172,7 +176,8 @@ def spawn(loader, version, *more):
     leave()
     if not os.path.exists(INPUT):
         os.mkfifo(INPUT)
-    agent = f"-Xmx2500M -javaagent:{ROOT}/authlib-injector.jar={ACCOUNTS} -Dauthlibinjector.noLogFile"
+    agent = f"-Xmx{os.environ.get('LAB_HEAP', '2500M')} -javaagent:{PROCESS}={ACCOUNTS} -Dauthlibinjector.noLogFile"
+    screen = str(100 + sum(NAME.encode()) % 300)  # clients that start together would pick the same free number
     # The parent forks and ends, so that the client outlives this command and is nobody's zombie.
     if os.fork():
         os.wait()
@@ -181,7 +186,7 @@ def spawn(loader, version, *more):
     typing = os.open(INPUT, os.O_RDWR)
     with open(OUTPUT, "a") as out:
         command, options = headlessmc("launch", "--jvm", agent, *more, loader, version, stdin=typing, stdout=out, stderr=out)
-        process = subprocess.Popen(["xvfb-run", "-a", "-s", "-screen 0 854x480x24", *command], start_new_session=True, **options)
+        process = subprocess.Popen(["xvfb-run", "-n", screen, "-a", "-s", "-screen 0 854x480x24", *command], start_new_session=True, **options)
     with open(f"{ROOT}/pid", "w") as f:
         f.write(str(process.pid))
     os._exit(0)
@@ -195,7 +200,7 @@ def shown(since=0):
 
 def on_screen(*args):
     """Runs a program on the virtual screen of the client."""
-    pid = subprocess.run(["pgrep", "-nf", "authlib-injector.jar"], text=True, capture_output=True).stdout.strip()
+    pid = subprocess.run(["pgrep", "-nf", PROCESS], text=True, capture_output=True).stdout.strip()
     try:
         with open(f"/proc/{pid}/environ") as f:
             env = dict(entry.split("=", 1) for entry in f.read().split("\0") if "=" in entry)
@@ -206,7 +211,13 @@ def on_screen(*args):
 
 def picture(name):
     """Saves what the client draws."""
-    on_screen("import", "-window", "root", f"{PICTURES}/client-{name}.png")
+    on_screen("import", "-window", "root", f"{PICTURES}/{NAME}-{name}.png")
+
+
+def types(text):
+    """Enters a line into the chat with the keyboard of the virtual screen."""
+    on_screen("xdotool", "mousemove", "427", "240", "key", "t", "sleep", "1", "type", "--delay", "60", text)
+    on_screen("xdotool", "key", "Return")
 
 
 def say(player, name, text):
@@ -214,8 +225,7 @@ def say(player, name, text):
     if controlled():
         ask(f"msg {text}")
     else:
-        on_screen("xdotool", "mousemove", "427", "240", "key", "t", "sleep", "1", "type", "--delay", "60", text)
-        on_screen("xdotool", "key", "Return")
+        types(text)
     end = time.time() + 20
     while time.time() < end:
         if found := re.search(rf"^.*<[^>]*{player}> {re.escape(text)}$", software.read(name, "logs/latest.log").decode(errors="replace"), re.M):
@@ -228,7 +238,7 @@ def say(player, name, text):
 def give_up(why):
     """Ends this command after the client has written what each of its threads does."""
     picture(f"failed-{int(time.time())}")
-    subprocess.run(["pkill", "-QUIT", "-f", "authlib-injector.jar"])
+    subprocess.run(["pkill", "-QUIT", "-f", PROCESS])
     last = tail()
     time.sleep(3)
     sys.exit(f"{why}\n{last}")
@@ -389,20 +399,66 @@ def link(player, code=""):
     print(software.must("POST", "/api/v1/account/link/verify", {"code": code}))
 
 
-def entry(account_link):
+def entry(account_link, *changes):
+    """Saves the entry policy with these fields changed, and waits until the proxy has read it."""
     url = "/api/v1/settings/entry-policy"
     now = software.must("GET", url)
-    software.must("PUT", url, {**{k: now[k] for k in ("useLobby", "mode", "defaultServer", "offlineAction", "waitingSpace", "fallbackServer", "revision")},
-                               "requireAccountLink": account_link == "true"})
+    fields = ("useLobby", "mode", "defaultServer", "offlineAction", "waitingSpace", "fallbackServer", "revision")
+    parse = {"true": True, "false": False}
+    given = {k: parse.get(v, v) for k, v in (c.split("=", 1) for c in changes)}
+    software.must("PUT", url, {**{k: now[k] for k in fields}, "requireAccountLink": account_link == "true", **given}, patience=120)
     time.sleep(20)
     print("saved")
 
 
+def mark():
+    """Notes how far the client has got, for hears, hears_nothing and code."""
+    with open(f"{ROOT}/mark", "w") as f:
+        f.write(str(os.path.getsize(OUTPUT)))
+
+
+def chat():
+    with open(f"{ROOT}/mark") as f:
+        return [line for line in shown(int(f.read())).splitlines() if "[CHAT]" in line]
+
+
+def hears(want, secs="25"):
+    """Waits until the chat has a line since the mark that matches."""
+    end = time.time() + float(secs)
+    while time.time() < end:
+        if line := next((line for line in chat() if re.search(want, line)), None):
+            return print(line)
+        time.sleep(1)
+    sys.exit(f"no chat line matches {want!r}: {chat()[-12:]}\n{seen()}")
+
+
+def hears_nothing(want):
+    if lines := [line for line in chat() if re.search(want, line)]:
+        sys.exit(f"the chat has {lines}")
+
+
 def command(text):
     """A command of the player in the game."""
-    print(ask(f"/ {text}", wait=2))
+    print(ask(f"/{text}", wait=2) if controlled() else types(f"/{text}"))
 
 
-commands = {f.__name__: f for f in (mods, install, equip, begin, join, inside, say, identity, turned_away, gate, relay, link, leave, entry, command)}
+def code(secs="60"):
+    """Prints the newest code that the client has shown since the mark."""
+    end = time.time() + float(secs)
+    while time.time() < end:
+        with open(f"{ROOT}/mark") as f:
+            since = int(f.read())
+        if found := re.findall(CODE, seen() + shown(since)):
+            return print(found[-1])
+        time.sleep(2)
+    sys.exit("the client shows no code")
+
+
+def looks():
+    print(seen())
+
+
+commands = {f.__name__: f for f in (mods, install, equip, begin, join, inside, say, identity, turned_away, gate, relay, link, leave, entry, command,
+                                    mark, hears, hears_nothing, code, looks)}
 if __name__ == "__main__":
     commands[sys.argv[1]](*sys.argv[2:])
