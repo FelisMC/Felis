@@ -120,7 +120,8 @@ jobs:
           sudo iptables -P FORWARD ACCEPT || true
           bash felis/scripts/install-k3s.sh --write-kubeconfig-mode 644 --disable=traefik
           timeout 180 bash -c 'until k3s kubectl get nodes | grep -q " Ready "; do sleep 2; done'
-          helm upgrade --install --server-side=false felis felis/charts/felis --namespace felis --create-namespace
+          helm upgrade --install --server-side=false felis felis/charts/felis --namespace felis --create-namespace \
+            --set downloads.dockerMirror=https://mirror.gcr.io
           sleep 15
 
       - name: Break the policies and run their tests

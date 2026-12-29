@@ -123,7 +123,7 @@ def deploy(tree, file):
     if not file.startswith("charts/felis/templates/"):
         return
     manifest = subprocess.run(["helm", "template", "felis", "charts/felis", "--namespace", "felis",
-                               "--show-only", file.removeprefix("charts/felis/")], cwd=tree, check=True, capture_output=True).stdout
+                               "--set", "downloads.dockerMirror=https://mirror.gcr.io", "--show-only",file.removeprefix("charts/felis/")], cwd=tree, check=True, capture_output=True).stdout
     subprocess.run(["kubectl", "apply", "--server-side", "--force-conflicts", "-f", "-"], input=manifest, check=True)
     # The API server compiles a changed admission policy only seconds after it is stored.
     time.sleep(15)
