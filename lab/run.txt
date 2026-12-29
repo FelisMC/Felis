@@ -1,11 +1,3 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: main
-software debian13 modded forge 1.12.2 biomes-o-plenty quark
-software debian13 modded forge 1.13.2 biomes-o-plenty
-software debian13 modded forge 1.15.2 biomes-o-plenty
-software debian13 modded forge 1.16.5 biomes-o-plenty waystones
-software debian13 modded forge 1.18.2 biomes-o-plenty
-software debian13 modded forge 1.20.1 biomes-o-plenty waystones
-software debian13 modded forge 1.21.1 biomes-o-plenty
-software debian13 modded neoforge 1.20.4 biomes-o-plenty
-software debian13 modded neoforge 1.21.1 biomes-o-plenty waystones
+software debian13 clients 1.12.2 1.16.5 1.20.1 1.21.1 1.21.11 26.4.1

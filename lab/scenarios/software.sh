@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # software IMAGE GROUP: every server software, version changes, player lists, Log4Shell and LuckPerms.
-# GROUP is one of paper vanilla fabric forge old change jump downgrade log4shell luckperms, or: modded LOADER VERSION MOD...
+# GROUP is one of paper vanilla fabric forge old change jump downgrade log4shell luckperms, or: modded LOADER VERSION MOD..., or: clients VERSION...
 image="$1" group="$2"
 h=host1
 port=25600
@@ -681,8 +681,10 @@ group_modded() {
   say "a running server"
   gamer join "$loader" "$version" alpha.play.test
   if ! must "$player enters alpha and stays" gamer inside "$player" alpha 300; then
-    root "$h" 'k3s kubectl -n minecraft logs deploy/velocity --since=10m' > "$OUT/velocity-alpha.txt" 2>&1
+    root "$h" 'k3s kubectl -n felis logs deploy/felis-velocity --since=10m' > "$OUT/velocity-alpha.txt" 2>&1
     grep -a "$player" "$OUT/velocity-alpha.txt" | tail -n 15
+    console_of alpha
+    tail -n 12 "$OUT/console-alpha.txt" | cut -c1-300
   fi
   check "alpha knows $player by the promised identity" gamer identity "$player" alpha
 
@@ -700,6 +702,31 @@ group_modded() {
   gamer join "$loader" "$version" alpha.play.test
   check "$player is given a code, and the panel takes it" gamer link "$player"
   check "$player gets in after that" gamer inside "$player" alpha 240 || gamer join "$loader" "$version" alpha.play.test
+  gamer leave
+}
+
+# stayed PLAYER VERSION: the proxy saw no early end of the connection since the check of this version began.
+stayed() {
+  local seen="$OUT/velocity-$2.txt"
+  root "$h" "k3s kubectl -n felis logs deploy/felis-velocity --since=$((SECONDS - began))s" > "$seen" 2>&1
+  grep -a "$1" "$seen" | tail -n 12
+  grep -aq "$1.* has connected" "$seen" && ! grep -aE "$1.*(has disconnected|disconnected with)" "$seen"
+}
+
+# group_clients VERSION... sends real clients without mods into the login space, which keeps them until they link their account.
+group_clients() {
+  local version player=LabAnna began
+  mkdir -p "$LAB/none"
+  must "create alpha" client make alpha paper 1.21.11 || return
+  check "players must link their account" gamer entry true
+  must "$player's account is ready" gamer install vanilla "$1" "$player" "$LAB/none" || return
+  for version in "$@"; do
+    gamer leave
+    sleep 5
+    began=$SECONDS
+    must "a client $version sees its code and stays" gamer gate "$version" alpha.play.test || { stayed "$player" "$version"; continue; }
+    check "the proxy kept the client $version" stayed "$player" "$version"
+  done
   gamer leave
 }
 

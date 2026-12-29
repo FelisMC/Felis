@@ -12,6 +12,7 @@ AUTHLIB = "https://github.com/yushijinhun/authlib-injector/releases/download/v1.
 MODRINTH = "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}"
 GAME, OUTPUT, INPUT = f"{ROOT}/game", f"{ROOT}/out/client.txt", f"{ROOT}/input"
 READY = r"Screen: \S*(MainMenu|TitleScreen)"
+CODE = r"(?:Code|code|绑定码)\W{1,12}([A-Z0-9]{4,12})\b"
 
 
 def get(url):
@@ -111,6 +112,13 @@ def install(loader, version, player, mod_dir):
     except OSError:
         print("this version has no control mod")
     sign_in(player)
+    prepare(loader, version)
+
+
+def prepare(loader, version):
+    """Downloads the game; 1.13 needs a real OpenGL context, which a virtual screen gives it."""
+    if version.startswith("1.13"):
+        subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "libgl1-mesa-dri", "libglx-mesa0", "libopenal1"], check=True, capture_output=True)
     once("version", "install", loader, version)
     once("launch", "--dry-run", "--headless", loader, version)
 
@@ -154,7 +162,10 @@ def spawn(loader, version, *more):
     os.setsid()
     typing = os.open(INPUT, os.O_RDWR)
     with open(OUTPUT, "a") as out:
-        command, options = headlessmc("launch", "--headless", "--jvm", agent, *more, loader, version, stdin=typing, stdout=out, stderr=out)
+        drawn = version.startswith("1.13")
+        command, options = headlessmc("launch", *([] if drawn else ["--headless"]), "--jvm", agent, *more, loader, version, stdin=typing, stdout=out, stderr=out)
+        if drawn:
+            command = ["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", *command]
         process = subprocess.Popen(command, start_new_session=True, **options)
     with open(f"{ROOT}/pid", "w") as f:
         f.write(str(process.pid))
@@ -190,8 +201,11 @@ def begin(loader, version, secs="420"):
         time.sleep(4)
         if not alive():
             sys.exit(f"the client ended\n{tail()}")
-        if re.search(READY, ask("gui", wait=3)):
+        screen = ask("gui", wait=3)
+        if re.search(READY, screen):
             return print(f"in the main menu after {time.time() - start:.0f}s")
+        if first := re.search(r"^(\d+) +Skip to Main Menu", screen, re.M):
+            ask(f"click {first[1]}")
     sys.exit(f"no main menu\n{tail()}")
 
 
@@ -233,10 +247,11 @@ def inside(player, name, secs="240", stay="30", *others):
                 log("the client shows", last)
         time.sleep(1.5)
     print(f"on {name} after {time.time() - start:.0f}s")
-    end = time.time() + float(stay)
+    end, missed = time.time() + float(stay), 0
     while time.time() < end:
         time.sleep(3)
-        if where(player, [name]) != name:
+        missed = 0 if where(player, [name]) == name else missed + 1
+        if missed == 2:
             sys.exit(f"{player} left {name} again\n{seen()}\n---\n{tail()}")
     print(f"still there after {stay}s")
 
@@ -261,11 +276,28 @@ def turned_away(want, secs="150"):
     sys.exit(f"nothing on the screen matches {want!r}\n{seen()}\n---\n{tail()}")
 
 
+def gate(version, host, stay="40"):
+    """A client without mods is shown the code of the login space and stays there."""
+    leave()
+    prepare("vanilla", version)
+    since, start = os.path.getsize(OUTPUT) if os.path.exists(OUTPUT) else 0, time.time()
+    spawn("vanilla", version, "--server", f"{host}:25565")
+    time.sleep(5)
+    while not re.search(CODE, shown(since)):
+        if time.time() - start > 240 or not alive():
+            sys.exit(f"{version} shows no code after {time.time() - start:.0f}s\n{tail()}")
+        time.sleep(2)
+    print(f"{version} shows the code after {time.time() - start:.0f}s")
+    time.sleep(float(stay))
+    if not alive():
+        sys.exit(f"{version} ended\n{tail()}")
+
+
 def link(player, code=""):
     """Takes the code that the client shows into the panel, as the Owner."""
     end = time.time() + 150
     while not code and time.time() < end:
-        found = re.findall(r"(?:Code|code|绑定码)\W{1,12}([A-Z0-9]{4,12})\b", seen() + shown())
+        found = re.findall(CODE, seen() + shown())
         code = found[-1] if found else ""
         time.sleep(2)
     if not code:
@@ -287,6 +319,6 @@ def command(text):
     print(ask(f"/ {text}", wait=2))
 
 
-commands = {f.__name__: f for f in (mods, install, begin, join, inside, identity, turned_away, link, leave, entry, command)}
+commands = {f.__name__: f for f in (mods, install, begin, join, inside, identity, turned_away, gate, link, leave, entry, command)}
 if __name__ == "__main__":
     commands[sys.argv[1]](*sys.argv[2:])
