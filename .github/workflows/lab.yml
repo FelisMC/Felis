@@ -85,6 +85,9 @@ jobs:
           build-args: |
             VELOCITY_JAR_URL=${{ steps.meta.outputs.VELOCITY_JAR_URL }}
             VELOCITY_JAR_SHA256=${{ steps.meta.outputs.VELOCITY_JAR_SHA256 }}
+            VIAVERSION_JAR_URL=${{ steps.meta.outputs.VIAVERSION_JAR_URL }}
+            VIABACKWARDS_JAR_URL=${{ steps.meta.outputs.VIABACKWARDS_JAR_URL }}
+            VIAREWIND_JAR_URL=${{ steps.meta.outputs.VIAREWIND_JAR_URL }}
             VIAVERSION_VERSION=${{ steps.meta.outputs.VIAVERSION_VERSION }}
             VIAVERSION_SHA256=${{ steps.meta.outputs.VIAVERSION_SHA256 }}
             VIABACKWARDS_VERSION=${{ steps.meta.outputs.VIABACKWARDS_VERSION }}

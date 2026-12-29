@@ -221,7 +221,8 @@ part_lists() {
   check "olga pardons cleo" listing olga ban pardon LabCleo
   check "cleo may come back" enters cleo
   check "mira bans cleo in the console, with a reason" types mira 'ban LabCleo broke the bridge'
-  check "cleo's game shows the reason" is_out cleo 'broke.the.bridge'
+  check "cleo is out" is_out cleo 'alpha.*disconnected.you.*banned'
+  check "at the next try cleo's game shows the reason" is_refused cleo 'broke.the.bridge'
   check "the page lists this ban" on_list ban LabCleo
   check "otto pardons cleo on the page" listing otto ban pardon LabCleo
   check "cleo may come back" enters cleo
@@ -251,8 +252,13 @@ part_lists() {
   say "OP"
   check "otto, an operator, may not make anyone OP" forbidden otto POST "$a/command" '{"command":"op LabAnna"}' permission_command_needs_manager
   mark_all
+  game anna command "time set 1000"
+  sleep 5
+  check "anna cannot use an OP command yet" hears_nothing anna '[Ss]et the time'
   check "mira, a manager, may" types mira 'op LabAnna'
-  check "anna's game says so" hears anna 'server operator'
+  sleep 2
+  game anna command "time set 1000"
+  check "now anna can" hears anna '[Ss]et the time'
   check "anna, OP and not listed, may leave and come back" enters anna
   check "olga takes OP from anna" types olga 'deop LabAnna'
   check "now the whitelist holds for anna too" is_refused anna 'white-?listed'
