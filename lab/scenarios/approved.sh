@@ -135,6 +135,7 @@ since="$(date +%s)"
 check "the task fails while the game hangs" fails_frozen alpha hourly
 check "olga gets a mail about that" img mail "$BOX" olga@lab.test "$since" 'scheduled task "hourly" failed' 90
 check "alpha answers again after that" within 420 felis api olga POST /api/v1/servers/alpha/command '{"command":"list"}'
+check "alpha is running" felis wait alpha Running 420
 check "the task succeeds again" lab ran olga alpha hourly ok
 
 say "a task on a stopped server"
