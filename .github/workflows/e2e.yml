@@ -253,6 +253,7 @@ jobs:
             --set "image.tag=${{ steps.meta.outputs.tag }}" \
             --set image.pullPolicy=Never \
             --set velocity.lobbyEula=true \
+            --set downloads.dockerMirror=https://mirror.gcr.io \
             --set "postgres.image=${old_pg}"
           k3s kubectl -n felis rollout status deploy/felis-postgres --timeout=3m
           k3s kubectl -n felis rollout status deploy/registry --timeout=3m
@@ -504,7 +505,9 @@ jobs:
             set -euo pipefail
             log() { echo "$*"; }
             die() { echo "$*" >&2; exit 1; }
-            for f in quarantine_controller_registration k3s_fault die_k3s wait_node_ready configure_registry_mirror; do
+            WORK_DIR="$(mktemp -d)"
+            eval "$(grep "^REGISTRIES=" deploy/install.sh)"
+            for f in quarantine_controller_registration k3s_fault die_k3s wait_node_ready own_mirrors mirror_of save_mirrors configure_registry_mirror; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             quarantine_controller_registration

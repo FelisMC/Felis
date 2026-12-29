@@ -28,6 +28,8 @@ const (
 	manifestAccept       = mediaOCIIndex + "," + mediaDockerList + "," + mediaOCIManifest + "," + mediaDockerManifest
 	maxManifestBytes     = 4 << 20
 	sourceRequestTimeout = 2 * time.Minute
+
+	dockerHub = "registry-1.docker.io"
 )
 
 type SourceRef struct {
@@ -75,7 +77,7 @@ func ParseSourceRef(ref string) (SourceRef, error) {
 		tag = "latest"
 	}
 	if host == "docker.io" {
-		host = "registry-1.docker.io"
+		host = dockerHub
 		if !strings.Contains(repo, "/") {
 			repo = "library/" + repo
 		}
@@ -89,6 +91,8 @@ type Source struct {
 	// Platform defaults to linux and this binary's architecture; optional variants use os/arch/variant.
 	Platform string
 	Scheme   string
+	// HubMirror is asked before Docker Hub for the images of Docker Hub, such as https://mirror.example.com.
+	HubMirror *url.URL
 
 	mu     sync.Mutex
 	tokens map[string]string
@@ -325,9 +329,23 @@ func (p *Pusher) Mirror(ctx context.Context, s *Source, src, dst string) (string
 	if err != nil {
 		return "", err
 	}
+	if s.HubMirror == nil || sr.Host != dockerHub {
+		return p.copyImage(ctx, s, sr, dr)
+	}
+	mirrored := sr
+	mirrored.Host = s.HubMirror.Host
+	digest, err := p.copyImage(ctx, &Source{Client: s.Client, Platform: s.Platform, Scheme: s.HubMirror.Scheme}, mirrored, dr)
+	if err == nil {
+		return digest, nil
+	}
+	p.logf("%v; trying Docker Hub itself", err)
+	return p.copyImage(ctx, s, sr, dr)
+}
+
+func (p *Pusher) copyImage(ctx context.Context, s *Source, sr SourceRef, dr Ref) (string, error) {
 	var body []byte
 	var mt string
-	err = p.retry(ctx, func() error {
+	err := p.retry(ctx, func() (err error) {
 		body, mt, err = s.manifest(ctx, sr, sr.reference())
 		return err
 	})

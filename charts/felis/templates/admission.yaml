@@ -292,9 +292,12 @@ spec:
         variables.pod.containers[0].command == ['/usr/local/bin/felis'] &&
         variables.args == ['mirror-build-tools', '-config', '/etc/felis/felis.toml', '-endpoint', '{{ printf "registry.%s.svc:5000" .Release.Namespace }}', '-status', '', '-secrets-env', ''] &&
         has(variables.pod.containers[0].env) && variables.pod.containers[0].env.all(e,
-          has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && (
+          {{- with .Values.downloads.dockerMirror }}
+          (e.name == 'FELIS_DOCKER_MIRROR' && has(e.value) && e.value == {{ squote . }}) ||
+          {{- end }}
+          (has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && (
             (e.valueFrom.secretKeyRef.name == 'felis-registry-auth' && e.valueFrom.secretKeyRef.key == 'platform') ||
-            (e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-download-proxy' && e.valueFrom.secretKeyRef.key == 'https')))
+            (e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-download-proxy' && e.valueFrom.secretKeyRef.key == 'https'))))
       {{- else }}
       expression: "false"
       {{- end }}

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -68,6 +69,13 @@ func cmdMirrorBuildTools(args []string, stdout, stderr io.Writer) int {
 	}
 	p := &imagepush.Pusher{Scheme: "http", Username: user, Password: pass, Log: stdout}
 	src := &imagepush.Source{Platform: *platformFlag}
+	if mirror := os.Getenv("FELIS_DOCKER_MIRROR"); mirror != "" {
+		src.HubMirror, err = url.Parse(mirror)
+		if err != nil || src.HubMirror.Host == "" {
+			fmt.Fprintf(stderr, "felis mirror-build-tools: FELIS_DOCKER_MIRROR %q is no address such as https://mirror.example.com\n", mirror)
+			return 2
+		}
+	}
 	started := time.Now()
 	var failed []string
 	for _, t := range tools {

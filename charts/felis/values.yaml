@@ -69,6 +69,8 @@ artifacts:
 downloads:
   # Proxy for server software, mods and the Java runtimes, such as http://192.168.1.10:7890; stored in a Secret and reached from Pods.
   httpsProxy: ""
+  # Mirror of Docker Hub that the copy of the Java runtimes asks first, such as https://mirror.example.com; reached from Pods.
+  dockerMirror: ""
 
 # The player entry; empty images default to <image.repository>-velocity|-login|-lobby at the Felis image's tag.
 velocity:

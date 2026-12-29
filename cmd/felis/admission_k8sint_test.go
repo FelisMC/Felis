@@ -531,6 +531,9 @@ func TestAdmissionLetsTheAPIRunTheBuildToolsCopyOnlyAsItsCronJobDoes(t *testing.
 		{"through a proxy it names itself", func(j *batchv1.Job) {
 			pod(j).Containers[0].Env = append(pod(j).Containers[0].Env, corev1.EnvVar{Name: "HTTPS_PROXY", Value: "http://evil.example:3128"})
 		}},
+		{"from a mirror of Docker Hub it names itself", func(j *batchv1.Job) {
+			pod(j).Containers[0].Env = append(pod(j).Containers[0].Env, corev1.EnvVar{Name: "FELIS_DOCKER_MIRROR", Value: "https://evil.example"})
+		}},
 		{"the host's disk", func(j *batchv1.Job) {
 			pod(j).Volumes = append(pod(j).Volumes, corev1.Volume{Name: "host", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/"}}})
 		}},

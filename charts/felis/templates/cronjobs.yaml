@@ -353,6 +353,10 @@ spec:
                       name: felis-registry-auth
                       key: platform
                 {{- with include "felis.downloadProxyEnv" (list . "HTTPS_PROXY") }}{{ . | nindent 16 }}{{- end }}
+                {{- with .Values.downloads.dockerMirror }}
+                - name: FELIS_DOCKER_MIRROR
+                  value: {{ . | quote }}
+                {{- end }}
               securityContext:
                 {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:

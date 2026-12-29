@@ -12,6 +12,8 @@ Controller:
 --no-swap leaves the host's swap as it is (default: create a swap file when the host has none, so idle servers can hibernate).
 To install through a proxy, write `sudo https_proxy=http://<proxy>:<port> bash` in any of these commands. k3s and the downloads of server
 software, mods and Java runtimes use it too and keep it until a later run names another one; `sudo https_proxy= bash` removes it.
+--docker-mirror <URL|none> downloads the images of Docker Hub from that mirror, such as https://mirror.example.com. It goes with every one of
+these commands, one host at a time, and stays in use until a later run names another one.
 
 Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
@@ -63,6 +65,8 @@ FELIS_REPO="${FELIS_REPO:-FelisMC/Felis}"
 CLI_SHA256="${FELIS_CLI_SHA256:-}"
 ACCEPT_EULA="${FELIS_ACCEPT_EULA:-false}"
 PUBLIC_IP="${FELIS_PUBLIC_IP:-}"
+DOCKER_MIRROR="${FELIS_DOCKER_MIRROR:-}"
+REGISTRIES=/etc/rancher/k3s/registries.yaml
 NO_SWAP="${FELIS_NO_SWAP:-false}"
 NO_SWAP_MARK=/var/lib/felis/no-swap
 SWAP_DIR=/var/lib/felis/swap
@@ -106,6 +110,7 @@ while [ "$#" -gt 0 ]; do
     --worker) MODE="worker"; shift ;;
     --accept-eula) ACCEPT_EULA="true"; shift ;;
     --public-ip) PUBLIC_IP="${2:?--public-ip requires an IPv4 address or none}"; shift 2 ;;
+    --docker-mirror) DOCKER_MIRROR="${2:?--docker-mirror requires an address such as https://mirror.example.com, or none}"; shift 2 ;;
     --no-swap) NO_SWAP="true"; shift ;;
     --cli-sha256) CLI_SHA256="${2:?--cli-sha256 requires the felis CLI checksum the controller printed}"; shift 2 ;;
     --ha) HA_MODE="init"; shift ;;
@@ -255,6 +260,13 @@ is_private_ipv4() {
 if [ -n "$PUBLIC_IP" ]; then
   [ "$PUBLIC_IP" = "none" ] || is_ipv4 "$PUBLIC_IP" || die "--public-ip ${PUBLIC_IP} is neither an IPv4 address nor none"
   [ "$MODE" = "controller" ] || die "--public-ip goes with a controller; leave out --worker"
+fi
+if [ -n "$DOCKER_MIRROR" ] && [ "$DOCKER_MIRROR" != "none" ]; then
+  [[ "$DOCKER_MIRROR" == *://* ]] || DOCKER_MIRROR="https://${DOCKER_MIRROR}"
+  DOCKER_MIRROR="${DOCKER_MIRROR%/}"
+  [[ "$DOCKER_MIRROR" =~ ^https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?$ ]] \
+    || die_both "--docker-mirror ${DOCKER_MIRROR} is not an address such as https://mirror.example.com, without a path, or none" \
+      "--docker-mirror 的地址 ${DOCKER_MIRROR} 无效，应形如 https://mirror.example.com，不含路径，或填写 none"
 fi
 [[ "$FELIS_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "invalid FELIS_REPO ${FELIS_REPO}; expected owner/name"
 if [ -n "$CLI_SHA256" ]; then
@@ -1896,17 +1908,44 @@ warn_unsynced_clock() {
     "本机时间未同步，当前为 ${now}。时间不准时，认证器应用的验证码无法通过验证。请执行：sudo timedatectl set-ntp true"
 }
 
+# probe_registry prints the HTTP status with which the registry at $1 answers, and fails when it cannot be reached.
+probe_registry() {
+  curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 15 --retry 2 --retry-connrefused "$1/v2/"
+}
+
 # require_registry_access stops when this host cannot reach a registry that serves container images and has no mirror for it; any HTTP answer will do.
 require_registry_access() {
   local registry host docs=https://docs.felismc.com
   log "checking access to registry-1.docker.io and ghcr.io..."
   for registry in docker.io ghcr.io; do
-    ! grep -Eqs "^[[:space:]]*[\"']?(${registry}|\*)[\"']?:" /etc/rancher/k3s/registries.yaml || continue
+    ! grep -Eqs "^[[:space:]]*[\"']?(${registry}|\*)[\"']?:" "$REGISTRIES" || continue
+    [ "$registry" != docker.io ] || [ -z "$DOCKER_MIRROR" ] || [ "$DOCKER_MIRROR" = none ] || continue
     host="${registry/#docker.io/registry-1.docker.io}"
-    curl -sS -o /dev/null --connect-timeout 10 --max-time 15 --retry 2 --retry-connrefused "https://${host}/v2/" \
-      || die_both "this host cannot reach ${host}, which serves images of k3s and Felis. Nothing was changed. To install through a proxy, see ${docs}/en/guide/deployment#proxy" \
-        "本机无法访问 ${host}，k3s 与 Felis 的镜像由该地址提供。主机未作更改。通过代理安装的方法：${docs}/guide/deployment#proxy"
+    probe_registry "https://${host}" >/dev/null \
+      || die_both "this host cannot reach ${host}, which serves images of k3s and Felis. Nothing was changed. To install through a proxy or with a mirror of Docker Hub, see ${docs}/en/guide/deployment#proxy" \
+        "本机无法访问 ${host}，k3s 与 Felis 的镜像由该地址提供。主机未作更改。通过代理安装或使用 Docker Hub 加速地址的方法：${docs}/guide/deployment#proxy"
   done
+}
+
+# own_mirrors succeeds when registries.yaml holds nothing but mirrors as the installer writes them; anything else belongs to the administrator.
+own_mirrors() {
+  [ -f "$REGISTRIES" ] || return 0
+  ! grep -Evq '^([[:space:]]*|mirrors:|  "?(docker\.io|registry\.[a-z0-9-]+\.svc:5000)"?:|    endpoint:|      - "?https?://[^"[:space:]]+"?)$' "$REGISTRIES"
+}
+
+# require_docker_mirror stops when the Docker Hub mirror of this run does not answer like a registry or cannot be set in registries.yaml.
+require_docker_mirror() {
+  local code docs=https://docs.felismc.com
+  [ -n "$DOCKER_MIRROR" ] || return 0
+  own_mirrors \
+    || die_both "${REGISTRIES} holds other settings, so --docker-mirror does not change it. Nothing was changed. Set the mirror in that file and leave out --docker-mirror; see ${docs}/en/guide/deployment#registry-mirrors" \
+      "${REGISTRIES} 含有其他设置，--docker-mirror 无法修改该文件。主机未作更改。请在该文件中设置加速地址，并去掉 --docker-mirror：${docs}/guide/deployment#registry-mirrors"
+  [ "$DOCKER_MIRROR" != none ] || return 0
+  log "checking access to the Docker Hub mirror ${DOCKER_MIRROR}..."
+  code="$(probe_registry "$DOCKER_MIRROR")" \
+    || die_both "this host cannot reach the Docker Hub mirror ${DOCKER_MIRROR}. Nothing was changed" "本机无法访问 Docker Hub 加速地址 ${DOCKER_MIRROR}。主机未作更改"
+  [ "$code" = 200 ] || [ "$code" = 401 ] \
+    || die_both "${DOCKER_MIRROR} answers with HTTP status ${code}, so it is no mirror of Docker Hub. Nothing was changed" "${DOCKER_MIRROR} 返回 HTTP 状态码 ${code}，不是可用的 Docker Hub 加速地址。主机未作更改"
 }
 
 # refuse_release_without_ha stops --ha and --join-controller before k3s is installed when the chart of the chosen release has no high availability.
@@ -1928,6 +1967,7 @@ drop_unused_ha_settings() {
 
 require_cgroup_v2
 require_kernel_modules
+require_docker_mirror
 if [ "$MODE" = "controller" ]; then
   ! systemctl cat k3s-agent >/dev/null 2>&1 \
     || die "this host is a k3s worker (k3s-agent.service), which a controller cannot share; remove it first with: sudo /usr/local/bin/k3s-agent-uninstall.sh"
@@ -1952,45 +1992,74 @@ phase "准备防火墙与交换空间" "Preparing the firewall and swap space"
 configure_host_firewall
 ensure_swap
 
+# mirror_of prints the entry of registries.yaml whose registry matches $1.
+mirror_of() {
+  [ -f "$REGISTRIES" ] || return 0
+  awk -v registry="$1" '/^  [^ ]/ { name = $1; gsub(/^"|"?:$/, "", name); found = name ~ registry } found && NF' "$REGISTRIES"
+}
+
+# save_mirrors makes registries.yaml hold the entries $2 and $3 and restarts the service $1 if it runs with others.
+save_mirrors() {
+  local service="$1" next="${WORK_DIR}/registries.yaml"
+  printf '%s\n' mirrors: "$2" "$3" | grep . > "$next"
+  [ -n "$2$3" ] || : > "$next"
+  ! cmp -s "$next" <(cat "$REGISTRIES" 2>/dev/null) || return 0
+  if [ -s "$next" ]; then
+    install -D -m 0600 "$next" "$REGISTRIES"
+  else
+    rm -f "$REGISTRIES"
+  fi
+  systemctl is-active --quiet "$service" || return 0
+  log "restarting ${service} to load the registry mirrors..."
+  systemctl restart "$service" || die_k3s "${service} did not start again with the registry mirrors" "$service"
+}
+
+# configure_docker_mirror gives the service $1 the Docker Hub mirror of this run, or takes it away for none.
+configure_docker_mirror() {
+  local entry=""
+  [ -n "$DOCKER_MIRROR" ] || return 0
+  if [ "$DOCKER_MIRROR" = none ]; then
+    log "Docker Hub 的镜像不再经加速地址下载。"
+    log "the images of Docker Hub are no longer downloaded from a mirror."
+  else
+    entry="$(printf '  docker.io:\n    endpoint:\n      - "%s"' "$DOCKER_MIRROR")"
+    log "Docker Hub 的镜像经 ${DOCKER_MIRROR} 下载，直至后续运行指定其他地址。"
+    log "the images of Docker Hub are downloaded from ${DOCKER_MIRROR} until a later run names another mirror."
+  fi
+  if [ "$MODE" = "controller" ] && is_loopback_proxy "$DOCKER_MIRROR"; then
+    warn_both "Pods cannot reach a mirror on a loopback address, so the Java runtimes are downloaded from Docker Hub itself. To download them from the mirror, let it listen on this host's network address and name that address" \
+      "集群内的 Pod 无法访问回环地址上的加速地址，因此 Java 运行环境仍从 Docker Hub 下载。需要经加速地址下载时，请使其监听本机的网络地址，并填写该地址"
+  fi
+  save_mirrors "$1" "$entry" "$(mirror_of '^registry[.]')"
+}
+
 # configure_registry_mirror lets the containerd of the service $1 pull server images from the registry in namespace $2 through its Service address $3.
 configure_registry_mirror() {
-  local service="${1:-k3s}" ns="${2:-$NAMESPACE}" ip="${3:-}" file=/etc/rancher/k3s/registries.yaml tmp
+  local service="${1:-k3s}" ns="${2:-$NAMESPACE}" ip="${3:-}" entry
   [ -n "$ip" ] || ip="$(/usr/local/bin/k3s kubectl -n "$ns" get service registry -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
   if [ -z "$ip" ]; then
-    log "WARNING: could not read the registry Service address; servers cannot start until ${file} mirrors registry.${ns}.svc:5000."
+    log "WARNING: could not read the registry Service address; servers cannot start until ${REGISTRIES} mirrors registry.${ns}.svc:5000."
     return 0
   fi
   [[ "$ip" != *:* ]] || ip="[${ip}]"
-  tmp="$(mktemp)"
-  printf 'mirrors:\n  "registry.%s.svc:5000":\n    endpoint:\n      - "http://%s:5000"\n' "$ns" "$ip" > "$tmp"
-  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
-    rm -f "$tmp"
-    return 0
+  entry="$(printf '  "registry.%s.svc:5000":\n    endpoint:\n      - "http://%s:5000"' "$ns" "$ip")"
+  if own_mirrors; then
+    save_mirrors "$service" "$(mirror_of '^docker[.]io$')" "$entry"
+    [ "$service" != k3s ] || wait_node_ready 60 || die_k3s "k3s did not come back after loading the registry mirrors"
+  elif ! grep -qF "http://${ip}:5000" "$REGISTRIES"; then
+    log "WARNING: ${REGISTRIES} has other settings; add registry.${ns}.svc:5000 -> http://${ip}:5000 to it and restart ${service} so servers can start."
+    MISSING_MIRROR="$entry"
   fi
-  # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
-  if [ -f "$file" ] && ! { [ "$(wc -l < "$file")" = 4 ] && grep -qxF "  \"registry.${ns}.svc:5000\":" "$file"; }; then
-    if ! grep -qF "http://${ip}:5000" "$file"; then
-      log "WARNING: ${file} has other mirrors; add registry.${ns}.svc:5000 -> http://${ip}:5000 to it and restart ${service} so servers can start."
-      MISSING_MIRROR="$(tail -n +2 "$tmp")"
-    fi
-    rm -f "$tmp"
-    return 0
-  fi
-  install -m 0600 "$tmp" "$file"
-  rm -f "$tmp"
-  log "restarting ${service} to load the registry mirror (registry.${ns}.svc:5000 -> http://${ip}:5000)..."
-  systemctl restart "$service" || die_k3s "${service} did not start again with the registry mirror" "$service"
-  [ "$service" != k3s ] || wait_node_ready 60 || die_k3s "k3s did not come back after loading the registry mirror"
 }
 
-# MISSING_MIRROR holds the entry that a registries.yaml with other mirrors lacks.
+# MISSING_MIRROR holds the entry that a registries.yaml with other settings lacks.
 MISSING_MIRROR=""
 
 # report_missing_mirror prints that entry at the end of the run, with the service $1 to restart after adding it.
 report_missing_mirror() {
   [ -n "$MISSING_MIRROR" ] || return 0
-  warn_both "servers cannot start on this host yet: /etc/rancher/k3s/registries.yaml has other mirrors, so the installer left it unchanged. Put the lines below under its mirrors: key, in place of an older entry of the same name, then run: sudo systemctl restart $1" \
-    "服务器暂时无法在本机启动：/etc/rancher/k3s/registries.yaml 已有其他镜像源设置，安装器未作修改。请将下面的内容加入该文件的 mirrors: 之下，已有同名条目时替换原条目，再执行：sudo systemctl restart $1"
+  warn_both "servers cannot start on this host yet: /etc/rancher/k3s/registries.yaml has other settings, so the installer left it unchanged. Put the lines below under its mirrors: key, in place of an older entry of the same name, then run: sudo systemctl restart $1" \
+    "服务器暂时无法在本机启动：/etc/rancher/k3s/registries.yaml 含有其他设置，安装器未作修改。请将下面的内容加入该文件的 mirrors: 之下，已有同名条目时替换原条目，再执行：sudo systemctl restart $1"
   printf '%s\n' "$MISSING_MIRROR"
 }
 
@@ -2064,6 +2133,7 @@ if [ "$MODE" = "worker" ]; then
     log "WARNING: could not read the controller's k3s version; this worker now runs k3s ${K3S_VERSION}. If the controller runs an older k3s, update the controller."
   fi
   follow_proxy k3s-agent
+  configure_docker_mirror k3s-agent
   if [ "$joined" = "true" ]; then
     systemctl enable --now --no-block k3s-agent >/dev/null 2>&1 || die_k3s "could not start k3s-agent" k3s-agent
   fi
@@ -2229,6 +2299,7 @@ if systemctl cat k3s >/dev/null 2>&1; then
     log "k3s ${have} already installed"
   fi
   follow_proxy k3s
+  configure_docker_mirror k3s
   start_k3s
   if { [ "$HA_MODE" = "join" ] || ha_installed; } && [ ! -f "$NODE_NAME_FILE" ]; then
     # An earlier run dropped a name another machine uses, and this host registers with its current one.
@@ -2242,6 +2313,7 @@ if systemctl cat k3s >/dev/null 2>&1; then
   fi
 else
   pin_node_name "$(uname -n | tr '[:upper:]' '[:lower:]')"
+  configure_docker_mirror k3s
   log "installing k3s controller ${K3S_VERSION}..."
   run_verified_k3s_installer controller
   K3S_STARTED=1
@@ -2551,12 +2623,21 @@ download_proxy_args() {
     proxy="$(saved_proxy)"
     [ -n "$proxy" ] || return 0
     ! release_installed || values="$(helm get values felis -n "$NAMESPACE" -o json 2>/dev/null)" || return 0
-    [[ "$values" != *'"downloads":{"httpsProxy":"'[!\"]* ]] || return 0
+    [[ ! "$values" =~ \"downloads\":\{[^}]*\"httpsProxy\":\"[^\"] ]] || return 0
   fi
   ! is_loopback_proxy "$proxy" || proxy=""
   # A file keeps the password out of the process list and needs no escaping.
   printf '%s' "$proxy" > "$file"
   printf '%s\n' --set-file "downloads.httpsProxy=${file}"
+}
+
+# docker_mirror_args prints Helm flags that give the copy of the Java runtimes the Docker Hub mirror k3s uses on this host.
+docker_mirror_args() {
+  local mirror="$DOCKER_MIRROR"
+  [ -n "$mirror" ] || mirror="$(mirror_of '^docker[.]io$' | sed -nE '0,/http/s|^ *- *"?(https?://[A-Za-z0-9.-]+(:[0-9]+)?)/?"?$|\1|p')"
+  [ -n "$mirror" ] || return 0
+  [ "$mirror" != none ] && ! is_loopback_proxy "$mirror" || mirror=""
+  printf '%s\n' --set-string "downloads.dockerMirror=${mirror}"
 }
 
 # Helm applies a chart's crds/ only on the first install, so every run applies them before upgrading.
@@ -2624,8 +2705,8 @@ warn_pull_failures() {
 die_on_pull_failures() {
   local docs=https://docs.felismc.com
   warn_pull_failures || return 0
-  die_both "$1: this host could not download the images above. Check that it reaches registry-1.docker.io and ghcr.io, or use a proxy: ${docs}/en/guide/deployment#proxy" \
-    "$2：本机无法下载上面列出的镜像。请检查能否访问 registry-1.docker.io 与 ghcr.io，或使用代理：${docs}/guide/deployment#proxy"
+  die_both "$1: this host could not download the images above. Check that it reaches registry-1.docker.io and ghcr.io, or use a proxy or a mirror of Docker Hub: ${docs}/en/guide/deployment#proxy" \
+    "$2：本机无法下载上面列出的镜像。请检查能否访问 registry-1.docker.io 与 ghcr.io，或使用代理与 Docker Hub 加速地址：${docs}/guide/deployment#proxy"
 }
 
 # deploy_chart installs one published chart after checking that it pins its image by digest and, for a release, names that release.
@@ -2645,6 +2726,10 @@ deploy_chart() {
     warn_both "Felis ${app_version} downloads server software, mods and Java runtimes without a proxy; a later release or --dev is needed to download them through one" \
       "Felis ${app_version} 下载服务端软件、模组与 Java 运行环境时不使用代理；需要经代理下载时，请安装更新的版本或使用 --dev"
   fi
+  if [ -n "$DOCKER_MIRROR" ] && [ "$DOCKER_MIRROR" != none ] && ! grep -q '^  dockerMirror:' <<< "$values"; then
+    warn_both "Felis ${app_version} downloads the Java runtimes from Docker Hub itself; a later release or --dev is needed to download them from the mirror" \
+      "Felis ${app_version} 直接从 Docker Hub 下载 Java 运行环境；需要经加速地址下载时，请安装更新的版本或使用 --dev"
+  fi
   if ! run_helm "$chart" "$@"; then
     die_on_pull_failures "Helm deployment of ${chart##*/} failed" "Helm 部署 ${chart##*/} 失败"
     die "Helm deployment of ${chart##*/} failed; see the Helm output above"
@@ -2662,10 +2747,10 @@ HELM_EULA_ARGS=()
 if [ "$ACCEPT_EULA" = "true" ]; then
   HELM_EULA_ARGS=(--set "velocity.lobbyEula=true")
 fi
-mapfile -t DOWNLOAD_PROXY_ARGS < <(download_proxy_args)
+mapfile -t DOWNLOAD_ARGS < <(download_proxy_args; docker_mirror_args)
 # The empty image.tag clears a tag kept from an earlier install.
 HELM_ARGS=(--set-string image.tag= "${EGRESS_DENY_ARGS[@]}" "${PUBLIC_ADDRESS_ARGS[@]+"${PUBLIC_ADDRESS_ARGS[@]}"}" "${DISTRIBUTED_ARGS[@]+"${DISTRIBUTED_ARGS[@]}"}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}")
-HELM_ARGS+=("${DOWNLOAD_PROXY_ARGS[@]+"${DOWNLOAD_PROXY_ARGS[@]}"}")
+HELM_ARGS+=("${DOWNLOAD_ARGS[@]+"${DOWNLOAD_ARGS[@]}"}")
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.
@@ -2690,7 +2775,7 @@ link_host_commands
 # report_old_mirrors names the nodes that still pull from the registry address in the mirror $1 when this run replaced it.
 report_old_mirrors() {
   local workers
-  [ "$HA_MODE" != "join" ] && [ "$1" != "$(cat /etc/rancher/k3s/registries.yaml 2>/dev/null || true)" ] || return 0
+  [ "$HA_MODE" != "join" ] && [ "$1" != "$(mirror_of '^registry[.]')" ] || return 0
   workers="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
   if [ -n "$workers" ]; then
     log "WARNING: the platform's registry has a new address, which these workers need before servers can start on them: ${workers// /, }"
@@ -2699,7 +2784,7 @@ report_old_mirrors() {
   [ "$(controller_count)" -le 1 ] || log "WARNING: the other controllers need the new address of the platform's registry too; run this install command on each of them."
 }
 
-mirror_before="$(cat /etc/rancher/k3s/registries.yaml 2>/dev/null || true)"
+mirror_before="$(mirror_of '^registry[.]')"
 configure_registry_mirror
 report_old_mirrors "$mirror_before"
 
@@ -2824,8 +2909,8 @@ report_missing_runtimes() {
   [ "$RUNTIMES_MISSING" = "true" ] || return 0
   warn_both "the Java runtimes have not been downloaded completely, and a server can be created only once its runtime is in place. See the progress and the errors with: ${logs}" \
     "Java 运行环境尚未全部下载完成，服务器须在所需的运行环境就绪后才能创建。查看进度与错误：${logs}"
-  log "  主机可以访问 registry-1.docker.io 后，执行 sudo felis mirror-build-tools 重试；通过代理下载的方法：https://docs.felismc.com/guide/deployment#proxy"
-  log "  once this host reaches registry-1.docker.io, try again with: sudo felis mirror-build-tools; to use a proxy, see https://docs.felismc.com/en/guide/deployment#proxy"
+  log "  主机可以访问 registry-1.docker.io 后，执行 sudo felis mirror-build-tools 重试；使用代理与 Docker Hub 加速地址的方法：https://docs.felismc.com/guide/deployment#proxy"
+  log "  once this host reaches registry-1.docker.io, try again with: sudo felis mirror-build-tools; to use a proxy or a mirror of Docker Hub, see https://docs.felismc.com/en/guide/deployment#proxy"
 }
 
 # Run the nightly jobs once now: servers need the Java runtimes, and the panel starts with a backup and a version record.

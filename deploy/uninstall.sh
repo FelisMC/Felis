@@ -509,12 +509,12 @@ print_plan() {
       fi
       if [ "${#FELIS_NAMESPACES[@]}" = 0 ]; then
         log "  no namespace in k3s, which holds none that Felis created"
-        [ "$PURGE" = 0 ] || log "  PURGE: the ${FELIS_CRD} CRD, unless servers still use it, and the installer's mirror in ${K3S_REGISTRIES}; k3s stays"
+        [ "$PURGE" = 0 ] || log "  PURGE: the ${FELIS_CRD} CRD, unless servers still use it, and the platform's registry in ${K3S_REGISTRIES}; k3s stays"
         return 0
       fi
       if [ "$PURGE" = 1 ]; then
         log "  PURGE: the namespaces ${FELIS_NAMESPACES[*]} with every volume in them (database, database bundles,"
-        log "  registry, uploads, worlds and world archives) and the installer's mirror in ${K3S_REGISTRIES}; k3s stays"
+        log "  registry, uploads, worlds and world archives) and the platform's registry in ${K3S_REGISTRIES}; k3s stays"
         if [ -z "$foreign_game" ]; then
           log "  PURGE: the ${FELIS_CRD} CRD, unless servers in other namespaces still use it"
         else
@@ -768,18 +768,29 @@ purge_crd() {
   kube delete crd "$FELIS_CRD" --ignore-not-found >/dev/null
 }
 
+# drop_registry_mirror takes the platform's registry out of registries.yaml, unless the file holds settings the installer does not write.
+drop_registry_mirror() {
+  local hub
+  if grep -Evq '^([[:space:]]*|mirrors:|  "?(docker\.io|registry\.[a-z0-9-]+\.svc:5000)"?:|    endpoint:|      - "?https?://[^"[:space:]]+"?)$' "$K3S_REGISTRIES"; then
+    warn "${K3S_REGISTRIES} also holds other settings and stays; remove its registry.${CONTROL_NS}.svc:5000 entry by hand"
+    return 0
+  fi
+  hub="$(awk '/^  [^ ]/ { found = /docker[.]io/ } found && NF' "$K3S_REGISTRIES")"
+  if [ -n "$hub" ]; then
+    printf 'mirrors:\n%s\n' "$hub" | install -m 0600 /dev/stdin "${K3S_REGISTRIES}.new"
+    mv -f "${K3S_REGISTRIES}.new" "$K3S_REGISTRIES"
+  else
+    rm -f "$K3S_REGISTRIES"
+  fi
+  systemctl restart k3s
+}
+
 # purge_from_cluster also finishes a purge that was interrupted after its namespaces were gone.
 purge_from_cluster() {
   [ "${#FELIS_NAMESPACES[@]}" = 0 ] || purge_namespaces || PURGE_LEFT=1
   purge_crd || PURGE_LEFT=1
   if [ "$K3S_MODE" = keep ] && grep -qs "registry\.${CONTROL_NS}\.svc" "$K3S_REGISTRIES"; then
-    # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
-    if [ "$(wc -l < "$K3S_REGISTRIES")" = 4 ]; then
-      rm -f "$K3S_REGISTRIES"
-      systemctl restart k3s
-    else
-      warn "${K3S_REGISTRIES} also holds other mirrors and stays; remove its registry.${CONTROL_NS}.svc:5000 entry by hand"
-    fi
+    drop_registry_mirror
   fi
   [ "$PURGE_LEFT" = 1 ] || [ "$VOLUMES_LEFT" = 1 ] || ok "Felis removed from the cluster"
 }
