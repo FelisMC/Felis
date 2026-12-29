@@ -16,6 +16,8 @@ import com.velocitypowered.proxy.network.ConnectionManager;
 import com.velocitypowered.proxy.network.Connections;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.StateRegistry;
+import com.velocitypowered.proxy.protocol.netty.MinecraftDecoder;
+import com.velocitypowered.proxy.protocol.packet.AvailableCommandsPacket;
 import com.velocitypowered.proxy.protocol.packet.DisconnectPacket;
 import com.velocitypowered.proxy.protocol.packet.HandshakePacket;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
@@ -69,6 +71,7 @@ public final class BackendLoginsTest {
         forgeMarks();
         neoForgeGreeting();
         ungreeted();
+        commandTrees();
         System.out.println("BackendLoginsTest OK (" + checks + " checks)");
     }
 
@@ -255,6 +258,32 @@ public final class BackendLoginsTest {
         assertEq("without a word from the proxy", null, modded.channel.readOutbound());
     }
 
+    // Forge of 1.13 and 1.14 leaves the name of its argument types empty; later versions number the types.
+    private static void commandTrees() throws Exception {
+        commandTree(ProtocolVersion.MINECRAFT_1_14_4, 0x11, text(Unpooled.buffer(), "minecraft:"), text(Unpooled.buffer(), "minecraft:nbt"));
+        commandTree(ProtocolVersion.MINECRAFT_1_20, 0x10, Unpooled.buffer().writeByte(100), Unpooled.buffer().writeByte(8));
+    }
+
+    private static void commandTree(ProtocolVersion version, int id, ByteBuf foreignType, ByteBuf ownType) throws Exception {
+        Login login = new Login(VANILLA, new Client(version, "mc.test"));
+        login.sentKey();
+        login.play();
+        ByteBuf foreign = tree(id, foreignType);
+        login.channel.writeInbound(foreign);
+        assertEq(version + ": a command tree that Velocity cannot read passes", foreign, login.received.getLast());
+        login.channel.writeInbound(tree(id, ownType));
+        assertEq(version + ": Velocity reads any other", AvailableCommandsPacket.class, login.received.getLast().getClass());
+    }
+
+    /** A root whose only command takes one argument. */
+    private static ByteBuf tree(int id, ByteBuf type) {
+        ByteBuf tree = Unpooled.buffer().writeByte(id).writeByte(3);
+        tree.writeByte(0).writeByte(1).writeByte(1);
+        text(tree.writeByte(1).writeByte(1).writeByte(2), "config");
+        text(tree.writeByte(2).writeByte(0), "mod").writeBytes(type);
+        return tree.writeByte(0);
+    }
+
     private static Login space(Client client) throws Exception {
         Login login = new Login(null, SPACE, client);
         login.sentKey();
@@ -411,6 +440,16 @@ public final class BackendLoginsTest {
 
         void succeed() {
             channel.writeInbound(new ServerLoginSuccessPacket());
+        }
+
+        /** Enters the server, with Velocity's own decoder in the pipeline. */
+        void play() {
+            MinecraftDecoder decoder = new MinecraftDecoder(ProtocolUtils.Direction.CLIENTBOUND);
+            channel.pipeline().replace(Connections.MINECRAFT_DECODER, Connections.MINECRAFT_DECODER, decoder);
+            succeed();
+            MinecraftConnection connection = channel.pipeline().get(MinecraftConnection.class);
+            decoder.setProtocolVersion(connection.getProtocolVersion());
+            connection.setState(StateRegistry.PLAY);
         }
 
         boolean admitted() throws IllegalAccessException {

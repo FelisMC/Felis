@@ -146,6 +146,7 @@ final class BackendLogins extends ChannelDuplexHandler {
             return;
         }
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
+        CommandTrees.watch(ctx.pipeline(), connection.getProtocolVersion());
         if (connection.getAssociation() instanceof VelocityServerConnection backend
                 && spaces.contains(backend.getServerInfo().getName())) {
             NeoForgeGreeting.prepare(ctx, backend.getPlayer());
