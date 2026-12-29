@@ -243,6 +243,38 @@ backed_up() {
   return 1
 }
 
+# sink_up starts a mail relay for the machines that keeps every message in the file $BOX.
+sink_up() {
+  python3 "$HERE/images.py" sink "$NET.1" 2525 "$BOX" >> "$OUT/sink.log" 2>&1 &
+  SINK=$!
+  for _ in {1..50}; do
+    (exec 3<> "/dev/tcp/$NET.1/2525") 2> /dev/null && return 0
+    sleep 0.2
+  done
+  return 1
+}
+
+sink_down() {
+  kill "$SINK" 2> /dev/null
+  wait "$SINK" 2> /dev/null
+  ! (exec 3<> "/dev/tcp/$NET.1/2525") 2> /dev/null
+}
+
+# game_process HOST SERVER prints the number of the game's process on the host.
+game_process() {
+  root "$1" "
+    id=\$(k3s crictl ps -q --label io.kubernetes.pod.name=$2-0 --label io.kubernetes.container.name=minecraft | head -1)
+    [ -n \"\$id\" ] && k3s crictl inspect -o go-template --template '{{.info.pid}}' \"\$id\""
+}
+
+# signal_game HOST SERVER SIGNAL sends a signal to the game's process.
+signal_game() {
+  local pid
+  pid="$(game_process "$1" "$2")"
+  echo "game process ${pid:-not found}"
+  [ "${pid:-0}" -gt 1 ] && root "$1" "kill -$3 $pid"
+}
+
 # ping_mc HOST [PORT] [VHOST] asks for the server list entry.
 ping_mc() { python3 "$HERE/mc.py" "$@"; }
 

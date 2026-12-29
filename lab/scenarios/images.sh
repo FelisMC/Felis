@@ -350,29 +350,11 @@ restore_ends() {
   return 1
 }
 
-sink_up() {
-  python3 "$HERE/images.py" sink "$NET.1" 2525 "$BOX" >> "$OUT/sink.log" 2>&1 &
-  SINK=$!
-  for _ in {1..50}; do
-    (exec 3<> "/dev/tcp/$NET.1/2525") 2> /dev/null && return 0
-    sleep 0.2
-  done
-  return 1
-}
-
-sink_down() {
-  kill "$SINK" 2> /dev/null
-  wait "$SINK" 2> /dev/null
-  ! (exec 3<> "/dev/tcp/$NET.1/2525") 2> /dev/null
-}
-
 kill_game() {
-  root "$1" "
-    id=\$(k3s crictl ps -q --label io.kubernetes.pod.name=$2-0 --label io.kubernetes.container.name=minecraft | head -1)
-    [ -n \"\$id\" ] || { echo 'no game container'; exit 1; }
-    pid=\$(k3s crictl inspect -o go-template --template '{{.info.pid}}' \"\$id\")
-    echo \"container \$id, process \$pid\"
-    [ \"\$pid\" -gt 1 ] && kill -9 \"\$pid\" && sleep 2 && ! kill -0 \"\$pid\" 2>/dev/null"
+  local pid
+  pid="$(game_process "$1" "$2")"
+  echo "game process ${pid:-not found}"
+  [ "${pid:-0}" -gt 1 ] && root "$1" "kill -9 $pid && sleep 2 && ! kill -0 $pid 2>/dev/null"
 }
 
 part_build() {
