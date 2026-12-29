@@ -140,6 +140,10 @@ check "the watchdog runs while a controller is lost" within 420 watchdog_ran
 dump "$survivor" outage
 kill "$watcher"
 
+# The off-site copy runs hourly without a retry, so one that was running at the power cut may have failed.
+root "$survivor" 'k3s kubectl -n felis get jobs -o name' |
+  sed -n 's|^job.batch/\(felis-offsite-.*\)|felis/\1|p' >> "$OUT/failed-jobs.txt"
+
 say "it comes back"
 power_on "$victim"
 wait_ssh "$victim" 300
