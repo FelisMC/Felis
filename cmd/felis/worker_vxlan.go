@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -32,6 +34,22 @@ func firewallZoneTowards(ctx context.Context, ip net.IP) (string, error) {
 	return strings.TrimSpace(string(zone)), nil
 }
 
+// ufwOutput runs ufw in English, whatever the language of the host.
+func ufwOutput(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "ufw", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && len(exit.Stderr) > 0 {
+		return "", errors.New(strings.TrimSpace(string(exit.Stderr)))
+	}
+	return string(out), err
+}
+
+func ufwActive(ctx context.Context) bool {
+	status, err := ufwOutput(ctx, "status")
+	return err == nil && strings.HasPrefix(status, "Status: active")
+}
+
 // allowControllerVXLAN opens Flannel VXLAN (8472/udp) on this worker to the controller alone.
 func allowControllerVXLAN(ctx context.Context, serverURL string, stderr io.Writer) error {
 	u, err := url.Parse(serverURL)
@@ -42,10 +60,17 @@ func allowControllerVXLAN(ctx context.Context, serverURL string, stderr io.Write
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", u.Hostname(), err)
 	}
-	if firewallCmd(ctx, "--state") != nil {
-		fmt.Fprintf(stderr, "firewalld is not running: open 8472/udp (Flannel VXLAN) on this worker to %s only and keep it closed to the internet.\n", u.Hostname())
-		return nil
+	if firewallCmd(ctx, "--state") == nil {
+		return allowVXLANInFirewalld(ctx, addrs)
 	}
+	if ufwActive(ctx) {
+		return allowVXLANInUFW(ctx, addrs, stderr)
+	}
+	fmt.Fprintf(stderr, "Neither firewalld nor ufw is active: if another firewall filters this worker, open 8472/udp (Flannel VXLAN) in it to %s only.\n", u.Hostname())
+	return nil
+}
+
+func allowVXLANInFirewalld(ctx context.Context, addrs []net.IPAddr) error {
 	for _, a := range addrs {
 		family := "ipv4"
 		if a.IP.To4() == nil {
@@ -64,4 +89,23 @@ func allowControllerVXLAN(ctx context.Context, serverURL string, stderr io.Write
 		}
 	}
 	return firewallCmd(ctx, "--reload")
+}
+
+// allowVXLANInUFW adds rules with the comment by which the uninstall script finds them.
+func allowVXLANInUFW(ctx context.Context, addrs []net.IPAddr, stderr io.Writer) error {
+	added, err := ufwOutput(ctx, "show", "added")
+	if err != nil {
+		return fmt.Errorf("ufw: list the rules: %w", err)
+	}
+	for _, a := range addrs {
+		rule := fmt.Sprintf("allow from %s to any port 8472 proto udp", a.IP)
+		if strings.Contains(added, "ufw "+rule) {
+			continue
+		}
+		if _, err := ufwOutput(ctx, append(strings.Fields(rule), "comment", "Felis")...); err != nil {
+			return fmt.Errorf("ufw: %s: %w", rule, err)
+		}
+		fmt.Fprintf(stderr, "Added a rule to ufw: %s\n", rule)
+	}
+	return nil
 }

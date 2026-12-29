@@ -422,7 +422,7 @@
   "node_control_description": "启用分布式部署、接入 worker、执行节点批准，以及启用主控高可用和加入新主控。任务在主控宿主机执行；面板连接中断不代表任务终止。",
   "node_control_description_cluster": "worker 通过主机上的命令接入集群，在面板批准前不运行游戏服务器。",
   "node_control_cluster_title": "接入 worker",
-  "node_control_cluster_step_allow": "在主控上放行 worker 的地址。以下命令适用于 firewalld；使用 ufw 时，请按下方链接的部署流程放行 6443/tcp 与 8472/udp：",
+  "node_control_cluster_step_allow": "在主控上放行 worker 的地址。以下命令适用于 firewalld 与 ufw；主控未启用防火墙时，跳过此步：",
   "node_control_cluster_step_token": "在主控上创建一次性接入令牌，并通过 SSH 或 SCP 将令牌文件传到 worker。令牌在 30 分钟内有效：",
   "node_control_cluster_step_join": "在 worker 上安装软件并加入集群。主控为发布版本时，使用上一步输出的安装命令，以保证版本一致：",
   "node_control_cluster_step_cleanup": "worker 加入后，在主控和 worker 上删除令牌文件。该文件存在时，无法再次以同一路径创建令牌：",

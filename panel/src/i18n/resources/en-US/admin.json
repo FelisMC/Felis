@@ -427,7 +427,7 @@
   "node_control_description": "Enable distributed deployment, enroll workers, run admission checks, enable controller high availability and add controllers. Tasks execute on the controller host; panel disconnection does not terminate a task.",
   "node_control_description_cluster": "Workers join the cluster through commands on the hosts and run no game servers until they are approved here.",
   "node_control_cluster_title": "Add a worker",
-  "node_control_cluster_step_allow": "On the controller, allow the worker's address. This command is for firewalld; with ufw, open 6443/tcp and 8472/udp as described in the runbook linked below:",
+  "node_control_cluster_step_allow": "On the controller, allow the worker's address. This command is for firewalld and ufw; skip this step if the controller has no active firewall:",
   "node_control_cluster_step_token": "On the controller, create a single-use join token and copy the token file to the worker over SSH or SCP. The token is valid for 30 minutes:",
   "node_control_cluster_step_join": "On the worker, install the software and join the cluster. If the controller runs a release, use the install command printed by the previous step so the versions match:",
   "node_control_cluster_step_cleanup": "After the worker has joined, delete the token file on the controller and on the worker. While the file exists, no new token can be created at the same path:",

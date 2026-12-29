@@ -26,7 +26,7 @@ Controller high availability (fresh installs; three or more controllers):
   first controller:   ... | sudo bash -s -- --ha
   another controller: ... | sudo bash -s -- --join-controller --server https://<controller-ip>:6443 --token-file <file> [--peer <controller-ip>]...
   Add --dev to both commands as long as the latest release has no controller high availability; v0.1.0 has none.
-  The token file holds /var/lib/rancher/k3s/server/token from a controller; --peer names each other controller when firewalld runs,
+  The token file holds /var/lib/rancher/k3s/server/token from a controller; --peer names each other controller when firewalld or ufw runs,
   and on a worker (with --worker) each controller.
 EOF
 }
@@ -366,6 +366,10 @@ zone_towards() {
 # allow_from opens each port/protocol pair after the first argument to that address or CIDR.
 allow_from() {
   local addr="$1" family=ipv4 zone spec
+  if ! firewalld_active; then
+    open_in_ufw "$(peer_rules "$@")"
+    return 0
+  fi
   shift
   [[ "$addr" != *:* ]] || family=ipv6
   zone="$(zone_towards "$addr")"
@@ -376,6 +380,31 @@ allow_from() {
 
 firewalld_active() {
   command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null
+}
+
+ufw_active() {
+  command -v ufw >/dev/null 2>&1 && [[ "$(LC_ALL=C ufw status 2>/dev/null || true)" == "Status: active"* ]]
+}
+
+# ufw_has succeeds when ufw has the rule $1, whatever its comment says.
+ufw_has() {
+  ufw show added 2>/dev/null | grep -Ex "ufw $1( comment '.*')?" >/dev/null
+}
+
+# ufw_add adds the rule $1 with the comment by which an uninstall finds it.
+ufw_add() {
+  # shellcheck disable=SC2086 # ufw takes each word of a rule as an argument.
+  ufw $1 comment Felis </dev/null >/dev/null
+}
+
+# peer_rules prints, in the words of ufw, what admits the address or CIDR $1 to each port/protocol pair after it.
+peer_rules() {
+  local addr="$1" spec port
+  shift
+  for spec in "$@"; do
+    port="${spec%/*}"
+    printf 'allow from %s to any port %s proto %s\n' "$addr" "${port/-/:}" "${spec#*/}"
+  done
 }
 
 # nftables_filters succeeds when an input chain of nftables drops or rejects whatever its rules do not accept.
@@ -391,7 +420,7 @@ nftables_filters() {
 host_firewall() {
   if firewalld_active; then
     printf 'firewalld\n'
-  elif command -v ufw >/dev/null 2>&1 && [[ "$(LC_ALL=C ufw status 2>/dev/null || true)" == "Status: active"* ]]; then
+  elif ufw_active && ! grep -q '^Default: allow (incoming)' <<< "$(LC_ALL=C ufw status verbose 2>/dev/null || true)"; then
     printf 'ufw\n'
   elif { iptables -S INPUT 2>/dev/null || true; } | grep -E '^(-P INPUT DROP|-A INPUT -j (DROP|REJECT))' >/dev/null || nftables_filters; then
     printf 'filtered\n'
@@ -439,45 +468,38 @@ firewall_rules() {
   printf 'allow from 10.42.0.0/16\nallow from 10.43.0.0/16\n'
 }
 
-# ufw_missing prints the rules in $1 that ufw lacks; a wider rule or one for the Pod interface counts as well.
+# ufw_missing prints the rules in $1 that ufw lacks; a wider rule, one for the Pod interface or the administrator's own rule for the port counts as well.
 ufw_missing() {
-  local status rule port admitted
+  local status rule port settled
   status="$(LC_ALL=C ufw status verbose 2>/dev/null || true)"
-  ! grep -q '^Default: allow (incoming)' <<< "$status" || return 0
   while read -r rule; do
     port="${rule#allow }"
-    admitted="^${port%/tcp}(/tcp)? +ALLOW( IN)? +Anywhere"
-    [[ "$rule" != "allow from "* ]] || admitted="^Anywhere +ALLOW( IN)? +(${rule#allow from }|10\.0\.0\.0/8|Anywhere)|^Anywhere on cni0 +ALLOW"
-    grep -Eq "$admitted" <<< "$status" || printf '%s\n' "$rule"
+    case "$rule" in
+      "allow from "*" to "*) settled='^Anywhere +ALLOW( IN)? +Anywhere' ;;
+      "allow from "*) settled="^Anywhere +ALLOW( IN)? +(${rule#allow from }|10\.0\.0\.0/8|Anywhere)|^Anywhere on cni0 +ALLOW" ;;
+      *) settled="^${port%/tcp}(/tcp)? +(ALLOW|LIMIT|DENY|REJECT)( IN)? +Anywhere" ;;
+    esac
+    ufw_has "$rule" || grep -Eq "$settled" <<< "$status" || printf '%s\n' "$rule"
   done <<< "$1"
+}
+
+# open_in_ufw adds the rules in $1 that ufw lacks, and names each one.
+open_in_ufw() {
+  local rules rule
+  rules="$(ufw_missing "$1")"
+  [ -n "$rules" ] || return 0
+  while read -r rule; do
+    ufw_add "$rule" || die_both "ufw did not accept this rule; see its error above: ${rule}" "ufw 未接受以下规则，错误信息见上方：${rule}"
+    log "已添加 ufw 规则 / added a rule to ufw: ${rule}"
+  done <<< "$rules"
 }
 
 # warn_firewall names what a firewall the installer does not manage must still admit.
 warn_firewall() {
-  local rules
-  case "$(host_firewall)" in
-    ufw)
-      rules="$(ufw_missing "$(firewall_rules)")"
-      [ -n "$rules" ] || return 0
-      warn_both "ufw is active and the installer does not change it; run these commands so players, the panel and Felis itself can connect:" \
-        "ufw 已启用，安装器不修改 ufw。请执行以下命令，使玩家、面板与 Felis 的组件能够连接："
-      sed 's/^/  sudo ufw /' <<< "$rules"
-      ;;
-    filtered)
-      warn_both "the iptables or nftables rules of this host reject connections they do not name, and the installer does not change them; add rules that:" \
-        "本机的 iptables 或 nftables 规则拒绝未列明的连接，安装器不修改这些规则。请添加以下放行规则："
-      firewall_rules | sed 's/^/  /'
-      ;;
-  esac
-}
-
-# require_ufw_rules stops while ufw blocks the Pod range, because felis-api could not become Ready.
-require_ufw_rules() {
-  local commands
-  [ "$(host_firewall)" = "ufw" ] && [ -n "$(ufw_missing "allow from 10.42.0.0/16")" ] || return 0
-  commands="$(ufw_missing "$(firewall_rules)" | sed 's/^/  sudo ufw /')"
-  die_both "ufw is active and blocks the networks k3s uses, so Felis could not start. Nothing was changed. Run these commands, then run the install command again:
-${commands}" "ufw 已启用并拦截 k3s 使用的内部网段，Felis 无法启动。主机未作更改。请执行以下命令，再重新运行安装命令："
+  [ "$(host_firewall)" = "filtered" ] || return 0
+  warn_both "the iptables or nftables rules of this host reject connections they do not name, and the installer does not change them; add rules that:" \
+    "本机的 iptables 或 nftables 规则拒绝未列明的连接，安装器不修改这些规则。请添加以下放行规则："
+  firewall_rules | sed 's/^/  /'
 }
 
 # explain_firewall tells which ports to open where the installer does not manage the firewall.
@@ -542,12 +564,9 @@ open_port() {
   firewall-cmd --permanent --zone="$zone" --add-port="$port" >/dev/null
 }
 
-configure_firewalld_for_k3s() {
-  local zone peer
-  if ! firewalld_active; then
-    explain_firewall
-    return 0
-  fi
+# open_in_firewalld opens the panel, the game port and the networks k3s uses.
+open_in_firewalld() {
+  local zone
   log "configuring firewalld for k3s overlay..."
   if [ "$MODE" = "controller" ]; then
     start_port_record
@@ -557,14 +576,24 @@ configure_firewalld_for_k3s() {
   fi
   firewall_add --zone=trusted --add-source=10.42.0.0/16
   firewall_add --zone=trusted --add-source=10.43.0.0/16
+}
+
+configure_host_firewall() {
+  local firewall peer peer_ports=(8472/udp)
+  firewall="$(host_firewall)"
+  case "$firewall" in
+    firewalld) open_in_firewalld ;;
+    ufw) open_in_ufw "$(firewall_rules)" ;;
+    *)
+      explain_firewall
+      return 0
+      ;;
+  esac
+  [ "$MODE" = "worker" ] || peer_ports=("${CONTROLLER_PEER_PORTS[@]}")
   for peer in "${HA_PEERS[@]+"${HA_PEERS[@]}"}"; do
-    if [ "$MODE" = "controller" ]; then
-      allow_from "$peer" "${CONTROLLER_PEER_PORTS[@]}"
-    else
-      allow_from "$peer" 8472/udp
-    fi
+    allow_from "$peer" "${peer_ports[@]}"
   done
-  firewall-cmd --reload >/dev/null || die "firewalld could not load its new rules; see the firewall-cmd error above"
+  [ "$firewall" = "ufw" ] || firewall-cmd --reload >/dev/null || die "firewalld could not load its new rules; see the firewall-cmd error above"
   if [ "$MODE" = "controller" ]; then
     log "k3s API (6443/tcp) and VXLAN (8472/udp) remain closed publicly; run 'sudo felis node allow-peer <worker-ip>' before joining a remote worker."
   else
@@ -720,7 +749,7 @@ set -euo pipefail
 NS="\${FELIS_NAMESPACE:-${NAMESPACE}}"
 WORKER_INSTALL='${WORKER_INSTALL}'
 
-$(declare -f zone_towards)
+$(declare -f zone_towards firewalld_active ufw_active ufw_has ufw_add peer_rules)
 EOF
   cat >> /usr/local/bin/felis <<'EOF'
 
@@ -945,6 +974,34 @@ peer_cidr_family() {
   return 1
 }
 
+# change_firewalld_peer allows or revokes, as $1 says, the port/protocol pairs after the address $4 of family $3 in the zone $2.
+change_firewalld_peer() {
+  local action="$1" zone="$2" family="$3" peer="$4" spec rule
+  shift 4
+  for spec in "$@"; do
+    rule="rule family=\"${family}\" source address=\"${peer}\" port port=\"${spec%/*}\" protocol=\"${spec#*/}\" accept"
+    if [[ "$action" == allow-* ]]; then
+      firewall-cmd --permanent --zone="$zone" --query-rich-rule="$rule" >/dev/null 2>&1 || firewall-cmd --permanent --zone="$zone" --add-rich-rule="$rule" >/dev/null
+    elif firewall-cmd --permanent --zone="$zone" --query-rich-rule="$rule" >/dev/null 2>&1; then
+      firewall-cmd --permanent --zone="$zone" --remove-rich-rule="$rule" >/dev/null
+    fi
+  done
+}
+
+# change_ufw_peer allows or revokes, as $1 says, the port/protocol pairs after the address $2.
+change_ufw_peer() {
+  local action="$1" rule
+  shift
+  while read -r rule; do
+    if [[ "$action" == allow-* ]]; then
+      ufw_has "$rule" || ufw_add "$rule"
+    elif ufw_has "$rule"; then
+      # shellcheck disable=SC2086 # ufw takes each word of a rule as an argument.
+      ufw delete $rule </dev/null >/dev/null
+    fi
+  done < <(peer_rules "$@")
+}
+
 handle_node_peer() {
   local action="$1" peer="${2:-}"
   if [ "$#" -ne 2 ]; then
@@ -956,33 +1013,29 @@ handle_node_peer() {
     printf 'felis node %s: invalid IPv4/IPv6 IP or CIDR %q (non-zero prefix required)\n' "$action" "$peer" >&2
     exit 2
   fi
-  local specs=('6443:tcp' '8472:udp') ports='k3s API (6443/tcp) and Flannel VXLAN (8472/udp)'
+  local specs=(6443/tcp 8472/udp) ports='k3s API (6443/tcp) and Flannel VXLAN (8472/udp)' place=ufw zones zone
   case "$action" in
     allow-controller|revoke-controller)
-      specs+=('2379-2380:tcp' '10250:tcp')
+      specs+=(2379-2380/tcp 10250/tcp)
       ports='k3s API (6443/tcp), etcd (2379-2380/tcp), kubelet (10250/tcp) and Flannel VXLAN (8472/udp)'
       ;;
   esac
-  if ! command -v firewall-cmd >/dev/null 2>&1 || ! systemctl is-active --quiet firewalld 2>/dev/null; then
-    printf 'felis node %s: firewalld is not active; configure %s for %s manually\n' "$action" "$ports" "$peer" >&2
+  if firewalld_active; then
+    zones="$(zone_towards "$peer")"
+    place="the firewalld zone ${zones}"
+    [[ "$action" == allow-* ]] || zones="$(firewall-cmd --permanent --get-zones)"
+    for zone in $zones; do
+      change_firewalld_peer "$action" "$zone" "$family" "$peer" "${specs[@]}"
+    done
+    firewall-cmd --reload >/dev/null
+  elif ufw_active; then
+    change_ufw_peer "$action" "$peer" "${specs[@]}"
+  else
+    printf 'felis node %s: neither firewalld nor ufw is active; if another firewall filters this host, configure %s for %s in it\n' "$action" "$ports" "$peer" >&2
     exit 1
   fi
-  local zones zone spec rule
-  zones="$(zone_towards "$peer")"
-  [[ "$action" == allow-* ]] || zones="$(firewall-cmd --permanent --get-zones)"
-  for zone in $zones; do
-    for spec in "${specs[@]}"; do
-      rule="rule family=\"${family}\" source address=\"${peer}\" port port=\"${spec%%:*}\" protocol=\"${spec#*:}\" accept"
-      if [[ "$action" == allow-* ]]; then
-        firewall-cmd --permanent --zone="$zone" --query-rich-rule="$rule" >/dev/null 2>&1 || firewall-cmd --permanent --zone="$zone" --add-rich-rule="$rule" >/dev/null
-      elif firewall-cmd --permanent --zone="$zone" --query-rich-rule="$rule" >/dev/null 2>&1; then
-        firewall-cmd --permanent --zone="$zone" --remove-rich-rule="$rule" >/dev/null
-      fi
-    done
-  done
-  firewall-cmd --reload >/dev/null
   if [[ "$action" == allow-* ]]; then
-    printf 'Allowed %s from %s in the firewalld zone %s\n' "$ports" "$peer" "$zones"
+    printf 'Allowed %s from %s in %s\n' "$ports" "$peer" "$place"
   else
     printf 'Revoked %s access from %s\n' "$ports" "$peer"
   fi
@@ -1885,7 +1938,6 @@ if [ "$MODE" = "controller" ]; then
   require_longhorn_space
   check_update_window "Nothing was changed"
   if ! systemctl cat k3s >/dev/null 2>&1; then
-    require_ufw_rules
     require_registry_access
     warn_small_host
   fi
@@ -1897,7 +1949,7 @@ elif systemctl cat k3s >/dev/null 2>&1; then
 fi
 
 phase "准备防火墙与交换空间" "Preparing the firewall and swap space"
-configure_firewalld_for_k3s
+configure_host_firewall
 ensure_swap
 
 # configure_registry_mirror lets the containerd of the service $1 pull server images from the registry in namespace $2 through its Service address $3.
@@ -2272,15 +2324,16 @@ label_controller_nodes
 
 # allow_cluster_peers opens this controller to every other controller and worker, which a highly available cluster reaches it from.
 allow_cluster_peers() {
-  local addr
-  firewalld_active || return 0
+  local firewall addr
+  firewall="$(host_firewall)"
+  [[ "$firewall" =~ ^(firewalld|ufw)$ ]] || return 0
   while read -r addr; do
     allow_from "$addr" "${CONTROLLER_PEER_PORTS[@]}"
   done < <(node_addresses node-role.kubernetes.io/control-plane)
   while read -r addr; do
     allow_from "$addr" 6443/tcp 8472/udp
   done < <(node_addresses '!node-role.kubernetes.io/control-plane')
-  firewall-cmd --reload >/dev/null
+  [ "$firewall" = "ufw" ] || firewall-cmd --reload >/dev/null
 }
 
 node_addresses() {
@@ -2731,8 +2784,7 @@ report_worker_firewalls() {
   address="${address%% *}"
   [ -n "$workers" ] && [ -n "$address" ] || return 0
   log "WARNING: the firewall of each worker must admit 8472/udp from this controller (${address}), or players who enter here cannot reach its servers: ${workers// /, }"
-  log "  on a worker with firewalld, run: ${WORKER_COMMAND} --peer ${address}"
-  log "  on a worker with ufw, run: sudo ufw allow from ${address} to any port 8472 proto udp"
+  log "  on a worker with firewalld or ufw, run: ${WORKER_COMMAND} --peer ${address}"
 }
 
 report_worker_firewalls

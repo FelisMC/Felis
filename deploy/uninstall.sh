@@ -432,6 +432,15 @@ installer_ports() {
   done
 }
 
+# ufw_rules prints the rules that Felis added to ufw; those that name an address serve k3s and stay with it.
+ufw_rules() {
+  local rules
+  command -v ufw >/dev/null 2>&1 || return 0
+  rules="$({ ufw show added 2>/dev/null || true; } | sed -n "s/^ufw \(allow .*\) comment 'Felis'\$/\1/p")"
+  [ "$K3S_MODE" != keep ] || rules="$(grep -v '^allow from ' <<< "$rules" || true)"
+  [ -z "$rules" ] || printf '%s\n' "$rules"
+}
+
 # local_volumes prints the claims whose volumes are stored on this host, which local-path names <pv>_<namespace>_<claim>.
 local_volumes() {
   local dir name
@@ -479,14 +488,16 @@ print_worker_plan() {
 }
 
 print_plan() {
-  local ports="" foreign_game
+  local ports="" ufw foreign_game
   ! firewalld_active || ports="$(installer_ports)"
+  ufw="$(ufw_rules)"
   foreign_game="$(foreign_game_namespaces)"
   foreign_game="${foreign_game//$'\n'/ }"
   log "this will remove from $(uname -n):"
   log "  ${FELIS_CLI} and its link in /usr/bin, ${PROFILE_SCRIPT}, the installer's k3s node settings (${K3S_CONFIG_DIR}/config.yaml.d/10-felis-*.yaml)"
   [ -z "$ports" ] || log "  the firewalld openings for the panel and the game, by zone (${ports//$'\n'/, })"
   [ "$K3S_MODE" = keep ] || ! firewalld_active || log "  the firewalld openings k3s needs between nodes"
+  [ -z "$ufw" ] || log "  the ufw rules Felis added (${ufw//$'\n'/, })"
   ! swap_present || log "  the swap file the installer created (${SWAP_FILE})"
   print_purge_dirs
   case "$K3S_MODE" in
@@ -865,6 +876,19 @@ remove_firewalld_rules() {
   PORTS_CLOSED=1
 }
 
+# remove_ufw_rules takes back what the installer and `felis node` commands added to ufw, and names each rule.
+remove_ufw_rules() {
+  local rule
+  while read -r rule; do
+    # shellcheck disable=SC2086 # ufw takes each word of a rule as an argument.
+    if ufw delete $rule </dev/null >/dev/null; then
+      ok "removed from ufw: ${rule}"
+    else
+      warn "ufw kept the rule: ${rule}; remove it with: sudo ufw delete ${rule}"
+    fi
+  done < <(ufw_rules)
+}
+
 # swap_present also finds a swap file whose unit an interrupted install never wrote.
 swap_present() {
   [ -e "$SWAP_UNIT" ] || [ -e "$SWAP_FILE" ]
@@ -958,6 +982,7 @@ main() {
   esac
   remove_longhorn_dir
   remove_firewalld_rules
+  remove_ufw_rules
   remove_swap
   remove_host_files
 
