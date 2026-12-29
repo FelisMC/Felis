@@ -47,14 +47,14 @@ cp -f /opt/velocity/plugins/*.jar "$DIR/plugins/"
 cp -f /opt/velocity/lang/*.properties "$DIR/lang/"
 (umask 077 && printf '%s' "$SECRET" > "$DIR/forwarding.secret")
 
-# Via rewrites its config on load, so only the block-connection switch is pinned.
+# Via completes its config on load; NeoForge 1.20.4 ends a connection that carries Via's details messages.
 via="$DIR/plugins/viaversion/config.yml"
-if [ -f "$via" ] && grep -q '^serverside-blockconnections:' "$via"; then
-  sed 's/^serverside-blockconnections:.*/serverside-blockconnections: false/' "$via" > "$via.tmp"
+[ -f "$via" ] || : > "$via"
+for option in serverside-blockconnections send-player-details send-server-details; do
+  grep -v "^$option:" "$via" > "$via.tmp" || true
+  printf '%s: false\n' "$option" >> "$via.tmp"
   mv -f "$via.tmp" "$via"
-else
-  printf 'serverside-blockconnections: false\n' >> "$via"
-fi
+done
 
 cat > "$DIR/velocity.toml" <<EOF
 config-version = "2.9"
