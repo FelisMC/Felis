@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { errorCode, humanizeError } from "@/lib/api";
-import type { AccessApplied, AccessListChange, ListedPlayer, MinecraftAuthSource, PlayerOrigin } from "@/lib/types";
+import type { AccessApplied, AccessListChange, ListedPlayer, MinecraftAuthSource, PlayerOrigin, WhitelistSwitchResult } from "@/lib/types";
 
 // Contains "@", which no configured source tag can, so it never collides with a real source.
 export const JOINED_SOURCE = "@joined";
@@ -91,7 +91,17 @@ export function changeFeedback(res: AccessListChange, keys: ChangeKeys, t: TFunc
   return { kind: res.applied === "reload_failed" ? "warn" : "ok", msg, ...(reply ? { reply } : {}) };
 }
 
-export type Feedback = { kind: "ok" | "warn" | "err"; msg: string; reply?: string } | null;
+export function switchFeedback(res: WhitelistSwitchResult, t: TFunction): Feedback {
+  const change = t(res.enabled ? "servers:access_whitelist_turned_on" : "servers:access_whitelist_turned_off");
+  return { kind: "ok", msg: t("servers:access_change_applied", { change, applied: t(APPLIED_KEY[res.applied]) }) };
+}
+
+export function whitelistHintKey(enabled: boolean | undefined): string {
+  if (enabled === undefined) return "servers:access_whitelist_unknown";
+  return enabled ? "servers:access_whitelist_on" : "servers:access_whitelist_off";
+}
+
+export type Feedback ={ kind: "ok" | "warn" | "err"; msg: string; reply?: string } | null;
 
 /** The localized message leads; the game server's own reply follows because it may report a refusal. */
 export function rconReply(output: string | undefined, message: string): { msg: string; reply?: string } {

@@ -125,6 +125,60 @@ func TestAccessListEditPermissions(t *testing.T) {
 	}
 }
 
+func TestWhitelistSwitchKeepsTheOtherSettingsAndRefusesStrangers(t *testing.T) {
+	const before = "motd=Hello\nwhite-list=true\nmax-players=5\nwhite-list=false\nlevel-seed=42"
+	cases := []struct {
+		name, props, want string
+		p                 *Principal
+		code              int
+	}{
+		{"owner", before, "motd=Hello\nwhite-list=true\nmax-players=5\nwhite-list=true\nlevel-seed=42", accessOwner, http.StatusOK},
+		{"owner without the setting", "level-seed=42", "level-seed=42\nwhite-list=true\n", accessOwner, http.StatusOK},
+		{"stranger", before, before, &Principal{UserID: "stranger", Role: "user"}, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api, _, files := mkStoppedAccess(t)
+			files.files[serverPropsFile] = []byte(tc.props)
+			api.External = staticExternal{p: tc.p}
+			w := do(api.ExternalHandler(), "PUT", "/api/v1/servers/survival/access/whitelist", `{"enabled":true}`, nil)
+			if w.Code != tc.code {
+				t.Fatalf("code = %d body %s, want %d", w.Code, w.Body.String(), tc.code)
+			}
+			if got := string(files.files[serverPropsFile]); got != tc.want {
+				t.Fatalf("server.properties = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// rewritingConsole answers a command as the game does, by writing server.properties from its memory.
+type rewritingConsole struct {
+	Console
+	files  *memFiles
+	memory string
+}
+
+func (c rewritingConsole) RunCommand(context.Context, string, string) (string, error) {
+	c.files.files[serverPropsFile] = []byte(c.memory)
+	return "Whitelist is now turned on", nil
+}
+
+func TestWhitelistSwitchKeepsSettingsWaitingForARestart(t *testing.T) {
+	api, _, files := mkStoppedAccess(t)
+	api.Cluster.(*fakeCluster).byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}
+	files.files[serverPropsFile] = []byte("max-players=50\nwhite-list=false\n")
+	api.Console = rewritingConsole{files: files, memory: "#Minecraft server properties\nmax-players=20\nwhite-list=true\n"}
+	api.External = staticExternal{p: accessOwner}
+	w := do(api.ExternalHandler(), "PUT", "/api/v1/servers/survival/access/whitelist", `{"enabled":true}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d body %s", w.Code, w.Body.String())
+	}
+	if got, want := string(files.files[serverPropsFile]), "max-players=50\nwhite-list=true\n"; got != want {
+		t.Fatalf("server.properties = %q, want %q", got, want)
+	}
+}
+
 func TestWhitelistEditKeepsEntriesItDoesNotShow(t *testing.T) {
 	api, _, files := mkStoppedAccess(t)
 	api.External = staticExternal{p: accessOwner}

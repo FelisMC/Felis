@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +35,38 @@ func whitelistSetting(props []byte) (enabled, found bool) {
 		return false, false
 	}
 	return strings.EqualFold(string(lines[len(lines)-1][1]), "true"), true
+}
+
+// setWhitelist changes the last line, which is the one the game reads, and adds one where there is none.
+func setWhitelist(props []byte, enabled bool) []byte {
+	value := strconv.FormatBool(enabled)
+	lines := whitelistLine.FindAllSubmatchIndex(props, -1)
+	if len(lines) == 0 {
+		if len(props) > 0 && !bytes.HasSuffix(props, []byte("\n")) {
+			props = append(props, '\n')
+		}
+		return append(props, "white-list="+value+"\n"...)
+	}
+	last := lines[len(lines)-1]
+	return slices.Concat(props[:last[2]], []byte(value), props[last[3]:])
+}
+
+// whitelistSaved reports whether the game wrote the switch and still holds every other setting of before.
+func whitelistSaved(before, after []byte, enabled bool) bool {
+	if on, found := whitelistSetting(after); !found || on != enabled {
+		return false
+	}
+	held := map[string]bool{}
+	for line := range strings.Lines(string(after)) {
+		held[strings.TrimSpace(line)] = true
+	}
+	for line := range strings.Lines(string(before)) {
+		setting := strings.TrimSpace(line)
+		if setting != "" && setting[0] != '#' && !whitelistLine.MatchString(setting) && !held[setting] {
+			return false
+		}
+	}
+	return true
 }
 
 // mcDateLayout is the timestamp format of usercache.json and banned-players.json.

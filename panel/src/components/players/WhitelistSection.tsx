@@ -1,9 +1,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 import { ListChecks, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Callout } from "@/components/ui/callout";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -11,6 +9,7 @@ import type { ListedPlayer } from "@/lib/types";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
 import { addErrorText, changeFeedback, listedName, lookupSource } from "./accessLists.utils";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton } from "./shared";
+import { WhitelistSwitch } from "./WhitelistSwitch";
 import type { ChangeKeys, Feedback } from "./accessLists.utils";
 
 const ADDED: ChangeKeys = {
@@ -28,12 +27,10 @@ const APPLIED_WHILE_OFF = { live: "servers:access_whitelist_applied_off", next_s
 
 export function WhitelistSection({
   name,
-  canManage,
   showIdentity,
   defaultOpen = false,
 }: {
   name: string;
-  canManage: boolean;
   showIdentity: boolean;
   defaultOpen?: boolean;
 }) {
@@ -130,18 +127,7 @@ export function WhitelistSection({
     >
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">{t("access_whitelist_desc")}</p>
-        {list.data && list.data.enabled !== true && (
-          <Callout tone={off ? "warning" : "neutral"} role="status">
-            <p className="font-medium">{t(off ? "access_whitelist_off" : "access_whitelist_unknown")}</p>
-            <p>
-              {t("access_whitelist_turn_on")}{" "}
-              <Link className="font-medium text-primary hover:underline" to={`/servers/${name}`}>
-                {t("access_open_console")}
-              </Link>
-            </p>
-            {canManage && <p>{t("access_whitelist_turn_on_file")}</p>}
-          </Callout>
-        )}
+        {list.data && <WhitelistSwitch server={name} list={list.data} onSwitched={reload} />}
         <PlayerEntryRow entry={entry} disabled={adding} onEnter={add}>
           <Button size="default" onClick={add} loading={adding} disabled={!entry.valid}>
             {!adding && <Plus />}

@@ -136,6 +136,7 @@ interface PlayerLuckPerms {
 }
 
 interface AccessState {
+  whitelistOn?: boolean;
   whitelist: string[];
   banned: string[];
   online: string[]; // stands in for the RCON "list" roster; kick and ban remove entries
@@ -5466,7 +5467,14 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
   }
 
   if (is("GET", ctx) && sub === "whitelist") {
-    sendJSON(ctx.res, 200, { name: serverInfo.name, enabled: false, players: access.whitelist.map(listedMock) });
+    sendJSON(ctx.res, 200, { name: serverInfo.name, enabled: access.whitelistOn ?? false, players: access.whitelist.map(listedMock) });
+    return true;
+  }
+  if (is("PUT", ctx) && sub === "whitelist") {
+    void readJSON<{ enabled: boolean }>(ctx.req).then(({ enabled }) => {
+      access.whitelistOn = enabled;
+      sendJSON(ctx.res, 200, { name: serverInfo.name, enabled, applied: running ? "live" : "next_start" });
+    });
     return true;
   }
   if (is("POST", ctx) && sub === "whitelist") {
@@ -5755,6 +5763,10 @@ function mockCommandExec(state: MockState, serverInfo: MockServer, cmd: string):
   if (head === "whitelist") {
     const sub = parts[1]?.toLowerCase();
     const player = parts[2] ?? "";
+    if (sub === "on" || sub === "off") {
+      access.whitelistOn = sub === "on";
+      return `Whitelist is now turned ${sub}`;
+    }
     if (sub === "list") return `There are ${access.whitelist.length} whitelisted players: ${access.whitelist.join(", ")}`;
     if (sub === "add" && PLAYER_NAME.test(player)) {
       if (!access.whitelist.includes(player)) access.whitelist.push(player);

@@ -907,10 +907,14 @@ export interface paths {
          * @description Reads whitelist.json from the world volume, so it works while the server runs or is stopped. Entries carry the UUID the game checks. A missing file is an empty list.
          */
         get: operations["accessWhitelistList"];
-        put?: never;
+        /**
+         * Turn the server's whitelist on or off. Operate access.
+         * @description A running server is sent "whitelist on" or "whitelist off", which takes effect at once and saves the setting. On a stopped server white-list is changed in server.properties and takes effect at the next start.
+         */
+        put: operations["accessWhitelistSwitch"];
         /**
          * Add a player to, or remove a player from, whitelist.json. Operate access.
-         * @description Adding resolves the player to the UUID the proxy forwards for that authentication source and writes {uuid, name} into whitelist.json; removing deletes the entry with the given UUID. Other entries and fields are kept. A running server then rereads the file through "whitelist reload". The whitelist only takes effect while white-list=true is set in server.properties.
+         * @description Adding resolves the player to the UUID the proxy forwards for that authentication source and writes {uuid, name} into whitelist.json; removing deletes the entry with the given UUID. Other entries and fields are kept. A running server then rereads the file through "whitelist reload". The whitelist only takes effect while it is turned on (see the put operation).
          */
         post: operations["accessWhitelist"];
         delete?: never;
@@ -8812,6 +8816,62 @@ export interface operations {
             };
             /** @description whitelist.json is not a JSON array (access_list_invalid). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["FilesUnavailable"];
+        };
+    };
+    accessWhitelistSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The whitelist is turned on or off. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        enabled: boolean;
+                        /** @enum {string} */
+                        applied: "live" | "next_start";
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The server is hibernated, starting, stopping, or busy with another world operation. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The connection to the server broke off, so the command may have run (command_outcome_unknown). */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

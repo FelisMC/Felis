@@ -438,6 +438,12 @@ export interface AccessListChange {
   output?: string;
 }
 
+export interface WhitelistSwitchResult {
+  name: string;
+  enabled: boolean;
+  applied: AccessApplied;
+}
+
 /** A new entry is looked up in an authentication source, or among players who have joined this server. */
 export type PlayerOrigin = { source: string } | { joined: true };
 

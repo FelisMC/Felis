@@ -42,7 +42,7 @@ export function ServerPlayers() {
           />
           {stopped && (
             <>
-              <WhitelistSection name={name} canManage={canManage} showIdentity={showIdentity} />
+              <WhitelistSection name={name} showIdentity={showIdentity} />
               <BansSection name={name} showIdentity={showIdentity} onBansChanged={lists.refresh} />
             </>
           )}
@@ -54,7 +54,7 @@ export function ServerPlayers() {
     return (
       <div className="space-y-4">
         <OnlineSection name={name} canManage={canManage} onBansChanged={lists.refresh} />
-        <WhitelistSection name={name} canManage={canManage} showIdentity={showIdentity} />
+        <WhitelistSection name={name} showIdentity={showIdentity} />
         <BansSection name={name} showIdentity={showIdentity} onBansChanged={lists.refresh} />
         <WakeListSection name={name} policy={data.autostartPolicy} />
       </div>

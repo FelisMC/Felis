@@ -102,6 +102,7 @@ import type {
   UserDetail,
   UserView,
   WhitelistImage,
+  WhitelistSwitchResult,
   Submission,
   SubmissionListParams,
   SubmissionPage,
@@ -646,6 +647,9 @@ export const api = rejectingSync({
   // Whitelist and bans are the game's own files, readable and editable while the server runs or is fully stopped.
   accessWhitelistList: (name: string) =>
     longRequest<AccessListResult>("GET", urlPath`/servers/${name}/access/whitelist`),
+
+  accessWhitelistSwitch: (name: string, enabled: boolean) =>
+    longRequest<WhitelistSwitchResult>("PUT", urlPath`/servers/${name}/access/whitelist`, { enabled }),
 
   accessWhitelistAdd: (name: string, player: string, origin: PlayerOrigin) =>
     longRequest<AccessListChange>("POST", urlPath`/servers/${name}/access/whitelist`, { action: "add", player, ...origin }),

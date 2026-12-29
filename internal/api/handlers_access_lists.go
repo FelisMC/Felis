@@ -236,6 +236,125 @@ func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (a *API) handleAccessWhitelistSwitch(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if body.Enabled == nil {
+		writeError(w, r, errBadRequest)
+		return
+	}
+	info, ok := a.authorizeAccessFiles(w, r, name)
+	if !ok {
+		return
+	}
+	switchTo, applied := a.switchStoppedWhitelist, appliedNextStart
+	if serverIsRunning(*info) {
+		switchTo, applied = a.switchLiveWhitelist, appliedLive
+	}
+	if switchTo(w, r, name, *body.Enabled) {
+		writeJSON(w, http.StatusOK, map[string]any{"name": name, "enabled": *body.Enabled, "applied": applied})
+	}
+}
+
+func whitelistAudit(enabled bool) accessAudit {
+	if enabled {
+		return accessAudit{"access.whitelist.on", map[string]any{}}
+	}
+	return accessAudit{"access.whitelist.off", map[string]any{}}
+}
+
+// switchLiveWhitelist puts back settings that wait for a restart, because the command makes the game write the whole file from its memory.
+func (a *API) switchLiveWhitelist(w http.ResponseWriter, r *http.Request, name string, enabled bool) bool {
+	release, ok := a.acquireFileWorld(w, r, name, maintenance.KindFileWrite, accessWorldBusy)
+	if !ok {
+		return false
+	}
+	defer release()
+	ctx, cancel := changeContext(r)
+	defer cancel()
+	before, _, err := a.readServerProps(ctx, name)
+	if err != nil {
+		writeFileEditError(w, r, err)
+		return false
+	}
+	command := "whitelist off"
+	if enabled {
+		command = "whitelist on"
+	}
+	if _, ok := a.runAccessCommand(ctx, w, r, name, command, whitelistAudit(enabled)); !ok {
+		return false
+	}
+	after, sum, err := a.readServerProps(ctx, name)
+	if err == nil && !whitelistSaved(before, after, enabled) {
+		_, err = a.Files.Write(ctx, name, serverPropsFile, setWhitelist(before, enabled), sum, sum == "")
+	}
+	if err != nil {
+		writeFileEditError(w, r, err)
+	}
+	return err == nil
+}
+
+// readServerProps answers a missing server.properties with no content and no sum.
+func (a *API) readServerProps(ctx context.Context, name string) (props []byte, sum string, err error) {
+	props, sum, err = a.Files.Read(ctx, name, serverPropsFile)
+	if errors.Is(err, fileedit.ErrNotFound) {
+		return nil, "", nil
+	}
+	return props, sum, err
+}
+
+func (a *API) switchStoppedWhitelist(w http.ResponseWriter, r *http.Request, name string, enabled bool) bool {
+	release, ok := a.holdStoppedWorld(w, r, name)
+	if !ok {
+		return false
+	}
+	defer release()
+	ctx, cancel := changeContext(r)
+	defer cancel()
+	props, sum, err := a.readServerProps(ctx, name)
+	if err != nil {
+		writeFileEditError(w, r, err)
+		return false
+	}
+	audit := whitelistAudit(enabled)
+	_, err = a.Files.Write(ctx, name, serverPropsFile, setWhitelist(props, enabled), sum, sum == "")
+	if err == nil {
+		a.auditDetail(r, audit.action, name, audit.detail)
+		return true
+	}
+	if fileOutcomeUnknown(err) {
+		audit.detail["state"] = "unknown"
+		a.auditDetail(r, audit.action, name, audit.detail)
+	}
+	writeFileEditError(w, r, err)
+	return false
+}
+
+// holdStoppedWorld rechecks the state, because only the held world lock keeps a stopped game from loading a file while it changes.
+func (a *API) holdStoppedWorld(w http.ResponseWriter, r *http.Request, name string) (release func(), ok bool) {
+	release, ok = a.acquireFileWorld(w, r, name, maintenance.KindFileWrite, accessWorldBusy)
+	if !ok {
+		return nil, false
+	}
+	info, err := a.Cluster.GetServer(r.Context(), name)
+	if err == nil && !serverIsRunning(*info) {
+		return release, true
+	}
+	release()
+	if err != nil {
+		writeLookupError(w, r, err)
+	} else {
+		writeError(w, r, errAccessServerStarted)
+	}
+	return nil, false
+}
+
 // changeWhitelist repeats the edit until a reloaded file still holds it.
 func (a *API) changeWhitelist(ctx context.Context, name string, edit *accessEdit) (changed bool, applied accessApplied, err error) {
 	entry := edit.target
@@ -291,21 +410,11 @@ func (a *API) handleAccessBan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	release, ok := a.acquireFileWorld(w, r, name, maintenance.KindFileWrite, accessWorldBusy)
+	release, ok := a.holdStoppedWorld(w, r, name)
 	if !ok {
 		return
 	}
 	defer release()
-	// Only the held world lock keeps a stopped game from loading its bans while the file changes.
-	info, err := a.Cluster.GetServer(r.Context(), name)
-	if err != nil {
-		writeLookupError(w, r, err)
-		return
-	}
-	if serverIsRunning(*info) {
-		writeError(w, r, errAccessServerStarted)
-		return
-	}
 	ctx, cancel := changeContext(r)
 	defer cancel()
 	entry := newBanEntry(edit.target, a.now())

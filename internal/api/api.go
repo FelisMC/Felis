@@ -414,6 +414,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/console", h: a.handleServerConsole},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/console/history", h: a.handleConsoleHistory},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/access/whitelist", h: a.handleAccessWhitelist},
+		{Method: "PUT", Pattern: "/api/v1/servers/{name}/access/whitelist", h: a.handleAccessWhitelistSwitch},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/access/whitelist", h: a.handleAccessWhitelistList},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/access/sources", h: a.handleAccessSources},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/access/players", h: a.handleAccessPlayers},

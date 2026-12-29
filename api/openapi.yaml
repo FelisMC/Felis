@@ -5216,8 +5216,8 @@ paths:
         Adding resolves the player to the UUID the proxy forwards for that authentication
         source and writes {uuid, name} into whitelist.json; removing deletes the entry with
         the given UUID. Other entries and fields are kept. A running server then rereads the
-        file through "whitelist reload". The whitelist only takes effect while
-        white-list=true is set in server.properties.
+        file through "whitelist reload". The whitelist only takes effect while it is turned
+        on (see the put operation).
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
@@ -5258,6 +5258,60 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '502':
           $ref: '#/components/responses/AccessSourceUnavailable'
+        '503':
+          $ref: '#/components/responses/FilesUnavailable'
+    put:
+      tags: [access]
+      operationId: accessWhitelistSwitch
+      summary: Turn the server's whitelist on or off. Operate access.
+      description: >-
+        A running server is sent "whitelist on" or "whitelist off", which takes effect at once
+        and saves the setting. On a stopped server white-list is changed in server.properties
+        and takes effect at the next start.
+      x-felis-face: [external]
+      x-felis-tier: app
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '200':
+          description: The whitelist is turned on or off.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, enabled, applied]
+                properties:
+                  name: { type: string }
+                  enabled: { type: boolean }
+                  applied: { type: string, enum: [live, next_start] }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The server is hibernated, starting, stopping, or busy with another world operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The connection to the server broke off, so the command may have run (command_outcome_unknown).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '503':
           $ref: '#/components/responses/FilesUnavailable'
 
