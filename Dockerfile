@@ -37,7 +37,8 @@ LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
 ENV PATH=/usr/local/bin:/usr/bin:/bin
 COPY --from=build /out/licenses /usr/share/licenses
 COPY --chmod=0755 --from=build /out/felis /usr/local/bin/felis
-COPY --chmod=0644 --from=agent /rcon-start.jar /usr/local/share/felis/rcon-start.jar
+# COPY would give a --chmod=0644 to the directories it creates as well, which only root could then enter.
+COPY --from=agent /rcon-start.jar /usr/local/share/felis/rcon-start.jar
 # The static binary supports both distroless UID 65532 and the operator's UID 1000 on a read-only root filesystem.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/felis"]

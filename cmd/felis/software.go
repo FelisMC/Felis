@@ -358,10 +358,8 @@ func cmdInstallSelf(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	for _, file := range []string{imageCABundle, imageRconStartAgent} {
-		if _, err := os.Stat(file); err != nil {
-			continue
-		}
-		if err := copyFileMode(file, filepath.Join(*to, filepath.Base(file)), 0o444); err != nil {
+		err := copyFileMode(file, filepath.Join(*to, filepath.Base(file)), 0o444)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintf(stderr, "felis install-self: %v\n", err)
 			return 1
 		}
