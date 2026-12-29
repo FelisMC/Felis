@@ -259,6 +259,7 @@ def begin(loader, version, secs="420"):
             sys.exit(f"the client ended\n{tail()}")
         screen = ask("gui", wait=3)
         if re.search(READY, screen):
+            time.sleep(10)  # the menu is there before the game has loaded, which then opens it once more
             return print(f"in the main menu after {time.time() - start:.0f}s")
         if first := re.search(r"^(\d+) +Skip to Main Menu", screen, re.M):
             ask(f"click {first[1]}")

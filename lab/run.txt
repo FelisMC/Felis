@@ -1,6 +1,9 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: approved-features
-software debian13 clients 26.4.1
-software debian13 modded fabric 26.4.1 fabric-api toms-storage
-software debian13 modded forge 26.4.1 biomes-o-plenty
+software debian13 chat 1.21.11 1.16.5 1.21.11
+software debian13 chat 1.21.11 1.17.1 1.19.4
+software debian13 chat 26.3 1.18.2 1.14.4
+software debian13 modded neoforge 1.20.4 biomes-o-plenty waystones
+software debian13 modded neoforge 1.21.1 biomes-o-plenty waystones farmers-delight
+software debian13 modded neoforge 1.21.11 biomes-o-plenty waystones
 software debian13 modded neoforge 26.4.1 biomes-o-plenty waystones
