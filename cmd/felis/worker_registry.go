@@ -28,8 +28,8 @@ const (
 
 func clusterRegistryHost(ns string) string { return "registry." + ns + ".svc:5000" }
 
-// felisRegistries matches a registries.yaml that holds nothing but the mirror a join wrote.
-var felisRegistries = regexp.MustCompile(`^mirrors:\n  "[^"\n]+":\n    endpoint:\n      - "[^"\n]+"\n$`)
+// felisRegistries matches a registries.yaml as the installer and a join write it: a mirror of Docker Hub, the platform's registry or both.
+var felisRegistries = regexp.MustCompile(`^mirrors:\n(  "?docker\.io"?:\n    endpoint:\n(?:      - "?https?://[^"\s]+"?\n)+)?(?:  "registry\.[^"\n]+":\n    endpoint:\n      - "[^"\n]+"\n)?$`)
 
 // planRegistryMirror returns the registries.yaml to write, or "" when the mirror is already in place.
 func planRegistryMirror(existing []byte, found bool, ns, ip string) (string, error) {
@@ -37,10 +37,15 @@ func planRegistryMirror(existing []byte, found bool, ns, ip string) (string, err
 	if strings.Contains(string(existing), host) && strings.Contains(string(existing), endpoint) {
 		return "", nil
 	}
-	if !found || felisRegistries.Match(existing) {
-		return fmt.Sprintf("mirrors:\n  %q:\n    endpoint:\n      - %q\n", host, endpoint), nil
+	hub := ""
+	if found {
+		parts := felisRegistries.FindSubmatch(existing)
+		if parts == nil {
+			return "", fmt.Errorf("%s has other settings; set %s -> %s in it and restart k3s-agent so servers can start on this worker", k3sRegistriesFile, host, endpoint)
+		}
+		hub = string(parts[1])
 	}
-	return "", fmt.Errorf("%s has other mirrors; set %s -> %s in it and restart k3s-agent so servers can start on this worker", k3sRegistriesFile, host, endpoint)
+	return fmt.Sprintf("mirrors:\n%s  %q:\n    endpoint:\n      - %q\n", hub, host, endpoint), nil
 }
 
 // mirrorClusterRegistry lets this worker's containerd pull server images from the controller's registry.
