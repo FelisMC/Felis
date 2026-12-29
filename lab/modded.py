@@ -58,7 +58,8 @@ def java(major):
 
 
 def headlessmc(*args, **kwargs):
-    env = dict(os.environ, HMC_FILES_LOCATION=f"{ROOT}/hmc")
+    # Minecraft 26 asks SDL for an sRGB window, which the virtual screen offers through EGL only.
+    env = dict(os.environ, HMC_FILES_LOCATION=f"{ROOT}/hmc", SDL_VIDEO_FORCE_EGL="1")
     return [f"{java(25)}/bin/java", "-jar", f"{ROOT}/headlessmc.jar", *args], dict(cwd=ROOT, env=env, **kwargs)
 
 
@@ -128,7 +129,7 @@ def equip(loader, version):
 def prepare(loader, version):
     """Downloads the game and what draws it on a virtual screen, because without a real OpenGL context most versions fail at the first block they draw."""
     if not shutil.which("xrandr"):
-        subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "x11-xserver-utils", "xdotool", "imagemagick", "libgl1-mesa-dri", "libglx-mesa0", "libopenal1", "mesa-vulkan-drivers"], check=True, capture_output=True)
+        subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "x11-xserver-utils", "xdotool", "imagemagick", "libgl1-mesa-dri", "libglx-mesa0", "libegl1", "libegl-mesa0", "libopenal1", "mesa-vulkan-drivers"], check=True, capture_output=True)
     once("version", "install", loader, version)
     # HMCL names accounts of other services like Microsoft's as well, upon which the game asks for a chat key.
     for path in glob.glob(f"{ROOT}/minecraft/versions/*/*.json"):
