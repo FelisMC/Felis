@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real Minecraft clients with mods for the group modded of software.sh: HeadlessMC starts them, authlib-injector sends them to the lab's account server."""
-import glob, json, os, re, signal, subprocess, sys, time, urllib.parse, urllib.request
+import glob, json, os, re, shutil, signal, subprocess, sys, time, urllib.parse, urllib.request
 
 import software
 from software import ACCOUNTS, log
@@ -104,7 +104,7 @@ def install(loader, version, player, mod_dir):
     with open(f"{ROOT}/hmc/config.properties", "w") as f:
         f.writelines(f"{k}={v}\n" for k, v in settings.items())
     with open(f"{GAME}/options.txt", "w") as f:
-        f.write("onboardAccessibility:false\npauseOnLostFocus:false\nnarrator:0\nskipMultiplayerWarning:true\njoinedFirstServer:true\nrenderDistance:4\nlang:en_us\n")
+        f.write("onboardAccessibility:false\npauseOnLostFocus:false\nnarrator:0\nskipMultiplayerWarning:true\njoinedFirstServer:true\nrenderDistance:4\nmaxFps:10\nlang:en_us\n")
     for file in glob.glob(f"{mod_dir}/*.jar"):
         os.link(file, f"{GAME}/mods/{os.path.basename(file)}")
     try:
@@ -116,9 +116,9 @@ def install(loader, version, player, mod_dir):
 
 
 def prepare(loader, version):
-    """Downloads the game; 1.13 needs a real OpenGL context, which a virtual screen gives it."""
-    if version.startswith("1.13"):
-        subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "libgl1-mesa-dri", "libglx-mesa0", "libopenal1"], check=True, capture_output=True)
+    """Downloads the game and what draws it on a virtual screen, because without a real OpenGL context most versions fail at the first block they draw."""
+    if not shutil.which("xvfb-run"):
+        subprocess.run(["sudo", "apt-get", "install", "-yq", "xvfb", "libgl1-mesa-dri", "libglx-mesa0", "libopenal1", "mesa-vulkan-drivers"], check=True, capture_output=True)
     once("version", "install", loader, version)
     once("launch", "--dry-run", "--headless", loader, version)
 
@@ -162,11 +162,8 @@ def spawn(loader, version, *more):
     os.setsid()
     typing = os.open(INPUT, os.O_RDWR)
     with open(OUTPUT, "a") as out:
-        drawn = version.startswith("1.13")
-        command, options = headlessmc("launch", *([] if drawn else ["--headless"]), "--jvm", agent, *more, loader, version, stdin=typing, stdout=out, stderr=out)
-        if drawn:
-            command = ["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", *command]
-        process = subprocess.Popen(command, start_new_session=True, **options)
+        command, options = headlessmc("launch", "--jvm", agent, *more, loader, version, stdin=typing, stdout=out, stderr=out)
+        process = subprocess.Popen(["xvfb-run", "-a", "-s", "-screen 0 854x480x24", *command], start_new_session=True, **options)
     with open(f"{ROOT}/pid", "w") as f:
         f.write(str(process.pid))
     os._exit(0)
@@ -175,7 +172,15 @@ def spawn(loader, version, *more):
 def shown(since=0):
     with open(OUTPUT, errors="replace") as f:
         f.seek(since)
-        return f.read()
+        return re.sub("§.", "", f.read())
+
+
+def give_up(why):
+    """Ends this command after the client has written what each of its threads does."""
+    subprocess.run(["pkill", "-QUIT", "-f", "authlib-injector.jar"])
+    last = tail()
+    time.sleep(3)
+    sys.exit(f"{why}\n{last}")
 
 
 def ask(*commands, wait=2.0):
@@ -237,7 +242,7 @@ def inside(player, name, secs="240", stay="30", *others):
     start, last = time.time(), ""
     while where(player, [name]) != name:
         if time.time() - start > float(secs):
-            sys.exit(f"{player} is not on {name} after {secs}s\n{seen()}\n---\n{tail()}")
+            give_up(f"{player} is not on {name} after {secs}s\n{seen()}\n---")
         if not alive():
             sys.exit(f"the client ended\n{tail()}")
         if controlled():
@@ -285,7 +290,7 @@ def gate(version, host, stay="40"):
     time.sleep(5)
     while not re.search(CODE, shown(since)):
         if time.time() - start > 240 or not alive():
-            sys.exit(f"{version} shows no code after {time.time() - start:.0f}s\n{tail()}")
+            give_up(f"{version} shows no code after {time.time() - start:.0f}s")
         time.sleep(2)
     print(f"{version} shows the code after {time.time() - start:.0f}s")
     time.sleep(float(stay))

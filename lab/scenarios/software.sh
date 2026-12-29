@@ -679,9 +679,19 @@ sent_to_reconnect() {
   done
 }
 
-# comes_in TITLE SECONDS checks that the player gets from the waiting space into alpha; Forge of 1.13 to 1.20.1 has to connect once more for that.
+# compared_at_login: the server compares its mods with the client's only while the client connects.
+compared_at_login() {
+  case "$loader $mods" in
+    forge*) printf '1.13\n%s\n1.20.1\n' "$version" | sort -CV ;;
+    neoforge*) [ "$version" = 1.20.2 ] ;;
+    fabric*origins*) printf '1.16\n%s\n1.20.1\n' "$version" | sort -CV ;;
+    *) false ;;
+  esac
+}
+
+# comes_in TITLE SECONDS checks that the player gets from the waiting space into alpha, with one more connection where the mods need it.
 comes_in() {
-  if [ "$loader" = forge ] && printf '1.13\n%s\n1.20.1\n' "$version" | sort -CV; then
+  if compared_at_login; then
     check "$1: the proxy asks $player to reconnect" sent_to_reconnect "$2"
     [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "$1: the client says so" gamer turned_away "Reconnect to enter it directly"
     gamer join "$loader" "$version" alpha.play.test
@@ -691,7 +701,7 @@ comes_in() {
 
 # group_modded LOADER VERSION MOD... walks a real client with mods through every way into a server that needs the same mods.
 group_modded() {
-  local loader="$1" version="$2" player=LabAnna began=$SECONDS
+  local loader="$1" version="$2" mods="${*:3}" player=LabAnna began=$SECONDS
   wait "$fetching" || { check "the client and the mods are here" cat "$OUT/client-install.txt"; return; }
   with_mods alpha "$loader" "$version" || return
   must "$player's account is ready" gamer install "$loader" "$version" "$player" "$LAB/mods" || return

@@ -8,9 +8,16 @@ software debian13 modded forge 1.14.4 biomes-o-plenty
 software debian13 modded forge 1.15.2 biomes-o-plenty
 software debian13 modded forge 1.16.5 biomes-o-plenty waystones
 software debian13 modded forge 1.17.1 biomes-o-plenty
-software debian13 modded forge 1.18.2 biomes-o-plenty waystones
 software debian13 modded forge 1.19.2 biomes-o-plenty waystones
-software debian13 modded forge 1.20.1 biomes-o-plenty waystones
+software debian13 modded forge 1.20.2 biomes-o-plenty waystones
+software debian13 modded forge 1.21.11 biomes-o-plenty
 software debian13 modded forge 26.4.1 biomes-o-plenty
-software debian13 modded neoforge 26.4.1 biomes-o-plenty
-software debian13 modded fabric 1.20.1 biomes-o-plenty waystones
+software debian13 modded neoforge 1.20.2 waystones
+software debian13 modded neoforge 1.20.4 biomes-o-plenty waystones
+software debian13 modded neoforge 1.21.1 biomes-o-plenty waystones farmers-delight
+software debian13 modded neoforge 26.4.1 biomes-o-plenty waystones
+software debian13 modded fabric 1.16.5 fabric-api origins
+software debian13 modded fabric 1.19.2 fabric-api origins
+software debian13 modded fabric 1.20.1 fabric-api origins
+software debian13 modded fabric 1.21.1 fabric-api toms-storage waystones
+software debian13 modded fabric 26.4.1 fabric-api waystones
