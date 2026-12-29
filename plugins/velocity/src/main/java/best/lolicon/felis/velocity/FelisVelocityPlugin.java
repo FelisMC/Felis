@@ -146,13 +146,14 @@ public final class FelisVelocityPlugin {
             return;
         }
         registerInviteCommand();
-        this.registry = new ServerRegistry(proxy, logger, BackendProtocols.of(proxy, logger), config.rootDomain());
+        BackendProtocols protocols = BackendProtocols.of(proxy, logger);
+        this.registry = new ServerRegistry(proxy, logger, protocols, config.rootDomain());
         this.serverList = new ServerListSource(apiClient::listServers, dataDirectory.resolve(SERVER_LIST_FILE));
         this.router = new WaitingRouter(proxy, logger, apiClient, registry, this,
                 config.loginServer(), config.lobbyServer());
         try {
-            BackendLogins.install(proxy, this, registry::view, List.of(config.loginServer(), config.lobbyServer()),
-                    router::reconnect);
+            BackendLogins.install(proxy, this, registry::view, protocols::spokenBy,
+                    List.of(config.loginServer(), config.lobbyServer()), router::reconnect);
             UnsignedKey.install(proxy);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             logger.error("Felis: this Velocity build differs from the supported one, so it cannot sign players in to "

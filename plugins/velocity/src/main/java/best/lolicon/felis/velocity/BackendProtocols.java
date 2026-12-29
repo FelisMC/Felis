@@ -1,5 +1,6 @@
 package best.lolicon.felis.velocity;
 
+import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
@@ -23,6 +24,7 @@ final class BackendProtocols {
     private final Converter converter; // null without ViaVersion: every client then has to match the backend anyway
     private final Map<String, CompletableFuture<Boolean>> lookups = new ConcurrentHashMap<>();
     private final Map<String, Long> firstAsked = new ConcurrentHashMap<>();
+    private final Map<String, ProtocolVersion> spoken = new ConcurrentHashMap<>();
 
     BackendProtocols(Converter converter) {
         this.converter = converter;
@@ -66,7 +68,11 @@ final class BackendProtocols {
         }
         firstAsked.putIfAbsent(name, System.nanoTime());
         server.ping()
-                .thenAccept(ping -> converter.serverSpeaks(name, ping.getVersion().getProtocol()))
+                .thenAccept(ping -> {
+                    int protocol = ping.getVersion().getProtocol();
+                    spoken.put(name, ProtocolVersion.getProtocolVersion(protocol));
+                    converter.serverSpeaks(name, protocol);
+                })
                 .whenComplete((done, err) -> {
                     if (err != null) {
                         lookups.remove(name, answer);
@@ -85,9 +91,15 @@ final class BackendProtocols {
         return since != null && System.nanoTime() - since > GIVE_UP_NANOS;
     }
 
+    /** spokenBy is UNKNOWN for a backend that has not answered yet. */
+    ProtocolVersion spokenBy(String serverName) {
+        return spoken.getOrDefault(serverName, ProtocolVersion.UNKNOWN);
+    }
+
     /** forget drops what is known about a backend that went down. */
     void forget(String serverName) {
         lookups.remove(serverName);
         firstAsked.remove(serverName);
+        spoken.remove(serverName);
     }
 }

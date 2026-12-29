@@ -74,6 +74,7 @@ public final class BackendLoginsTest {
         forgeSettings();
         acknowledgedLogin();
         lateCompression();
+        configurationPings();
         forgeMarks();
         neoForgeGreeting();
         ungreeted();
@@ -295,6 +296,35 @@ public final class BackendLoginsTest {
         assertEq("so has the end of the login", "020201", client.sent());
         client.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.ACKNOWLEDGED}));
         assertEq("the rest is in the compressed form", "03000501", client.sent());
+    }
+
+    // Paper of 1.21.11 sends a keep-alive every second, and disconnects over an answer that skips one.
+    private static void configurationPings() throws Exception {
+        String keepAlive = "040000000000044bac";
+        Login recent = translated(ProtocolVersion.MINECRAFT_1_16_4, ProtocolVersion.MINECRAFT_1_21_11);
+        assertEq("a client without a configuration phase: the proxy answers", keepAlive, recent.exchange(keepAlive));
+        assertEq("and the client is not asked", true, recent.received.getLast() instanceof ServerLoginSuccessPacket);
+        assertEq("the end of the phase reaches Via", null, recent.exchange("03"));
+        assertEq("and is not lost", "03", ByteBufUtil.hexDump((ByteBuf) recent.received.getLast()));
+        assertEq("the client answers what follows", null, recent.exchange(keepAlive));
+
+        assertEq("a server without that phase: its packets are its own", null,
+                translated(ProtocolVersion.MINECRAFT_1_16_4, ProtocolVersion.MINECRAFT_1_8).exchange(keepAlive));
+        assertEq("a client with that phase answers itself", null,
+                translated(ProtocolVersion.MINECRAFT_1_20_2, ProtocolVersion.MINECRAFT_1_21_11).exchange(keepAlive));
+    }
+
+    private static Login translated(ProtocolVersion client, ProtocolVersion server) throws Exception {
+        Login login = new Login(PAPER, new Client(client, "mc.test"));
+        login.spoken = server;
+        login.channel.pipeline().addFirst("via-encoder", new ChannelOutboundHandlerAdapter());
+        login.channel.pipeline().addFirst("via-decoder", new ChannelInboundHandlerAdapter());
+        login.sentKey();
+        login.ask(1, "velocity:player_info", (byte) 1);
+        login.answer(1);
+        login.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.SUCCESS}));
+        login.succeed();
+        return login;
     }
 
     // The messages follow NeoForge's sources: ModdedNetworkQueryPayload and ModdedNetworkPayload of 1.20.4 and of 1.21.1.
@@ -536,6 +566,7 @@ public final class BackendLoginsTest {
         private final List<String> reconnects = new ArrayList<>();
         private final LoginSessionHandler handler;
         private final EmbeddedChannel channel = new EmbeddedChannel();
+        private ProtocolVersion spoken = ProtocolVersion.UNKNOWN;
 
         Login(ServerView view, Client client) throws Exception {
             this(view, "backend", client);
@@ -557,7 +588,7 @@ public final class BackendLoginsTest {
                 }
             };
             addCodecs(channel);
-            channel.pipeline().addLast(new BackendLogins(() -> SECRET, name -> view, List.of(SPACE),
+            channel.pipeline().addLast(new BackendLogins(() -> SECRET, name -> view, name -> spoken, List.of(SPACE),
                     (player, name) -> reconnects.add(name), informationForwarded));
             channel.pipeline().addLast(Connections.HANDLER, end);
             MinecraftConnection connection = connection(channel, client.player.getProtocolVersion());
@@ -597,6 +628,13 @@ public final class BackendLoginsTest {
 
         void succeed() {
             channel.writeInbound(new ServerLoginSuccessPacket());
+        }
+
+        /** Takes one packet from the server and gives the proxy's own answer to it, null without one. */
+        String exchange(String packet) {
+            channel.writeInbound(Unpooled.wrappedBuffer(ByteBufUtil.decodeHexDump(packet)));
+            ByteBuf answer = channel.readOutbound();
+            return answer == null ? null : ByteBufUtil.hexDump(answer);
         }
 
         /** Enters the server, with Velocity's own decoder in the pipeline. */

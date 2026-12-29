@@ -4,6 +4,7 @@ import best.lolicon.felis.link.ServerView;
 
 import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.connection.LoginEvent;
+import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.proxy.VelocityServer;
@@ -44,6 +45,9 @@ import java.util.function.Supplier;
 
 /** Signs players in to backends: gives each the identity it takes, and lets the mods of its client negotiate. */
 final class BackendLogins extends ChannelDuplexHandler {
+    static final String VIA_DECODER = "via-decoder";
+    static final String VIA_ENCODER = "via-encoder";
+
     private static final int MOJANG_UUID_VERSION = 4; // the platform gives accounts of other services version 3
     private static final int KEY_OFFSET = 1 + 16 + 8; // packet id, session id, expiry
     // The length and DER header of a 2048-bit RSA key identify the packet, whose id changes between protocol versions.
@@ -61,6 +65,7 @@ final class BackendLogins extends ChannelDuplexHandler {
 
     private final Supplier<byte[]> secret;
     private final Function<String, ServerView> servers;
+    private final Function<String, ProtocolVersion> versions;
     private final List<String> spaces;
     private final BiConsumer<Player, String> reconnect;
     private final Field informationForwarded;
@@ -69,10 +74,11 @@ final class BackendLogins extends ChannelDuplexHandler {
     private boolean keyRefused; // Mojang signs chat keys only for its own UUIDs, and a backend disconnects a player whose key it cannot verify
     private boolean missed; // a mod on the backend got no answer, which the client could have given during its own login
 
-    BackendLogins(Supplier<byte[]> secret, Function<String, ServerView> servers, List<String> spaces,
-                  BiConsumer<Player, String> reconnect, Field informationForwarded) {
+    BackendLogins(Supplier<byte[]> secret, Function<String, ServerView> servers, Function<String, ProtocolVersion> versions,
+                  List<String> spaces, BiConsumer<Player, String> reconnect, Field informationForwarded) {
         this.secret = secret;
         this.servers = servers;
+        this.versions = versions;
         this.spaces = spaces;
         this.reconnect = reconnect;
         this.informationForwarded = informationForwarded;
@@ -82,7 +88,8 @@ final class BackendLogins extends ChannelDuplexHandler {
      * spaces are Felis' own servers, which run without mods and admit clients that have some;
      * reconnect ends the connection of a player who can enter the named server only right after connecting.
      */
-    static void install(ProxyServer proxy, Object plugin, Function<String, ServerView> servers, List<String> spaces,
+    static void install(ProxyServer proxy, Object plugin, Function<String, ServerView> servers,
+                        Function<String, ProtocolVersion> versions, List<String> spaces,
                         BiConsumer<Player, String> reconnect) throws ReflectiveOperationException {
         Field informationForwarded = informationForwarded();
         Supplier<byte[]> secret = () -> ((VelocityServer) proxy).getConfiguration().getForwardingSecret();
@@ -92,7 +99,8 @@ final class BackendLogins extends ChannelDuplexHandler {
         holder.set(new ChannelInitializer<>() {
             @Override
             protected void initChannel(Channel channel) {
-                channel.pipeline().addLast(stock, new BackendLogins(secret, servers, spaces, reconnect, informationForwarded));
+                channel.pipeline().addLast(stock,
+                        new BackendLogins(secret, servers, versions, spaces, reconnect, informationForwarded));
             }
         });
         proxy.getEventManager().register(plugin, LoginEvent.class, PostOrder.LAST, event -> HeldLogin.hold(event.getPlayer()));
@@ -154,6 +162,8 @@ final class BackendLogins extends ChannelDuplexHandler {
         }
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
         CommandTrees.watch(ctx.pipeline(), connection.getProtocolVersion());
+        ConfigurationPings.watch(ctx.pipeline(), connection.getProtocolVersion(),
+                versions.apply(backend.getServerInfo().getName()));
         ctx.fireChannelRead(msg);
         if (spaces.contains(backend.getServerInfo().getName())) {
             NeoForgeGreeting.prepare(ctx, backend.getPlayer());
@@ -211,7 +221,7 @@ final class BackendLogins extends ChannelDuplexHandler {
         }
 
         void insert(ChannelPipeline pipeline) {
-            pipeline.addBefore(codec(pipeline, "via-decoder", Connections.MINECRAFT_DECODER), null, this);
+            pipeline.addBefore(codec(pipeline, VIA_DECODER, Connections.MINECRAFT_DECODER), null, this);
         }
 
         private static String codec(ChannelPipeline pipeline, String via, String velocity) {
@@ -286,7 +296,7 @@ final class BackendLogins extends ChannelDuplexHandler {
             packet.writeBytes(body);
             body.release();
             ChannelPipeline pipeline = channel.pipeline();
-            pipeline.context(codec(pipeline, "via-encoder", Connections.MINECRAFT_ENCODER)).writeAndFlush(packet);
+            pipeline.context(codec(pipeline, VIA_ENCODER, Connections.MINECRAFT_ENCODER)).writeAndFlush(packet);
         }
     }
 }
