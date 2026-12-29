@@ -303,6 +303,18 @@ public final class WaitingRouterTest {
         assertEq("link unknown, server running: login space", "login", choose(player("beta.mc.test", true)));
         api.linkDown = false;
         assertEq("linked, server stopped: login space", "login", choose(player("alpha.mc.test", true)));
+
+        Fakes.FakePlayer back = player("lobby.mc.test", true);
+        router.reconnect(back.player, "beta");
+        assertEq("asked to reconnect: told", true, back.disconnectedWith.contains("Reconnect to enter it directly"));
+        assertEq("back at the same address: straight to the server", "beta", choose(back));
+        assertEq("the connection after that: the address decides", "lobby", choose(back));
+        router.reconnect(back.player, "beta");
+        back.virtualHost = "alpha.mc.test";
+        assertEq("back at another address: that address decides", "login", choose(back));
+        Fakes.FakePlayer stranger = player("lobby.mc.test", false);
+        router.reconnect(stranger.player, "beta");
+        assertEq("asked to reconnect, unlinked: login space", "login", choose(stranger));
     }
 
     private static void wakeRefusals() {

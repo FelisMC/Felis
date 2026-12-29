@@ -51,6 +51,7 @@ public final class WaitingRouter {
     private static final long BOUNCE_MILLIS = 60_000L; // a connection lost this soon after a queued move counts as a failed dial
     private static final long REDIAL_DELAY_MILLIS = 10_000L; // felis-api may still report a server that just crashed as ready
     private static final long MOVE_NOTICE_MILLIS = 10_000L; // warning before a player is taken off the server they play on
+    private static final long RETURN_MILLIS = 5 * 60_000L;
     private static final String LOST_CONNECTION_KEY = "velocity.error.internal-server-connection-error";
 
     private final ProxyServer proxy;
@@ -72,6 +73,7 @@ public final class WaitingRouter {
     private final Map<UUID, Dial> lastDials = new ConcurrentHashMap<>(); // each player's last move out of the queue
     private final Map<UUID, Waiter> dialWaits = new ConcurrentHashMap<>(); // the wait each player had when their latest dial began
     private final Map<UUID, String> exits = new ConcurrentHashMap<>(); // without a lobby: the one server a released player may leave the login space for
+    private final Map<UUID, Return> returns = new ConcurrentHashMap<>(); // where a player asked to reconnect goes next
     private final AtomicBoolean ticking = new AtomicBoolean(false); // overlapping ticks would add load while felis-api is slow
 
     private volatile MenuTransferListener menuListener; // null until ControlChannel is wired in at init; read on the tick pool
@@ -412,7 +414,26 @@ public final class WaitingRouter {
     }
 
     private Optional<ServerView> policyTarget(Player player, EntryPolicy policy) {
-        return registry.entryTarget(policy, virtualHost(player).orElse(null), loginServer, lobbyServer);
+        Return back = returns.remove(player.getUniqueId());
+        boolean returning = back != null && back.host().equals(virtualHost(player)) && clock.getAsLong() < back.untilMillis();
+        ServerView left = returning ? registry.view(back.serverName()) : null;
+        return left != null ? Optional.of(left)
+                : registry.entryTarget(policy, virtualHost(player).orElse(null), loginServer, lobbyServer);
+    }
+
+    /** Has a player connect again to enter the server, because Forge up to 1.20.1 compares mods only while a client connects. */
+    void reconnect(Player player, String serverName) {
+        long now = clock.getAsLong();
+        returns.values().removeIf(back -> now >= back.untilMillis());
+        returns.put(player.getUniqueId(), new Return(serverName, virtualHost(player), now + RETURN_MILLIS));
+        String label = registry.label(serverName);
+        log.info("Felis: {} has to reconnect to enter {}, whose mods are compared while a client connects",
+                player.getUniqueId(), serverName);
+        player.disconnect(FelisVelocityPlugin.localized(player, zh -> Component.text(
+                zh ? "「" + label + "」已就绪，请重新连接，即可直接进入。Forge 1.20.1 及更早版本的客户端只在连接时与服务器核对模组。"
+                   : "« " + label + " » is ready. Reconnect to enter it directly:"
+                     + " Forge clients up to 1.20.1 compare mods with a server only while connecting.",
+                NamedTextColor.YELLOW)));
     }
 
     private void chooseAuthenticated(PlayerChooseInitialServerEvent event, EntryPolicy policy) {
@@ -1360,7 +1381,7 @@ public final class WaitingRouter {
         }
         boolean gateMoves = serverName.equalsIgnoreCase(lobbyServer) && releasedToLobby(player);
         player.createConnectionRequest(backend).connect().whenComplete((result, err) -> {
-            if (replaced(proxy, player)) {
+            if (replaced(proxy, player) || returns.containsKey(player.getUniqueId())) {
                 return;
             }
             boolean landed = err == null && (result == null || result.isSuccessful());
@@ -1431,6 +1452,9 @@ public final class WaitingRouter {
     }
 
     private record Dial(String serverName, int attempt, long atMillis) {
+    }
+
+    private record Return(String serverName, Optional<String> host, long untilMillis) {
     }
 
     // A server felis-api no longer knows has no status either, but that is no outage.

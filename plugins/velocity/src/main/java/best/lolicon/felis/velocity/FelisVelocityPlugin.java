@@ -148,14 +148,14 @@ public final class FelisVelocityPlugin {
         registerInviteCommand();
         this.registry = new ServerRegistry(proxy, logger, BackendProtocols.of(proxy, logger), config.rootDomain());
         this.serverList = new ServerListSource(apiClient::listServers, dataDirectory.resolve(SERVER_LIST_FILE));
-        try {
-            BackendLogins.install(proxy, registry::view);
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            logger.error("Felis: this Velocity build differs from the supported one, so players cannot join servers "
-                    + "that do not support Velocity forwarding.", e);
-        }
         this.router = new WaitingRouter(proxy, logger, apiClient, registry, this,
                 config.loginServer(), config.lobbyServer());
+        try {
+            BackendLogins.install(proxy, this, registry::view, router::reconnect);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            logger.error("Felis: this Velocity build differs from the supported one, so it cannot sign players in to "
+                    + "every server.", e);
+        }
         MotdResponder motd = new MotdResponder(registry, () -> entryPolicy, config.loginServer(), config.lobbyServer());
         proxy.getEventManager().register(this, router);
         proxy.getEventManager().register(this, motd);

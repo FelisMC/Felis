@@ -67,7 +67,8 @@ online-mode = true
 # Skin-site accounts on 1.19 to 1.19.2 may have no chat-signing key; hasJoined still verifies the account.
 force-key-authentication = false
 prevent-client-proxy-connections = false
-player-info-forwarding-mode = "modern"
+# felis-velocity forwards the signed profile itself; set to modern, Velocity turns away clients older than 1.13.
+player-info-forwarding-mode = "none"
 forwarding-secret-file = "forwarding.secret"
 
 announce-forge = false
@@ -92,6 +93,8 @@ bungee-plugin-message-channel = false
 [query]
 enabled = false
 EOF
+
+echo "felis-velocity: servers receive each player's own UUID and address; Velocity's warning about disabled forwarding does not apply"
 
 set -f
 # NeoForge and Fabric clients list up to 1024 known packs, while Velocity accepts 64 by default.
