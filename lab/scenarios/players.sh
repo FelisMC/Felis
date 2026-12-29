@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # players IMAGE PART: what the panel does to players, judged by the screens of several real clients that play at the same time.
-# PART is lists, power or entry, or: kinds TYPE VERSION [TYPE VERSION]...
+# PART is lists, power, entry or rights, or: kinds TYPE VERSION [TYPE VERSION]...
 image="$1" part="$2"
 h=host1
 loader=fabric
@@ -570,6 +570,105 @@ part_entry() {
   check "then they are out" each "anna boris cleo" is_out '[Dd]isconnect|[Ll]obby.*stopped|closed' 90
 }
 
+# grants USER permission NODE set|unset PLAYER [true|false], or: grants USER group NAME add|remove PLAYER, the way the page does it.
+grants() {
+  local target=node
+  [ "$2" = permission ] || target=group
+  felis api "$1" POST "$a/access/$2" "{\"action\":\"$4\",\"player\":\"$5\",\"$target\":\"$3\"${6:+,\"value\":$6}}" | tee /dev/stderr | head -1 | jq -e '.result == "changed"'
+}
+
+# told PLAYER COMMAND ANSWER: the player types the command and the game answers so.
+told() {
+  marks "$1"
+  game "$1" command "$2" > /dev/null
+  hears "$1" "$3"
+}
+
+unlinks() { felis api "$1" DELETE "$2/links/$3"; }
+
+part_rights() {
+  local denied='[Uu]nknown or incomplete|[Uu]nknown command|permission' link
+  must "create alpha with paper 1.21.11" client make alpha paper 1.21.11 memory=1536Mi || return
+  hand_over || return
+  check "make the folder plugins" client folder alpha plugins
+  must "download LuckPerms" curl -fsSL -m 300 --retry 3 -A lab-check/1 -o "$LAB/luckperms.jar" https://cdn.modrinth.com/data/Vebnzrzj/versions/kDV5uNjT/LuckPerms-Bukkit-5.5.95.jar || return
+  check "upload LuckPerms" client upload alpha plugins/LuckPerms.jar "$LAB/luckperms.jar"
+  must "alpha starts" client up alpha 900 || return
+  must "create beta" client make beta vanilla 1.21.11 memory=1Gi || return
+  must "beta starts" client up beta 900 || return
+  must "the three enter" each "anna boris cleo" enters || return
+
+  say "rights of single players"
+  check "boris cannot change his game mode" told boris "gamemode creative" "$denied"
+  check "otto, an operator, may not give rights" forbidden otto POST "$a/access/permission" '{"action":"set","player":"LabBoris","node":"minecraft.command.gamemode","value":true}'
+  check "olga lets boris change it" grants olga permission minecraft.command.gamemode set LabBoris true
+  check "now boris can" told boris "gamemode creative" 'Creative Mode'
+  check "anna still cannot" told anna "gamemode creative" "$denied"
+  check "olga and mira give anna and cleo the right at the same moment" both \
+    "grants olga permission minecraft.command.gamemode set LabAnna true" "grants mira permission minecraft.command.gamemode set LabCleo true"
+  check "anna can" told anna "gamemode creative" 'Creative Mode'
+  check "cleo can" told cleo "gamemode creative" 'Creative Mode'
+  check "olga denies it to anna" grants olga permission minecraft.command.gamemode set LabAnna false
+  check "anna cannot any more" told anna "gamemode survival" "$denied"
+  check "olga takes it from cleo" grants olga permission minecraft.command.gamemode unset LabCleo
+  check "cleo cannot any more" told cleo "gamemode survival" "$denied"
+
+  say "rights of a group"
+  check "olga makes a group" types olga 'lp creategroup builders'
+  check "the group may ask for the time" types olga 'lp group builders permission set minecraft.command.time true'
+  check "cleo cannot ask yet" told cleo "time query daytime" "$denied"
+  check "olga puts cleo into the group" grants olga group builders add LabCleo
+  check "cleo can ask" told cleo "time query daytime" '[Tt]ime is'
+  check "boris, who is not in the group, cannot" told boris "time query daytime" "$denied"
+  mark_all
+  check "olga restarts alpha" felis api olga POST "$a/restart"
+  check "all of them are back by themselves" all_back 400
+  check "cleo is still in the group" told cleo "time query daytime" '[Tt]ime is'
+  check "boris still has his right" told boris "gamemode survival" 'Survival Mode'
+  check "mira takes cleo out of the group" grants mira group builders remove LabCleo
+  check "cleo cannot ask any more" told cleo "time query daytime" "$denied"
+
+  say "the game breaks off"
+  mark_all
+  check "alpha's process dies" signal_game "$h" alpha KILL
+  check "the three are told that they will be moved back" each "anna boris cleo" hears "$moved_later" 60
+  check "all of them are back by themselves" all_back 400
+  check "beta takes over from a server that breaks off" policy offlineAction=fallback fallbackServer=beta
+  check "the three enter again" each "anna boris cleo" enters
+  mark_all
+  check "alpha's process dies" signal_game "$h" alpha KILL
+  check "the three are on beta" each "anna boris cleo" arrives beta 60
+  check "and are told why" each "anna boris cleo" hears 'alpha.*fallback server'
+  check "alpha runs again" client running alpha 400
+  check "nobody waits" policy offlineAction=disconnect fallbackServer=
+  check "the three enter alpha again" each "anna boris cleo" enters
+  check "alpha's process dies" signal_game "$h" alpha KILL
+  check "the three are out and see why" each "anna boris cleo" is_out 'alpha.*disconnected.you' 60
+  check "alpha runs again" client running alpha 400
+  check "players wait again" policy offlineAction=wake
+
+  say "an account link that is taken back"
+  check "the account link is wanted" game anna entry true
+  mark_all
+  joins cleo
+  check "stan links cleo" linked stan cleo
+  check "cleo is let in" arrives cleo alpha 120
+  link="$(answer stan /api/v1/account/links | jq -re '.links[0].mc_uuid')"
+  check "stan takes the link back" unlinks stan /api/v1/account "$link"
+  check "cleo plays on" stays cleo
+  mark_all
+  joins cleo
+  check "at the next entry cleo needs a code again, and stan links cleo once more" linked stan cleo
+  check "cleo is let in" arrives cleo alpha 120
+  check "olga may not take the link from stan" felis refusal olga DELETE "/api/v1/users/${ids[stan]}/links/$link" "" 403 'forbidden|not allowed|permission'
+  check "the Owner takes it" unlinks main "/api/v1/users/${ids[stan]}" "$link"
+  check "cleo plays on" stays cleo
+  mark_all
+  joins cleo
+  check "cleo needs a code again" game cleo code
+  check "no link needed" policy
+}
+
 # kind TYPE VERSION runs the panel's player operations once on this software with three players.
 kind() {
   local title="$1 $2"
@@ -623,7 +722,7 @@ part_kinds() {
 kinds=()
 case "$part" in
   lists|power) ;;
-  entry) memory=7680 ;;
+  entry|rights) memory=7680 ;;
   kinds)
     memory=6656
     for ((i = 3; i < $#; i += 2)); do
