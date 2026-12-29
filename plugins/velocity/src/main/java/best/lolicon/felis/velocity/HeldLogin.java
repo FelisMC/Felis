@@ -22,10 +22,14 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-/** Keeps a client in the login phase until its first server lets it in, because mods up to 1.20.2 negotiate with a server only there. */
+/** Keeps a client in the login phase until its first server lets it in, because some mods negotiate with a server only there. */
 final class HeldLogin {
+    static final int REFUSAL = 0x00;
     static final int SUCCESS = 0x02;
     static final int QUERY = 0x04;
     static final int ANSWER = 0x02;
@@ -38,6 +42,7 @@ final class HeldLogin {
     private static final int MEMORY_BYTES = 4 << 20;
     private static final int ENTRY_BYTES = 128;
     private static final byte[] NO_ANSWER = new byte[0]; // some of Forge's queries expect none
+    private static final Set<UUID> WANTED = ConcurrentHashMap.newKeySet();
 
     // Everything runs on the client's event loop, which Velocity uses for its server connections too.
     private final Channel client;
@@ -55,10 +60,19 @@ final class HeldLogin {
     static void hold(Player player) {
         ProtocolVersion version = player.getProtocolVersion();
         boolean acknowledges = version.noLessThan(ProtocolVersion.MINECRAFT_1_20_2);
-        if (version.lessThan(ProtocolVersion.MINECRAFT_1_13) || acknowledges && BackendLogins.forgeMark(player).isEmpty()) {
-            return;
+        boolean needed = !acknowledges || WANTED.contains(player.getUniqueId()) || !BackendLogins.forgeMark(player).isEmpty();
+        if (needed && version.noLessThan(ProtocolVersion.MINECRAFT_1_13)) {
+            hold(((ConnectedPlayer) player).getConnection().getChannel(), acknowledges);
         }
-        hold(((ConnectedPlayer) player).getConnection().getChannel(), acknowledges);
+    }
+
+    /** Has the player held at every later login, for the queries of mods; false when the client is too old to know queries. */
+    static boolean want(Player player) {
+        if (player.getProtocolVersion().lessThan(ProtocolVersion.MINECRAFT_1_13)) {
+            return false;
+        }
+        WANTED.add(player.getUniqueId());
+        return true;
     }
 
     /** acknowledges: the client confirms the end of its login, and Velocity contacts no server before that. */

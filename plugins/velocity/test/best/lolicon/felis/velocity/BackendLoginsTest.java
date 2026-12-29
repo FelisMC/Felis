@@ -72,6 +72,7 @@ public final class BackendLoginsTest {
         neoForgeGreeting();
         ungreeted();
         commandTrees();
+        unansweredQueries();
         System.out.println("BackendLoginsTest OK (" + checks + " checks)");
     }
 
@@ -256,6 +257,32 @@ public final class BackendLoginsTest {
         server.channel.writeInbound("features");
         assertEq("a player's server negotiates by itself", "features", server.received.getLast());
         assertEq("without a word from the proxy", null, modded.channel.readOutbound());
+    }
+
+    // Origins, for example, refuses a client that does not tell its version during the login.
+    private static void unansweredQueries() throws Exception {
+        Client modded = new Client(ProtocolVersion.MINECRAFT_1_21, "mc.test");
+        HeldLogin.hold(modded.player);
+        assertEq("a recent client is not held", null, HeldLogin.of(modded.channel));
+        Login first = refused(modded, "origins:handshake");
+        assertEq("refused for want of an answer: the player reconnects", List.of("backend"), first.reconnects);
+        assertEq("without the server's reason", 1, first.received.size());
+        HeldLogin.hold(modded.player);
+        assertEq("the next login is held, so that the client can answer", true, HeldLogin.of(modded.channel) != null);
+
+        Login library = refused(new Client(ProtocolVersion.MINECRAFT_1_21, "mc.test"), "fabric-networking-api-v1:early_registration");
+        assertEq("refused although no mod asked: the player learns the reason", 2, library.received.size());
+        Login old = refused(new Client(ProtocolVersion.MINECRAFT_1_12_2, "mc.test"), "origins:handshake");
+        assertEq("a client that never answers queries learns it too", 2, old.received.size());
+        assertEq("and is not sent away for nothing", List.of(), old.reconnects);
+    }
+
+    private static Login refused(Client client, String query) throws Exception {
+        Login login = new Login(PAPER, client);
+        login.sentKey();
+        login.ask(1, query, (byte) 1);
+        login.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.REFUSAL, 0}));
+        return login;
     }
 
     // Forge of 1.13 and 1.14 leaves the name of its argument types empty; later versions number the types.

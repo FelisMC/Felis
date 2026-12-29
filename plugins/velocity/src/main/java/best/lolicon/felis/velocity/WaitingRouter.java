@@ -430,9 +430,8 @@ public final class WaitingRouter {
         log.info("Felis: {} has to reconnect to enter {}, whose mods are compared while a client connects",
                 player.getUniqueId(), serverName);
         player.disconnect(FelisVelocityPlugin.localized(player, zh -> Component.text(
-                zh ? "「" + label + "」已就绪，请重新连接，即可直接进入。Forge 1.20.1 及更早版本的客户端只在连接时与服务器核对模组。"
-                   : "« " + label + " » is ready. Reconnect to enter it directly:"
-                     + " Forge clients up to 1.20.1 compare mods with a server only while connecting.",
+                zh ? "「" + label + "」已就绪，请重新连接，即可直接进入。该服务器的模组只在客户端连接时进行核对。"
+                   : "« " + label + " » is ready. Reconnect to enter it directly: its mods are compared only while a client connects.",
                 NamedTextColor.YELLOW)));
     }
 

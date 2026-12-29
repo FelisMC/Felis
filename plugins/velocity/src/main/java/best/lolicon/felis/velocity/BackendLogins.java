@@ -50,6 +50,7 @@ final class BackendLogins extends ChannelDuplexHandler {
     // How Forge of 1.13 to 1.20.1 and NeoForge of 1.20.2 mark the address they connect to; Velocity itself passes on other marks.
     private static final List<String> FORGE_MARKS = List.of("\0FML2\0", "\0FML3\0", "\0FML3");
     private static final String FORGE_CHANNEL = "fml:loginwrapper";
+    private static final String LIBRARY_QUERY = ":early_registration"; // of Fabric API and Quilt, which take no answer as well
 
     private enum Identity {
         SIGNED, // Velocity's modern forwarding, which the backend asks for
@@ -64,6 +65,7 @@ final class BackendLogins extends ChannelDuplexHandler {
     private final Field informationForwarded;
     private Identity identity = Identity.SIGNED;
     private boolean asked; // the backend was given the signed profile, which one with forwarding set up by hand asks for too
+    private boolean missed; // a mod on the backend got no answer, which the client could have given during its own login
 
     BackendLogins(Supplier<byte[]> secret, Function<String, ServerView> servers, List<String> spaces,
                   BiConsumer<Player, String> reconnect, Field informationForwarded) {
@@ -231,6 +233,11 @@ final class BackendLogins extends ChannelDuplexHandler {
                 ReferenceCountUtil.release(msg);
                 return;
             }
+            if (id == HeldLogin.REFUSAL && missed) {
+                ReferenceCountUtil.release(msg);
+                reconnect.accept(backend.getPlayer(), backend.getServerInfo().getName());
+                return;
+            }
             ctx.fireChannelRead(msg);
         }
 
@@ -246,17 +253,16 @@ final class BackendLogins extends ChannelDuplexHandler {
                 return true;
             }
             HeldLogin client = HeldLogin.of(player.getConnection().getChannel());
-            if (client == null) {
-                return false;
-            }
-            if (client.ask(query, reply -> answer(channel, id, Unpooled.wrappedBuffer(reply)))) {
+            if (client != null && client.ask(query, reply -> answer(channel, id, Unpooled.wrappedBuffer(reply)))) {
                 return true;
             }
-            if (!FORGE_CHANNEL.equals(about) || forgeMark(player).isEmpty()) {
-                return false;
+            boolean forge = FORGE_CHANNEL.equals(about);
+            if (forge && !forgeMark(player).isEmpty()) {
+                reconnect.accept(player, backend.getServerInfo().getName());
+                return true;
             }
-            reconnect.accept(player, backend.getServerInfo().getName());
-            return true;
+            missed |= !forge && !about.endsWith(LIBRARY_QUERY) && HeldLogin.want(player);
+            return false;
         }
 
         private ByteBuf signedProfile(ConnectedPlayer player, ByteBuf in) {
