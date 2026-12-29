@@ -91,8 +91,9 @@ check "the platform owner proves an address" img verify main owner@lab.test "$BO
 check "olga proves an address" img verify olga olga@lab.test "$BOX"
 
 say "world seed"
-check "alpha is created with a number as its seed" lab server anna alpha "$olga" -8675309
-check "beta is created with a text as its seed" lab server anna beta "$olga" "Cherry Grove 樱"
+check "alpha is created with a number as its seed" lab server main alpha "$olga" -8675309
+check "beta is created with a text as its seed" lab server main beta "$olga" "Cherry Grove 樱"
+((FAIL == 0)) || return 0
 check "a seed that is too long is refused" felis refusal anna POST /api/v1/servers \
   "{\"name\":\"gamma\",\"subdomain\":\"gamma\",\"memory\":\"1Gi\",\"storage\":\"2Gi\",\"acceptEula\":true,\"seed\":\"$(printf 'x%.0s' {1..65})\",\"software\":{\"type\":\"paper\",\"minecraftVersion\":\"26.3\"}}" 400 seed
 check "alpha runs" awake alpha 600
