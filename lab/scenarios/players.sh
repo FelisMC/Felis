@@ -850,7 +850,7 @@ soon_back() {
 part_starts() {
   local i
   world "$1" "$2" || return
-  check "the game runs with the agent that repairs its RCON" root "$h" "pgrep -af 'java .*-javaagent:/felis/bin/rcon-start.jar'"
+  must "the game runs with the agent that repairs its RCON" root "$h" "pgrep -af 'java .*-javaagent:/felis/bin/rcon-start.jar'" || return
   must "the three enter" each "anna boris cleo" enters || return
   for ((i = 1; i <= $3; i++)); do
     check "restart $i" felis api olga POST "$a/restart"
