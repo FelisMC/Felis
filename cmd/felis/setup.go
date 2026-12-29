@@ -45,7 +45,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	setup, err := openConfiguredSetup(ctx, *cfgPath)
+	setup, err := openConfiguredSetup(ctx, *cfgPath, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis setup: %v\n", err)
 		return 1
@@ -270,13 +270,13 @@ func (e *setupOpenError) Unwrap() error {
 	return e.err
 }
 
-func openConfiguredSetup(ctx context.Context, cfgPath string) (*configuredSetup, error) {
+func openConfiguredSetup(ctx context.Context, cfgPath string, stderr io.Writer) (*configuredSetup, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return nil, &setupOpenError{stage: "load config", err: err}
 	}
 	// Pending migrations are the preflight's to apply; a newer schema means a rolled-back binary.
-	drv, err := openStoreBeforeMigration(ctx, cfg.Database.URL)
+	drv, err := openStoreBeforeMigration(ctx, cfg.Database.URL, stderr)
 	if err != nil {
 		return nil, &setupOpenError{stage: "open database", err: err}
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -109,8 +110,13 @@ func openStore(ctx context.Context, url string) (*store.PostgresDriver, error) {
 }
 
 // openStoreBeforeMigration accepts pending migrations and refuses unknown ones.
-func openStoreBeforeMigration(ctx context.Context, url string) (*store.PostgresDriver, error) {
-	drv, err := store.Open(ctx, url)
+func openStoreBeforeMigration(ctx context.Context, url string, stderr io.Writer) (*store.PostgresDriver, error) {
+	var once sync.Once
+	drv, err := store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, func(err error) {
+		once.Do(func() {
+			fmt.Fprintf(stderr, "felis setup: the database did not answer (%v); trying again for up to a minute\n", err)
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
