@@ -65,13 +65,17 @@ mirrors:
   docker.io:
     endpoint:
       - "https://mirror.gcr.io"
+  quay.io:
+    endpoint:
+      - "https://quay.io"
 EOF
 prepare_host "$h"
 use_host "$h"
 check "the address of the host" prints "src $(ip_of "$h") " 'ip -4 route get 1.1.1.1'
 
-say "install with a mirror of Docker Hub"
+say "install on a host with its own registry settings"
 check "install" install_felis "$h" install-1
+check "the runtime copy uses the mirror of the file too" on "$h" "sudo k3s kubectl -n felis get cronjob felis-build-tools -o yaml | grep -A1 FELIS_DOCKER_MIRROR | grep -F https://mirror.gcr.io"
 check "the installer prints the entry to add" grep -F '"registry.felis.svc:5000":' "$OUT/install-1.log"
 registry="$(on "$h" "sudo k3s kubectl -n felis get svc registry -o jsonpath='{.spec.clusterIP}{\"\\n\"}'")"
 check "with the address of the registry" grep -F "http://$registry:5000" "$OUT/install-1.log"
@@ -80,6 +84,9 @@ mirrors:
   docker.io:
     endpoint:
       - "https://mirror.gcr.io"
+  quay.io:
+    endpoint:
+      - "https://quay.io"
   "registry.felis.svc:5000":
     endpoint:
       - "http://$registry:5000"

@@ -58,7 +58,8 @@ oldie="$(game_pod oldie)"
 
 say "two workers, one command after the other"
 add_worker ctl w1
-add_worker ctl w2
+add_worker ctl w2 "--docker-mirror https://mirror.gcr.io"
+check "w2 has its mirror of Docker Hub and the platform's registry" root w2 "grep -F https://mirror.gcr.io /etc/rancher/k3s/registries.yaml && grep -F registry.felis.svc:5000 /etc/rancher/k3s/registries.yaml"
 check "rerun the installer to turn on multi-machine mode" install_felis ctl install-ctl-2
 check "panel answers" panel_up 420
 check "the Owner signs in" signed_in 120
