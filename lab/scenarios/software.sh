@@ -806,6 +806,26 @@ group_chat() {
   console_of alpha
 }
 
+# group_lobby VERSION... sends real clients without mods into the lobby.
+group_lobby() {
+  local version kind player=LabAnna began
+  mkdir -p "$LAB/none"
+  check "the Owner turns the lobby on" gamer entry false useLobby=true acceptLobbyEula=true mode=lobby
+  must "the lobby runs" felis wait lobby Running 600 || return
+  must "$player's account is ready" gamer install vanilla "$1" "$player" "$LAB/none" || return
+  for version in "$@"; do
+    kind=fabric
+    [[ "$version" =~ ^1\.([0-9]|1[0-3])(\.|$) ]] && kind=vanilla  # Fabric starts at 1.14
+    must "the client $version is ready" gamer equip "$kind" "$version" || continue
+    began=$SECONDS
+    gamer join "$kind" "$version" play.test
+    check "a client $version lands in the lobby and stays" gamer inside "$player" lobby 240
+    stayed "$player" "$version" > /dev/null
+    console_of lobby
+  done
+  gamer leave
+}
+
 platform() {
   local alpha="$LAB_HOST"
   [ "$group" != clients ] && [ "$group" != chat ] || alpha=127.0.0.2  # where gamer relay listens

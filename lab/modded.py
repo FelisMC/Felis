@@ -278,7 +278,9 @@ def begin(loader, version, secs="420"):
 
 def join(loader, version, host):
     """Sends the client to the address, the way a player picks it in the server list."""
-    if controlled() and alive():
+    if controlled():
+        if not alive():
+            begin(loader, version)
         for _ in range(3):
             ask("disconnect", wait=3)
             print(ask(f"connect {host} 25565", wait=5)[-600:])
@@ -443,8 +445,13 @@ def hears_nothing(want):
 
 
 def command(text):
-    """A command of the player in the game."""
-    print(ask(f"/{text}", wait=2) if controlled() else types(f"/{text}"))
+    """A command of the player in the game, as soon as the client shows a world."""
+    if not controlled():
+        return print(types(f"/{text}"))
+    end = time.time() + 30
+    while "need to be ingame" in (said := ask(f"/{text}")) and time.time() < end:
+        time.sleep(1)
+    print(said)
 
 
 def code(secs="60"):

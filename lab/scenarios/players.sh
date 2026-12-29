@@ -466,7 +466,7 @@ part_entry() {
   check "olga sees the three on alpha" online LabAnna LabBoris LabCleo
 
   say "a server that does not run"
-  check "alpha for everyone" felis api olga PATCH /api/v1/me/servers/alpha'{"autostartPolicy":"public"}'
+  check "alpha for everyone" felis api olga PATCH /api/v1/me/servers/alpha '{"autostartPolicy":"public"}'
   check "alpha stops" client down alpha 240
   check "no start by players" policy offlineAction=disconnect
   check "anna is told that alpha is offline" is_refused anna 'offline'
@@ -478,7 +478,7 @@ part_entry() {
   check "anna starts alpha, waits and gets in" arrives anna alpha 300
 
   say "the wake list"
-  check "olga chooses the wake list" felis api olga PATCH /api/v1/me/servers/alpha'{"autostartPolicy":"allowlist"}'
+  check "olga chooses the wake list" felis api olga PATCH /api/v1/me/servers/alpha '{"autostartPolicy":"allowlist"}'
   check "boris and cleo enter while alpha runs" each "boris cleo" enters
   sleep 10
   check "olga takes the right to wake from cleo" wake_right LabCleo false
@@ -495,7 +495,7 @@ part_entry() {
   check "now cleo can start it" arrives cleo alpha 300
 
   say "only the owner"
-  check "olga keeps the start to herself" felis api olga PATCH /api/v1/me/servers/alpha'{"autostartPolicy":"ownerOnly"}'
+  check "olga keeps the start to herself" felis api olga PATCH /api/v1/me/servers/alpha '{"autostartPolicy":"ownerOnly"}'
   check "boris enters beta" enters boris beta
   mark_all
   game boris command link
@@ -559,6 +559,7 @@ part_entry() {
   check "alpha stops" client down alpha 240
   check "boris and cleo are back in the lobby" each "boris cleo" arrives lobby 60
   check "and are told why" each "boris cleo" hears 'alpha.*has stopped.*back in the lobby'
+  client latest_log lobby > "$OUT/lobby.txt" 2>&1
   mark_all
   check "the Owner turns the lobby off" policy useLobby=false mode=domain
   check "the three in the lobby are warned" each "anna boris cleo" hears '30 seconds' 40
