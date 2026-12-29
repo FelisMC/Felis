@@ -7795,7 +7795,7 @@ paths:
     get:
       tags: [internal]
       operationId: internalModTags
-      summary: Read the tags that the mods of all servers define, which the proxy adds to those of the login space and lobby.
+      summary: Read the tags and registry entries that the mods of all servers define, which the proxy adds to those of the login space and lobby.
       x-felis-face: [internal]
       x-felis-tier: service
       x-felis-callers: [velocity]
@@ -7807,7 +7807,7 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: The tag names by registry.
+          description: The names by folder of a data pack, for example tags/item for item tags and trim_material for trim materials.
           content:
             application/json:
               schema:

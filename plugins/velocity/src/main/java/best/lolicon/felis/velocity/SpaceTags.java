@@ -74,7 +74,7 @@ final class SpaceTags extends ChannelInboundHandlerAdapter {
             for (int tag = ProtocolUtils.readVarInt(in); tag > 0; tag--) {
                 members.put(ProtocolUtils.readString(in), ProtocolUtils.readVarIntArray(in));
             }
-            added.getOrDefault(registry.replaceFirst("^minecraft:", ""), List.of())
+            added.getOrDefault("tags/" + registry.replaceFirst("^minecraft:", ""), List.of())
                     .forEach(name -> members.putIfAbsent(name, NOTHING));
             registries.put(registry, members);
         }

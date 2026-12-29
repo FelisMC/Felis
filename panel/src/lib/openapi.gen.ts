@@ -1963,7 +1963,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the tags that the mods of all servers define, which the proxy adds to those of the login space and lobby. */
+        /** Read the tags and registry entries that the mods of all servers define, which the proxy adds to those of the login space and lobby. */
         get: operations["internalModTags"];
         put?: never;
         post?: never;
@@ -11485,7 +11485,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The tag names by registry. */
+            /** @description The names by folder of a data pack, for example tags/item for item tags and trim_material for trim materials. */
             200: {
                 headers: {
                     [name: string]: unknown;

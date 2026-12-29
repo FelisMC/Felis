@@ -429,7 +429,7 @@ type Repo interface {
 	SeedOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error)
 	DiscardSeededServer(ctx context.Context, name, ownerID string, claimedAt time.Time) error
 	SelfServiceState(ctx context.Context, userID string) (QuotaState, error)
-	// ModTags returns the tags of every live server with mods, by registry, those read last first.
+	// ModTags returns what the mods of every live server define, as software.ModTags names it, those read last first.
 	ModTags(ctx context.Context) ([]map[string][]string, error)
 	UpdateServerResources(ctx context.Context, name string, cpuMilli, memoryMB, storageMB int) error
 	UpdateUnownedServerResources(ctx context.Context, name string, cpuMilli, memoryMB, storageMB int) error

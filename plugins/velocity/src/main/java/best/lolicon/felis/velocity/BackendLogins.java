@@ -39,6 +39,7 @@ import net.kyori.adventure.text.Component;
 import java.lang.reflect.Field;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -164,14 +165,16 @@ final class BackendLogins extends ChannelDuplexHandler {
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
         String server = backend.getServerInfo().getName();
         ProtocolVersion client = connection.getProtocolVersion();
+        ProtocolVersion spoken = versions.apply(server);
         CommandTrees.watch(ctx.pipeline(), client);
-        ConfigurationPings.watch(ctx.pipeline(), client, versions.apply(server));
+        ConfigurationPings.watch(ctx.pipeline(), client, spoken);
         if (!spaces.contains(server)) {
             ctx.fireChannelRead(msg);
             return;
         }
-        SpaceTags.watch(ctx.pipeline(), client, versions.apply(server), server.equals(spaces.login()),
-                spaces.modTags().get().names());
+        Map<String, List<String>> modTags = spaces.modTags().get().names();
+        SpaceTags.watch(ctx.pipeline(), client, spoken, server.equals(spaces.login()), modTags);
+        SpaceEntries.watch(ctx.pipeline(), client, spoken, modTags);
         ctx.fireChannelRead(msg);
         NeoForgeGreeting.prepare(ctx, backend.getPlayer());
     }

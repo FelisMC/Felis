@@ -21,7 +21,7 @@ func TestModTagsEndWithTheirServer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", when, err)
 		}
-		if got := slices.ContainsFunc(servers, func(tags map[string][]string) bool { return slices.Contains(tags["item"], tag) }); got != served {
+		if got := slices.ContainsFunc(servers, func(tags map[string][]string) bool { return slices.Contains(tags["tags/item"], tag) }); got != served {
 			t.Errorf("%s: the proxy gets the tag = %t, want %t", when, got, served)
 		}
 		at, err := repo.ModTagsReadAt(ctx)
@@ -34,7 +34,7 @@ func TestModTagsEndWithTheirServer(t *testing.T) {
 	}
 
 	for range 2 {
-		if err := repo.SaveModTags(ctx, name, map[string][]string{"item": {tag}}, time.Now()); err != nil {
+		if err := repo.SaveModTags(ctx, name, map[string][]string{"tags/item": {tag}}, time.Now()); err != nil {
 			t.Fatalf("save: %v", err)
 		}
 	}
@@ -45,7 +45,7 @@ func TestModTagsEndWithTheirServer(t *testing.T) {
 		t.Fatalf("a new server of the same name: %v", err)
 	}
 	want("for a new server of the same name", false, false)
-	if err := repo.SaveModTags(ctx, "gone-"+name, map[string][]string{"item": {tag}}, time.Now()); err != nil {
+	if err := repo.SaveModTags(ctx, "gone-"+name, map[string][]string{"tags/item": {tag}}, time.Now()); err != nil {
 		t.Fatalf("a scan that ends after the deletion: %v", err)
 	}
 }

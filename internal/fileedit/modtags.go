@@ -17,7 +17,7 @@ var modJars = []string{
 	"libraries/net/minecraftforge/forge/*/*.jar",
 }
 
-// ModTags lists the tags that the mods of a server define, by registry.
+// ModTags lists the tags and registry entries that the mods of a server define, by folder.
 func (e *Editor) ModTags(ctx context.Context, server string) (map[string][]string, error) {
 	res, err := e.run(ctx, server, JobParams{Op: OpModTags})
 	return res.ModTags, err

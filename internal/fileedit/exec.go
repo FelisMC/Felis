@@ -142,7 +142,7 @@ type Result struct {
 	UsedBytes   *int64             `json:"used_bytes,omitempty"`
 	// Closed counts the entries a disk scan could not open.
 	Closed int `json:"closed,omitempty"`
-	// ModTags are the tags that the mods define, by registry.
+	// ModTags are the tags and registry entries that the mods define, by folder.
 	ModTags map[string][]string `json:"mod_tags,omitempty"`
 	// Leftovers lists folders in which a file operation that died left temporary entries.
 	Leftovers []string `json:"leftovers,omitempty"`

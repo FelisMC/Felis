@@ -34,21 +34,26 @@ var tagRegistries = map[string]string{
 	"items":          "item",
 }
 
-var tagFile = regexp.MustCompile(`^data/([a-z0-9_.-]+)/tags/([a-z_]+)/([a-z0-9_./-]+)\.json$`)
+var (
+	tagFile = regexp.MustCompile(`^data/([a-z0-9_.-]+)/tags/([a-z_]+)/([a-z0-9_./-]+)\.json$`)
+	// entryFile matches the registries that a server sends to its players and that items and blocks refer to.
+	entryFile = regexp.MustCompile(`^data/([a-z0-9_.-]+)/(banner_pattern|block_sound_set|block_transformer|damage_type|decorated_pot_pattern` +
+		`|dispense_behavior|enchantment|instrument|jukebox_song|sulfur_cube_archetype|trim_material|trim_pattern|[a-z_]+_variant)/([a-z0-9_./-]+)\.json$`)
+)
 
-// NeedsModTags reports whether clients of this Minecraft version leave a server that lacks a tag one of their mods names.
+// NeedsModTags reports whether clients of this Minecraft version leave a server that lacks a tag or entry one of their mods names.
 func NeedsModTags(mc string) bool {
 	return AtLeast(mc, "26.1") || AtLeast(mc, "1.16") && !AtLeast(mc, "1.18.2")
 }
 
-// ModTags collects the names of the tags that mods define, by registry.
+// ModTags collects the names of what mods define, by folder of a data pack: tags under tags/item, and registry entries under trim_material.
 type ModTags struct {
 	Names map[string][]string
 	seen  map[string]bool
 	bytes int
 }
 
-// AddJar adds the tags of a mod and of the mods inside its jar, and drops those past the size limit.
+// AddJar adds the names of a mod and of the mods inside its jar, and drops those past the size limit.
 func (t *ModTags) AddJar(src io.ReaderAt, size int64) error {
 	return t.addJar(&jarReadBudget{src: src, left: maxModTagRead}, size, 0)
 }
@@ -60,8 +65,8 @@ func (t *ModTags) addJar(src io.ReaderAt, size int64, deep int) error {
 	}
 	var errs []error
 	for _, f := range jar.File {
-		if m := tagFile.FindStringSubmatch(f.Name); m != nil {
-			t.add(tagRegistries[m[2]], m[1]+":"+m[3])
+		if folder, name := definedBy(f.Name); folder != "" {
+			t.add(folder, name)
 			continue
 		}
 		dir := path.Dir(f.Name)
@@ -87,9 +92,21 @@ func (t *ModTags) addNested(f *zip.File, deep int) error {
 	return t.addJar(bytes.NewReader(body), int64(len(body)), deep)
 }
 
-func (t *ModTags) add(registry, name string) {
-	key := registry + " " + name
-	if registry == "" || t.seen[key] || t.bytes+len(name) > maxModTagBytes {
+// definedBy names the tag or entry that this file of a jar defines, and the folder for it.
+func definedBy(file string) (folder, name string) {
+	if m := entryFile.FindStringSubmatch(file); m != nil {
+		return m[2], m[1] + ":" + m[3]
+	}
+	m := tagFile.FindStringSubmatch(file)
+	if m == nil || tagRegistries[m[2]] == "" {
+		return "", ""
+	}
+	return "tags/" + tagRegistries[m[2]], m[1] + ":" + m[3]
+}
+
+func (t *ModTags) add(folder, name string) {
+	key := folder + " " + name
+	if t.seen[key] || t.bytes+len(name) > maxModTagBytes {
 		return
 	}
 	if t.seen == nil {
@@ -97,7 +114,7 @@ func (t *ModTags) add(registry, name string) {
 	}
 	t.seen[key] = true
 	t.bytes += len(name)
-	t.Names[registry] = append(t.Names[registry], name)
+	t.Names[folder] = append(t.Names[folder], name)
 }
 
 // Sorted returns the names in a stable order.

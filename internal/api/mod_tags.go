@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/software"
@@ -17,10 +19,11 @@ import (
 const (
 	// maxModTagsBytes keeps the packet that carries the names of all servers within what the game accepts.
 	maxModTagsBytes = 1 << 20
+	modEntryBytes   = 512             // the proxy gives a registry entry content that it copies from another
 	modTagRetry     = 5 * time.Minute // after a failed scan
 )
 
-// ModTagSweep keeps a list of the tags that each server's mods define.
+// ModTagSweep keeps a list of the tags and registry entries that each server's mods define.
 type ModTagSweep struct {
 	Cluster interface {
 		ListServers(ctx context.Context) ([]ServerInfo, error)
@@ -133,15 +136,19 @@ func mergeModTags(servers []map[string][]string) map[string][]string {
 	seen := map[string]bool{}
 	size := 0
 	for _, tags := range servers {
-		for registry, names := range tags {
-			for _, name := range names {
-				key := registry + " " + name
-				if seen[key] || size+len(name) > maxModTagsBytes {
+		for _, folder := range slices.Sorted(maps.Keys(tags)) {
+			extra := modEntryBytes
+			if strings.HasPrefix(folder, "tags/") {
+				extra = 0
+			}
+			for _, name := range tags[folder] {
+				key := folder + " " + name
+				if seen[key] || size+len(name)+extra > maxModTagsBytes {
 					continue
 				}
 				seen[key] = true
-				size += len(name)
-				merged[registry] = append(merged[registry], name)
+				size += len(name) + extra
+				merged[folder] = append(merged[folder], name)
 			}
 		}
 	}

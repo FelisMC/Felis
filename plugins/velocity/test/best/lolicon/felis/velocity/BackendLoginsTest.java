@@ -36,6 +36,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -65,7 +66,8 @@ public final class BackendLoginsTest {
     private static final String FORGE = "fml:loginwrapper";
     private static final String SPACE = "login";
     private static final String LOBBY = "lobby";
-    private static final ModTags MOD_TAGS = new ModTags("1", Map.of("item", List.of("minecraft:swords", "tools:mallets")));
+    private static final ModTags MOD_TAGS = new ModTags("1", Map.of(
+            "tags/item", List.of("minecraft:swords", "tools:mallets"), "trim_material", List.of("minecraft:iron", "tools:slate")));
     private static final ServerView VANILLA = server("none");
     private static final ServerView PAPER = server("velocity");
 
@@ -81,6 +83,7 @@ public final class BackendLoginsTest {
         lateCompression();
         configurationPings();
         spaceTags();
+        spaceEntries();
         forgeMarks();
         neoForgeGreeting();
         ungreeted();
@@ -345,6 +348,37 @@ public final class BackendLoginsTest {
         ByteBuf packet = Unpooled.buffer().writeByte(0x0e); // of 26.3
         new TagsUpdatePacket(Map.of("minecraft:item", items))
                 .encode(packet, ProtocolUtils.Direction.CLIENTBOUND, ProtocolVersion.MINECRAFT_26_3);
+        return ByteBufUtil.hexDump(packet);
+    }
+
+    // From 26.1 on, an item of a mod can need a registry entry of that mod, such as the material of an armor trim.
+    private static void spaceEntries() throws Exception {
+        String question = "0f00";
+        String stock = materialsPacket(true, "minecraft:iron");
+        Login space = translated(SPACE, ProtocolVersion.MINECRAFT_26_4_1, ProtocolVersion.MINECRAFT_26_3);
+        assertEq("the server has no data pack in common with the client", "0700", space.exchange(question));
+        assertEq("which is not asked", true, space.received.getLast() instanceof ServerLoginSuccessPacket);
+        assertEq("the mods' entries get the content of another one", materialsPacket(true, "minecraft:iron", "tools:slate"), space.receives(stock));
+        String bare = materialsPacket(false, "minecraft:iron");
+        assertEq("where none has content, nothing is added", bare, space.receives(bare));
+        assertEq("the end of the phase arrives", "03", space.receives("03"));
+
+        Login backend = translated("backend", ProtocolVersion.MINECRAFT_26_4_1, ProtocolVersion.MINECRAFT_26_3);
+        assertEq("another server asks the client itself", question, backend.receives(question));
+        assertEq("and its registry is its own", stock, backend.receives(stock));
+        assertEq("an older client gets the registry as it is", stock,
+                translated(LOBBY, ProtocolVersion.MINECRAFT_1_21_11, ProtocolVersion.MINECRAFT_26_3).receives(stock));
+    }
+
+    private static String materialsPacket(boolean content, String... names) {
+        ByteBuf packet = text(Unpooled.buffer().writeByte(0x07), "minecraft:trim_material"); // of 26.3 and 26.4
+        ProtocolUtils.writeVarInt(packet, names.length);
+        for (String name : names) {
+            text(packet, name).writeBoolean(content);
+            if (content) {
+                ProtocolUtils.writeBinaryTag(packet, ProtocolVersion.MINECRAFT_26_3, CompoundBinaryTag.builder().putString("asset_name", "iron").build());
+            }
+        }
         return ByteBufUtil.hexDump(packet);
     }
 

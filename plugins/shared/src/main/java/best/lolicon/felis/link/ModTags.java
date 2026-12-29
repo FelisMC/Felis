@@ -4,15 +4,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** The tags that the mods of all servers define, by registry; the revision names this set of them. */
+/** What the mods of all servers define: tags under tags/item, registry entries under trim_material; the revision names this set. */
 public record ModTags(String revision, Map<String, List<String>> names) {
     public static final ModTags NONE = new ModTags("", Map.of());
 
     static ModTags fromJson(Map<?, ?> obj) {
         Map<String, List<String>> names = new HashMap<>();
-        if (obj.get("tags") instanceof Map<?, ?> registries) {
-            registries.forEach((registry, tags) -> {
-                if (registry instanceof String key && tags instanceof List<?> list) {
+        if (obj.get("tags") instanceof Map<?, ?> folders) {
+            folders.forEach((folder, defined) -> {
+                if (folder instanceof String key && defined instanceof List<?> list) {
                     names.put(key, list.stream().filter(String.class::isInstance).map(String.class::cast).toList());
                 }
             });
