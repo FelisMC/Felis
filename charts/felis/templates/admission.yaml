@@ -294,7 +294,7 @@ spec:
         has(variables.pod.containers[0].env) && variables.pod.containers[0].env.all(e,
           has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && (
             (e.valueFrom.secretKeyRef.name == 'felis-registry-auth' && e.valueFrom.secretKeyRef.key == 'platform') ||
-            (e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-build-tools-proxy' && e.valueFrom.secretKeyRef.key == 'https')))
+            (e.name == 'HTTPS_PROXY' && e.valueFrom.secretKeyRef.name == 'felis-download-proxy' && e.valueFrom.secretKeyRef.key == 'https')))
       {{- else }}
       expression: "false"
       {{- end }}

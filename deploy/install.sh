@@ -10,8 +10,8 @@ Controller:
 --version vX.Y.Z installs that release (default: the latest one); --dev installs the current build of main.
 --public-ip <IPv4|none> names the public address panel links use when no domain is set (default: read from the cloud provider's metadata when the host only has a private address).
 --no-swap leaves the host's swap as it is (default: create a swap file when the host has none, so idle servers can hibernate).
-To install through a proxy, write `sudo https_proxy=http://<proxy>:<port> bash` in any of these commands. k3s and the copy of the Java
-runtimes use it too and keep it until a later run names another one; `sudo https_proxy= bash` removes it.
+To install through a proxy, write `sudo https_proxy=http://<proxy>:<port> bash` in any of these commands. k3s and the downloads of server
+software, mods and Java runtimes use it too and keep it until a later run names another one; `sudo https_proxy= bash` removes it.
 
 Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
@@ -163,14 +163,14 @@ saved_proxy() {
     | sed -n "s/^\(containerd_\)\{0,1\}https_proxy=[\"']\{0,1\}\([^\"']*\).*/\2/Ip" | tail -n 1
 }
 
-# announce_proxy tells which proxy the installer, k3s and the copy of the Java runtimes download through.
+# announce_proxy tells which proxy the installer, k3s and the Pods that download software use.
 announce_proxy() {
   local proxy="$PROXY" users_zh="k3s " users_en="k3s"
   [ "$PROXY_GIVEN" = "true" ] || proxy="$(saved_proxy)"
   [ "$PROXY_GIVEN" = "true" ] || [ -n "$proxy" ] || return 0
   if [ "$MODE" = "controller" ] && ! is_loopback_proxy "$proxy"; then
-    users_zh="k3s 与 Java 运行环境的复制任务"
-    users_en="k3s and the copy of the Java runtimes"
+    users_zh="k3s 以及服务端软件、模组与 Java 运行环境的下载"
+    users_en="k3s and the downloads of server software, mods and Java runtimes"
   fi
   if [ "$PROXY_GIVEN" = "false" ]; then
     log "本次运行未指定代理，安装器直接下载；${users_zh}继续使用先前设置的代理 $(shown_proxy "$proxy")。"
@@ -183,8 +183,8 @@ announce_proxy() {
     log "downloading through the proxy $(shown_proxy "$proxy"); it stays in use for ${users_en} until a later run names another one."
   fi
   if [ "$MODE" = "controller" ] && is_loopback_proxy "$proxy"; then
-    warn_both "Pods cannot reach a proxy on a loopback address, so the Java runtimes are copied without a proxy. To copy them through one, let the proxy listen on this host's network address and name that address, such as https_proxy=http://192.168.1.10:7890" \
-      "集群内的任务无法访问回环地址上的代理，因此复制 Java 运行环境时不使用代理。需要通过代理复制时，请让代理监听本机的网络地址，并在 https_proxy 中填写该地址，例如 https_proxy=http://192.168.1.10:7890"
+    warn_both "Pods cannot reach a proxy on a loopback address, so server software, mods and Java runtimes are downloaded without a proxy. To download them through one, let the proxy listen on this host's network address and name that address, such as https_proxy=http://192.168.1.10:7890" \
+      "集群内的 Pod 无法访问回环地址上的代理，因此服务端软件、模组与 Java 运行环境不经代理下载。需要经代理下载时，请让代理监听本机的网络地址，并在 https_proxy 中填写该地址，例如 https_proxy=http://192.168.1.10:7890"
   fi
 }
 
@@ -2544,19 +2544,19 @@ distributed_args() {
     | sed 's|/.*||' | host_cidrs | list_set_args networkPolicies.registryNodeCIDRs
 }
 
-# copy_proxy_args prints Helm flags that give the copy of the Java runtimes the proxy of this run, or the one k3s uses while the release has no such setting.
-copy_proxy_args() {
+# download_proxy_args prints Helm flags that give the downloads of Pods the proxy of this run, or the one k3s uses while the release has no such setting.
+download_proxy_args() {
   local proxy="$PROXY" file="${WORK_DIR}/https-proxy" values=""
   if [ "$PROXY_GIVEN" = "false" ]; then
     proxy="$(saved_proxy)"
     [ -n "$proxy" ] || return 0
     ! release_installed || values="$(helm get values felis -n "$NAMESPACE" -o json 2>/dev/null)" || return 0
-    [[ "$values" != *'"httpsProxy":"'[!\"]* ]] || return 0
+    [[ "$values" != *'"downloads":{"httpsProxy":"'[!\"]* ]] || return 0
   fi
   ! is_loopback_proxy "$proxy" || proxy=""
   # A file keeps the password out of the process list and needs no escaping.
   printf '%s' "$proxy" > "$file"
-  printf '%s\n' --set-file "cronjobs.buildTools.httpsProxy=${file}"
+  printf '%s\n' --set-file "downloads.httpsProxy=${file}"
 }
 
 # Helm applies a chart's crds/ only on the first install, so every run applies them before upgrading.
@@ -2641,9 +2641,9 @@ deploy_chart() {
     die "the chart ${version} at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
   fi
   announce_mode "$values" "$app_version"
-  if [ -s "${WORK_DIR}/https-proxy" ] && ! grep -q '^    httpsProxy:' <<< "$values"; then
-    warn_both "Felis ${app_version} copies the Java runtimes without a proxy; a later release or --dev is needed to copy them through one" \
-      "Felis ${app_version} 复制 Java 运行环境时不使用代理；需要通过代理复制时，请安装更新的版本或使用 --dev"
+  if [ -s "${WORK_DIR}/https-proxy" ] && ! grep -q '^downloads:' <<< "$values"; then
+    warn_both "Felis ${app_version} downloads server software, mods and Java runtimes without a proxy; a later release or --dev is needed to download them through one" \
+      "Felis ${app_version} 下载服务端软件、模组与 Java 运行环境时不使用代理；需要经代理下载时，请安装更新的版本或使用 --dev"
   fi
   if ! run_helm "$chart" "$@"; then
     die_on_pull_failures "Helm deployment of ${chart##*/} failed" "Helm 部署 ${chart##*/} 失败"
@@ -2662,10 +2662,10 @@ HELM_EULA_ARGS=()
 if [ "$ACCEPT_EULA" = "true" ]; then
   HELM_EULA_ARGS=(--set "velocity.lobbyEula=true")
 fi
-mapfile -t COPY_PROXY_ARGS < <(copy_proxy_args)
+mapfile -t DOWNLOAD_PROXY_ARGS < <(download_proxy_args)
 # The empty image.tag clears a tag kept from an earlier install.
 HELM_ARGS=(--set-string image.tag= "${EGRESS_DENY_ARGS[@]}" "${PUBLIC_ADDRESS_ARGS[@]+"${PUBLIC_ADDRESS_ARGS[@]}"}" "${DISTRIBUTED_ARGS[@]+"${DISTRIBUTED_ARGS[@]}"}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}")
-HELM_ARGS+=("${COPY_PROXY_ARGS[@]+"${COPY_PROXY_ARGS[@]}"}")
+HELM_ARGS+=("${DOWNLOAD_PROXY_ARGS[@]+"${DOWNLOAD_PROXY_ARGS[@]}"}")
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.

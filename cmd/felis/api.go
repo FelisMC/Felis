@@ -556,7 +556,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		LegacyFactorKeys:        deriveLegacyFactorKeys(d.internalAuth),
 		Builder:                 d.builder,
 		Images:                  imagePinner(cfg.Registry.URL),
-		Software:                &software.Resolver{CacheTTL: 10 * time.Minute},
+		Software:                &software.Resolver{HTTP: software.CatalogClient(downloadProxy()), CacheTTL: 10 * time.Minute},
 		RuntimeRegistry:         cfg.Registry.URL,
 		Restorer:                d.restorer,
 		Backuper:                d.backuper,

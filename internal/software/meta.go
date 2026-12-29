@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -68,13 +69,17 @@ func resolveBaseURL(field, def string) string {
 	return def
 }
 
-// catalogClient follows redirects over HTTPS only, so certificate checks keep a catalog from sending requests into the cluster.
-var catalogClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-	if req.URL.Scheme != "https" || len(via) >= 10 {
-		return fmt.Errorf("refusing to follow a redirect to %s", req.URL.Redacted())
-	}
-	return nil
-}}
+var catalogClient = CatalogClient(nil)
+
+// CatalogClient follows redirects over HTTPS only, so certificate checks keep a catalog from sending requests into the cluster.
+func CatalogClient(proxy *url.URL) *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: ProxyTransport(proxy), CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || len(via) >= 10 {
+			return fmt.Errorf("refusing to follow a redirect to %s", req.URL.Redacted())
+		}
+		return nil
+	}}
+}
 
 func (r *Resolver) client() *http.Client {
 	if r.HTTP != nil {

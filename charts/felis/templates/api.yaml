@@ -39,7 +39,7 @@ spec:
   template:
     metadata:
       annotations:
-        felis.lolicon.best/config-hash: {{ printf "%s|%v|%v|%v|%v" .Values.domain .Values.access .Values.namespaces .Values.velocity .Values.uploads.enabled | sha256sum | trunc 16 | quote }}
+        felis.lolicon.best/config-hash: {{ printf "%s|%v|%v|%v|%v|%s" .Values.domain .Values.access .Values.namespaces .Values.velocity .Values.uploads.enabled .Values.downloads.httpsProxy | sha256sum | trunc 16 | quote }}
       labels:
         app.kubernetes.io/name: felis
         app.kubernetes.io/component: api
@@ -108,6 +108,7 @@ spec:
               value: {{ include "felis.image" . | quote }}
             - name: FELIS_API_BASE_URL
               value: {{ printf "http://felis-api-internal.%s.svc.cluster.local:8081" .Release.Namespace | quote }}
+            {{- with include "felis.downloadProxyEnv" (list . "FELIS_DOWNLOAD_PROXY") }}{{ . | nindent 12 }}{{- end }}
             {{- if .Values.velocity.enabled }}
             - name: FELIS_LOGIN_IMAGE
               value: {{ include "felis.gameImage" (list . "login" .Values.velocity.loginImage) | quote }}

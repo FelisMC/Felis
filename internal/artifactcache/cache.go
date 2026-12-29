@@ -73,7 +73,9 @@ type Cache struct {
 	// MaxFileBytes defaults to 1 GiB.
 	MaxFileBytes int64
 	// Upstream redirects are restricted to AllowedHosts; nil uses DefaultTimeout.
-	Upstream  *http.Client
+	Upstream *http.Client
+	// Proxy carries the tunnels to tunnelHosts; nil opens none.
+	Proxy     *url.URL
 	UserAgent string
 	// IdleTimeout defaults to DefaultIdleTimeout.
 	IdleTimeout time.Duration
@@ -238,24 +240,32 @@ func (c *Cache) discard(path string, size int64) bool {
 	return true
 }
 
-// ServeHTTP handles /healthz and digest-verified GET /v1/fetch downloads.
+// ServeHTTP handles /healthz, digest-verified GET /v1/fetch downloads, and the tunnels through the proxy.
 func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if err := c.Init(); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "unavailable", err.Error())
+		return
+	}
+	if r.Method == http.MethodConnect {
+		c.serveTunnel(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/healthz":
 		w.WriteHeader(http.StatusOK)
-		return
+	case "/v1/tunnel":
+		c.serveTunnelState(w, r)
 	case "/v1/fetch":
+		c.serveFetch(w, r)
 	default:
 		http.NotFound(w, r)
-		return
 	}
+}
+
+func (c *Cache) serveFetch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
-		return
-	}
-	if err := c.Init(); err != nil {
-		writeErr(w, http.StatusServiceUnavailable, "unavailable", err.Error())
 		return
 	}
 	q := r.URL.Query()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -33,10 +34,12 @@ type Record struct {
 }
 
 type Installer struct {
-	DataDir          string
-	LevelName        string
-	Resolver         *Resolver
-	Fetch            Fetcher
+	DataDir   string
+	LevelName string
+	Resolver  *Resolver
+	Fetch     Fetcher
+	// Proxy carries what the Forge and NeoForge installers download themselves; nil downloads directly.
+	Proxy            *url.URL
 	Java             string
 	Log              io.Writer
 	InstallerTimeout time.Duration
@@ -303,7 +306,11 @@ func (in *Installer) runForgeInstaller(ctx context.Context, plan *Plan, installe
 		java = "java"
 	}
 	in.logf("felis install-server: running the %s installer %s", inst.Type, inst.Version)
-	cmd := exec.CommandContext(runCtx, java, "-jar", in.abs(inst.Jar.Path), "--installServer", in.DataDir)
+	args := []string{"-jar", in.abs(inst.Jar.Path), "--installServer", in.DataDir}
+	if in.Proxy != nil {
+		args = append([]string{"-Dhttps.proxyHost=" + in.Proxy.Hostname(), "-Dhttps.proxyPort=" + in.Proxy.Port()}, args...)
+	}
+	cmd := exec.CommandContext(runCtx, java, args...)
 	cmd.Dir = in.DataDir
 	if in.Log != nil {
 		cmd.Stdout, cmd.Stderr = in.Log, in.Log

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -25,6 +26,7 @@ import (
 	"felis.lolicon.best/internal/artifactcache"
 	"felis.lolicon.best/internal/rcon"
 	"felis.lolicon.best/internal/software"
+	"golang.org/x/net/http/httpproxy"
 )
 
 // These must match the environment internal/operator gives a runtime-image server.
@@ -87,11 +89,15 @@ func cmdInstallServer(args []string, stdout, stderr io.Writer) int {
 	java, _ := javaBinary()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	fetch := &artifactcache.Client{CacheURL: *cache, Log: stdout}
+	proxy := fetch.Tunnel(ctx)
+	fetch.Direct = &http.Client{Timeout: artifactcache.DefaultTimeout, Transport: software.ProxyTransport(proxy)}
 	in := &software.Installer{
 		DataDir:   *dataDir,
 		LevelName: levelName(*dataDir),
-		Resolver:  &software.Resolver{},
-		Fetch:     &artifactcache.Client{CacheURL: *cache, Log: stdout},
+		Resolver:  &software.Resolver{HTTP: software.CatalogClient(proxy)},
+		Fetch:     fetch,
+		Proxy:     proxy,
 		Java:      java,
 		Log:       stdout,
 	}
@@ -379,6 +385,16 @@ func copyFileMode(src, dest string, mode os.FileMode) error {
 	return nil
 }
 
+// downloadProxyEnv holds the proxy given at installation, which felis-api and the artifact cache download through.
+const downloadProxyEnv = "FELIS_DOWNLOAD_PROXY"
+
+// downloadProxy reads the proxy as https_proxy is read, where the scheme may be left out.
+func downloadProxy() *url.URL {
+	config := httpproxy.Config{HTTPSProxy: os.Getenv(downloadProxyEnv)}
+	proxy, _ := config.ProxyFunc()(&url.URL{Scheme: "https", Host: "api.modrinth.com"})
+	return proxy
+}
+
 func cmdArtifactCache(args []string, _, stderr io.Writer) int {
 	fs := flag.NewFlagSet("artifact-cache", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -389,7 +405,14 @@ func cmdArtifactCache(args []string, _, stderr io.Writer) int {
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	c := &artifactcache.Cache{Dir: *dir, MaxBytes: *maxBytes, Log: log}
+	proxy := downloadProxy()
+	c := &artifactcache.Cache{
+		Dir:      *dir,
+		MaxBytes: *maxBytes,
+		Upstream: &http.Client{Timeout: artifactcache.DefaultTimeout, Transport: software.ProxyTransport(proxy)},
+		Proxy:    proxy,
+		Log:      log,
+	}
 	if err := c.Init(); err != nil {
 		fmt.Fprintf(stderr, "felis artifact-cache: %v\n", err)
 		return 1

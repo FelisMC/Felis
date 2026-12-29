@@ -1,0 +1,12 @@
+{{- with .Values.downloads.httpsProxy }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: felis-download-proxy
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "felis.labels" $ | nindent 4 }}
+type: Opaque
+data:
+  https: {{ . | b64enc | quote }}
+{{- end }}

@@ -66,6 +66,10 @@ artifacts:
   # Space in GiB the cache may use, changeable at any time; empty uses storageGi.
   cacheGi: ""
 
+downloads:
+  # Proxy for server software, mods and the Java runtimes, such as http://192.168.1.10:7890; stored in a Secret and reached from Pods.
+  httpsProxy: ""
+
 # The player entry; empty images default to <image.repository>-velocity|-login|-lobby at the Felis image's tag.
 velocity:
   enabled: true
@@ -90,8 +94,6 @@ cronjobs:
   buildTools:
     enabled: true
     schedule: "45 3 * * *"
-    # Proxy for the copy from Docker Hub, such as http://192.168.1.10:7890; stored in a Secret and reached from a Pod.
-    httpsProxy: ""
   reaper:
     enabled: true
     schedule: "*/15 * * * *"

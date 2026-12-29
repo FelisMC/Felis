@@ -285,6 +285,10 @@ spec:
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["/usr/local/bin/felis"]
               args: ["update", "--record", "--config", "/etc/felis/felis.toml"]
+              {{- with include "felis.downloadProxyEnv" (list . "HTTPS_PROXY") }}
+              env:
+                {{- . | nindent 16 }}
+              {{- end }}
               securityContext:
                 {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:
@@ -302,19 +306,6 @@ spec:
 ---
 {{- end }}
 {{- if .Values.cronjobs.buildTools.enabled }}
-{{- with .Values.cronjobs.buildTools.httpsProxy }}
-apiVersion: v1
-kind: Secret
-metadata:
-  name: felis-build-tools-proxy
-  namespace: {{ $.Release.Namespace }}
-  labels:
-    {{- include "felis.labels" $ | nindent 4 }}
-type: Opaque
-data:
-  https: {{ . | b64enc | quote }}
----
-{{- end }}
 # Servers run on the Java runtimes this copies into the platform registry.
 apiVersion: batch/v1
 kind: CronJob
@@ -361,13 +352,7 @@ spec:
                     secretKeyRef:
                       name: felis-registry-auth
                       key: platform
-                {{- if .Values.cronjobs.buildTools.httpsProxy }}
-                - name: HTTPS_PROXY
-                  valueFrom:
-                    secretKeyRef:
-                      name: felis-build-tools-proxy
-                      key: https
-                {{- end }}
+                {{- with include "felis.downloadProxyEnv" (list . "HTTPS_PROXY") }}{{ . | nindent 16 }}{{- end }}
               securityContext:
                 {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:

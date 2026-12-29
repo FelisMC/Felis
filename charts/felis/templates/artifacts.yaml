@@ -37,6 +37,10 @@ spec:
       app.kubernetes.io/component: artifacts
   template:
     metadata:
+      {{- with .Values.downloads.httpsProxy }}
+      annotations:
+        felis.lolicon.best/config-hash: {{ . | sha256sum | trunc 16 | quote }}
+      {{- end }}
       labels:
         app.kubernetes.io/name: felis
         app.kubernetes.io/component: artifacts
@@ -67,6 +71,10 @@ spec:
             {{- fail "artifacts.cacheGi and artifacts.storageGi must each be a whole number of GiB without a unit, such as 20" }}
             {{- end }}
             - {{ $limit | quote }}
+          {{- with include "felis.downloadProxyEnv" (list . "FELIS_DOWNLOAD_PROXY") }}
+          env:
+            {{- . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8090
@@ -149,5 +157,6 @@ spec:
     {{- include "felis.dnsEgress" . | nindent 4 }}
     - to:
         {{- include "felis.publicInternetPeers" .Values.networkPolicies.serverEgressDenyCIDRs | nindent 8 }}
+    {{- with include "felis.downloadProxyEgress" . }}{{ . | nindent 4 }}{{- end }}
 {{- end }}
 {{- end }}

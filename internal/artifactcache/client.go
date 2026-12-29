@@ -38,6 +38,29 @@ func (c *Client) logf(format string, a ...any) {
 	}
 }
 
+// Tunnel returns the cache as a proxy to the official hosts, or nil while it has no working proxy of its own.
+func (c *Client) Tunnel(ctx context.Context) *url.URL {
+	cache, err := url.Parse(c.CacheURL)
+	if err != nil || c.CacheURL == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*proxyProbeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cache.JoinPath("/v1/tunnel").String(), nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return nil
+	}
+	return cache
+}
+
 func (c *Client) Fetch(ctx context.Context, f software.File, dest string) error {
 	if !f.Digest.Valid() {
 		return fmt.Errorf("artifactcache: %s has no valid digest", f.Path)

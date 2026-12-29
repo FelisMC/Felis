@@ -306,6 +306,38 @@ operator: 8080
       port: 53
 {{- end -}}
 
+{{/* felis.downloadProxyEnv is the variable named by the second element of the list passed in, holding the download proxy when one is set. */}}
+{{- define "felis.downloadProxyEnv" -}}
+{{- if (index . 0).Values.downloads.httpsProxy -}}
+- name: {{ index . 1 }}
+  valueFrom:
+    secretKeyRef:
+      name: felis-download-proxy
+      key: https
+{{- end -}}
+{{- end -}}
+
+{{/* felis.downloadProxyEgress lets a pod reach the download proxy, which may have a private address; a proxy given by name can be anywhere on its port. */}}
+{{- define "felis.downloadProxyEgress" -}}
+{{- with .Values.downloads.httpsProxy -}}
+{{- $proxy := urlParse (contains "://" . | ternary . (printf "http://%s" .)) -}}
+{{- $host := $proxy.hostname -}}
+{{- $port := regexFind ":[0-9]+$" $proxy.host | trimPrefix ":" | default (dict "http" "80" "https" "443" | dig $proxy.scheme "1080") -}}
+- ports:
+    - protocol: TCP
+      port: {{ $port }}
+  {{- if regexMatch "^[0-9.]+$" $host }}
+  to:
+    - ipBlock:
+        cidr: {{ $host }}/32
+  {{- else if contains ":" $host }}
+  to:
+    - ipBlock:
+        cidr: {{ printf "%s/128" $host | quote }}
+  {{- end }}
+{{- end -}}
+{{- end -}}
+
 {{/* felis.publicInternetPeers are the public IPv4 and IPv6 internet less the addresses in the list passed in. */}}
 {{- define "felis.publicInternetPeers" -}}
 - ipBlock:

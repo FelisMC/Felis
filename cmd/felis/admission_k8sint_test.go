@@ -508,7 +508,7 @@ func TestAdmissionLetsTheAPIRunTheBuildToolsCopyOnlyAsItsCronJobDoes(t *testing.
 		}})
 	}
 	proxied := copyJob()
-	addSecretEnv(proxied, "HTTPS_PROXY", "felis-build-tools-proxy", "https")
+	addSecretEnv(proxied, "HTTPS_PROXY", "felis-download-proxy", "https")
 	if err := api.Create(ctx, proxied, client.DryRunAll); err != nil {
 		t.Errorf("the build-tools copy through the installation's proxy: %v", err)
 	}
