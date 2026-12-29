@@ -100,7 +100,7 @@ def install(loader, version, player, mod_dir):
     settings = {
         "hmc.java.versions": ",".join(java(v) for v in (8, 17, 21, 25)), "hmc.files.game": GAME, "hmc.files.game-for-each-version": "false",
         "hmc.files.mc": f"{ROOT}/minecraft", "hmc.jline.enabled": "false", "hmc.assets.dummy": "true", "hmc.updater.enabled": "false",
-        "hmc.auth.yggdrasil.url": ACCOUNTS}
+        "hmc.auth.yggdrasil.url": ACCOUNTS, "hmc.xvfb.check": "true"}
     with open(f"{ROOT}/hmc/config.properties", "w") as f:
         f.writelines(f"{k}={v}\n" for k, v in settings.items())
     with open(f"{GAME}/options.txt", "w") as f:

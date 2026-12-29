@@ -668,9 +668,30 @@ with_mods() {
   must "$1 starts with its mods" client up "$1" 900 || { console_of "$1"; tail -n 60 "$OUT/console-$1.txt"; return 1; }
 }
 
+proxy_log() { root "$h" "k3s kubectl -n felis logs deploy/felis-velocity --since=$((SECONDS - began))s" > "$OUT/velocity-alpha.txt" 2>&1; }
+
+# sent_to_reconnect SECONDS waits until the proxy has the player connect again.
+sent_to_reconnect() {
+  local end=$((SECONDS + $1))
+  until proxy_log && grep -a "has to reconnect to enter alpha" "$OUT/velocity-alpha.txt"; do
+    ((SECONDS < end)) || { tail -n 30 "$OUT/velocity-alpha.txt"; return 1; }
+    sleep 3
+  done
+}
+
+# comes_in TITLE SECONDS checks that the player gets from the waiting space into alpha; Forge of 1.13 to 1.20.1 has to connect once more for that.
+comes_in() {
+  if [ "$loader" = forge ] && printf '1.13\n%s\n1.20.1\n' "$version" | sort -CV; then
+    check "$1: the proxy asks $player to reconnect" sent_to_reconnect "$2"
+    [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "$1: the client says so" gamer turned_away "Reconnect to enter it directly"
+    gamer join "$loader" "$version" alpha.play.test
+  fi
+  check "$1: $player gets in" gamer inside "$player" alpha "$2"
+}
+
 # group_modded LOADER VERSION MOD... walks a real client with mods through every way into a server that needs the same mods.
 group_modded() {
-  local loader="$1" version="$2" player=LabAnna
+  local loader="$1" version="$2" player=LabAnna began=$SECONDS
   wait "$fetching" || { check "the client and the mods are here" cat "$OUT/client-install.txt"; return; }
   with_mods alpha "$loader" "$version" || return
   must "$player's account is ready" gamer install "$loader" "$version" "$player" "$LAB/mods" || return
@@ -681,27 +702,38 @@ group_modded() {
   say "a running server"
   gamer join "$loader" "$version" alpha.play.test
   if ! must "$player enters alpha and stays" gamer inside "$player" alpha 300; then
-    root "$h" 'k3s kubectl -n felis logs deploy/felis-velocity --since=10m' > "$OUT/velocity-alpha.txt" 2>&1
+    proxy_log
     grep -a "$player" "$OUT/velocity-alpha.txt" | tail -n 15
     console_of alpha
     tail -n 12 "$OUT/console-alpha.txt" | cut -c1-300
   fi
   check "alpha knows $player by the promised identity" gamer identity "$player" alpha
 
+  say "a restart while the player is on"
+  began=$SECONDS
+  check "alpha restarts" restarted alpha
+  if ! must "$player is back on alpha without connecting again" gamer inside "$player" alpha 240; then
+    proxy_log
+    grep -a "$player\|Felis" "$OUT/velocity-alpha.txt" | tail -n 15
+  fi
+
   say "a stopped server"
   gamer leave
   check "alpha stops" client down alpha
   [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "the client reaches its main menu again" gamer begin "$loader" "$version"
+  began=$SECONDS
   gamer join "$loader" "$version" alpha.play.test
-  check "$player waits for alpha and gets in" gamer inside "$player" alpha 600
+  comes_in "after the start" 600
 
   say "the account link"
   gamer leave
   check "players must link their account" gamer entry true
   [ ! -e "$LAB/client/game/mods/hmc-specifics.jar" ] || check "the client reaches its main menu once more" gamer begin "$loader" "$version"
+  began=$SECONDS
   gamer join "$loader" "$version" alpha.play.test
   check "$player is given a code, and the panel takes it" gamer link "$player"
-  check "$player gets in after that" gamer inside "$player" alpha 240 || gamer join "$loader" "$version" alpha.play.test
+  comes_in "after the link" 240
+  proxy_log
   gamer leave
 }
 
