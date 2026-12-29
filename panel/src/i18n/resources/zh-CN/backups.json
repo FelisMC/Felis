@@ -122,7 +122,7 @@
   "deleted": "备份已删除。",
   "delete_gone": "备份已不存在，列表已刷新。",
   "archives_title": "归档",
-  "archives_subtitle": "已删除或已转出的服务器在此保留世界归档，到期前可恢复到其他服务器或彻底删除。",
+  "archives_subtitle": "已删除或已转出的服务器在此保留世界归档，到期前可恢复到其他服务器、下载或彻底删除。",
   "archives_empty_title": "暂无归档",
   "archives_empty_hint": "删除服务器时生成的世界归档将显示在此处。",
   "col_server": "原服务器",

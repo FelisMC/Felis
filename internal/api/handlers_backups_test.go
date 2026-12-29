@@ -730,11 +730,12 @@ func TestManagerIsRefusedBackupsFromBeforeThePresentOwnership(t *testing.T) {
 }
 
 func TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer(t *testing.T) {
-	const drop, export = "/api/v1/backups/bk1", "/api/v1/servers/survival/backups/bk1/export"
+	const drop, download, export = "/api/v1/backups/bk1", "/api/v1/backups/bk1/export", "/api/v1/servers/survival/backups/bk1/export"
 	const restoreElsewhere, restoreSameName = "/api/v1/servers/other/restore-backup", "/api/v1/servers/survival/restore-backup"
 	admin := &Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true}
 	owner := &Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true}
 	former := &Principal{UserID: "u-srv-owner", Role: "user"}
+	stranger := &Principal{UserID: "u-stranger", Role: "user"}
 	for _, c := range []struct {
 		name, method, path string
 		as                 *Principal
@@ -744,7 +745,13 @@ func TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer(t
 		{"an admin deletes it", "DELETE", drop, admin, false, http.StatusNotFound},
 		{"an admin restores it into another server", "POST", restoreElsewhere, admin, false, http.StatusForbidden},
 		{"an admin deletes it once the name is reused", "DELETE", drop, admin, true, http.StatusNotFound},
-		{"an admin downloads it once the name is reused", "POST", export, admin, true, http.StatusNotFound},
+		{"an admin downloads it", "POST", download, admin, false, http.StatusNotFound},
+		{"an admin downloads it once the name is reused", "POST", download, admin, true, http.StatusNotFound},
+		{"an admin downloads it from the server that reuses the name", "POST", export, admin, true, http.StatusNotFound},
+		{"another player downloads it", "POST", download, stranger, false, http.StatusNotFound},
+		{"the platform Owner downloads it", "POST", download, owner, false, http.StatusAccepted},
+		{"the former owner downloads it", "POST", download, former, false, http.StatusAccepted},
+		{"the former owner downloads it once the name is reused", "POST", download, former, true, http.StatusAccepted},
 		{"an admin restores it into the server that reuses the name", "POST", restoreSameName, admin, true, http.StatusForbidden},
 		{"the platform Owner restores it", "POST", restoreElsewhere, owner, false, http.StatusAccepted},
 		{"the platform Owner deletes it", "DELETE", drop, owner, false, http.StatusOK},
@@ -765,11 +772,27 @@ func TestOnlyTheOwnerAndTheFormerOwnerReachTheArchiveOfADeletedProtectedServer(t
 			if c.path == restoreElsewhere || c.path == restoreSameName {
 				body = `{"backup_id":"bk1"}`
 			}
-			if w := do(a.ExternalHandler(), c.method, c.path, body, jsonHeader); w.Code != c.want {
+			w := do(a.ExternalHandler(), c.method, c.path, body, jsonHeader)
+			if w.Code != c.want {
 				t.Fatalf("%s %s = %d %s, want %d", c.method, c.path, w.Code, w.Body.String(), c.want)
 			}
 			if c.want >= http.StatusBadRequest && repo.backups[0].view.Status != "present" {
 				t.Errorf("the archive is %s after a refused call, want present", repo.backups[0].view.Status)
+			}
+			if c.path != download || c.want != http.StatusAccepted {
+				return
+			}
+			var export exportTicketView
+			if err := json.Unmarshal(w.Body.Bytes(), &export); err != nil {
+				t.Fatal(err)
+			}
+			status := "/api/v1/exports/" + export.Ticket
+			if w := do(a.ExternalHandler(), "GET", status, "", nil); w.Code != http.StatusOK {
+				t.Errorf("the download's status = %d %s, want 200", w.Code, w.Body.String())
+			}
+			ext.set(stranger, nil)
+			if w := do(a.ExternalHandler(), "GET", status, "", nil); w.Code != http.StatusNotFound {
+				t.Errorf("the download's status for another player = %d %s, want 404", w.Code, w.Body.String())
 			}
 		})
 	}

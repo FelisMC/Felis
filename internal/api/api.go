@@ -448,6 +448,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "PATCH", Pattern: "/api/v1/me/servers/{name}", h: a.handleOwnerPatchServer},
 		{Method: "GET", Pattern: "/api/v1/backups", h: a.handleListBackups},
 		{Method: "DELETE", Pattern: "/api/v1/backups/{id}", h: a.handleDeleteBackup},
+		{Method: "POST", Pattern: "/api/v1/backups/{id}/export", h: a.handleExportArchive},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/jobs", h: a.handleServerJobs},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/restore-backup", h: a.handleRestoreBackup},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/backup", h: a.handleBackupNow},

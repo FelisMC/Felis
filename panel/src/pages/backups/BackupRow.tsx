@@ -154,7 +154,7 @@ export function BackupRow({
 export type ExportTarget = { kind: "world" } | { kind: "backup"; id: string };
 
 /** The page prepares one download at a time (felis-api allows one per person). */
-function DownloadBackupButton({
+export function DownloadBackupButton({
   id,
   exporting,
   onExport,

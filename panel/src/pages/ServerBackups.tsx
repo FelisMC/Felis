@@ -10,17 +10,18 @@ import { NotYours } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { serverNow, wait } from "@/lib/clock";
-import { awaitExport, retryTransient, saveDownload } from "@/lib/download";
+import { retryTransient } from "@/lib/download";
 import { useAsync, usePolling, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
-import { jobFailureText } from "@/lib/jobFailure";
 import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView, ServerJob } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
+import { deliverExport, ExportFailed, exportErrorText } from "./backups/backupDownload";
 import { BackupJobHistoryCard } from "./backups/BackupJobHistoryCard";
 import type { ExportTarget } from "./backups/BackupRow";
 import { BackupsTableCard } from "./backups/BackupsTableCard";
 import { BACKUP_PAGE_SIZE, backupEnded, jobReason, liveBackupTitle, worldExportTitle } from "./backups/backups.utils";
+import { ExportProgress } from "./backups/ExportProgress";
 
 const JOBS_POLL_MS = 5000;
 /** Finds backups that a schedule or another person starts while the page is open. */
@@ -28,18 +29,11 @@ const IDLE_JOBS_POLL_MS = 30_000;
 const PACK_POLL_MS = 3000;
 const PACK_UNSEEN_LIMIT = 10;
 
-class PackFailed extends Error {
-  constructor(readonly reason?: string) {
-    super(reason ?? "backup failed");
-  }
-}
-
-function exportError(t: TFunction,target: ExportTarget, e: unknown): string {
-  if (e instanceof PackFailed) return e.reason ? t("export_failed_because", { reason: e.reason }) : t("export_failed");
+function exportError(t: TFunction, target: ExportTarget, e: unknown): string {
   const code = errorCode(e);
   if (target.kind === "world" && code === "backup_cooldown") return t("export_world_cooldown");
   if (target.kind === "world" && code === "not_stopped") return t("backup_requires_settled");
-  return humanizeError(e);
+  return exportErrorText(t, e);
 }
 
 export function ServerBackups() {
@@ -138,11 +132,11 @@ export function ServerBackups() {
       await wait(PACK_POLL_MS);
       const jobs = await retryTransient(() => api.serverJobs(name));
       const job = jobs.find((j) => j.kind === "backup" && !known.has(j.name));
-      if (job?.state === "failed") throw new PackFailed(jobReason(t, job));
+      if (job?.state === "failed") throw new ExportFailed(jobReason(t, job));
       if (job?.state === "running") continue;
       const latest = (await retryTransient(() => api.listBackups({ server: name, limit: 1 }))).backups[0];
       if (latest && latest.id !== previous) return latest;
-      if (!job && ++unseen >= PACK_UNSEEN_LIMIT) throw new PackFailed();
+      if (!job && ++unseen >= PACK_UNSEEN_LIMIT) throw new ExportFailed();
     }
     return null;
   }
@@ -163,10 +157,7 @@ export function ServerBackups() {
       }
       const tk = await api.startBackupExport(name, backupID);
       jobsQ.reload();
-      const s = await awaitExport(tk.ticket, () => alive.current);
-      if (s === null) return;
-      if (s.state === "failed") throw new PackFailed(jobFailureText(s.message ?? "", t) ?? s.message);
-      saveDownload(await api.exportDownloadURL(tk.ticket), tk.filename);
+      if (!(await deliverExport(t, tk, () => alive.current))) return;
       setBackupMsg({
         kind: "success",
         text: t(target.kind === "world" ? "export_started_world" : "export_started_backup", { filename: tk.filename }),
@@ -234,15 +225,7 @@ export function ServerBackups() {
     if (!canOperate) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
     return (
       <div className="space-y-4">
-        {exporting && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-md border border-sky-500/20 bg-sky-500/10 p-3 text-sm text-sky-600 dark:text-sky-400"
-          >
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-            <p>{t(packing ? "export_progress_world" : "export_progress_backup")}</p>
-          </div>
-        )}
+        {exporting && <ExportProgress packing={packing} />}
         {backupMsg && <MessageLine kind={backupMsg.kind} message={backupMsg.text} />}
         {canManage && restoreLocked && (
           <p role="status" className="flex items-start gap-2 text-xs text-muted-foreground">

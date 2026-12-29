@@ -74,16 +74,8 @@ func backupAccessible(p *Principal, rec *ServerRecord, collabRole string, backup
 
 // handleDeleteBackup expires the row immediately; running restores block deletion, and retention later removes the archive.
 func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	backup, err := a.Repo.BackupByID(r.Context(), r.PathValue("id"))
-	if errors.Is(err, ErrNotFound) {
-		err = errNoBackup
-	}
+	backup, err := a.callerBackup(r)
 	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.authorizeBackupDelete(r.Context(), p, backup); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -109,8 +101,20 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": backup.ID, "status": "expired"})
 }
 
-// authorizeBackupDelete lets the former owner keep their archive even after someone else takes the server name.
-func (a *API) authorizeBackupDelete(ctx context.Context, p *Principal, backup *BackupRecord) error {
+// callerBackup resolves the backup in the path for a caller who may manage it, whether or not its server still exists.
+func (a *API) callerBackup(r *http.Request) (*BackupRecord, error) {
+	backup, err := a.Repo.BackupByID(r.Context(), r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		err = errNoBackup
+	}
+	if err != nil {
+		return nil, err
+	}
+	return backup, a.authorizeBackup(r.Context(), principalFromContext(r.Context()), backup)
+}
+
+// authorizeBackup lets the former owner keep their archive even after someone else takes the server name.
+func (a *API) authorizeBackup(ctx context.Context, p *Principal, backup *BackupRecord) error {
 	formerOwner := p.UserID != "" && backup.FormerOwner == p.UserID
 	rec, err := a.Repo.ServerByName(ctx, backup.ServerName)
 	if errors.Is(err, ErrNotFound) {

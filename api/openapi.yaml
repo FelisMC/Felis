@@ -9000,6 +9000,52 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/v1/backups/{id}/export:
+    post:
+      tags: [backups]
+      operationId: exportArchive
+      summary: Start downloading one backup by its id alone, also when its server is gone (admin, or the user who owned the world).
+      description: >-
+        Works like the export of a server's backup (POST
+        /servers/{name}/backups/{id}/export), with the same contents and limits,
+        for the archives that GET /backups lists with detached=true. Whoever may
+        delete the backup may download it; everyone else gets 404.
+      x-felis-face: [external]
+      x-felis-tier: app
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '202':
+          description: Export started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportTicket' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No present backup with this id in the caller's scope (no_backup).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: The backup failed a read-back (backup_corrupt).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: An export limit is reached (export_busy); Retry-After gives the seconds to wait.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/servers/{name}/restore-backup:
     post:
       tags: [backups]

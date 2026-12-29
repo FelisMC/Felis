@@ -3367,6 +3367,20 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         sendJSON(ctx.res, 200, { ok: true, signed_out: signedOut });
         return true;
       }
+      if (ctx.method === "POST" && ctx.parts[2] === "backups" && ctx.parts[4] === "export") {
+        const b = ctx.state.backups.find((x) => x.id === ctx.parts[3] && x.status === "present");
+        if (!b || !(isAdmin(ctx.account.role) || b.former_owner === ctx.account.id)) {
+          sendError(ctx.res, 404, "no_backup", "no matching backup exists");
+          return true;
+        }
+        const ticket = `export-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const filename = `${b.server_name}-backup-${b.id}.tar.gz`;
+        ctx.state.fileExports[ticket] = {
+          owner: ctx.account.id, server: b.server_name, filename, data: Buffer.from("mock archive"), contentType: "application/gzip", expires: Date.now() + 90_000,
+        };
+        sendJSON(ctx.res, 202, { ticket, state: "pending", filename });
+        return true;
+      }
       if (ctx.method === "DELETE" && ctx.parts[2] === "backups" && ctx.parts[3] && ctx.parts.length === 4) {
         // Outside the caller's scope is 404 no_backup; a restore reading it is 409 restore_in_progress.
         const b = ctx.state.backups.find((x) => x.id === ctx.parts[3] && x.status === "present");

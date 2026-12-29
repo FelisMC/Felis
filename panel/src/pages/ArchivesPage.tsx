@@ -17,9 +17,11 @@ import { canManageRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DeleteBackupButton } from "./backups/BackupRow";
+import { DeleteBackupButton, DownloadBackupButton, type ExportTarget } from "./backups/BackupRow";
 import { BACKUP_PAGE_SIZE } from "./backups/backups.utils";
+import { ExportProgress } from "./backups/ExportProgress";
 import { RestoreControls, type RestoreTarget } from "./backups/RestoreControls";
+import { useArchiveDownload } from "./backups/useArchiveDownload";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
 
@@ -40,6 +42,7 @@ export function ArchivesPage() {
   const { isAdmin, loading: tierLoading } = useTier();
   const [page, setPage] = useState(1);
   const [msg, setMsg] = useState<ActionMessage | null>(null);
+  const { exporting, download } = useArchiveDownload(setMsg);
   const listQ = useAsync(
     () => api.listBackups({ detached: true, limit: BACKUP_PAGE_SIZE, offset: (page - 1) * BACKUP_PAGE_SIZE }),
     [page],
@@ -91,6 +94,8 @@ export function ArchivesPage() {
                     targets={targetsQ.data ?? undefined}
                     targetsError={targetsQ.error}
                     onRetryTargets={targetsQ.reload}
+                    exporting={exporting}
+                    onDownload={download}
                     onDeleted={handleDeleted}
                   />
                 ))}
@@ -112,6 +117,7 @@ export function ArchivesPage() {
       {!!targetsQ.error && (
         <RetryNote message={t("restore_targets_failed", { reason: humanizeError(targetsQ.error) })} onRetry={targetsQ.reload} />
       )}
+      {exporting && <ExportProgress />}
       {msg && <MessageLine kind={msg.kind} message={msg.text} />}
       {renderContent()}
     </div>
@@ -126,6 +132,8 @@ function ArchiveRow({
   targets,
   targetsError,
   onRetryTargets,
+  exporting,
+  onDownload,
   onDeleted,
 }: {
   b: BackupView;
@@ -135,12 +143,14 @@ function ArchiveRow({
   targets: RestoreTarget[] | undefined;
   targetsError: unknown;
   onRetryTargets: () => void;
+  exporting: ExportTarget | null;
+  onDownload: (id: string) => void;
   onDeleted: (gone: boolean) => void;
 }) {
   const { t } = useTranslation("backups");
   const expired = isExpired(b.expires_at, now);
 
-  function renderRestore() {
+  function renderUses() {
     if (b.corrupt) {
       return (
         <span className="px-3 py-1.5 text-xs font-medium text-destructive/70" title={t("corrupt_hint")}>
@@ -150,15 +160,18 @@ function ArchiveRow({
     }
     if (expired) return null;
     return (
-      <RestoreControls
-        backup={b}
-        now={now}
-        locale={locale}
-        buttonVariant="outline"
-        targets={targets}
-        targetsError={targetsError}
-        onRetryTargets={onRetryTargets}
-      />
+      <>
+        <RestoreControls
+          backup={b}
+          now={now}
+          locale={locale}
+          buttonVariant="outline"
+          targets={targets}
+          targetsError={targetsError}
+          onRetryTargets={onRetryTargets}
+        />
+        <DownloadBackupButton id={b.id} exporting={exporting} onExport={() => onDownload(b.id)} />
+      </>
     );
   }
 
@@ -201,7 +214,7 @@ function ArchiveRow({
       )}
       <td className={cn(CELL, "ml-auto text-right")}>
         <div className="flex items-center justify-end gap-1">
-          {renderRestore()}
+          {renderUses()}
           <DeleteBackupButton backup={b} now={now} locale={locale} onDeleted={onDeleted} />
         </div>
       </td>

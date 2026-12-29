@@ -123,7 +123,7 @@
   "deleted": "Backup deleted.",
   "delete_gone": "The backup no longer exists. The list has been refreshed.",
   "archives_title": "Archives",
-  "archives_subtitle": "World archives of deleted or transferred servers are kept here. Until they expire, they can be restored into another server or permanently deleted.",
+  "archives_subtitle": "World archives of deleted or transferred servers are kept here. Until they expire, they can be restored into another server, downloaded or permanently deleted.",
   "archives_empty_title": "No archives",
   "archives_empty_hint": "World archives created when a server is deleted appear here.",
   "col_server": "Original server",

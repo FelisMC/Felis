@@ -913,6 +913,8 @@ export const api = rejectingSync({
   startBackupExport: (name: string, id: string) =>
     request<ExportTicket>("POST", urlPath`/servers/${name}/backups/${id}/export`),
 
+  startArchiveExport: (id: string) => request<ExportTicket>("POST", urlPath`/backups/${id}/export`),
+
   exportStatus: (ticket: string) => request<ExportStatus>("GET", urlPath`/exports/${ticket}`),
 
   exportDownloadURL: async (ticket: string) => {

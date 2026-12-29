@@ -120,6 +120,7 @@ type exportEntry struct {
 	tokenHash   [32]byte
 	userID      string
 	server      string
+	archive     *BackupRecord // set when access follows the archive, whose server may be gone
 	mode        string
 	files       bool
 	filename    string
@@ -393,6 +394,23 @@ func (a *API) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errForbidden)
 		return
 	}
+	a.exportBackup(w, r, backup, &exportEntry{})
+}
+
+func (a *API) handleExportArchive(w http.ResponseWriter, r *http.Request) {
+	if principalFromContext(r.Context()).UserID == "" {
+		writeError(w, r, errForbidden)
+		return
+	}
+	backup, err := a.callerBackup(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.exportBackup(w, r, backup, &exportEntry{archive: backup})
+}
+
+func (a *API) exportBackup(w http.ResponseWriter, r *http.Request, backup *BackupRecord, e *exportEntry) {
 	if backup.Corrupt {
 		writeError(w, r, newError(http.StatusConflict, "backup_corrupt",
 			"this backup did not read back intact and cannot be exported; pick another"))
@@ -402,8 +420,8 @@ func (a *API) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errExportUnavailable())
 		return
 	}
-	e := &exportEntry{userID: p.UserID, server: name, mode: worldexport.ModeBackup,
-		filename: fmt.Sprintf("%s-backup-%s.tar.gz", name, backup.ID), contentType: archiveContentType}
+	e.userID, e.server, e.mode = principalFromContext(r.Context()).UserID, backup.ServerName, worldexport.ModeBackup
+	e.filename, e.contentType = fmt.Sprintf("%s-backup-%s.tar.gz", backup.ServerName, backup.ID), archiveContentType
 	token, err := a.exportTickets().admit(e, a.now())
 	if err != nil {
 		writeError(w, r, err)
@@ -413,7 +431,7 @@ func (a *API) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	if !a.startExport(w, r, e, token, req) {
 		return
 	}
-	a.auditDetail(r, "backup.export", rec.Name, map[string]any{"backup_id": backup.ID, "size_bytes": backup.SizeBytes})
+	a.auditDetail(r, "backup.export", backup.ServerName, map[string]any{"backup_id": backup.ID, "size_bytes": backup.SizeBytes})
 	writeJSON(w, http.StatusAccepted, exportTicketView{Ticket: e.ticket, State: exportPending, Filename: e.filename})
 }
 
@@ -604,14 +622,28 @@ func (a *API) handleEndExports(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// lookupExport refuses a caller who no longer manages the server the export reads.
+// lookupExport refuses a caller who no longer manages the server or archive the export reads.
 func (a *API) lookupExport(r *http.Request) (exportEntry, error) {
 	p := principalFromContext(r.Context())
 	e, err := a.exportTickets().lookup(r.PathValue("ticket"), p.UserID, a.now())
 	if err != nil {
 		return exportEntry{}, err
 	}
-	return e, a.accessRecheck(e.server, ActionManage)(r.Context(), p)
+	return e, a.exportRecheck(e)(r.Context(), p)
+}
+
+// exportRecheck lets a passing store failure through, as accessRecheck does.
+func (a *API) exportRecheck(e exportEntry) func(ctx context.Context, p *Principal) error {
+	if e.archive == nil {
+		return a.accessRecheck(e.server, ActionManage)
+	}
+	return func(ctx context.Context, p *Principal) error {
+		err := a.authorizeBackup(ctx, p, e.archive)
+		if errors.Is(err, errNoBackup) || errors.Is(err, errForbidden) {
+			return errForbidden
+		}
+		return nil
+	}
 }
 
 func (a *API) handleExportStatus(w http.ResponseWriter, r *http.Request) {
@@ -666,7 +698,7 @@ func (a *API) handleExportDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 
-	allowed := a.streamRecheck(r, a.accessRecheck(e.server, ActionManage))
+	allowed := a.streamRecheck(r, a.exportRecheck(e))
 	n, sum, err := relayExport(w, e.upload, func() error { return allowed(r.Context()) })
 	e.upload.done <- err
 	if err != nil {
