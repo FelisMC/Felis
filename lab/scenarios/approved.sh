@@ -41,7 +41,7 @@ worked_on() {
 # only_read SERVER SECONDS opens pages of a server until it stops, and wants that to take at least two minutes and at most SECONDS.
 only_read() {
   local start=$SECONDS
-  until phase_is "$1" Stopped; do
+  until phase_is "$1" Stopped || phase_is "$1" Hibernated; do
     ((SECONDS < start + $2)) || return 1
     felis api olga GET "/api/v1/servers/$1/usage" > /dev/null
     felis api olga GET "/api/v1/servers/$1/files?path=" > /dev/null
@@ -51,17 +51,8 @@ only_read() {
   ((SECONDS - start >= 120))
 }
 
-# fails_frozen SERVER TASK runs the task while the game does not react.
-fails_frozen() {
-  local rc
-  signal_game "$h" "$1" STOP || return 1
-  lab ran olga "$1" "$2" failed 100
-  rc=$?
-  signal_game "$h" "$1" CONT
-  return "$rc"
-}
-
-answers_again() { within 60 felis api olga POST "/api/v1/servers/$1/command" '{"command":"list"}'; }
+# fails_frozen SERVER TASK runs the task while the game hangs, until the platform restarts the game.
+fails_frozen() { signal_game "$h" "$1" STOP && lab ran olga "$1" "$2" failed 330; }
 
 archived() {
   local end=$((SECONDS + 1200))
@@ -122,28 +113,32 @@ check "two backups of the task are left" lab kept alpha task 2
 check "the backup made by hand is left" lab kept alpha manual 1
 
 say "mail about failed tasks"
-check "olga saves a task that sends a command" lab task olga alpha greeting "say hello"
-check "the task succeeds" lab ran olga alpha greeting ok
+check "olga saves a task with a command that no server knows" lab task olga alpha greeting lab-no-such-command
 since="$(date +%s)"
-check "the task fails while the game is frozen" fails_frozen alpha greeting
+check "the task fails" lab ran olga alpha greeting failed
 check "olga gets a mail about it" img mail "$BOX" olga@lab.test "$since" 'scheduled task "greeting" failed' 90
-check "alpha answers again" answers_again alpha
-check "the task fails once more" fails_frozen alpha greeting
+check "the task fails once more" lab ran olga alpha greeting failed
 sleep 45
 check "olga still has one mail" img mails "$BOX" olga@lab.test "$since" 'scheduled task "greeting" failed' 1
 check "the platform owner got none" img mails "$BOX" owner@lab.test "$since" 'greeting' 0
-check "alpha answers after the second time" answers_again alpha
-check "the task succeeds again" lab ran olga alpha greeting ok
 check "olga turns the problem mails of alpha off" felis api olga PATCH /api/v1/me/servers/alpha '{"notify":{"problems":false}}'
-check "olga saves another task" lab task olga alpha farewell "say goodbye"
-check "the other task fails while the game is frozen" fails_frozen alpha farewell
+check "olga saves another such task" lab task olga alpha farewell lab-no-such-command
+check "the other task fails" lab ran olga alpha farewell failed
 sleep 45
 check "olga gets no mail about it" img mails "$BOX" olga@lab.test "$since" 'farewell' 0
-check "alpha answers after the third time" answers_again alpha
+
+say "a task while the game hangs"
+check "olga turns the problem mails on again" felis api olga PATCH /api/v1/me/servers/alpha '{"notify":{"problems":true}}'
+check "olga saves a task that sends a command" lab task olga alpha hourly "say hello"
+check "the task succeeds" lab ran olga alpha hourly ok
+since="$(date +%s)"
+check "the task fails while the game hangs" fails_frozen alpha hourly
+check "olga gets a mail about that" img mail "$BOX" olga@lab.test "$since" 'scheduled task "hourly" failed' 90
+check "alpha answers again after that" within 420 felis api olga POST /api/v1/servers/alpha/command '{"command":"list"}'
+check "the task succeeds again" lab ran olga alpha hourly ok
 
 say "a task on a stopped server"
 check "alpha stops" stopped alpha
-check "olga turns the problem mails on again" felis api olga PATCH /api/v1/me/servers/alpha '{"notify":{"problems":true}}'
 since="$(date +%s)"
 check "a command for a stopped server is skipped" lab ran olga alpha greeting skipped
 sleep 45
