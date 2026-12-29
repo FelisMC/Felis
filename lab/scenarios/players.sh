@@ -466,7 +466,7 @@ part_entry() {
   check "olga sees the three on alpha" online LabAnna LabBoris LabCleo
 
   say "a server that does not run"
-  check "alpha for everyone" felis api olga PATCH "$a" '{"autostartPolicy":"public"}'
+  check "alpha for everyone" felis api olga PATCH /api/v1/me/servers/alpha'{"autostartPolicy":"public"}'
   check "alpha stops" client down alpha 240
   check "no start by players" policy offlineAction=disconnect
   check "anna is told that alpha is offline" is_refused anna 'offline'
@@ -478,7 +478,7 @@ part_entry() {
   check "anna starts alpha, waits and gets in" arrives anna alpha 300
 
   say "the wake list"
-  check "olga chooses the wake list" felis api olga PATCH "$a" '{"autostartPolicy":"allowlist"}'
+  check "olga chooses the wake list" felis api olga PATCH /api/v1/me/servers/alpha'{"autostartPolicy":"allowlist"}'
   check "boris and cleo enter while alpha runs" each "boris cleo" enters
   sleep 10
   check "olga takes the right to wake from cleo" wake_right LabCleo false
@@ -495,7 +495,7 @@ part_entry() {
   check "now cleo can start it" arrives cleo alpha 300
 
   say "only the owner"
-  check "olga keeps the start to herself" felis api olga PATCH "$a" '{"autostartPolicy":"ownerOnly"}'
+  check "olga keeps the start to herself" felis api olga PATCH /api/v1/me/servers/alpha'{"autostartPolicy":"ownerOnly"}'
   check "boris enters beta" enters boris beta
   mark_all
   game boris command link

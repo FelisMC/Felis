@@ -59,6 +59,9 @@ oldie="$(game_pod oldie)"
 say "two workers, one command after the other"
 add_worker ctl w1
 add_worker ctl w2 "--docker-mirror https://mirror.gcr.io"
+for w in w1 w2; do
+  for port in 8472 10250; do check "$w lets the controller in at port $port" firewall_names "$w" ctl "$port"; done
+done
 check "w2 has its mirror of Docker Hub and the platform's registry" root w2 "grep -F https://mirror.gcr.io /etc/rancher/k3s/registries.yaml && grep -F registry.felis.svc:5000 /etc/rancher/k3s/registries.yaml"
 check "rerun the installer to turn on multi-machine mode" install_felis ctl install-ctl-2
 check "panel answers" panel_up 420
@@ -81,10 +84,19 @@ check "one runs" awake one 480
 check "two runs" awake two 480
 check "one is on w1" on_node one w1
 check "two is on w2" on_node two w2
+check "the panel has figures for the processor and the memory of one" within 240 shows_usage one
+check "the panel has figures for the processor and the memory of two" within 240 shows_usage two
 check "players get an answer for one" ping_mc "$(ip_of ctl)" 25565 one.example
 check "the console of one answers" felis api main POST /api/v1/servers/one/command '{"command":"list"}'
 check "progress before the copy" felis put one marker.txt "before the copy"
 check "marker on two" felis put two marker.txt "on w2"
+
+say "a worker without the rule for the kubelet, as earlier versions left it"
+one="$(game_pod one)"
+root w1 "ufw delete allow from $(ip_of ctl) to any port 10250 proto tcp"
+check "the worker's command once more" install_felis w1 install-w1-again "--worker --dev"
+check "w1 lets the controller in at port 10250 again" firewall_names w1 ctl 10250
+check "the server on w1 was left alone" untouched one "$one"
 
 say "world copies and a dead worker"
 check "a copy every 15 minutes" copies_every 15

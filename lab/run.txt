@@ -1,8 +1,6 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: approved-features
-players debian13 lists
-access debian13 nginx
-software debian13 modded neoforge 26.4.1 advanced-netherite biomes-o-plenty waystones
-software debian13 modded fabric 26.4.1 advanced-netherite biomes-o-plenty waystones
-software debian13 modded neoforge 26.2 biomes-o-plenty terrablender
-software debian13 modded forge 1.17.1 biomes-o-plenty
+multinode ubuntu2404 ubuntu2404 debian13
+players debian13 entry
+software debian13 modded forge 26.4.1 biomes-o-plenty
+software debian13 modded fabric 26.3 biomes-o-plenty

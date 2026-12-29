@@ -6,8 +6,16 @@ copy_file() { root "$1" "cat $2" | root "$3" "umask 077; cat > $2"; }
 # firewall_of MACHINE prints its rules, to see in the log what Felis opened.
 firewall_of() { root "$1" 'if command -v ufw >/dev/null; then ufw show added; else firewall-cmd --list-all; fi'; }
 
-# firewall_names MACHINE OTHER wants a rule for the address of the other machine.
-firewall_names() { firewall_of "$1" | tee /dev/stderr | grep -F "$(ip_of "$2")"; }
+# firewall_names MACHINE OTHER [PORT] wants a rule for the address of the other machine.
+firewall_names() { firewall_of "$1" | tee /dev/stderr | grep -F "$(ip_of "$2")" | grep -F "${3:-}"; }
+
+# shows_usage SERVER wants the panel to have figures for the processor and the memory of a running server.
+shows_usage() {
+  local usage
+  usage="$(felis api main GET "/api/v1/servers/$1/usage" | head -1)"
+  echo "$usage" | cut -c1-300
+  jq -e '.current != null' <<< "$usage" > /dev/null
+}
 
 # add_worker CONTROLLER WORKER [WORKER ARGS] follows steps 1 to 5.
 add_worker() {
@@ -15,7 +23,7 @@ add_worker() {
   check "open the ports for $w" on "$ctl" "sudo felis node allow-peer $(ip_of "$w")"
   check "create a join token" on "$ctl" 'sudo rm -f /root/worker.token; sudo felis node token --ttl 30m --out /root/worker.token'
   copy_file "$ctl" /root/worker.token "$w"
-  check "install the worker software on $w" install_felis "$w" "install-$w" "--worker $extra"
+  check "install the worker software on $w" install_felis "$w" "install-$w" "--worker --dev $extra"
   check "$w joins" on "$w" "sudo felis node join --server https://$(ip_of "$ctl"):6443 --token-file /root/worker.token"
   root "$w" 'rm -f /root/worker.token'
   root "$ctl" 'rm -f /root/worker.token'

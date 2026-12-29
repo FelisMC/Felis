@@ -456,7 +456,7 @@ def code(secs="60"):
         if found := re.findall(CODE, seen() + shown(since)):
             return print(found[-1])
         time.sleep(2)
-    sys.exit("the client shows no code")
+    sys.exit(f"the client shows no code: {chat()[-12:]}\n{seen()}")
 
 
 def looks():
