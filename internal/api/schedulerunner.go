@@ -160,7 +160,7 @@ func (a *API) warnRun(ctx context.Context, s *Schedule, due, now time.Time) erro
 	// A late warning reports the remaining time instead of the configured lead time.
 	minutes := int(math.Ceil(due.Sub(now).Minutes()))
 	_, _, live := a.liveBackupParts()
-	if _, err := a.Console.RunCommand(ctx, s.Server, "say "+scheduleWarning(s.warnStep(), minutes, live)); err != nil {
+	if _, err := a.Console.RunCommand(ctx, s.Server, rcon.Tellraw(scheduleWarning(s.warnStep(), minutes, live))); err != nil {
 		return fmt.Errorf("warn the players: %w", err)
 	}
 	return nil
@@ -198,7 +198,7 @@ func (a *API) tellCalledOff(ctx context.Context, was, now *Schedule) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), calledOffWait)
 	defer cancel()
-	if _, err := a.Console.RunCommand(ctx, was.Server, "say "+text); err != nil && !errors.Is(err, rcon.ErrDial) {
+	if _, err := a.Console.RunCommand(ctx, was.Server, rcon.Tellraw(text)); err != nil && !errors.Is(err, rcon.ErrDial) {
 		log.Printf("api: schedule %d: tell the players of %s that it was called off: %v", was.ID, was.Server, err)
 	}
 }

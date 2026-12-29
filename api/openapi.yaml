@@ -1917,7 +1917,7 @@ components:
         warn_minutes:
           type: integer
           enum: [0, 1, 5, 10, 15, 30]
-          description: How long before a run that stops, restarts, kills or backs up the server the players on it are told (say); 0 for none, and always 0 for a task without such a step. The wording follows the first such step.
+          description: How long before a run that stops, restarts, kills or backs up the server the players on it are told; 0 for none, and always 0 for a task without such a step. The wording follows the first such step.
         enabled: { type: boolean }
         next_run_at: { type: [string, 'null'], format: date-time, description: Null while disabled. }
         run_state:

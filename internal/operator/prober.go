@@ -2,14 +2,11 @@ package operator
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
-	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/rcon"
@@ -178,26 +175,7 @@ func (p RconProber) Broadcast(ctx context.Context, addr, password, text string) 
 		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 			return err
 		}
-		_, err := conn.Execute(tellrawCommand(text))
+		_, err := conn.Execute(rcon.Tellraw(text))
 		return err
 	})
-}
-
-// tellrawCommand escapes non-ASCII as JSON Unicode so RCON implementations without UTF-8 support preserve chat text.
-func tellrawCommand(text string) string {
-	component, _ := json.Marshal(map[string]string{"text": text, "color": "yellow"})
-	var b strings.Builder
-	b.WriteString("tellraw @a ")
-	for _, r := range string(component) {
-		switch {
-		case r < 0x80:
-			b.WriteRune(r)
-		case r > 0xFFFF:
-			hi, lo := utf16.EncodeRune(r)
-			fmt.Fprintf(&b, `\u%04x\u%04x`, hi, lo)
-		default:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		}
-	}
-	return b.String()
 }

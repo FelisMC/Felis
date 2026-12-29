@@ -9,6 +9,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/maintenance"
+	"felis.lolicon.best/internal/rcon"
 	batchv1 "k8s.io/api/batch/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -116,7 +117,7 @@ func (a *API) beginRestart(ctx context.Context, s *Schedule, pos RunPos, info *S
 	if err := a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseRestartNotice}, "", ""); err != nil || s.RunState != phaseRestartNotice {
 		return err
 	}
-	if _, err := a.Console.RunCommand(ctx, s.Server, "say "+v1alpha1.RestartNoticeText); err != nil {
+	if _, err := a.Console.RunCommand(ctx, s.Server, rcon.Tellraw(v1alpha1.RestartNoticeText)); err != nil {
 		log.Printf("api: schedule %d: warn the players of %s before the restart: %v", s.ID, s.Server, err)
 	}
 	return nil

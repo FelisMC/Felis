@@ -5559,7 +5559,7 @@ export interface components {
             /** @description Runs started since the task was created or last enabled; a run by hand counts and a missed run does not. */
             run_count: number;
             /**
-             * @description How long before a run that stops, restarts, kills or backs up the server the players on it are told (say); 0 for none, and always 0 for a task without such a step. The wording follows the first such step.
+             * @description How long before a run that stops, restarts, kills or backs up the server the players on it are told; 0 for none, and always 0 for a task without such a step. The wording follows the first such step.
              * @enum {integer}
              */
             warn_minutes: 0 | 1 | 5 | 10 | 15 | 30;
