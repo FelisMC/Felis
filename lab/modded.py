@@ -241,7 +241,7 @@ def say(player, name, text):
 def give_up(why):
     """Ends this command after the client has written what each of its threads does."""
     picture(f"failed-{int(time.time())}")
-    subprocess.run(["pkill", "-QUIT", "-f", PROCESS])
+    subprocess.run(["pkill", "-QUIT", "-f", rf"^\S*java .*{PROCESS}"])  # xvfb-run, whose arguments name it too, would end
     last = tail()
     time.sleep(3)
     sys.exit(f"{why}\n{last}")
@@ -287,7 +287,7 @@ def join(loader, version, host):
         for _ in range(3):
             ask("disconnect", wait=3)
             print(ask(f"connect {host} 25565", wait=5)[-600:])
-            if "logging in too fast" not in ask("gui"):
+            if "logging in too fast" not in seen():
                 return
             log("the client is refused for logging in too fast and connects again")
         return

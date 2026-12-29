@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # players IMAGE PART: what the panel does to players, judged by the screens of several real clients that play at the same time.
-# PART is lists, power, entry or rights, or: tasks [TYPE VERSION], or: kinds TYPE VERSION [TYPE VERSION]...
+# PART is lists, power, entry or rights, or: tasks [TYPE VERSION], or: starts TYPE VERSION TIMES, or: kinds TYPE VERSION [TYPE VERSION]...
 image="$1" part="$2"
 h=host1
 loader=fabric
@@ -830,9 +830,36 @@ part_kinds() {
   done
 }
 
+# soon_back NUMBER wants alpha to run again soon, or keeps what its process says and does meanwhile as hang-NUMBER.txt.
+soon_back() {
+  local pid
+  sleep 10
+  client running alpha 100 && return
+  pid="$(game_process "$h" alpha)"
+  root "$h" "
+    k3s kubectl -n minecraft get minecraftserver alpha -o jsonpath='{.status}'
+    nsenter -t ${pid:-1} -n ss -ltnp
+    ${pid:+kill -QUIT $pid}
+    sleep 3
+    k3s kubectl -n minecraft logs alpha-0 -c minecraft --tail=500" > "$OUT/hang-$1.txt" 2>&1
+  client running alpha 500
+  return 1
+}
+
+# starts TYPE VERSION TIMES restarts the server so many times beside three clients that draw.
+part_starts() {
+  local i
+  world "$1" "$2" || return
+  must "the three enter" each "anna boris cleo" enters || return
+  for ((i = 1; i <= $3; i++)); do
+    check "restart $i" felis api olga POST "$a/restart"
+    check "alpha is soon back" soon_back "$i"
+  done
+}
+
 kinds=()
 case "$part" in
-  lists|power|tasks) ;;
+  lists|power|tasks|starts) ;;
   entry|rights) memory=7680 ;;
   kinds)
     memory=6656
