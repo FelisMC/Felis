@@ -530,7 +530,9 @@ part_entry() {
   check "the Owner turns the lobby on" policy useLobby=true acceptLobbyEula=true mode=lobby
   must "the lobby runs" felis wait lobby Running 600 || return
   check "boris, who came in before, plays on" stays boris
-  check "boris comes in again at alpha's own address" enters boris
+  check "boris comes in again at alpha's own address and lands in the lobby" enters boris lobby alpha
+  game boris command "felis go alpha"
+  check "boris goes to alpha" arrives boris alpha 60
   check "anna and cleo land in the lobby" both "enters anna lobby nothing" "sleep 1; enters cleo lobby nothing"
   game cleo command menu
   check "cleo's menu lists alpha" is_out cleo alpha 20

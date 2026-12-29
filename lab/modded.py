@@ -310,9 +310,10 @@ def picks(loader, version, host):
             sys.exit(f"the client does not finish loading\n{tail()}")
         time.sleep(2)
     time.sleep(10)
-    for step, y in (("menu", 284), ("servers", 396), ("address", 356)):
+    warning = [("warning", 266, 292)] if version.startswith("1.15") else []
+    for step, x, y in (("menu", 427, 284), *warning, ("servers", 427, 396), ("address", 427, 356)):
         picture(f"{version}-{step}")
-        on_screen("xdotool", "mousemove", "427", str(y), "sleep", "1", "click", "1")
+        on_screen("xdotool", "mousemove", str(x), str(y), "sleep", "1", "click", "1")
         time.sleep(3)
     print("connects from the menu")
 
