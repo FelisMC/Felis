@@ -300,6 +300,7 @@ export function ServerLayout() {
                 playersOnline={data.playersOnline}
                 playerCountUnknown={data.playerCountUnknown}
                 stopsInSeconds={data.stopsInSeconds}
+                restartsInSeconds={data.restartsInSeconds}
                 retiring={data.retiring}
                 diskFull={data.diskFull}
                 disk={data.disk}

@@ -84,6 +84,8 @@ type ServerInfo struct {
 	CrashStopped bool `json:"crashStopped,omitempty"`
 	// StopsInSeconds is set while an announced stop can still be cancelled.
 	StopsInSeconds int `json:"stopsInSeconds,omitempty"`
+	// RestartsInSeconds is set while an announced restart can still be cancelled.
+	RestartsInSeconds int `json:"restartsInSeconds,omitempty"`
 	// Events, oldest first, are filled in for a single server only.
 	Events []ServerEvent `json:"events,omitempty"`
 }
@@ -243,6 +245,10 @@ type Cluster interface {
 	// RetryStart also resets the automatic restart budget; maintenance still blocks startup.
 	RetryStart(ctx context.Context, name string) error
 	RestartServer(ctx context.Context, name string) error
+	// AnnounceRestart warns the players first and restarts after v1alpha1.StopNoticeWindow, at once when nobody can be warned.
+	AnnounceRestart(ctx context.Context, name string) error
+	// CancelRestart calls off an announced restart until it begins.
+	CancelRestart(ctx context.Context, name string) error
 	// CancelStop keeps a server running while players are still being warned of its stop.
 	CancelStop(ctx context.Context, name string) error
 	KillServer(ctx context.Context, name string) error

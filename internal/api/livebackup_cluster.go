@@ -84,7 +84,7 @@ func (k *K8sCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFr
 		if stuckFreeze(ms.Annotations[v1alpha1.AnnotationLiveBackup], k.clock()) {
 			return errLiveBackupConsole
 		}
-		if ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationLiveBackup] != "" {
+		if restartRequested(&ms) || ms.Annotations[v1alpha1.AnnotationLiveBackup] != "" {
 			return ErrMaintenanceInProgress
 		}
 		holder, held, err := k.maintenanceHolder(ctx, &ms)

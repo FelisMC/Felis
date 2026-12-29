@@ -234,12 +234,14 @@ function clearStartTimers(serverName?: string): void {
   if (serverName) {
     for (const t of startTimers.get(serverName) ?? []) clearTimeout(t);
     startTimers.delete(serverName);
+    restartDeadlines.delete(serverName);
     return;
   }
   for (const timers of startTimers.values()) {
     for (const t of timers) clearTimeout(t);
   }
   startTimers.clear();
+  restartDeadlines.clear();
 }
 
 function scheduleMockStartup(serverInfo: MockServer): void {
@@ -274,6 +276,27 @@ function scheduleMockStop(serverInfo: MockServer): void {
 function mockStopsInSeconds(serverInfo: MockServer): number | undefined {
   const deadline = stopDeadlines.get(serverInfo.name);
   if (!deadline || serverInfo.phase !== "Running" || serverInfo.desiredState !== "Stopped") return undefined;
+  return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+}
+
+const restartDeadlines = new Map<string, number>();
+
+function startMockServer(serverInfo: MockServer, autoFinish: boolean): void {
+  clearStartTimers(serverInfo.name);
+  Object.assign(serverInfo, { autoStop: undefined, crashStopped: undefined, recentCrashes: undefined, startup: undefined });
+  setPhase(serverInfo, "Starting");
+  if (autoFinish) scheduleMockStartup(serverInfo);
+}
+
+function scheduleMockRestart(serverInfo: MockServer, autoFinish: boolean): void {
+  clearStartTimers(serverInfo.name);
+  restartDeadlines.set(serverInfo.name, Date.now() + STOP_NOTICE_MS);
+  startTimers.set(serverInfo.name, [setTimeout(() => startMockServer(serverInfo, autoFinish), STOP_NOTICE_MS)]);
+}
+
+function mockRestartsInSeconds(serverInfo: MockServer): number | undefined {
+  const deadline = restartDeadlines.get(serverInfo.name);
+  if (!deadline) return undefined;
   return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 }
 
@@ -1312,6 +1335,7 @@ function fleetView(state: MockState, accountInfo: MockAccount): FleetServer[] {
       ...disk,
       ...mockCurrentUsage(s),
       stopsInSeconds: mockStopsInSeconds(s),
+      restartsInSeconds: mockRestartsInSeconds(s),
       ...(nodeName ? { nodeName } : {}),
       endpointMode: "domain",
       endpointAddress: s.ready ? `10.43.0.${10 + i}:25565` : undefined,
@@ -1362,6 +1386,7 @@ function myServerView(state: MockState, serverInfo: MockServer, accountInfo: Moc
       autostartPolicy: serverInfo.autostartPolicy,
       playerCountUnknown: serverInfo.playerCountUnknown,
       stopsInSeconds: mockStopsInSeconds(serverInfo),
+      restartsInSeconds: mockRestartsInSeconds(serverInfo),
       retiring: serverInfo.retiring,
       tags: serverInfo.tags,
     }),
@@ -1379,6 +1404,7 @@ function statusView(state: MockState, serverInfo: MockServer, accountInfo: MockA
       ...disk,
       ...mockCurrentUsage(serverInfo),
       stopsInSeconds: mockStopsInSeconds(serverInfo),
+      restartsInSeconds: mockRestartsInSeconds(serverInfo),
       ...(serverInfo.protected ? { protected: true } : {}),
       accessRole,
     };
@@ -4432,10 +4458,21 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
       sendError(ctx.res, 409, "not_running", "start the server before restarting it");
       return true;
     }
-    Object.assign(serverInfo, { autoStop: undefined, crashStopped: undefined, recentCrashes: undefined, startup: undefined });
-    setPhase(serverInfo, "Starting");
-    if (ctx.state.mockConfig.autoFinishStart) scheduleMockStartup(serverInfo);
+    const { notice } = await readJSON<{ notice?: boolean }>(ctx.req);
+    const begin = notice && serverInfo.playersOnline > 0 ? scheduleMockRestart : startMockServer;
+    begin(serverInfo, ctx.state.mockConfig.autoFinishStart);
     sendJSON(ctx.res, 202, { name: serverInfo.name, desiredState: "Running" });
+    return true;
+  }
+  if (is("DELETE", ctx) && ctx.parts[4] === "restart") {
+    if (!hasOperateAccess(ctx.state, ctx.account, serverInfo)) {
+      sendError(ctx.res, 403, "forbidden", "server is not accessible to this account");
+    } else if (serverInfo.phase === "Starting") {
+      sendError(ctx.res, 409, "restart_underway", "the restart has already begun");
+    } else {
+      clearStartTimers(serverInfo.name);
+      sendJSON(ctx.res, 202, { name: serverInfo.name, desiredState: serverInfo.desiredState });
+    }
     return true;
   }
   if (is("POST", ctx) && ctx.parts[4] === "emergency-stop") {

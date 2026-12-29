@@ -121,6 +121,7 @@ export interface MyServerView {
   /** True while the operator cannot read the player count; a stop may drop players. */
   playerCountUnknown?: boolean;
   stopsInSeconds?: number;
+  restartsInSeconds?: number;
   /** How often the operator recreated the pod of this start after it timed out. */
   autoRestarts?: number;
   /** True for a Failed server no automatic retry will bring up. */
@@ -181,6 +182,8 @@ export interface ServerStatus {
   playerCountUnknown?: boolean;
   /** Seconds until an announced stop begins, during which it can be cancelled. */
   stopsInSeconds?: number;
+  /** Seconds until an announced restart begins, during which it can be cancelled. */
+  restartsInSeconds?: number;
   /** The proxy forwards this server's players BungeeCord-style, for a Spigot or Paper version without modern forwarding. */
   legacyForwarding?: boolean;
   /** How often the operator recreated the pod of this start after it timed out. */

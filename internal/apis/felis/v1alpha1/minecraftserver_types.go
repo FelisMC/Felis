@@ -26,6 +26,8 @@ const (
 	AnnotationStartRetry = GroupName + "/start-retry"
 	// AnnotationRestart requests one pod recreation while keeping desiredState Running.
 	AnnotationRestart = GroupName + "/restart"
+	// AnnotationRestartNotice requests a restart StopNoticeWindow after the players were told; removing it calls the restart off.
+	AnnotationRestartNotice = GroupName + "/restart-notice"
 	// AnnotationKill requests the end of the game process without saving; it stays until the pod is gone.
 	AnnotationKill = GroupName + "/kill"
 	// AnnotationLiveBackup holds the Job and frozen Pod identity; defer idle stop and scale-down while saving is disabled.
@@ -106,11 +108,20 @@ const (
 // MaxAutoRestarts bounds how often the operator retries a timed-out start.
 const MaxAutoRestarts = 3
 
-const StopNoticeWindow = 30 * time.Second
+const (
+	StopNoticeWindow  = 30 * time.Second
+	RestartNoticeText = "[Felis] 服务器将在 30 秒后重启，请尽快找安全的地方 / This server restarts in 30 seconds"
+)
 
 // StopCancelable reports a stop whose countdown the operator has not committed yet.
 func StopCancelable(server *MinecraftServer) bool {
 	return server.Spec.DesiredState == DesiredStopped && server.Status.Phase == PhaseRunning && server.Status.StopNoticeAt != nil
+}
+
+// RestartCancelable reports a restart whose countdown the operator has not committed yet.
+func RestartCancelable(server *MinecraftServer) bool {
+	_, asked := server.Annotations[AnnotationRestartNotice]
+	return asked && server.Spec.DesiredState == DesiredRunning && server.Status.Phase == PhaseRunning && server.Status.RestartNoticeAt != nil
 }
 
 // StartGaveUp reports a Failed server that only a person moves on: retries spent, or a failure the operator never retries.
@@ -538,6 +549,8 @@ type MinecraftServerStatus struct {
 	EmptySince *metav1.Time `json:"emptySince,omitempty"`
 	// StopNoticeAt is when players were told of the stop, which waits StopNoticeWindow after it.
 	StopNoticeAt *metav1.Time `json:"stopNoticeAt,omitempty"`
+	// RestartNoticeAt is when players were told of the restart, which waits StopNoticeWindow after it.
+	RestartNoticeAt *metav1.Time `json:"restartNoticeAt,omitempty"`
 	// AutoRestarts counts pod recreations after a timed-out start, at most MaxAutoRestarts; reaching Ready or stopping resets it.
 	AutoRestarts int32 `json:"autoRestarts,omitempty"`
 	// LastAutoRestartAt is when the operator last recreated the pod.

@@ -101,12 +101,38 @@ func (a *API) handleRestart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if a.restartServer(w, r, rec) {
+	var body struct {
+		Notice bool `json:"notice"`
+	}
+	if r.ContentLength != 0 {
+		if err := decodeJSON(w, r, &body); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
+	restart := a.Cluster.RestartServer
+	if body.Notice {
+		restart = a.Cluster.AnnounceRestart
+	}
+	if a.restartServer(w, r, rec, restart) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"name": rec.Name, "desiredState": "Running"})
 	}
 }
 
-func (a *API) restartServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord) bool {
+func (a *API) handleCancelRestart(w http.ResponseWriter, r *http.Request) {
+	rec, _, ok := a.authorizeServer(w, r, ActionOperate)
+	if !ok {
+		return
+	}
+	if err := a.Cluster.CancelRestart(r.Context(), rec.Name); err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	a.audit(r, "restart.cancel", rec.Name)
+	writeJSON(w, http.StatusAccepted, map[string]string{"name": rec.Name, "desiredState": "Running"})
+}
+
+func (a *API) restartServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord, restart func(ctx context.Context, name string) error) bool {
 	if !a.requireServerStartAllowed(w, r, rec.Name) {
 		return false
 	}
@@ -114,7 +140,7 @@ func (a *API) restartServer(w http.ResponseWriter, r *http.Request, rec *ServerR
 		writeError(w, r, errServerRetiring)
 		return false
 	}
-	if err := a.Cluster.RestartServer(r.Context(), rec.Name); err != nil {
+	if err := restart(r.Context(), rec.Name); err != nil {
 		writeLookupError(w, r, maintenanceError(err, "wait for maintenance to finish before restarting"))
 		return false
 	}
@@ -458,6 +484,7 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 				v.DesiredState = info.DesiredState
 				v.AutostartPolicy = info.AutostartPolicy
 				v.StopsInSeconds = info.StopsInSeconds
+				v.RestartsInSeconds = info.RestartsInSeconds
 				v.AutoRestarts = info.AutoRestarts
 				v.StartGaveUp = info.StartGaveUp
 			}

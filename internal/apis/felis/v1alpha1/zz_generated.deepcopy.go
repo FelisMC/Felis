@@ -153,6 +153,9 @@ func (in *MinecraftServerStatus) DeepCopyInto(out *MinecraftServerStatus) {
 	if in.StopNoticeAt != nil {
 		out.StopNoticeAt = in.StopNoticeAt.DeepCopy()
 	}
+	if in.RestartNoticeAt != nil {
+		out.RestartNoticeAt = in.RestartNoticeAt.DeepCopy()
+	}
 	if in.LastAutoRestartAt != nil {
 		out.LastAutoRestartAt = in.LastAutoRestartAt.DeepCopy()
 	}

@@ -142,6 +142,7 @@ export function LobbyPage() {
                   playersOnline={data.playersOnline}
                   playerCountUnknown={data.playerCountUnknown}
                   stopsInSeconds={data.stopsInSeconds}
+                  restartsInSeconds={data.restartsInSeconds}
                   diskFull={data.diskFull}
                   disk={data.disk}
                   onChanged={status.reload}

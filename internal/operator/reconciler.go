@@ -197,6 +197,10 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err := r.pinFrozenRestart(ctx, &server); err != nil {
 		return ctrl.Result{}, err
 	}
+	restartIn, err := r.announceRestart(ctx, &server, desired)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	for _, annotation := range []string{v1alpha1.AnnotationStartRetry, v1alpha1.AnnotationRestart} {
 		if _, ok := server.Annotations[annotation]; ok && server.Status.Hibernation == nil {
 			if wait, err := r.takeRestartRequest(ctx, &server, desired, annotation); err != nil || wait {
@@ -205,7 +209,6 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 	var res ctrl.Result
-	var err error
 	switch {
 	case killing:
 		r.forgetProbes(req.NamespacedName)
@@ -225,6 +228,9 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err == nil {
 		r.recordTransition(ctx, &server, prevPhase, prevRestarts)
 	}
+	if restartIn > 0 && (res.RequeueAfter == 0 || res.RequeueAfter > restartIn) {
+		res.RequeueAfter = restartIn
+	}
 	if extraErr := r.reconcileExtraPorts(ctx, &server); extraErr != nil {
 		if !apierrors.IsConflict(extraErr) {
 			log.FromContext(ctx).Error(extraErr, "could not synchronize extra ports")
@@ -238,7 +244,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 // clampAnchors moves timer starts that lie in the future, as after the clock was set back, to now.
 func clampAnchors(status *v1alpha1.MinecraftServerStatus, now metav1.Time) (changed bool) {
-	for _, at := range []*metav1.Time{status.EmptySince, status.StartRequestedAt, status.StopNoticeAt, status.ReadySignalAt} {
+	for _, at := range []*metav1.Time{status.EmptySince, status.StartRequestedAt, status.StopNoticeAt, status.RestartNoticeAt, status.ReadySignalAt} {
 		if at != nil && at.After(now.Time) {
 			*at = now
 			changed = true
@@ -816,19 +822,7 @@ func (r *Reconciler) noticeStop(ctx context.Context, server *v1alpha1.MinecraftS
 	if at := server.Status.StopNoticeAt; at != nil {
 		return max(0, at.Time.Add(v1alpha1.StopNoticeWindow).Sub(r.now().Time)), nil
 	}
-	if server.Status.Phase == v1alpha1.PhaseStopping || !server.Spec.Rcon.Enabled || sts.Status.ReadyReplicas == 0 {
-		return 0, nil
-	}
-	addr, password, err := r.rconTarget(ctx, server)
-	if err != nil {
-		return 0, nil
-	}
-	players, err := r.prober(server).Probe(ctx, addr, password)
-	if err != nil || (players.Known && players.Online == 0) {
-		return 0, nil
-	}
-	if err := r.prober(server).Broadcast(ctx, addr, password, stopNoticeText); err != nil {
-		ctrl.LoggerFrom(ctx).Info("could not warn players before the stop; stopping now", "error", err.Error())
+	if server.Status.Phase == v1alpha1.PhaseStopping || sts.Status.ReadyReplicas == 0 || !r.warnPlayers(ctx, server, stopNoticeText) {
 		return 0, nil
 	}
 	now := r.now()
@@ -839,6 +833,26 @@ func (r *Reconciler) noticeStop(ctx context.Context, server *v1alpha1.MinecraftS
 	r.event(server, corev1.EventTypeNormal, "StopNotice",
 		fmt.Sprintf("players warned; stopping in %s", v1alpha1.StopNoticeWindow))
 	return v1alpha1.StopNoticeWindow, nil
+}
+
+// warnPlayers returns false when nobody is online or the warning cannot be delivered.
+func (r *Reconciler) warnPlayers(ctx context.Context, server *v1alpha1.MinecraftServer, text string) bool {
+	if !server.Spec.Rcon.Enabled {
+		return false
+	}
+	addr, password, err := r.rconTarget(ctx, server)
+	if err != nil {
+		return false
+	}
+	players, err := r.prober(server).Probe(ctx, addr, password)
+	if err != nil || (players.Known && players.Online == 0) {
+		return false
+	}
+	if err := r.prober(server).Broadcast(ctx, addr, password, text); err != nil {
+		ctrl.LoggerFrom(ctx).Info("could not warn players; going ahead now", "error", err.Error())
+		return false
+	}
+	return true
 }
 
 func (r *Reconciler) callOffStop(ctx context.Context, server *v1alpha1.MinecraftServer) error {

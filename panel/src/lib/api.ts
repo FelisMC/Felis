@@ -588,8 +588,11 @@ export const api = rejectingSync({
   cancelStop: (name: string) =>
     request<ServerPowerResult>("DELETE", urlPath`/servers/${name}/stop`),
 
-  restart: (name: string) =>
-    request<ServerPowerResult>("POST", urlPath`/servers/${name}/restart`),
+  restart: (name: string, notice = false) =>
+    request<ServerPowerResult>("POST", urlPath`/servers/${name}/restart`, { notice }),
+
+  cancelRestart: (name: string) =>
+    request<ServerPowerResult>("DELETE", urlPath`/servers/${name}/restart`),
 
   kill: (name: string) =>
     request<ServerPowerResult>("POST", urlPath`/servers/${name}/kill`),

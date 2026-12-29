@@ -1358,6 +1358,7 @@
     "reap_world": "Archive an idle world",
     "release_world": "Archive a released world",
     "remove_old_copy": "Delete the world copy left on the previous node",
+    "restart.cancel": "Cancel a server restart",
     "retry_start": "Retry the start",
     "schedule.create": "Create a scheduled task",
     "schedule.delete": "Delete a scheduled task",

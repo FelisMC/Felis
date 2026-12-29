@@ -696,6 +696,11 @@ spec:
                   probe, cleared by every Starting or Stopping pass.
                 format: date-time
                 type: string
+              restartNoticeAt:
+                description: RestartNoticeAt is when players were told of the restart,
+                  which waits StopNoticeWindow after it.
+                format: date-time
+                type: string
               run:
                 properties:
                   bootID:

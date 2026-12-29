@@ -1345,6 +1345,7 @@
     "reap_world": "回收闲置世界",
     "release_world": "回收已放弃的世界",
     "remove_old_copy": "删除迁移后留在原节点的世界副本",
+    "restart.cancel": "取消重启服务器",
     "retry_start": "重试启动",
     "schedule.create": "创建计划任务",
     "schedule.delete": "删除计划任务",

@@ -228,6 +228,8 @@ var errCrashStopped = newError(http.StatusConflict, "start_failed",
 var errStopUnderway = newError(http.StatusConflict, "stop_underway",
 	"the server is already shutting down; start it again once it has stopped")
 
+var errRestartUnderway = newError(http.StatusConflict, "restart_underway", "the restart has already begun")
+
 var errWorldReclaiming = newError(http.StatusConflict, "world_reclaiming",
 	"this server sat idle too long and its world is being archived; afterwards it is released with an empty world")
 

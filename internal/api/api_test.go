@@ -2885,6 +2885,14 @@ func (c *fakeCluster) RestartServer(ctx context.Context, n string) error {
 	return c.RetryStart(ctx, n)
 }
 
+func (c *fakeCluster) AnnounceRestart(ctx context.Context, n string) error {
+	return c.RetryStart(ctx, n)
+}
+
+func (c *fakeCluster) CancelRestart(context.Context, string) error {
+	return nil
+}
+
 func (c *fakeCluster) CancelStop(ctx context.Context, n string) error {
 	return c.SetDesiredState(ctx, n, v1alpha1.DesiredRunning)
 }

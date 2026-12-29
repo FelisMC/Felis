@@ -66,6 +66,7 @@ export interface UnifiedServer {
   playersMax: number;
   playerCountUnknown?: boolean;
   stopsInSeconds?: number;
+  restartsInSeconds?: number;
   autoRestarts?: number;
   startGaveUp?: boolean;
   owner?: string;
@@ -168,6 +169,7 @@ function toBaseServer(
     playersMax: s.playersMax,
     playerCountUnknown: s.playerCountUnknown,
     stopsInSeconds: s.stopsInSeconds,
+    restartsInSeconds: s.restartsInSeconds,
     autoRestarts: s.autoRestarts,
     startGaveUp: s.startGaveUp,
     claimable: s.claimable,

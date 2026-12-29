@@ -367,6 +367,33 @@ func (k *K8sCluster) RestartServer(ctx context.Context, name string) error {
 	return k.startWith(ctx, name, v1alpha1.AnnotationRestart)
 }
 
+func (k *K8sCluster) AnnounceRestart(ctx context.Context, name string) error {
+	return k.startWith(ctx, name, v1alpha1.AnnotationRestartNotice)
+}
+
+func (k *K8sCluster) CancelRestart(ctx context.Context, name string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var ms v1alpha1.MinecraftServer
+		if err := k.getServer(ctx, name, &ms); err != nil {
+			return err
+		}
+		if !restartRequested(&ms) && ms.Status.Phase == v1alpha1.PhaseRunning {
+			return nil
+		}
+		if _, asked := ms.Annotations[v1alpha1.AnnotationRestartNotice]; !asked {
+			return errRestartUnderway
+		}
+		patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		delete(ms.Annotations, v1alpha1.AnnotationRestartNotice)
+		return k.c.Patch(ctx, &ms, patch)
+	})
+}
+
+// restartRequested includes a restart whose countdown is still running.
+func restartRequested(ms *v1alpha1.MinecraftServer) bool {
+	return ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationRestartNotice] != ""
+}
+
 func (k *K8sCluster) CancelStop(ctx context.Context, name string) error {
 	if err := k.checkNodeMaintenance(ctx); err != nil {
 		return err
@@ -411,6 +438,7 @@ func (k *K8sCluster) KillServer(ctx context.Context, name string) error {
 			ms.Annotations[v1alpha1.AnnotationKill] = k.clock().UTC().Format(time.RFC3339Nano)
 		}
 		delete(ms.Annotations, v1alpha1.AnnotationRestart)
+		delete(ms.Annotations, v1alpha1.AnnotationRestartNotice)
 		delete(ms.Annotations, v1alpha1.AnnotationStartRetry)
 		return k.c.Patch(ctx, &ms, patch)
 	})
@@ -458,7 +486,8 @@ func (k *K8sCluster) startAttempt(ctx context.Context, name, annotation string) 
 	if _, pending := ms.Annotations[v1alpha1.AnnotationKill]; pending {
 		return newError(http.StatusConflict, "conflict", "wait for force stop to finish before starting")
 	}
-	if annotation == v1alpha1.AnnotationRestart && (ms.Spec.DesiredState != v1alpha1.DesiredRunning || ms.Status.Phase != v1alpha1.PhaseRunning) {
+	restarts := annotation == v1alpha1.AnnotationRestart || annotation == v1alpha1.AnnotationRestartNotice
+	if restarts && (ms.Spec.DesiredState != v1alpha1.DesiredRunning || ms.Status.Phase != v1alpha1.PhaseRunning) {
 		return newError(http.StatusConflict, "not_running", "start the server before restarting it")
 	}
 	if err := k.checkTargetNodeReady(ctx, &ms); err != nil {
@@ -474,8 +503,9 @@ func (k *K8sCluster) startAttempt(ctx context.Context, name, annotation string) 
 	if err := k.checkDiskQuota(ctx, &ms); err != nil {
 		return err
 	}
-	if ms.Spec.DesiredState == v1alpha1.DesiredRunning &&
-		(ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationStartRetry] != "") {
+	pending := ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationStartRetry] != "" ||
+		annotation == v1alpha1.AnnotationRestartNotice && ms.Annotations[annotation] != ""
+	if pending && ms.Spec.DesiredState == v1alpha1.DesiredRunning {
 		return nil
 	}
 	patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
@@ -485,6 +515,7 @@ func (k *K8sCluster) startAttempt(ctx context.Context, name, annotation string) 
 		if ms.Annotations == nil {
 			ms.Annotations = map[string]string{}
 		}
+		delete(ms.Annotations, v1alpha1.AnnotationRestartNotice)
 		ms.Annotations[annotation] = k.clock().UTC().Format(time.RFC3339Nano)
 	}
 	if err := k.checkNodeMaintenance(ctx); err != nil {
@@ -538,7 +569,7 @@ func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) 
 			}
 		}
 		// A frozen server restarts only after it wakes, which the lock holds back.
-		if ms.Annotations[v1alpha1.AnnotationRestart] != "" && !whileUp {
+		if restartRequested(&ms) && !whileUp {
 			return ErrMaintenanceInProgress
 		}
 		holder, held, err := k.maintenanceHolder(ctx, &ms)
@@ -827,6 +858,7 @@ func serverInfo(ms *v1alpha1.MinecraftServer, now time.Time) *ServerInfo {
 		AutoStop:               autoStopInfo(ms.Status.AutoStop),
 		CrashStopped:           v1alpha1.CrashStopped(&ms.Status),
 		StopsInSeconds:         stopsInSeconds(ms, now),
+		RestartsInSeconds:      restartsInSeconds(ms, now),
 	}
 }
 
@@ -834,7 +866,18 @@ func stopsInSeconds(ms *v1alpha1.MinecraftServer, now time.Time) int {
 	if !v1alpha1.StopCancelable(ms) {
 		return 0
 	}
-	left := ms.Status.StopNoticeAt.Add(v1alpha1.StopNoticeWindow).Sub(now)
+	return noticeSecondsLeft(ms.Status.StopNoticeAt, now)
+}
+
+func restartsInSeconds(ms *v1alpha1.MinecraftServer, now time.Time) int {
+	if !v1alpha1.RestartCancelable(ms) {
+		return 0
+	}
+	return noticeSecondsLeft(ms.Status.RestartNoticeAt, now)
+}
+
+func noticeSecondsLeft(at *metav1.Time, now time.Time) int {
+	left := at.Add(v1alpha1.StopNoticeWindow).Sub(now)
 	return max(0, int(math.Ceil(left.Seconds())))
 }
 

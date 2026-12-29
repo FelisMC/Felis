@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Play, RotateCcw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { type UnifiedServer } from "./servers.utils";
@@ -31,12 +32,13 @@ export function BatchBar({
   picked: UnifiedServer[];
   progress: BatchProgress | null;
   outcomes: BatchOutcome[] | null;
-  onRun: (kind: BatchKind) => void;
+  onRun: (kind: BatchKind, notice?: boolean) => void;
   onClear: () => void;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation("servers");
   const [confirming, setConfirming] = useState<"stop" | "restart" | null>(null);
+  const [notice, setNotice] = useState(false);
   const kind = confirming ?? "stop";
   const busy = progress !== null;
   const withPlayers = picked.filter((s) => s.playersOnline > 0 || s.playerCountUnknown);
@@ -90,7 +92,7 @@ export function BatchBar({
         title={t(`batch_${kind}_title`)}
         description={t(`batch_${kind}_summary`, { count: picked.length })}
         confirmLabel={t(kind)}
-        onConfirm={async () => onRun(kind)}
+        onConfirm={async () => onRun(kind, notice)}
       >
         {withPlayers.length > 0 && (
           <div className="space-y-2 text-sm">
@@ -104,6 +106,12 @@ export function BatchBar({
                 </li>
               ))}
             </ul>
+            {kind === "restart" && (
+              <label className="flex cursor-pointer items-center gap-2 pt-1">
+                <Checkbox checked={notice} onChange={(e) => setNotice(e.target.checked)} />
+                {t("restart_notice")}
+              </label>
+            )}
           </div>
         )}
       </ConfirmDialog>

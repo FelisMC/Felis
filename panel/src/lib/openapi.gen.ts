@@ -729,10 +729,14 @@ export interface paths {
         put?: never;
         /**
          * Restart your own running server, or a system service as staff.
-         * @description Records a durable request for the operator to gracefully recreate the game pod. Desired state remains Running. A concurrent stop supersedes the request; maintenance blocks admission. A full disk quota returns 409 disk_full until a successful fresh sample is below the quota; the message names the last measured use and the quota in bytes.
+         * @description Records a durable request for the operator to gracefully recreate the game pod. Desired state remains Running. A concurrent stop supersedes the request; maintenance blocks admission. A full disk quota returns 409 disk_full until a successful fresh sample is below the quota; the message names the last measured use and the quota in bytes. With notice, players are warned in the game and the restart begins 30 seconds later; restartsInSeconds in the server's status reports the time left. It begins at once when no player is online or none can be warned. A request without notice replaces a countdown.
          */
         post: operations["restart"];
-        delete?: never;
+        /**
+         * Cancel the restart of your own server during its countdown.
+         * @description Applies to a restart requested with notice, while restartsInSeconds is in the server's status.
+         */
+        delete: operations["cancelRestart"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5134,6 +5138,8 @@ export interface components {
             playerCountUnknown?: boolean;
             /** @description Owner, collaborators and admin only; seconds until an announced stop begins, during which it can be cancelled. */
             stopsInSeconds?: number;
+            /** @description Owner, collaborators and admin only; seconds until an announced restart begins, during which it can be cancelled. */
+            restartsInSeconds?: number;
             /** @description Present and true when the CR carries the label felis.lolicon.best/forwarding=legacy. The proxy then forwards this server's players BungeeCord-style in the handshake address instead of modern forwarding. */
             legacyForwarding?: boolean;
             /**
@@ -5436,6 +5442,8 @@ export interface components {
             playerCountUnknown?: boolean;
             /** @description Only on rows the caller owns or collaborates on. Seconds until an announced stop begins, during which it can be cancelled. */
             stopsInSeconds?: number;
+            /** @description Only on rows the caller owns or collaborates on. Seconds until an announced restart begins, during which it can be cancelled. */
+            restartsInSeconds?: number;
             /**
              * Format: int32
              * @description Only on rows the caller owns or collaborates on. How often the operator recreated the pod of this start after it timed out.
@@ -8216,7 +8224,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Warn the players and wait 30 seconds first; false when omitted. */
+                    notice?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description Restart accepted. */
             202: {
@@ -8246,6 +8261,45 @@ export interface operations {
             };
             /** @description The execution node that holds the server is offline, not approved or taken out of service (node_unavailable). */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    cancelRestart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server keeps running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @constant */
+                        desiredState: "Running";
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The restart has begun, or the server is not running (restart_underway). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

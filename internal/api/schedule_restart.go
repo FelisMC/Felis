@@ -13,8 +13,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const restartNoticeText = "[Felis] 服务器将在 30 秒后重启，请尽快找安全的地方 / This server restarts in 30 seconds"
-
 // startChecker is the part of the cluster that a run asks before it takes a server down.
 type startChecker interface {
 	// CheckStart reports what would refuse a start of the server now.
@@ -118,7 +116,7 @@ func (a *API) beginRestart(ctx context.Context, s *Schedule, pos RunPos, info *S
 	if err := a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseRestartNotice}, "", ""); err != nil || s.RunState != phaseRestartNotice {
 		return err
 	}
-	if _, err := a.Console.RunCommand(ctx, s.Server, "say "+restartNoticeText); err != nil {
+	if _, err := a.Console.RunCommand(ctx, s.Server, "say "+v1alpha1.RestartNoticeText); err != nil {
 		log.Printf("api: schedule %d: warn the players of %s before the restart: %v", s.ID, s.Server, err)
 	}
 	return nil

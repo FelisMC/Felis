@@ -176,14 +176,14 @@ export function ServersPage() {
     [visible, selected, isAdmin],
   );
 
-  async function runBatch(kind: BatchKind, targets: UnifiedServer[]) {
+  async function runBatch(kind: BatchKind, targets: UnifiedServer[], notice = false) {
     setOutcomes(null);
     const done: BatchOutcome[] = [];
     for (const [i, s] of targets.entries()) {
       const label = s.displayName || s.name;
       setProgress({ current: i + 1, total: targets.length, label });
       try {
-        await api[kind](s.name);
+        await (kind === "restart" ? api.restart(s.name, notice) : api[kind](s.name));
         done.push({ name: s.name, label, error: null });
       } catch (e) {
         done.push({ name: s.name, label, error: humanizeError(e) });
@@ -318,7 +318,7 @@ export function ServersPage() {
                 picked={picked}
                 progress={progress}
                 outcomes={outcomes}
-                onRun={(kind) => void runBatch(kind, picked)}
+                onRun={(kind, notice) => void runBatch(kind, picked, notice)}
                 onClear={() => setSelected(new Set())}
                 onDismiss={() => setOutcomes(null)}
               />

@@ -29,6 +29,7 @@
   "server_protected": "The server is protected and cannot be claimed, released or deleted, and its deletion request cannot be cancelled. The platform Owner must turn its protection off first.",
   "removal_started": "The removal has started, so the request can no longer be cancelled. If the world was archived, it can be restored on the Archives page after the removal.",
   "stop_underway": "The server is already shutting down, so the stop cannot be cancelled. It can be started again when the status is Stopped.",
+  "restart_underway": "The restart has already begun, so it cannot be cancelled.",
   "start_failed": "The server stopped after repeated crashes and no longer restarts on its own. Contact its owner or a collaborator who can operate it to start it.",
   "world_reclaiming": "The server was idle for too long and its world is being archived. It is then released with an empty world.",
   "entry_target": "The player entry policy uses this server as its main server, default target or fallback server. It can be deleted after the platform owner chooses another server under Platform settings → Player entry.",

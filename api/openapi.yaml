@@ -1407,6 +1407,9 @@ components:
         stopsInSeconds:
           type: integer
           description: Owner, collaborators and admin only; seconds until an announced stop begins, during which it can be cancelled.
+        restartsInSeconds:
+          type: integer
+          description: Owner, collaborators and admin only; seconds until an announced restart begins, during which it can be cancelled.
         legacyForwarding:
           type: boolean
           description: >-
@@ -1795,6 +1798,9 @@ components:
         stopsInSeconds:
           type: integer
           description: Only on rows the caller owns or collaborates on. Seconds until an announced stop begins, during which it can be cancelled.
+        restartsInSeconds:
+          type: integer
+          description: Only on rows the caller owns or collaborates on. Seconds until an announced restart begins, during which it can be cancelled.
         autoRestarts:
           type: integer
           format: int32
@@ -4629,11 +4635,23 @@ paths:
         game pod. Desired state remains Running. A concurrent stop supersedes
         the request; maintenance blocks admission. A full disk quota returns 409 disk_full until a successful fresh sample is below the quota;
         the message names the last measured use and the quota in bytes.
+        With notice, players are warned in the game and the restart begins 30 seconds later;
+        restartsInSeconds in the server's status reports the time left. It begins at once when no
+        player is online or none can be warned. A request without notice replaces a countdown.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                notice: { type: boolean, description: "Warn the players and wait 30 seconds first; false when omitted." }
       responses:
         '202':
           description: Restart accepted.
@@ -4660,6 +4678,40 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
           description: The execution node that holds the server is offline, not approved or taken out of service (node_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [servers]
+      operationId: cancelRestart
+      summary: Cancel the restart of your own server during its countdown.
+      description: Applies to a restart requested with notice, while restartsInSeconds is in the server's status.
+      x-felis-face: [external]
+      x-felis-tier: app
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        '202':
+          description: The server keeps running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, desiredState]
+                properties:
+                  name: { type: string }
+                  desiredState: { type: string, const: Running }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The restart has begun, or the server is not running (restart_underway).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

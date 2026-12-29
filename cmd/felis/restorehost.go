@@ -508,7 +508,7 @@ func restorableServers(raw []byte) ([]byte, []string, error) {
 			continue
 		}
 		if ann, _ := md["annotations"].(map[string]any); ann != nil {
-			for _, k := range []string{maintenance.Annotation, distributed.MigrationAnnotation, v1alpha1.AnnotationLiveBackup, v1alpha1.AnnotationRestart, v1alpha1.AnnotationStartRetry, api.AnnotationEventsMailed} {
+			for _, k := range []string{maintenance.Annotation, distributed.MigrationAnnotation, v1alpha1.AnnotationLiveBackup, v1alpha1.AnnotationRestart, v1alpha1.AnnotationRestartNotice, v1alpha1.AnnotationStartRetry, api.AnnotationEventsMailed} {
 				delete(ann, k)
 			}
 		}

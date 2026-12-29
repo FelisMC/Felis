@@ -196,7 +196,7 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	// The platform carries out a bare restart command itself.
 	if isBareCommand(command, "restart") {
-		if a.restartServer(w, r, rec) {
+		if a.restartServer(w, r, rec, a.Cluster.RestartServer) {
 			writeJSON(w, http.StatusOK, ConsoleCommandResult{Name: name, Transport: "platform"})
 		}
 		return

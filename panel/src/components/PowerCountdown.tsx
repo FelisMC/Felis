@@ -6,11 +6,17 @@ import { MessageLine } from "@/components/MessageLine";
 import { api } from "@/lib/api";
 import { useAsyncAction } from "@/lib/hooks";
 
-/** How often a cancelled stop asks the parent to refetch until its view shows it. */
+/** How often a cancelled stop or restart asks the parent to refetch until its view shows it. */
 const CANCELLED_RECHECK_MS = 2_000;
+
+const COUNTDOWN = {
+  stop: { remaining: "stops_in", cancel: "cancel_stop", call: api.cancelStop },
+  restart: { remaining: "restarts_in", cancel: "cancel_restart", call: api.cancelRestart },
+};
 
 interface Props {
   name: string;
+  kind: keyof typeof COUNTDOWN;
   /** Time left as of the last status read. */
   seconds: number;
   quiet: boolean;
@@ -20,8 +26,8 @@ interface Props {
   onChanged: () => void;
 }
 
-/** StopCountdown shows the time players have left before a stop and offers to cancel it. */
-export function StopCountdown({ name, seconds, quiet, size, ended, onChanged }: Props) {
+/** PowerCountdown shows the time players have left before a stop or restart and offers to cancel it. */
+export function PowerCountdown({ name, kind, seconds, quiet, size, ended, onChanged }: Props) {
   const { t } = useTranslation("servers");
   const { run, busy, message } = useAsyncAction();
   const [left, setLeft] = useState(seconds);
@@ -44,7 +50,7 @@ export function StopCountdown({ name, seconds, quiet, size, ended, onChanged }: 
 
   function cancel() {
     void run(async () => {
-      await api.cancelStop(name);
+      await COUNTDOWN[kind].call(name);
       setCancelled(true);
       onChanged();
     });
@@ -52,7 +58,8 @@ export function StopCountdown({ name, seconds, quiet, size, ended, onChanged }: 
 
   const waiting = busy || cancelled;
   const icon = waiting ? <Loader2 className="animate-spin" /> : <Undo2 />;
-  const remaining = t("stops_in", { seconds: left });
+  const cancelLabel = t(COUNTDOWN[kind].cancel);
+  const remaining = t(COUNTDOWN[kind].remaining, { seconds: left });
   return (
     <>
       <div className="flex items-center justify-end gap-2">
@@ -62,8 +69,8 @@ export function StopCountdown({ name, seconds, quiet, size, ended, onChanged }: 
             size="icon"
             variant="ghost"
             className="h-7 w-7 border-transparent p-0"
-            aria-label={t("cancel_stop")}
-            title={t("cancel_stop")}
+            aria-label={cancelLabel}
+            title={cancelLabel}
             onClick={cancel}
             disabled={waiting}
           >
@@ -72,7 +79,7 @@ export function StopCountdown({ name, seconds, quiet, size, ended, onChanged }: 
         ) : (
           <Button size={size} variant="outline" onClick={cancel} disabled={waiting}>
             {icon}
-            {waiting ? t("canceling_stop") : t("cancel_stop")}
+            {waiting ? t("canceling_stop") : cancelLabel}
           </Button>
         )}
       </div>

@@ -3,14 +3,14 @@ import { Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { pendingPower } from "@/components/phase.utils";
+import { PowerConfirm } from "@/components/PowerConfirm";
+import { PowerCountdown } from "@/components/PowerCountdown";
 import { RetiringBadge } from "@/components/Retirement";
-import { StopCountdown } from "@/components/StopCountdown";
 import { api, humanizeError } from "@/lib/api";
 import { isDisabledLobbyServer, SystemSpace } from "@/lib/capabilities";
 import { diskBlockedText } from "@/lib/diskRefusal";
 import { DesiredState as DesiredStates, isServerLive, ServerPhase } from "@/lib/domain";
 import { useCapabilities } from "@/lib/features";
-import { useConfirmArmed } from "@/lib/hooks";
 import type { DesiredState, Phase, RetireState, ServerDiskUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +32,8 @@ interface Props {
   playerCountUnknown?: boolean;
   /** Set while an announced stop can still be cancelled. */
   stopsInSeconds?: number;
+  /** Set while an announced restart can still be cancelled. */
+  restartsInSeconds?: number;
   /** A pending retirement: nothing starts the server until it is cancelled, so a badge replaces the control. */
   retiring?: RetireState;
   diskFull?: boolean;
@@ -53,34 +55,13 @@ const IN_PROGRESS_LABEL_KEY: Record<"wake" | "stop" | "restart", string> = {
   restart: "restarting",
 };
 
-function resolveConfirmLabelKey(isBusy: boolean, confirming: "stop" | "restart"): string {
-  if (isBusy) return IN_PROGRESS_LABEL_KEY[confirming];
-  return confirming;
-}
-
-function resolveConfirmQuestionKey(opts: {
-  name: string;
-  confirming: "stop" | "restart";
-  players: number;
-  countUnknown: boolean;
-}): string {
-  const { name, confirming, players, countUnknown } = opts;
-  if (name === SystemSpace.Login) return `${confirming}_confirm_login`;
-  if (players > 0) return `${confirming}_confirm_players`;
-  return countUnknown ? `${confirming}_confirm_unknown` : `${confirming}_confirm_none`;
-}
-
-function resolveConfirmIcon(isBusy: boolean, confirming: "stop" | "restart", spinner: React.ReactNode): React.ReactNode {
-  if (isBusy) return spinner;
-  return confirming === "restart" ? <RotateCcw /> : <Square />;
-}
-
 function isSubmittedCaughtUp(opts: {
   submitted: "wake" | "stop" | "restart" | null;
   diskFull: boolean;
   on: boolean;
   failed: boolean;
   phase: Phase;
+  restartsInSeconds?: number;
 }): boolean {
   if (opts.diskFull && opts.submitted !== "stop") return true;
   switch (opts.submitted) {
@@ -89,7 +70,7 @@ function isSubmittedCaughtUp(opts: {
     case "stop":
       return !opts.on;
     case "restart":
-      return opts.phase !== ServerPhase.Running;
+      return opts.phase !== ServerPhase.Running || !!opts.restartsInSeconds;
     default:
       return true;
   }
@@ -104,6 +85,7 @@ export function PowerButton({
   playersOnline,
   playerCountUnknown,
   stopsInSeconds,
+  restartsInSeconds,
   retiring,
   diskFull = false,
   disk,
@@ -120,7 +102,6 @@ export function PowerButton({
   const [busy, setBusy] = useState<"wake" | "stop" | "restart" | null>(null);
   const [submitted, setSubmitted] = useState<"wake" | "stop" | "restart" | null>(null);
   const [confirming, setConfirming] = useState<"stop" | "restart" | null>(null);
-  const armed = useConfirmArmed(confirming !== null);
   const [error, setError] = useState<string | null>(null);
   const changed = useRef(onChanged);
   useEffect(() => {
@@ -130,7 +111,7 @@ export function PowerButton({
   const pending = pendingPower({ phase, desiredState });
   const on = desiredState ? desiredState === DesiredStates.Running : isServerLive(phase);
 
-  const caughtUp = isSubmittedCaughtUp({ submitted, diskFull, on, failed, phase });
+  const caughtUp = isSubmittedCaughtUp({ submitted, diskFull, on, failed, phase, restartsInSeconds });
   useEffect(() => {
     if (submitted === null) return;
     if (caughtUp) {
@@ -145,12 +126,12 @@ export function PowerButton({
     };
   }, [submitted, caughtUp]);
 
-  async function run(kind: "wake" | "stop" | "restart") {
+  async function run(kind: "wake" | "stop" | "restart", notice = false) {
     if (busy || (diskFull && kind !== "stop") || (effectiveStopOnly && kind !== "stop")) return;
     setBusy(kind);
     setError(null);
     try {
-      await api[kind](name);
+      await (kind === "restart" ? api.restart(name, notice) : api[kind](name));
       setConfirming(null);
       setSubmitted(kind);
       onChanged();
@@ -305,12 +286,25 @@ export function PowerButton({
     );
   } else if (stopsInSeconds && !effectiveStopOnly) {
     control = (
-      <StopCountdown
+      <PowerCountdown
         name={name}
+        kind="stop"
         seconds={stopsInSeconds}
         quiet={quiet}
         size={size}
         ended={inProgress("stop")}
+        onChanged={onChanged}
+      />
+    );
+  } else if (restartsInSeconds && !effectiveStopOnly) {
+    control = (
+      <PowerCountdown
+        name={name}
+        kind="restart"
+        seconds={restartsInSeconds}
+        quiet={quiet}
+        size={size}
+        ended={inProgress("restart")}
         onChanged={onChanged}
       />
     );
@@ -330,23 +324,17 @@ export function PowerButton({
     control = quiet ? <div className={quietSlot}>{btn}</div> : btn;
   } else if (confirming) {
     control = (
-      <div role="alert" className="flex animate-pop-in flex-wrap items-center justify-end gap-2">
-        <span className="text-xs font-medium text-foreground">
-          {t(resolveConfirmQuestionKey({ name, confirming, players, countUnknown }), { count: players })}
-        </span>
-        <Button size={size} variant="outline" onClick={() => setConfirming(null)} disabled={busy !== null}>
-          {t("common:cancel")}
-        </Button>
-        <Button
-          size={size}
-          variant="destructive"
-          onClick={() => void run(confirming)}
-          disabled={busy !== null || !armed || (diskFull && confirming === "restart")}
-        >
-          {resolveConfirmIcon(busy === confirming, confirming, spinner)}
-          {t(resolveConfirmLabelKey(busy === confirming, confirming))}
-        </Button>
-      </div>
+      <PowerConfirm
+        name={name}
+        kind={confirming}
+        players={players}
+        countUnknown={countUnknown}
+        busy={busy !== null}
+        blocked={diskFull && confirming === "restart"}
+        size={size}
+        onCancel={() => setConfirming(null)}
+        onConfirm={(notice) => void run(confirming, notice)}
+      />
     );
   } else {
     control = (
