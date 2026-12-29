@@ -193,6 +193,10 @@ func childMap(parent map[string]any, key string) map[string]any {
 func proxiedProperties(content []byte) []byte {
 	content = upsertProperty(content, "online-mode", "false")
 	content = upsertProperty(content, "enable-status", "true")
+	// Behind the proxy, Paper's default refuses the chat of players whose key Mojang did not sign: third-party accounts and older clients.
+	if _, set := propertyValue(content, "enforce-secure-profile"); !set {
+		content = upsertProperty(content, "enforce-secure-profile", "false")
+	}
 	return upsertProperty(content, "server-ip", "")
 }
 

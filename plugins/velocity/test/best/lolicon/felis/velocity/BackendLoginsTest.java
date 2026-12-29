@@ -111,6 +111,16 @@ public final class BackendLoginsTest {
             assertEq(version + ": the login is admitted", true, paper.admitted());
             assertEq(version + ": the chat session passes", true, paper.passes(chatSession()));
         }
+
+        UUID namespaced = UUID.nameUUIDFromBytes("skin-site:steve".getBytes(StandardCharsets.UTF_8));
+        for (ServerView view : List.of(VANILLA, PAPER)) {
+            Login thirdParty = new Login(view, new Client(ProtocolVersion.MINECRAFT_1_20, "mc.test", namespaced));
+            thirdParty.sentKey();
+            thirdParty.ask(9, "velocity:player_info", (byte) 1);
+            thirdParty.succeed();
+            assertEq("an account of another service: the login is admitted", true, thirdParty.admitted());
+            assertEq("the chat session Mojang signed nothing in is held back", false, thirdParty.passes(chatSession()));
+        }
     }
 
     private static void refusals() throws Exception {
@@ -451,6 +461,10 @@ public final class BackendLoginsTest {
         private final ConnectedPlayer player;
 
         Client(ProtocolVersion version, String address) throws Exception {
+            this(version, address, STEVE);
+        }
+
+        Client(ProtocolVersion version, String address, UUID uuid) throws Exception {
             Method setClientBrand = ConnectedPlayer.class.getDeclaredMethod("setClientBrand", String.class);
             setClientBrand.setAccessible(true);
             addCodecs(channel);
@@ -469,7 +483,7 @@ public final class BackendLoginsTest {
                     GameProfile.class, MinecraftConnection.class, InetSocketAddress.class, String.class, boolean.class,
                     HandshakeIntent.class, IdentifiedKey.class);
             created.setAccessible(true);
-            player = created.newInstance(null, new GameProfile(STEVE, "Steve", List.of()), connection,
+            player = created.newInstance(null, new GameProfile(uuid, "Steve", List.of()), connection,
                     InetSocketAddress.createUnresolved("mc.test", 25565), address, true, HandshakeIntent.LOGIN, null);
         }
 

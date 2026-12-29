@@ -153,6 +153,7 @@ public final class FelisVelocityPlugin {
         try {
             BackendLogins.install(proxy, this, registry::view, List.of(config.loginServer(), config.lobbyServer()),
                     router::reconnect);
+            UnsignedKey.install(proxy);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             logger.error("Felis: this Velocity build differs from the supported one, so it cannot sign players in to "
                     + "every server.", e);

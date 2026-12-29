@@ -428,7 +428,7 @@
   "properties_field_hide_online_players": "隐藏在线玩家列表",
   "properties_hint_hide_online_players": "服务器列表状态响应中不包含玩家名称。",
   "properties_field_enforce_secure_profile": "要求签名玩家资料",
-  "properties_hint_enforce_secure_profile": "要求加入的玩家拥有 Mojang 签名的公钥。",
+  "properties_hint_enforce_secure_profile": "要求玩家拥有 Mojang 签名的公钥。开启后，第三方认证账号和较旧的客户端无法聊天。",
   "properties_field_spawn_protection": "出生点保护半径（方块）",
   "properties_hint_spawn_protection": "保护世界出生点周围边长为 2 × 半径 + 1 的正方形区域，设为 0 可禁用。需至少存在一名管理员。",
   "properties_field_max_world_size": "最大世界半径（方块）",

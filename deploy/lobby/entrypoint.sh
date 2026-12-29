@@ -57,6 +57,10 @@ set_prop online-mode false
 if ! grep -q '^max-players=' "$PROPS"; then
   set_prop max-players 200
 fi
+# Paper's default refuses the chat of third-party accounts and older clients, whose keys Mojang did not sign.
+if ! grep -q '^enforce-secure-profile=' "$PROPS"; then
+  set_prop enforce-secure-profile false
+fi
 
 # Regenerate RCON properties from Secrets each boot; absent passwords disable RCON without blocking server startup.
 if [ -n "${RCON_PASSWORD:-}" ]; then

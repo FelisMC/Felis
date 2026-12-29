@@ -438,7 +438,7 @@
   "properties_field_hide_online_players": "Hide online player list",
   "properties_hint_hide_online_players": "Omits player names from the server list status response.",
   "properties_field_enforce_secure_profile": "Require signed player profiles",
-  "properties_hint_enforce_secure_profile": "Requires joining players to have a public key signed by Mojang.",
+  "properties_hint_enforce_secure_profile": "Requires players to have a public key signed by Mojang. Third-party accounts and older clients cannot chat while this is on.",
   "properties_field_spawn_protection": "Spawn protection radius (blocks)",
   "properties_hint_spawn_protection": "Protects a square around the world spawn with side length 2 × radius + 1. Set 0 to disable. Requires at least one operator.",
   "properties_field_max_world_size": "Maximum world radius (blocks)",

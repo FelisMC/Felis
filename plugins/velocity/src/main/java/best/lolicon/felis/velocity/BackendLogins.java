@@ -44,6 +44,7 @@ import java.util.function.Supplier;
 
 /** Signs players in to backends: gives each the identity it takes, and lets the mods of its client negotiate. */
 final class BackendLogins extends ChannelDuplexHandler {
+    private static final int MOJANG_UUID_VERSION = 4; // the platform gives accounts of other services version 3
     private static final int KEY_OFFSET = 1 + 16 + 8; // packet id, session id, expiry
     // The length and DER header of a 2048-bit RSA key identify the packet, whose id changes between protocol versions.
     private static final byte[] KEY_HEADER = HexFormat.of().parseHex("a60230820122300d06092a864886f70d01010105000382010f00");
@@ -65,6 +66,7 @@ final class BackendLogins extends ChannelDuplexHandler {
     private final Field informationForwarded;
     private Identity identity = Identity.SIGNED;
     private boolean asked; // the backend was given the signed profile, which one with forwarding set up by hand asks for too
+    private boolean keyRefused; // Mojang signs chat keys only for its own UUIDs, and a backend disconnects a player whose key it cannot verify
     private boolean missed; // a mod on the backend got no answer, which the client could have given during its own login
 
     BackendLogins(Supplier<byte[]> secret, Function<String, ServerView> servers, List<String> spaces,
@@ -123,7 +125,7 @@ final class BackendLogins extends ChannelDuplexHandler {
         if (identity == Identity.NAME && msg instanceof ServerLoginPacket login) {
             login.setPlayerKey(null);
         }
-        if (identity == Identity.NAME && msg instanceof ByteBuf packet && isChatSession(packet)) {
+        if (keyRefused && msg instanceof ByteBuf packet && isChatSession(packet)) {
             ReferenceCountUtil.release(packet);
             promise.trySuccess();
             return;
@@ -135,11 +137,14 @@ final class BackendLogins extends ChannelDuplexHandler {
     public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
         MinecraftConnection connection = connection(ctx);
         if (!(msg instanceof ServerLoginSuccessPacket)
-                || !(connection.getActiveSessionHandler() instanceof LoginSessionHandler login)) {
+                || !(connection.getActiveSessionHandler() instanceof LoginSessionHandler login)
+                || !(connection.getAssociation() instanceof VelocityServerConnection backend)) {
             ctx.fireChannelRead(msg);
             return;
         }
-        if (asked || identity != Identity.NAME) {
+        keyRefused = !asked && identity == Identity.NAME
+                || backend.getPlayer().getUniqueId().version() != MOJANG_UUID_VERSION;
+        if (!keyRefused) {
             ctx.pipeline().remove(this);
         }
         if (!asked && identity == Identity.SIGNED) {
@@ -149,8 +154,7 @@ final class BackendLogins extends ChannelDuplexHandler {
         }
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
         CommandTrees.watch(ctx.pipeline(), connection.getProtocolVersion());
-        if (connection.getAssociation() instanceof VelocityServerConnection backend
-                && spaces.contains(backend.getServerInfo().getName())) {
+        if (spaces.contains(backend.getServerInfo().getName())) {
             NeoForgeGreeting.prepare(ctx, backend.getPlayer());
         }
         ctx.fireChannelRead(msg);
