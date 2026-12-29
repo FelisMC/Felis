@@ -50,8 +50,11 @@ func ufwActive(ctx context.Context) bool {
 	return err == nil && strings.HasPrefix(status, "Status: active")
 }
 
-// allowControllerVXLAN opens Flannel VXLAN (8472/udp) on this worker to the controller alone.
-func allowControllerVXLAN(ctx context.Context, serverURL string, stderr io.Writer) error {
+// workerPorts carry Flannel VXLAN and the kubelet, from which metrics-server reads the use of CPU and memory.
+var workerPorts = []string{"8472/udp", "10250/tcp"}
+
+// admitController opens workerPorts on this worker to the controller alone.
+func admitController(ctx context.Context, serverURL string, stderr io.Writer) error {
 	u, err := url.Parse(serverURL)
 	if err != nil {
 		return err
@@ -61,16 +64,16 @@ func allowControllerVXLAN(ctx context.Context, serverURL string, stderr io.Write
 		return fmt.Errorf("resolve %s: %w", u.Hostname(), err)
 	}
 	if firewallCmd(ctx, "--state") == nil {
-		return allowVXLANInFirewalld(ctx, addrs)
+		return admitInFirewalld(ctx, addrs)
 	}
 	if ufwActive(ctx) {
-		return allowVXLANInUFW(ctx, addrs, stderr)
+		return admitInUFW(ctx, addrs, stderr)
 	}
-	fmt.Fprintf(stderr, "Neither firewalld nor ufw is active: if another firewall filters this worker, open 8472/udp (Flannel VXLAN) in it to %s only.\n", u.Hostname())
+	fmt.Fprintf(stderr, "Neither firewalld nor ufw is active: if another firewall filters this worker, open 8472/udp (Flannel VXLAN) and 10250/tcp (kubelet) in it to %s only.\n", u.Hostname())
 	return nil
 }
 
-func allowVXLANInFirewalld(ctx context.Context, addrs []net.IPAddr) error {
+func admitInFirewalld(ctx context.Context, addrs []net.IPAddr) error {
 	for _, a := range addrs {
 		family := "ipv4"
 		if a.IP.To4() == nil {
@@ -80,32 +83,38 @@ func allowVXLANInFirewalld(ctx context.Context, addrs []net.IPAddr) error {
 		if err != nil {
 			return err
 		}
-		rule := fmt.Sprintf(`rule family="%s" source address="%s" port port="8472" protocol="udp" accept`, family, a.IP)
-		if firewallCmd(ctx, "--permanent", "--zone="+zone, "--query-rich-rule="+rule) == nil {
-			continue
-		}
-		if err := firewallCmd(ctx, "--permanent", "--zone="+zone, "--add-rich-rule="+rule); err != nil {
-			return fmt.Errorf("firewalld: allow VXLAN from %s: %w", a.IP, err)
+		for _, spec := range workerPorts {
+			port, protocol, _ := strings.Cut(spec, "/")
+			rule := fmt.Sprintf(`rule family="%s" source address="%s" port port="%s" protocol="%s" accept`, family, a.IP, port, protocol)
+			if firewallCmd(ctx, "--permanent", "--zone="+zone, "--query-rich-rule="+rule) == nil {
+				continue
+			}
+			if err := firewallCmd(ctx, "--permanent", "--zone="+zone, "--add-rich-rule="+rule); err != nil {
+				return fmt.Errorf("firewalld: allow %s from %s: %w", spec, a.IP, err)
+			}
 		}
 	}
 	return firewallCmd(ctx, "--reload")
 }
 
-// allowVXLANInUFW adds rules with the comment by which the uninstall script finds them.
-func allowVXLANInUFW(ctx context.Context, addrs []net.IPAddr, stderr io.Writer) error {
+// admitInUFW adds rules with the comment by which the uninstall script finds them.
+func admitInUFW(ctx context.Context, addrs []net.IPAddr, stderr io.Writer) error {
 	added, err := ufwOutput(ctx, "show", "added")
 	if err != nil {
 		return fmt.Errorf("ufw: list the rules: %w", err)
 	}
 	for _, a := range addrs {
-		rule := fmt.Sprintf("allow from %s to any port 8472 proto udp", a.IP)
-		if strings.Contains(added, "ufw "+rule) {
-			continue
+		for _, spec := range workerPorts {
+			port, protocol, _ := strings.Cut(spec, "/")
+			rule := fmt.Sprintf("allow from %s to any port %s proto %s", a.IP, port, protocol)
+			if strings.Contains(added, "ufw "+rule) {
+				continue
+			}
+			if _, err := ufwOutput(ctx, append(strings.Fields(rule), "comment", "Felis")...); err != nil {
+				return fmt.Errorf("ufw: %s: %w", rule, err)
+			}
+			fmt.Fprintf(stderr, "Added a rule to ufw: %s\n", rule)
 		}
-		if _, err := ufwOutput(ctx, append(strings.Fields(rule), "comment", "Felis")...); err != nil {
-			return fmt.Errorf("ufw: %s: %w", rule, err)
-		}
-		fmt.Fprintf(stderr, "Added a rule to ufw: %s\n", rule)
 	}
 	return nil
 }

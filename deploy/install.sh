@@ -361,6 +361,8 @@ fi
 
 # Controllers of a highly available cluster reach each other on the k3s API, etcd, the kubelet and Flannel VXLAN.
 CONTROLLER_PEER_PORTS=(6443/tcp 2379-2380/tcp 10250/tcp 8472/udp)
+# Controllers reach a worker on Flannel VXLAN and the kubelet, from which metrics-server reads the use of CPU and memory.
+WORKER_PEER_PORTS=(8472/udp 10250/tcp)
 
 # firewall_add applies permanent firewalld --add-* options that are not in place yet.
 firewall_add() {
@@ -518,7 +520,7 @@ warn_firewall() {
 explain_firewall() {
   warn_firewall
   if [ "$MODE" = "worker" ]; then
-    log "open 8472/udp on this worker to your controllers only and keep it closed to the internet."
+    log "open 8472/udp and 10250/tcp on this worker to your controllers only and keep both closed to the internet."
     return 0
   fi
   log "For multi-node only: open 6443/tcp and 8472/udp to your workers only and keep both closed to the internet."
@@ -590,8 +592,22 @@ open_in_firewalld() {
   firewall_add --zone=trusted --add-source=10.43.0.0/16
 }
 
+# joined_controller prints the address of the controller that this host joins, if there is one.
+joined_controller() {
+  { cat /etc/rancher/k3s/config.yaml.d/*.yaml 2>/dev/null || true; } | sed -n 's|^server: *"https://\(.*\):[0-9]*"$|\1|p' | tr -d '[]'
+}
+
+# firewall_peers prints the address or CIDR of each controller to which this host opens the ports between nodes.
+firewall_peers() {
+  local name
+  printf '%s\n' "${HA_PEERS[@]+"${HA_PEERS[@]}"}"
+  [ "$MODE" = "worker" ] || return 0
+  name="$(joined_controller)"
+  [ -z "$name" ] || { getent ahosts "$name" || true; } | awk '{ print $1 }'
+}
+
 configure_host_firewall() {
-  local firewall peer peer_ports=(8472/udp)
+  local firewall peer peer_ports=("${WORKER_PEER_PORTS[@]}")
   firewall="$(host_firewall)"
   case "$firewall" in
     firewalld) open_in_firewalld ;;
@@ -602,14 +618,14 @@ configure_host_firewall() {
       ;;
   esac
   [ "$MODE" = "worker" ] || peer_ports=("${CONTROLLER_PEER_PORTS[@]}")
-  for peer in "${HA_PEERS[@]+"${HA_PEERS[@]}"}"; do
+  while read -r peer; do
     allow_from "$peer" "${peer_ports[@]}"
-  done
+  done < <(firewall_peers | awk 'NF && !seen[$0]++')
   [ "$firewall" = "ufw" ] || firewall-cmd --reload >/dev/null || die "firewalld could not load its new rules; see the firewall-cmd error above"
   if [ "$MODE" = "controller" ]; then
     log "k3s API (6443/tcp) and VXLAN (8472/udp) remain closed publicly; run 'sudo felis node allow-peer <worker-ip>' before joining a remote worker."
   else
-    log "VXLAN (8472/udp) remains closed publicly; 'felis node join' opens it to the controller."
+    log "VXLAN (8472/udp) and the kubelet (10250/tcp) remain closed publicly; 'felis node join' opens them to the controller."
   fi
 }
 
@@ -1544,7 +1560,7 @@ direct_addresses() {
     { ip -o addr show scope global 2>/dev/null || true; } | awk '{ split($4, a, "/"); print a[1] }'
     /usr/local/bin/k3s kubectl --request-timeout=10s get nodes \
       -o jsonpath='{range .items[*]}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2>/dev/null || true
-    { cat /etc/rancher/k3s/config.yaml.d/*.yaml 2>/dev/null || true; } | sed -n 's|^server: *"https://\(.*\):[0-9]*"$|\1|p' | tr -d '[]'
+    joined_controller
   } | awk 'NF && !seen[$0]++' | paste -sd, -
 }
 
@@ -2869,7 +2885,7 @@ report_worker_firewalls() {
   address="$(/usr/local/bin/k3s kubectl get node "$(controller_node_name)" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
   address="${address%% *}"
   [ -n "$workers" ] && [ -n "$address" ] || return 0
-  log "WARNING: the firewall of each worker must admit 8472/udp from this controller (${address}), or players who enter here cannot reach its servers: ${workers// /, }"
+  log "WARNING: the firewall of each worker must admit 8472/udp and 10250/tcp from this controller (${address}), or players who enter here cannot reach its servers: ${workers// /, }"
   log "  on a worker with firewalld or ufw, run: ${WORKER_COMMAND} --peer ${address}"
 }
 
