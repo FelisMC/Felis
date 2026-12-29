@@ -29,6 +29,15 @@ func maintenanceError(err error, notStopped string) error {
 	return err
 }
 
+// besidesBackup clears the refusal of a backup, which leaves everything on a running server open but its files and its saving.
+func besidesBackup(err error) error {
+	var busy *MaintenanceBusyError
+	if errors.As(err, &busy) && busy.Kind == maintenance.KindBackup {
+		return nil
+	}
+	return err
+}
+
 func maintenanceLabel(kind string) string {
 	switch kind {
 	case maintenance.KindRestore:

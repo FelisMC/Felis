@@ -514,6 +514,14 @@ func (a *API) authorizeAccessFiles(w http.ResponseWriter, r *http.Request, name 
 			"wait for the server to finish starting or stopping before changing its player lists"))
 		return nil, false
 	}
+	err = a.Cluster.CheckFileAccess(r.Context(), name)
+	if serverIsRunning(*info) {
+		err = besidesBackup(err)
+	}
+	if err != nil {
+		writeLookupError(w, r, maintenanceError(err, ""))
+		return nil, false
+	}
 	return info, a.openWorldFiles(w, r, name)
 }
 

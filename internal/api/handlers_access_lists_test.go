@@ -386,6 +386,27 @@ func TestRunningBanReplacesATemporaryBan(t *testing.T) {
 	}
 }
 
+func TestBanDuringABackupReachesOnlyARunningGame(t *testing.T) {
+	for state, want := range map[string]int{"Running": http.StatusOK, "Stopped": http.StatusConflict} {
+		t.Run(state, func(t *testing.T) {
+			api, _, files := mkStoppedAccess(t)
+			cl := api.Cluster.(*fakeCluster)
+			cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: state, DesiredState: state, Ready: state == "Running"}
+			cl.fileAccessErr = &MaintenanceBusyError{Kind: "backup"}
+			api.External = staticExternal{p: accessOwner}
+			console := &banConsole{files: files.files}
+			console.list("2023-12-01 00:00:00 +0000")
+			api.Console = console
+
+			w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/ban", `{"action":"ban","player":"Steve","joined":true}`, nil)
+			banned := listFile(t, files, "banned-players.json")[0]["expires"] == "forever"
+			if w.Code != want || banned != (want == http.StatusOK) {
+				t.Fatalf("code = %d body %s, banned %v; want %d", w.Code, w.Body.String(), banned, want)
+			}
+		})
+	}
+}
+
 func TestWhitelistEditReachesGameAfterClientLeaves(t *testing.T) {
 	api, _, cl, console := mkAccess(t)
 	cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}

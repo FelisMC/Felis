@@ -4973,7 +4973,9 @@ paths:
       summary: Submit a console command during startup or running (owner-or-admin).
       description: >-
         Requires desiredState Running and phase Starting or Running, but not
-        readiness. Maintenance blocks input without creating a world volume.
+        readiness. Maintenance blocks input without creating a world volume,
+        except that a backup of the running server blocks only commands that
+        name save-all, save-on or save-off and a bare restart.
         Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried
         first for its reply once the phase is Running; during Starting the line
         goes to stdin first. Only failure before command execution starts may

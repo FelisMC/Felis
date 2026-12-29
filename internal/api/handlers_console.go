@@ -46,6 +46,8 @@ var (
 	unfinishedText = regexp.MustCompile(`\\|\$\(`)
 	// assembledData can put a command together from pieces stored by earlier lines.
 	assembledData = regexp.MustCompile(`\bdata (?:(?:modify|merge) (?:block|storage)|modify entity .+ (?:set|merge|append|prepend|insert -?\d+) (?:from|string))\b`)
+	// savingCommand would write the world, or change its saving, while a backup copies it.
+	savingCommand = regexp.MustCompile(`(?i)\bsave-(?:all|off|on)\b`)
 )
 
 // inert reports whether the named command, given with its whole line, can neither run nor plant another command.
@@ -190,7 +192,11 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 			"start the server before sending console commands"))
 		return
 	}
-	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
+	err = a.Cluster.CheckFileAccess(r.Context(), name)
+	if !savingCommand.MatchString(command) {
+		err = besidesBackup(err)
+	}
+	if err != nil {
 		writeLookupError(w, r, maintenanceError(err, ""))
 		return
 	}

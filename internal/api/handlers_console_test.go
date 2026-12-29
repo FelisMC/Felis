@@ -69,12 +69,30 @@ func TestConsoleCommand(t *testing.T) {
 
 	t.Run("maintenance does not create a volume or send a command", func(t *testing.T) {
 		api, _, cl, console := mk()
-		cl.fileAccessErr = &MaintenanceBusyError{Kind: "backup"}
+		cl.fileAccessErr = &MaintenanceBusyError{Kind: "assignment"}
 		cl.noWorld["survival"] = true
 		api.External = staticExternal{p: owner}
 		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command", `{"command":"list"}`, nil)
 		if w.Code != http.StatusConflict || decodeErr(t, w) != "maintenance_in_progress" || console.calls != 0 || len(cl.ensured) != 0 || len(cl.acquired) != 0 {
 			t.Fatalf("maintenance input: status=%d calls=%d ensured=%v lock=%v body=%s", w.Code, console.calls, cl.ensured, cl.acquired, w.Body.String())
+		}
+	})
+
+	t.Run("a backup holds off only commands that save the world", func(t *testing.T) {
+		for command, want := range map[string]int{
+			"kick Steve griefing":                 http.StatusOK,
+			"say saving is paused":                http.StatusOK,
+			"save-on":                             http.StatusConflict,
+			"/minecraft:save-all flush":           http.StatusConflict,
+			"execute as @p run Minecraft:SAVE-ON": http.StatusConflict,
+		} {
+			api, _, cl, console := mk()
+			cl.fileAccessErr = &MaintenanceBusyError{Kind: "backup"}
+			api.External = staticExternal{p: owner}
+			w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command", `{"command":"`+command+`"}`, nil)
+			if w.Code != want || (console.calls == 1) != (want == http.StatusOK) {
+				t.Errorf("%q during a backup: status=%d calls=%d body=%s, want %d", command, w.Code, console.calls, w.Body.String(), want)
+			}
 		}
 	})
 

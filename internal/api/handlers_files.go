@@ -580,10 +580,11 @@ func (a *API) authorizeFileOp(w http.ResponseWriter, r *http.Request) (string, b
 			"wait for the server to finish starting or stopping before working with its files"))
 		return "", false
 	}
-	if !a.openWorldFiles(w, r, name) {
+	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
+		writeLookupError(w, r, maintenanceError(err, ""))
 		return "", false
 	}
-	return name, true
+	return name, a.openWorldFiles(w, r, name)
 }
 
 // fullyStopped excludes a stopped server that is still starting or shutting down.
@@ -594,10 +595,6 @@ func fullyStopped(info ServerInfo) bool {
 
 // openWorldFiles creates the PVC before first start or after archival; the StatefulSet adopts it on start.
 func (a *API) openWorldFiles(w http.ResponseWriter, r *http.Request, name string) bool {
-	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		writeLookupError(w, r, maintenanceError(err, ""))
-		return false
-	}
 	if a.Files == nil {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "files_unavailable",
 			"the file editor is not configured"))
