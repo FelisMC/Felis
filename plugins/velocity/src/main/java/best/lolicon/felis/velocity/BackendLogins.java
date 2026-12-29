@@ -163,19 +163,18 @@ final class BackendLogins extends ChannelDuplexHandler {
             return;
         }
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
+        ctx.fireChannelRead(msg); // for clients of 26.4 this adds the decompression, which goes ahead of what follows
         String server = backend.getServerInfo().getName();
         ProtocolVersion client = connection.getProtocolVersion();
         ProtocolVersion spoken = versions.apply(server);
         CommandTrees.watch(ctx.pipeline(), client);
         ConfigurationPings.watch(ctx.pipeline(), client, spoken);
         if (!spaces.contains(server)) {
-            ctx.fireChannelRead(msg);
             return;
         }
         Map<String, List<String>> modTags = spaces.modTags().get().names();
         SpaceTags.watch(ctx.pipeline(), client, spoken, server.equals(spaces.login()), modTags);
         SpaceEntries.watch(ctx.pipeline(), client, spoken, modTags);
-        ctx.fireChannelRead(msg);
         NeoForgeGreeting.prepare(ctx, backend.getPlayer());
     }
 

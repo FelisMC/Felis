@@ -18,6 +18,7 @@ import com.velocitypowered.proxy.network.ConnectionManager;
 import com.velocitypowered.proxy.network.Connections;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.StateRegistry;
+import com.velocitypowered.proxy.protocol.netty.MinecraftCompressDecoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftCompressorAndLengthEncoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftDecoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftVarintLengthEncoder;
@@ -508,6 +509,7 @@ public final class BackendLoginsTest {
     private static void commandTrees() throws Exception {
         commandTree(ProtocolVersion.MINECRAFT_1_14_4, 0x11, text(Unpooled.buffer(), "minecraft:"), text(Unpooled.buffer(), "minecraft:nbt"));
         commandTree(ProtocolVersion.MINECRAFT_1_20, 0x10, Unpooled.buffer().writeByte(100), Unpooled.buffer().writeByte(8));
+        compressedCommandTree();
     }
 
     private static void commandTree(ProtocolVersion version, int id, ByteBuf foreignType, ByteBuf ownType) throws Exception {
@@ -519,6 +521,26 @@ public final class BackendLoginsTest {
         assertEq(version + ": a command tree that Velocity cannot read passes", foreign, login.received.getLast());
         login.channel.writeInbound(tree(id, ownType));
         assertEq(version + ": Velocity reads any other", AvailableCommandsPacket.class, login.received.getLast().getClass());
+    }
+
+    private static void compressedCommandTree() throws Exception {
+        ProtocolVersion version = ProtocolVersion.MINECRAFT_26_4;
+        Login login = new Login(VANILLA, new Client(version, "mc.test"));
+        login.channel.pipeline().addBefore(Connections.HANDLER, null, new ChannelInboundHandlerAdapter() {
+            @Override
+            public void channelRead(ChannelHandlerContext ctx, Object msg) {
+                if (msg instanceof ServerLoginSuccessPacket) { // what Velocity does on it since 26.4
+                    ctx.pipeline().addBefore(Connections.MINECRAFT_DECODER, Connections.COMPRESSION_DECODER, new MinecraftCompressDecoder(
+                            256, Natives.compress.get().create(-1), ProtocolUtils.Direction.CLIENTBOUND));
+                }
+                ctx.fireChannelRead(msg);
+            }
+        });
+        login.sentKey();
+        login.play();
+        int id = StateRegistry.PLAY.getProtocolRegistry(ProtocolUtils.Direction.CLIENTBOUND, version).getPacketId(new AvailableCommandsPacket());
+        String foreign = ByteBufUtil.hexDump(tree(id, Unpooled.buffer().writeByte(100)));
+        assertEq("compression that starts after the login leaves such a tree recognizable", foreign, login.receives("00" + foreign));
     }
 
     /** A root whose only command takes one argument. */
