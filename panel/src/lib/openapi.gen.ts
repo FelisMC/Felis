@@ -4796,7 +4796,7 @@ export interface components {
         };
         NodeControlRequest: {
             /**
-             * @description The node lifecycle actions (enable to join-controller) and the platform tasks the panel runs. update targets the published release in params.version, or on a development build the main commit whose full SHA is params.commit; params.now "true" applies it outside a set maintenance window. An action this installation does not run is refused with host_action_unsupported.
+             * @description The node lifecycle actions (enable to join-controller) and the platform tasks the panel runs. update targets the published release in params.version, or on a development build the main commit whose full SHA is params.commit; params.now "true" applies it outside a set maintenance window. domain-set moves the installation to params.domain and, when params.defaultServer names a server, first saves it as the defaultServer of the player entry policy. An action this installation does not run is refused with host_action_unsupported.
              * @enum {string}
              */
             action: "enable" | "join" | "approve" | "upgrade" | "fence" | "unfence" | "enable-ha" | "join-controller" | "db-backup" | "db-verify" | "db-delete" | "db-restore" | "offsite-sync" | "offsite-list" | "offsite-check-key" | "offsite-take-over" | "offsite-configure" | "offsite-disable" | "restore-host" | "backup-now" | "rotate-token" | "domain-check" | "domain-set" | "storage-configure" | "connection-configure" | "converge" | "doctor" | "support-bundle" | "host-settings" | "server-forwarding" | "update";
@@ -8046,7 +8046,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Another node task is running (node_operation_busy), or this installation does not run the action (host_action_unsupported). */
+            /** @description The server named in params.defaultServer does not exist (not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another node task is running (node_operation_busy), this installation does not run the action (host_action_unsupported), or the server named in params.defaultServer is being deleted (entry_target_retiring) or cannot be the default server under the player entry policy (default_server_refused). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11135,7 +11142,14 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved) or goes through the Cloudflare proxy under direct access (console_host_proxied), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported). */
+            /** @description The server named in params.defaultServer does not exist (not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), the server named in params.defaultServer is being deleted (entry_target_retiring) or cannot be the default server under the player entry policy (default_server_refused), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved) or goes through the Cloudflare proxy under direct access (console_host_proxied), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported). */
             409: {
                 headers: {
                     [name: string]: unknown;

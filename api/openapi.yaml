@@ -956,8 +956,9 @@ components:
           description: >-
             The node lifecycle actions (enable to join-controller) and the platform tasks the panel runs.
             update targets the published release in params.version, or on a development build the main commit whose full SHA
-            is params.commit; params.now "true" applies it outside a set maintenance window. An action this installation
-            does not run is refused with host_action_unsupported.
+            is params.commit; params.now "true" applies it outside a set maintenance window. domain-set moves the installation
+            to params.domain and, when params.defaultServer names a server, first saves it as the defaultServer of the player
+            entry policy. An action this installation does not run is refused with host_action_unsupported.
         name: { type: string, description: Stable node name; required for every action except enable and enable-ha. }
         sshTarget: { type: string, description: "Verified root SSH alias or user@host; required for join, approve, upgrade and join-controller." }
         externalIP: { type: string, description: "Fixed node IP; required for enable, join and join-controller." }
@@ -4413,7 +4414,8 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: The command line does not start this action (forbidden). }
-        '409': { description: 'Another node task is running (node_operation_busy), or this installation does not run the action (host_action_unsupported).' }
+        '404': { description: The server named in params.defaultServer does not exist (not_found). }
+        '409': { description: 'Another node task is running (node_operation_busy), this installation does not run the action (host_action_unsupported), or the server named in params.defaultServer is being deleted (entry_target_retiring) or cannot be the default server under the player entry policy (default_server_refused).' }
         '503': { $ref: '#/components/responses/HostTasksUnavailable' }
 
   /api/v1/servers/{name}/wake:
@@ -7538,7 +7540,8 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: 'Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved) or goes through the Cloudflare proxy under direct access (console_host_proxied), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported).' }
+        '404': { description: The server named in params.defaultServer does not exist (not_found). }
+        '409': { description: 'Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), the server named in params.defaultServer is being deleted (entry_target_retiring) or cannot be the default server under the player entry policy (default_server_refused), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved) or goes through the Cloudflare proxy under direct access (console_host_proxied), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported).' }
         '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/settings/node-control/tasks/{id}:
     get:

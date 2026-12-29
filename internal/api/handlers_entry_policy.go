@@ -327,6 +327,64 @@ func (a *API) withdrawEntryPolicy(ctx context.Context, refused []byte, previous 
 	return err
 }
 
+// checkEntryTargets refuses a policy that names a missing server or one that is being deleted.
+func (a *API) checkEntryTargets(ctx context.Context, p entryPolicy) error {
+	for _, name := range p.targets() {
+		if _, err := a.Cluster.GetServer(ctx, name); err != nil {
+			return err
+		}
+	}
+	doomed, err := a.doomedEntryTarget(ctx, p)
+	if err != nil {
+		return err
+	}
+	if doomed != "" {
+		return errEntryTargetRetiring(doomed)
+	}
+	return nil
+}
+
+// storeEntryPolicy saves next unless the stored policy is no longer expected, and returns what it stored.
+func (a *API) storeEntryPolicy(ctx context.Context, expected []byte, previous, next entryPolicy) ([]byte, error) {
+	raw, _ := json.Marshal(next)
+	if err := a.Repo.CompareAndSetSetting(ctx, entryPolicyKey, expected, raw); err != nil {
+		return nil, err
+	}
+	// A deletion requested since checkEntryTargets did not see this policy.
+	doomed, _ := a.doomedEntryTarget(ctx, next)
+	if doomed == "" {
+		return raw, nil
+	}
+	if err := a.withdrawEntryPolicy(ctx, raw, previous); err != nil {
+		return nil, err
+	}
+	return nil, errEntryTargetRetiring(doomed)
+}
+
+// setDefaultServer makes name the default server and returns what puts the previous policy back.
+func (a *API) setDefaultServer(ctx context.Context, name string) (undo func() error, err error) {
+	current, expected, err := a.readEntryPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	next := current.entryPolicy
+	next.DefaultServer = name
+	if next.Mode == string(EntryModeLobby) || !next.valid(a.NoLobby) {
+		return nil, newError(http.StatusConflict, "default_server_refused",
+			"%s cannot be the default server: the player entry policy sends every player to the lobby or uses this server as the fallback", name)
+	}
+	if err := a.checkEntryTargets(ctx, next); errors.Is(err, ErrNotFound) {
+		return nil, newError(http.StatusNotFound, "not_found", "no server is named %s", strings.Join(next.targets(), " or "))
+	} else if err != nil {
+		return nil, err
+	}
+	raw, err := a.storeEntryPolicy(ctx, expected, current.entryPolicy, next)
+	if err != nil {
+		return nil, err
+	}
+	return func() error { return a.withdrawEntryPolicy(ctx, raw, current.entryPolicy) }, nil
+}
+
 // setEntryPolicyRequest tells an absent switch from one that is turned off.
 type setEntryPolicyRequest struct {
 	entryPolicyView
@@ -357,19 +415,8 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(400, "bad_request", "invalid entry mode, target or offline policy"))
 		return
 	}
-	for _, name := range next.targets() {
-		if _, err := a.Cluster.GetServer(r.Context(), name); err != nil {
-			writeLookupError(w, r, err)
-			return
-		}
-	}
-	doomed, err := a.doomedEntryTarget(r.Context(), next)
-	if err != nil {
+	if err := a.checkEntryTargets(r.Context(), next); err != nil {
 		writeLookupError(w, r, err)
-		return
-	}
-	if doomed != "" {
-		writeError(w, r, errEntryTargetRetiring(doomed))
 		return
 	}
 	current, expected, err := a.readEntryPolicy(r.Context())
@@ -400,17 +447,7 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	raw, _ := json.Marshal(next)
-	err = a.Repo.CompareAndSetSetting(r.Context(), entryPolicyKey, expected, raw)
-	if err == nil {
-		// A deletion requested since the first check did not see this policy.
-		doomed, _ = a.doomedEntryTarget(r.Context(), next)
-	}
-	if doomed != "" {
-		if err = a.withdrawEntryPolicy(r.Context(), raw, current.entryPolicy); err == nil {
-			err = errEntryTargetRetiring(doomed)
-		}
-	}
+	_, err = a.storeEntryPolicy(r.Context(), expected, current.entryPolicy, next)
 	a.finishLobbySwitch(r.Context(), lobbySwitch, err)
 	if err != nil {
 		writeLookupError(w, r, err)

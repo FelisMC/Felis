@@ -2363,6 +2363,9 @@ function runMockHostTask(state: MockState, request: NodeControlRequest, actor: s
     case "offsite-disable":
       h.offsite = { configured: false, keyKept: h.offsite.keyKept };
       break;
+    case "domain-set":
+      if (p.defaultServer) state.entryPolicy = { ...state.entryPolicy, defaultServer: p.defaultServer };
+      break;
     case "connection-configure":
       h.connection = {
         mode: p.mode as HostOverview["connection"]["mode"],

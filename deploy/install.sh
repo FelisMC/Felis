@@ -1262,7 +1262,7 @@ USAGE
     cat <<'USAGE'
   felis converge [-user-rcon]    Repair the player entry and fill defaults older servers lack
   felis domain check             Check every surface that carries the domain
-  felis domain set [-yes] <root-domain>
+  felis domain set [-yes] [-default-server <name>] <root-domain>
                                  Move the installation to a new root domain
   felis server-migrate start|status|retry|abort -name <server> ...
                                  Move a stopped server to another worker

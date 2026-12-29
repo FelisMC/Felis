@@ -1031,6 +1031,7 @@
   "domain_confirm_title": "Change the root domain",
   "domain_confirm": "The installation moves to {{domain}}. Server addresses become <subdomain>.{{domain}}, and the old ones stop working. All users must sign in again, and passkeys registered for the old panel hostname stop working.",
   "domain_ip_note": "Players who join by IP address or by the root domain reach the default server or the lobby. With several servers and no lobby, first choose a default destination under Platform settings → Player entry; otherwise these players are refused.",
+  "domain_default_hint": "Players who join by IP address or by the root domain reach this server. Without a default, they are refused. It can be changed under Platform settings → Player entry.",
   "console_move_note": "Once applied, the admin console moves to {{host}}. This address no longer serves administration, and you must sign in again at the new address.",
   "console_move_port": "Open port {{port}} in the firewall and security group first.",
   "console_moved_waiting_title": "Moving the admin console",

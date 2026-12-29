@@ -136,8 +136,8 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     return false;
   }
 
-  async function changeDomain() {
-    const started = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+  async function changeDomain(defaultServer: string) {
+    const started = await host.start({ action: "domain-set", params: { domain, defaultServer }, confirmMaintenance: true });
     if (!started) return;
     setDomain("");
     followMove(started.id);
@@ -351,8 +351,8 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
         to={mode}
         hostsUnchanged={hosts.unchanged}
         move={move}
-        onConfirm={async () => {
-          if (await upToDate()) await (confirm === "domain" ? changeDomain() : apply());
+        onConfirm={async (defaultServer) => {
+          if (await upToDate()) await (confirm === "domain" ? changeDomain(defaultServer) : apply());
         }}
       />
     </>

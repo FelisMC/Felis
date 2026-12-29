@@ -129,8 +129,8 @@ export function SetupAccessForm({
     return false;
   }
 
-  async function changeDomain() {
-    const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+  async function changeDomain(defaultServer: string) {
+    const created = await host.start({ action: "domain-set", params: { domain, defaultServer }, confirmMaintenance: true });
     if (!created) return;
     setDomain("");
     followMove(created.id);
@@ -317,8 +317,8 @@ export function SetupAccessForm({
         hostsUnchanged={hosts.unchanged}
         move={move}
         moveNote={t("auth:setup_access_move_note", { name: state.username })}
-        onConfirm={async () => {
-          if (await upToDate()) await (confirm === "domain" ? changeDomain() : applyConnection());
+        onConfirm={async (defaultServer) => {
+          if (await upToDate()) await (confirm === "domain" ? changeDomain(defaultServer) : applyConnection());
         }}
       />
     </div>

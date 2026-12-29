@@ -34,6 +34,7 @@
   "world_reclaiming": "The server was idle for too long and its world is being archived. It is then released with an empty world.",
   "entry_target": "The player entry policy uses this server as its main server, default target or fallback server. It can be deleted after the platform owner chooses another server under Platform settings → Player entry.",
   "entry_target_retiring": "The selected server is pending deletion and cannot serve as the main server, default target or fallback server. Choose another server, or cancel the deletion first.",
+  "default_server_refused": "The selected server cannot be the default destination: the player entry policy sends every player to the lobby first, or already uses this server as the fallback server. Choose another server, or change the policy under Platform settings → Player entry first.",
   "confirm_mismatch": "The text entered does not match, so nothing was done. Check it and enter it again.",
   "system_server": "System servers are managed by the platform and cannot be released, deleted, assigned or migrated.",
   "world_volume_orphaned": "The server’s MinecraftServer resource was manually deleted, but its world volume remains. The platform Owner must archive and remove the remaining volume before the server record is deleted.",

@@ -1020,6 +1020,7 @@
   "domain_confirm_title": "更换根域名",
   "domain_confirm": "安装将迁移至 {{domain}}。服务器地址改为 <子域名>.{{domain}}，旧地址不再可用。所有用户需重新登录，旧面板域名下注册的 Passkey 将失效。",
   "domain_ip_note": "使用 IP 地址或根域名加入的玩家进入默认服务器或正式大厅。有多台服务器且未启用正式大厅时，请先在「平台设置 → 玩家进入」中选择默认目标，否则这些玩家会被拒绝。",
+  "domain_default_hint": "使用 IP 地址或根域名加入的玩家进入此服务器。不设置时，这些玩家会被拒绝。可在「平台设置 → 玩家进入」中更改。",
   "console_move_note": "应用后管理控制台将迁移至 {{host}}，当前地址不再提供管理功能，需在新地址重新登录。",
   "console_move_port": "请先在防火墙与安全组中放行 {{port}} 端口。",
   "console_moved_waiting_title": "正在迁移管理控制台",

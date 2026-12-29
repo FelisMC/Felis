@@ -1,6 +1,7 @@
 import { humanizeError } from "@/lib/api";
+import { EntryModes } from "@/lib/domain";
 import type { AsyncState } from "@/lib/hooks";
-import type { HostOverview } from "@/lib/types";
+import type { EntryPolicySettings, FleetServer, HostOverview } from "@/lib/types";
 
 export type HostOverviewState = AsyncState<HostOverview>;
 export type AccessMode = "local" | "reverse-proxy" | "cloudflare";
@@ -79,6 +80,14 @@ export function domainConfirmKeys(firstDomain: boolean) {
   return firstDomain
     ? { title: "admin:domain_confirm_title_first", body: "admin:domain_confirm_first", action: "admin:domain_set_first" }
     : { title: "admin:domain_confirm_title", body: "admin:domain_confirm", action: "admin:domain_set" };
+}
+
+/** defaultServerChoice is null unless a root domain leaves players who name no server without a destination. */
+export function defaultServerChoice(policy: EntryPolicySettings, fleet: FleetServer[]) {
+  const live = fleet.filter((s) => !s.system && !s.retiring);
+  if (policy.mode !== EntryModes.Domain || policy.useLobby || policy.defaultServer || live.length < 2) return null;
+  const servers = live.filter((s) => s.name !== policy.fallbackServer);
+  return { servers, current: servers.find((s) => s.name === policy.automaticServer)?.name ?? "" };
 }
 
 /** adminHostForMode offers the tunnel an admin hostname one level under the domain, which Cloudflare's free certificate covers, and takes it back when another method is chosen. */

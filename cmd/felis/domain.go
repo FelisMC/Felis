@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	domainUsage = "Usage: felis domain set [-yes] <new-root-domain> | felis domain check"
+	domainUsage = "Usage: felis domain set [-yes] [-default-server <name>] <new-root-domain> | felis domain check"
 	// dnsProbeLabel is looked up under the root domain to test the wildcard record; no real server has this name.
 	dnsProbeLabel   = "felis-dns-probe"
 	noDomainToCheck = "No root domain or console hostname is set: the panel is reached at the host address and port, so there is no domain to check."
@@ -194,7 +194,14 @@ func consoleURL(auth config.AuthConfig, host string) string {
 }
 
 // domainPlan is what `felis domain set` prints before it changes anything.
-func domainPlan(cfg *config.Config, root string) string {
+func domainPlan(cfg *config.Config, root, defaultServer string) string {
+	target := "the default server or the lobby; with several servers, no lobby and no default server, they are refused. " +
+		"Add -default-server <name> to choose the server they reach."
+	apply := "sudo felis domain set -yes " + root
+	if defaultServer != "" {
+		target = defaultServer + ", which becomes the default server."
+		apply = "sudo felis domain set -yes -default-server " + defaultServer + " " + root
+	}
 	panel, admin := naming.MovedConsoleHosts(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname, root)
 	ipNote := "; the host's IP address no longer opens the admin console"
 	if strings.HasSuffix(root, ".nip.io") || strings.HasSuffix(root, ".sslip.io") {
@@ -204,16 +211,16 @@ func domainPlan(cfg *config.Config, root string) string {
 		"Moving the installation to " + root + " restarts felis-api and then the game proxy, which disconnects every player. " +
 			"Every user signs in again, and passkeys registered for the old panel hostname stop working.",
 		"Servers move to <subdomain>." + root + " and their old addresses stop working. Players who join by IP address or by " + root +
-			" reach the default server or the lobby; with several servers, no lobby and no default destination, they are refused.",
+			" reach " + target,
 		"Afterwards the panel is at " + consoleURL(cfg.Auth, panel) + " and the admin console at " + consoleURL(cfg.Auth, admin) + ipNote + ".",
 		"Before applying: add DNS records (or tunnel hostnames) for " + strings.Join([]string{root, "*." + root, panel, admin}, ", ") +
 			", and make sure you can sign in with TOTP, a password or an email code. This command checks neither.",
 		"If you cannot get in afterwards: sudo felis domain set -yes " + cmp.Or(cfg.Server.RootDomain, "<public IP>.nip.io") + ", or sudo felis break-glass.",
-		"Nothing was changed. To apply: sudo felis domain set -yes " + root,
+		"Nothing was changed. To apply: " + apply,
 	}, "\n")
 }
 
-func domainInPod(sub, root string, yes bool, stdout, stderr io.Writer) int {
+func domainInPod(sub, root, defaultServer string, yes bool, stdout, stderr io.Writer) int {
 	if sub == "check" {
 		return runInPod("felis domain check", nodecontrol.Request{Action: nodecontrol.ActionDomainCheck}, stdout, stderr)
 	}
@@ -222,14 +229,18 @@ func domainInPod(sub, root string, yes bool, stdout, stderr io.Writer) int {
 		cfg = &config.Config{}
 	}
 	if !yes {
-		fmt.Fprintln(stdout, domainPlan(cfg, root))
+		fmt.Fprintln(stdout, domainPlan(cfg, root, defaultServer))
 		return 0
 	}
 	_, admin := naming.MovedConsoleHosts(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname, root)
 	fmt.Fprintf(stdout, "felis domain set: the admin console moves to %s. felis-api restarts once the change is saved, "+
 		"which can end this command early; run sudo felis domain check a minute later.\n", consoleURL(cfg.Auth, admin))
+	params := map[string]string{"domain": root}
+	if defaultServer != "" {
+		params["defaultServer"] = defaultServer
+	}
 	return runInPod("felis domain set", nodecontrol.Request{Action: nodecontrol.ActionDomainSet, ConfirmMaintenance: true,
-		Params: map[string]string{"domain": root}}, stdout, stderr)
+		Params: params}, stdout, stderr)
 }
 
 func cmdDomain(args []string, stdout, stderr io.Writer) int {
@@ -247,9 +258,11 @@ func cmdDomain(args []string, stdout, stderr io.Writer) int {
 	sub := args[0]
 	fs := flag.NewFlagSet("domain "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	yes := false
+	yes, defaultServer := false, ""
 	if sub == "set" {
 		fs.BoolVar(&yes, "yes", false, "apply the change; without it the plan is printed and nothing changes")
+		fs.StringVar(&defaultServer, "default-server", "",
+			"the `server` that players reach by IP address or by the root domain; without it the player entry policy stays as it is")
 	}
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, domainUsage)
@@ -273,7 +286,7 @@ func cmdDomain(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	return domainInPod(sub, root, yes, stdout, stderr)
+	return domainInPod(sub, root, defaultServer, yes, stdout, stderr)
 }
 
 type checkStatus string

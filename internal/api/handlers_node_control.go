@@ -148,13 +148,41 @@ func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecont
 		writeError(w, r, err)
 		return
 	}
-	task, err := a.NodeControl.Start(r.Context(), req, p.UserID)
-	if err != nil {
-		writeNodeControlError(w, r, err)
+	task, ok := a.beginNodeTask(w, r, req, p.UserID)
+	if !ok {
 		return
 	}
-	a.auditDetail(r, nodeTaskAuditAction(req.Action), nodeTaskTarget(task), map[string]any{"task": task.ID})
+	a.auditDetail(r, nodeTaskAuditAction(req.Action), nodeTaskTarget(task), nodeTaskAuditDetail(task))
 	writeJSON(w, http.StatusAccepted, task)
+}
+
+// beginNodeTask starts an admitted task and first saves the default server that a domain change names.
+func (a *API) beginNodeTask(w http.ResponseWriter, r *http.Request, req nodecontrol.Request, actor string) (nodecontrol.Task, bool) {
+	undo := func() error { return nil }
+	if name := req.Params["defaultServer"]; name != "" {
+		var err error
+		if undo, err = a.setDefaultServer(r.Context(), name); err != nil {
+			writeLookupError(w, r, err)
+			return nodecontrol.Task{}, false
+		}
+	}
+	task, err := a.NodeControl.Start(r.Context(), req, actor)
+	if err != nil {
+		if undoErr := undo(); undoErr != nil {
+			log.Printf("api: put the player entry policy back (request_id=%s): %v", requestIDFromContext(r.Context()), undoErr)
+		}
+		writeNodeControlError(w, r, err)
+		return nodecontrol.Task{}, false
+	}
+	return task, true
+}
+
+func nodeTaskAuditDetail(t nodecontrol.Task) map[string]any {
+	detail := map[string]any{"task": t.ID}
+	if name := t.Request.Params["defaultServer"]; name != "" {
+		detail["default_server"] = name
+	}
+	return detail
 }
 
 func nodeTaskAuditAction(action nodecontrol.Action) string {
@@ -224,13 +252,12 @@ func (a *API) handleInternalStartNodeTask(w http.ResponseWriter, r *http.Request
 	if !a.admitNodeTask(w, r, req) {
 		return
 	}
-	task, err := a.NodeControl.Start(r.Context(), req, commandLineActor)
-	if err != nil {
-		writeNodeControlError(w, r, err)
+	task, ok := a.beginNodeTask(w, r, req, commandLineActor)
+	if !ok {
 		return
 	}
 	a.auditEntry(r, AuditEntry{Actor: commandLineActor, Source: internalSource(r), Action: nodeTaskAuditAction(req.Action),
-		ServerName: nodeTaskTarget(task), Payload: auditPayload(map[string]any{"task": task.ID})})
+		ServerName: nodeTaskTarget(task), Payload: auditPayload(nodeTaskAuditDetail(task))})
 	writeJSON(w, http.StatusAccepted, task)
 }
 

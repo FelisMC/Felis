@@ -123,10 +123,13 @@ var actions = map[Action]action{
 		check: func(r Request) error { return oneOf(r.Params["kind"], rotatableKinds, "credential") }},
 
 	ActionDomainCheck: {timeout: 5 * time.Minute},
-	ActionDomainSet: {blocking: true, confirm: true, timeout: 30 * time.Minute, params: []string{"domain"},
+	ActionDomainSet: {blocking: true, confirm: true, timeout: 30 * time.Minute, params: []string{"domain", "defaultServer"},
 		check: func(r Request) error {
 			if d := r.Params["domain"]; len(d) > 200 || !domainPattern.MatchString(d) {
 				return errors.New("the domain must be a DNS name such as example.com")
+			}
+			if s := r.Params["defaultServer"]; s != "" && !serverPattern.MatchString(s) {
+				return errors.New("invalid server name")
 			}
 			return nil
 		}},
