@@ -18,6 +18,7 @@ import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.DisconnectPacket;
 import com.velocitypowered.proxy.protocol.packet.HandshakePacket;
+import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.ServerLoginPacket;
 import com.velocitypowered.proxy.protocol.packet.ServerLoginSuccessPacket;
 import com.velocitypowered.proxy.server.VelocityRegisteredServer;
@@ -31,6 +32,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -42,6 +44,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -51,6 +54,7 @@ public final class BackendLoginsTest {
     private static final byte[] SECRET = "test-secret".getBytes(StandardCharsets.UTF_8);
     private static final UUID STEVE = UUID.fromString("8667ba71-b85a-4004-af54-457a9734eed7");
     private static final String FORGE = "fml:loginwrapper";
+    private static final String SPACE = "login";
     private static final ServerView VANILLA = server("none");
     private static final ServerView PAPER = server("velocity");
 
@@ -61,7 +65,10 @@ public final class BackendLoginsTest {
         identities();
         refusals();
         forgeNegotiation();
+        acknowledgedLogin();
         forgeMarks();
+        neoForgeGreeting();
+        ungreeted();
         System.out.println("BackendLoginsTest OK (" + checks + " checks)");
     }
 
@@ -109,22 +116,14 @@ public final class BackendLoginsTest {
 
     private static void forgeNegotiation() throws Exception {
         Client client = new Client(ProtocolVersion.MINECRAFT_1_20, "mc.test\0FML3\0");
-        HeldLogin.hold(client.channel);
+        HeldLogin.hold(client.channel, false);
         client.channel.writeOutbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.SUCCESS, 1}));
         assertEq("the client is kept in the login phase", null, client.channel.readOutbound());
 
         Login first = new Login(PAPER, client);
         first.sentKey();
         first.ask(1, FORGE, (byte) 10);
-        ByteBuf query = client.channel.readOutbound();
-        assertEq("the query reaches the client", HeldLogin.QUERY, ProtocolUtils.readVarInt(query));
-        int id = ProtocolUtils.readVarInt(query);
-        assertEq("on Forge's channel", FORGE, ProtocolUtils.readString(query));
-        assertEq("unchanged", (byte) 10, query.readByte());
-        ByteBuf reply = Unpooled.buffer();
-        ProtocolUtils.writeVarInt(reply, HeldLogin.ANSWER);
-        ProtocolUtils.writeVarInt(reply, id);
-        client.channel.writeInbound(reply.writeBoolean(true).writeByte(20));
+        client.reply((byte) 10, (byte) 20);
         assertEq("the reply goes no further than the relay", null, client.channel.readInbound());
         assertEq("the server gets the client's answer", (byte) 20, first.answer(1).readByte());
         first.ask(2, FORGE, (byte) 11);
@@ -155,11 +154,127 @@ public final class BackendLoginsTest {
         assertEq("and the player stays", List.of(), declined.reconnects);
     }
 
+    // NeoForge 1.20.2, whose client confirms the end of its login.
+    private static void acknowledgedLogin() throws Exception {
+        Client client = new Client(ProtocolVersion.MINECRAFT_1_20_2, "mc.test\0FML3");
+        HeldLogin.hold(client.channel, true);
+        client.channel.writeOutbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.SUCCESS, 1}));
+        assertEq("the client is kept in the login phase", null, client.channel.readOutbound());
+        ByteBuf early = client.channel.readInbound();
+        assertEq("while Velocity goes on to the server", (byte) HeldLogin.ACKNOWLEDGED, early.readByte());
+        assertEq("with a whole packet", false, early.isReadable());
+
+        Login login = new Login(PAPER, client);
+        login.sentKey();
+        login.ask(1, FORGE, (byte) 10);
+        client.reply((byte) 10, (byte) 20);
+        assertEq("the server gets the client's answer", (byte) 20, login.answer(1).readByte());
+
+        ByteBuf brand = Unpooled.wrappedBuffer(new byte[] {0x00, 1});
+        ByteBuf registries = Unpooled.wrappedBuffer(new byte[] {0x05, 1});
+        client.channel.writeOutbound(brand, registries);
+        assertEq("then the login ends", (byte) HeldLogin.SUCCESS, client.channel.<ByteBuf>readOutbound().getByte(0));
+        assertEq("the client confirms before it gets more", null, client.channel.readOutbound());
+        client.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.ACKNOWLEDGED}));
+        assertEq("Velocity gets one confirmation", null, client.channel.readInbound());
+        assertEq("the server's first packet", brand, client.channel.readOutbound());
+        assertEq("and its second", registries, client.channel.readOutbound());
+        client.channel.writeOutbound(registries);
+        assertEq("and all later ones", registries, client.channel.readOutbound());
+        client.channel.writeInbound(Unpooled.wrappedBuffer(new byte[] {HeldLogin.ACKNOWLEDGED, 1}));
+        assertEq("later packets of the client pass", true, client.channel.readInbound() != null);
+    }
+
+    // The messages follow NeoForge's sources: ModdedNetworkQueryPayload and ModdedNetworkPayload of 1.20.4 and of 1.21.1.
+    private static void neoForgeGreeting() throws Exception {
+        Client old = new Client(ProtocolVersion.MINECRAFT_1_20_3, "mc.test");
+        old.brand("neoforge");
+        Login first = space(old);
+        first.channel.writeInbound("features");
+        assertEq("1.20.4: the client is asked before the server's first packet", "register 0000", old.message());
+        assertEq("which waits", false, first.received.contains("features"));
+        ByteBuf channels = Unpooled.buffer().writeByte(1);
+        text(channels, "neoforge:config_file").writeBoolean(false).writeBoolean(true).writeByte(1).writeBoolean(false);
+        text(channels.writeByte(1), "waystones:sync").writeBoolean(true);
+        text(channels, "7").writeBoolean(false).writeBoolean(true);
+        old.channel.writeInbound(new PluginMessagePacket("neoforge:register", channels));
+        ByteBuf all = Unpooled.buffer().writeByte(1);
+        text(all, "neoforge:config_file").writeBoolean(false);
+        text(text(all.writeByte(1), "waystones:sync").writeBoolean(true), "7");
+        assertEq("1.20.4: every channel is accepted", "network " + ByteBufUtil.hexDump(all), old.message());
+        assertEq("1.20.4: the client needs no settings", null, old.channel.readOutbound());
+        assertEq("the answer goes no further", null, old.channel.readInbound());
+        assertEq("then the server's packet arrives", "features", first.received.getLast());
+
+        Client recent = new Client(ProtocolVersion.MINECRAFT_1_21, "mc.test");
+        Login second = space(recent);
+        second.channel.writeInbound("brand", "features");
+        assertEq("a client that has not said what it is: not asked yet", null, recent.channel.readOutbound());
+        recent.brand("neoforge");
+        assertEq("1.21.1: the client is asked", "register 00", recent.message());
+        ByteBuf listed = Unpooled.buffer().writeByte(2);
+        text(text(listed.writeByte(4).writeByte(1), "neoforge:config_file"), "1").writeBoolean(false).writeBoolean(false);
+        text(text(listed.writeByte(1).writeByte(1), "waystones:sync"), "7").writeBoolean(true).writeByte(0).writeBoolean(false);
+        ByteBuf accepted = Unpooled.buffer().writeByte(2);
+        text(text(text(accepted.writeByte(4).writeByte(1), "neoforge:config_file"), "neoforge:config_file"), "1");
+        text(text(text(accepted.writeByte(1).writeByte(1), "waystones:sync"), "waystones:sync"), "7");
+        recent.channel.writeInbound(new PluginMessagePacket("neoforge:register", listed));
+        assertEq("1.21.1: every channel is accepted", "network " + ByteBufUtil.hexDump(accepted), recent.message());
+        for (String file : List.of("neoforge-server.toml", "neoforge-synced.toml", "waystones-server.toml", "waystones-synced.toml")) {
+            assertEq("1.21.1: default settings", "config_file " + ByteBufUtil.hexDump(text(Unpooled.buffer(), file).writeByte(0)),
+                    recent.message());
+        }
+        assertEq("the server's packets arrive in order", List.of("brand", "features"), second.received.subList(1, 3));
+    }
+
+    private static void ungreeted() throws Exception {
+        Client vanilla = new Client(ProtocolVersion.MINECRAFT_1_21, "mc.test");
+        vanilla.brand("vanilla");
+        Login space = space(vanilla);
+        space.channel.writeInbound("features");
+        assertEq("a client without NeoForge: nothing waits", "features", space.received.getLast());
+        assertEq("and it is asked nothing", null, vanilla.channel.readOutbound());
+
+        Client silent = new Client(ProtocolVersion.MINECRAFT_1_21, "mc.test");
+        silent.brand("neoforge");
+        Login waiting = space(silent);
+        waiting.channel.writeInbound("features");
+        assertEq("a client that does not answer: the server waits", false, waiting.received.contains("features"));
+        waiting.channel.advanceTimeBy(3, TimeUnit.SECONDS);
+        waiting.channel.runScheduledPendingTasks();
+        assertEq("for a while", "features", waiting.received.getLast());
+
+        Client modded = new Client(ProtocolVersion.MINECRAFT_1_21, "mc.test");
+        modded.brand("neoforge");
+        Login server = new Login(PAPER, modded);
+        server.sentKey();
+        server.ask(1, "velocity:player_info", (byte) 1);
+        server.succeed();
+        server.channel.writeInbound("features");
+        assertEq("a player's server negotiates by itself", "features", server.received.getLast());
+        assertEq("without a word from the proxy", null, modded.channel.readOutbound());
+    }
+
+    private static Login space(Client client) throws Exception {
+        Login login = new Login(null, SPACE, client);
+        login.sentKey();
+        login.ask(1, "velocity:player_info", (byte) 1);
+        login.succeed();
+        assertEq("the login space admits the player", true, login.admitted());
+        return login;
+    }
+
+    private static ByteBuf text(ByteBuf to, String text) {
+        ProtocolUtils.writeString(to, text);
+        return to;
+    }
+
     private static void forgeMarks() throws Exception {
         Map<String, String> addresses = Map.of(
                 "mc.test", "mc.test",
                 "mc.test\0FML2\0", "mc.test\0FML2\0",
                 "mc.test\0FML3\0", "mc.test\0FML3\0",
+                "mc.test\0FML3", "mc.test\0FML3",
                 "mc.test\0FML3\0" + "192.0.2.1\0" + STEVE, "mc.test\0FML3\0");
         for (Map.Entry<String, String> address : addresses.entrySet()) {
             Login login = new Login(VANILLA, new Client(ProtocolVersion.MINECRAFT_1_20, address.getKey()));
@@ -182,7 +297,19 @@ public final class BackendLoginsTest {
         private final ConnectedPlayer player;
 
         Client(ProtocolVersion version, String address) throws Exception {
+            Method setClientBrand = ConnectedPlayer.class.getDeclaredMethod("setClientBrand", String.class);
+            setClientBrand.setAccessible(true);
             addCodecs(channel);
+            channel.pipeline().addLast(Connections.HANDLER, new ChannelInboundHandlerAdapter() {
+                @Override
+                public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+                    if (msg instanceof PluginMessagePacket brand && brand.getChannel().equals("minecraft:brand")) {
+                        setClientBrand.invoke(player, ProtocolUtils.readString(brand.content()));
+                        return;
+                    }
+                    ctx.fireChannelRead(msg);
+                }
+            });
             MinecraftConnection connection = connection(channel, version);
             Constructor<ConnectedPlayer> created = ConnectedPlayer.class.getDeclaredConstructor(VelocityServer.class,
                     GameProfile.class, MinecraftConnection.class, InetSocketAddress.class, String.class, boolean.class,
@@ -190,6 +317,29 @@ public final class BackendLoginsTest {
             created.setAccessible(true);
             player = created.newInstance(null, new GameProfile(STEVE, "Steve", List.of()), connection,
                     InetSocketAddress.createUnresolved("mc.test", 25565), address, true, HandshakeIntent.LOGIN, null);
+        }
+
+        void brand(String brand) {
+            channel.writeInbound(new PluginMessagePacket("minecraft:brand", text(Unpooled.buffer(), brand)));
+        }
+
+        /** Takes the login query passed on to the client, and answers it. */
+        void reply(byte asked, byte answer) {
+            ByteBuf query = channel.readOutbound();
+            assertEq("the query reaches the client", HeldLogin.QUERY, ProtocolUtils.readVarInt(query));
+            int id = ProtocolUtils.readVarInt(query);
+            assertEq("on Forge's channel", FORGE, ProtocolUtils.readString(query));
+            assertEq("unchanged", asked, query.readByte());
+            ByteBuf reply = Unpooled.buffer();
+            ProtocolUtils.writeVarInt(reply, HeldLogin.ANSWER);
+            ProtocolUtils.writeVarInt(reply, id);
+            channel.writeInbound(reply.writeBoolean(true).writeByte(answer));
+        }
+
+        /** The next message to NeoForge's network in the client. */
+        String message() {
+            PluginMessagePacket packet = channel.readOutbound();
+            return packet.getChannel().replaceFirst("^neoforge:", "") + " " + ByteBufUtil.hexDump(packet.content());
         }
     }
 
@@ -202,8 +352,12 @@ public final class BackendLoginsTest {
         private final EmbeddedChannel channel = new EmbeddedChannel();
 
         Login(ServerView view, Client client) throws Exception {
+            this(view, "backend", client);
+        }
+
+        Login(ServerView view, String server, Client client) throws Exception {
             VelocityServerConnection backend = new VelocityServerConnection(new VelocityRegisteredServer(null,
-                    new ServerInfo("backend", InetSocketAddress.createUnresolved("backend", 25565))), null, client.player, null);
+                    new ServerInfo(server, InetSocketAddress.createUnresolved("backend", 25565))), null, client.player, null);
             Constructor<LoginSessionHandler> created = LoginSessionHandler.class.getDeclaredConstructor(
                     VelocityServer.class, VelocityServerConnection.class, CompletableFuture.class);
             created.setAccessible(true);
@@ -217,8 +371,9 @@ public final class BackendLoginsTest {
                 }
             };
             addCodecs(channel);
-            channel.pipeline().addLast(new BackendLogins(() -> SECRET, name -> view,
-                    (player, server) -> reconnects.add(server), informationForwarded), end);
+            channel.pipeline().addLast(new BackendLogins(() -> SECRET, name -> view, List.of(SPACE),
+                    (player, name) -> reconnects.add(name), informationForwarded));
+            channel.pipeline().addLast(Connections.HANDLER, end);
             MinecraftConnection connection = connection(channel, client.player.getProtocolVersion());
             connection.setAssociation(backend);
             channel.pipeline().addLast(connection);

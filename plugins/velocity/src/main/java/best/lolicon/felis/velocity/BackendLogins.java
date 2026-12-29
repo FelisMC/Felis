@@ -42,13 +42,13 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** Signs players in to backends: gives each the identity it takes, and lets the mods of Forge before 1.20.2 negotiate with the client. */
+/** Signs players in to backends: gives each the identity it takes, and lets the mods of its client negotiate. */
 final class BackendLogins extends ChannelDuplexHandler {
     private static final int KEY_OFFSET = 1 + 16 + 8; // packet id, session id, expiry
     // The length and DER header of a 2048-bit RSA key identify the packet, whose id changes between protocol versions.
     private static final byte[] KEY_HEADER = HexFormat.of().parseHex("a60230820122300d06092a864886f70d01010105000382010f00");
-    // How a Forge client of 1.13 to 1.20.1 marks the address it connects to; Velocity itself passes on the marks of other versions.
-    private static final List<String> FORGE_MARKS = List.of("\0FML2\0", "\0FML3\0");
+    // How Forge of 1.13 to 1.20.1 and NeoForge of 1.20.2 mark the address they connect to; Velocity itself passes on other marks.
+    private static final List<String> FORGE_MARKS = List.of("\0FML2\0", "\0FML3\0", "\0FML3");
     private static final String FORGE_CHANNEL = "fml:loginwrapper";
 
     private enum Identity {
@@ -59,21 +59,26 @@ final class BackendLogins extends ChannelDuplexHandler {
 
     private final Supplier<byte[]> secret;
     private final Function<String, ServerView> servers;
+    private final List<String> spaces;
     private final BiConsumer<Player, String> reconnect;
     private final Field informationForwarded;
     private Identity identity = Identity.SIGNED;
     private boolean asked; // the backend was given the signed profile, which one with forwarding set up by hand asks for too
 
-    BackendLogins(Supplier<byte[]> secret, Function<String, ServerView> servers, BiConsumer<Player, String> reconnect,
-                  Field informationForwarded) {
+    BackendLogins(Supplier<byte[]> secret, Function<String, ServerView> servers, List<String> spaces,
+                  BiConsumer<Player, String> reconnect, Field informationForwarded) {
         this.secret = secret;
         this.servers = servers;
+        this.spaces = spaces;
         this.reconnect = reconnect;
         this.informationForwarded = informationForwarded;
     }
 
-    /** reconnect ends the connection of a player who can enter the named server only right after connecting. */
-    static void install(ProxyServer proxy, Object plugin, Function<String, ServerView> servers,
+    /**
+     * spaces are Felis' own servers, which run without mods and admit clients that have some;
+     * reconnect ends the connection of a player who can enter the named server only right after connecting.
+     */
+    static void install(ProxyServer proxy, Object plugin, Function<String, ServerView> servers, List<String> spaces,
                         BiConsumer<Player, String> reconnect) throws ReflectiveOperationException {
         Field informationForwarded = informationForwarded();
         Supplier<byte[]> secret = () -> ((VelocityServer) proxy).getConfiguration().getForwardingSecret();
@@ -83,7 +88,7 @@ final class BackendLogins extends ChannelDuplexHandler {
         holder.set(new ChannelInitializer<>() {
             @Override
             protected void initChannel(Channel channel) {
-                channel.pipeline().addLast(stock, new BackendLogins(secret, servers, reconnect, informationForwarded));
+                channel.pipeline().addLast(stock, new BackendLogins(secret, servers, spaces, reconnect, informationForwarded));
             }
         });
         proxy.getEventManager().register(plugin, LoginEvent.class, PostOrder.LAST, event -> HeldLogin.hold(event.getPlayer()));
@@ -141,6 +146,10 @@ final class BackendLogins extends ChannelDuplexHandler {
             return;
         }
         informationForwarded.setBoolean(login, true); // only a proxy set to modern forwarding reads it
+        if (connection.getAssociation() instanceof VelocityServerConnection backend
+                && spaces.contains(backend.getServerInfo().getName())) {
+            NeoForgeGreeting.prepare(ctx, backend.getPlayer());
+        }
         ctx.fireChannelRead(msg);
     }
 
@@ -164,7 +173,7 @@ final class BackendLogins extends ChannelDuplexHandler {
         return player.getRemoteAddress().getAddress().getHostAddress().replaceFirst("%.*", "");
     }
 
-    private static String forgeMark(Player player) {
+    static String forgeMark(Player player) {
         String address = player.getRawVirtualHost().orElse("");
         return FORGE_MARKS.stream().filter(address::contains).findFirst().orElse("");
     }

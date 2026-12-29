@@ -12,21 +12,24 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
+import io.netty.channel.PendingWriteQueue;
 import io.netty.util.AttributeKey;
 import io.netty.util.ReferenceCountUtil;
 
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** Keeps a client in the login phase until its first server lets it in, because mods before 1.20.2 negotiate with a server only there. */
+/** Keeps a client in the login phase until its first server lets it in, because mods up to 1.20.2 negotiate with a server only there. */
 final class HeldLogin {
     static final int SUCCESS = 0x02;
     static final int QUERY = 0x04;
     static final int ANSWER = 0x02;
+    static final int ACKNOWLEDGED = 0x03;
 
     private static final AttributeKey<HeldLogin> KEY = AttributeKey.valueOf("felis-held-login");
     private static final String HOLDER = "felis-login-holder";
@@ -51,18 +54,20 @@ final class HeldLogin {
     /** Call before Velocity completes the login. */
     static void hold(Player player) {
         ProtocolVersion version = player.getProtocolVersion();
-        if (version.lessThan(ProtocolVersion.MINECRAFT_1_13) || version.noLessThan(ProtocolVersion.MINECRAFT_1_20_2)) {
+        boolean acknowledges = version.noLessThan(ProtocolVersion.MINECRAFT_1_20_2);
+        if (version.lessThan(ProtocolVersion.MINECRAFT_1_13) || acknowledges && BackendLogins.forgeMark(player).isEmpty()) {
             return;
         }
-        hold(((ConnectedPlayer) player).getConnection().getChannel());
+        hold(((ConnectedPlayer) player).getConnection().getChannel(), acknowledges);
     }
 
-    static HeldLogin hold(Channel client) {
+    /** acknowledges: the client confirms the end of its login, and Velocity contacts no server before that. */
+    static void hold(Channel client, boolean acknowledges) {
         HeldLogin login = new HeldLogin(client);
+        Holder holder = login.new Holder(acknowledges);
         client.attr(KEY).set(login);
-        client.pipeline().addBefore(Connections.MINECRAFT_ENCODER, HOLDER, login.new Holder());
-        client.pipeline().addBefore(Connections.MINECRAFT_DECODER, null, login.new Answers());
-        return login;
+        client.pipeline().addBefore(Connections.MINECRAFT_ENCODER, HOLDER, holder);
+        client.pipeline().addBefore(Connections.MINECRAFT_DECODER, null, login.new Answers(holder));
     }
 
     static HeldLogin of(Channel client) {
@@ -118,6 +123,10 @@ final class HeldLogin {
         return true;
     }
 
+    private static boolean starts(Object msg, int id) {
+        return msg instanceof ByteBuf packet && packet.isReadable() && packet.getByte(packet.readerIndex()) == id;
+    }
+
     private static ByteBuffer digest(byte[] query) {
         try {
             return ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(query));
@@ -130,41 +139,79 @@ final class HeldLogin {
     }
 
     private final class Holder extends ChannelOutboundHandlerAdapter {
-        private ByteBuf success;
-        private ChannelPromise written;
+        private final boolean acknowledges;
+        private PendingWriteQueue held;
+
+        Holder(boolean acknowledges) {
+            this.acknowledges = acknowledges;
+        }
+
+        @Override
+        public void handlerAdded(ChannelHandlerContext ctx) {
+            held = new PendingWriteQueue(ctx);
+        }
 
         @Override
         public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
-            if (success == null) {
-                if (msg instanceof ByteBuf packet && packet.isReadable() && packet.getByte(packet.readerIndex()) == SUCCESS) {
-                    success = packet;
-                    written = promise;
-                    return;
-                }
+            boolean success = held.isEmpty();
+            if (success && !starts(msg, SUCCESS)) {
                 ctx.write(msg, promise);
                 return;
             }
+            held.add(msg, promise);
+            if (success && acknowledges) {
+                ctx.executor().execute(this::acknowledgeEarly); // Velocity expects it only after this write
+            }
+            if (success || released) {
+                return;
+            }
             released = true;
-            ctx.write(success, written);
-            success = null;
-            ctx.write(msg, promise);
+            if (acknowledges) {
+                held.removeAndWrite(); // the success; the client's own acknowledgement releases the rest
+                return;
+            }
             ctx.pipeline().remove(this);
+        }
+
+        private void acknowledgeEarly() {
+            if (client.isActive()) {
+                client.pipeline().context(Answers.class).fireChannelRead(client.alloc().buffer(1).writeByte(ACKNOWLEDGED));
+            }
         }
 
         @Override
         public void handlerRemoved(ChannelHandlerContext ctx) {
-            ReferenceCountUtil.release(success);
+            if (released && client.isActive()) {
+                held.removeAndWriteAll();
+                ctx.flush();
+                return;
+            }
+            held.removeAndFailAll(new ClosedChannelException());
         }
     }
 
     private final class Answers extends ChannelInboundHandlerAdapter {
+        private final Holder holder;
+
+        Answers(Holder holder) {
+            this.holder = holder;
+        }
+
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) {
-            if (open.isEmpty() || !(msg instanceof ByteBuf packet) || !answered(packet)) {
+            if (!taken(ctx, msg)) {
                 ctx.fireChannelRead(msg);
                 return;
             }
-            packet.release();
+            ReferenceCountUtil.release(msg);
+        }
+
+        private boolean taken(ChannelHandlerContext ctx, Object msg) {
+            if (released && ctx.pipeline().context(holder) != null && starts(msg, ACKNOWLEDGED)) {
+                ctx.pipeline().remove(holder);
+                return true;
+            }
+            return !open.isEmpty() && msg instanceof ByteBuf packet && answered(packet);
         }
     }
 }
