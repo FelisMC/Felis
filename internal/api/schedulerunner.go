@@ -56,6 +56,8 @@ const (
 	// backupJobSkew tolerates clock differences between the API and Kubernetes.
 	backupJobSkew       = 2 * time.Minute
 	scheduleWarnHorizon = 30
+	// calledOffWait bounds how long a hanging game holds up the answer to a change of its schedule.
+	calledOffWait = 5 * time.Second
 )
 
 const (
@@ -177,6 +179,27 @@ func scheduleWarning(step string, minutes int, live bool) string {
 		fallthrough
 	default:
 		return fmt.Sprintf("[Felis] 服务器将在 %d 分钟后暂停做备份，完成后自动恢复 / Server pauses for a backup in %d min and comes back after", minutes, minutes)
+	}
+}
+
+// tellCalledOff tells the players that the step they were told of does not come, unless the schedule as it is now still brings it.
+func (a *API) tellCalledOff(ctx context.Context, was, now *Schedule) {
+	step := was.announcedStep()
+	sameRun := was.NextRunAt != nil && now.NextRunAt != nil && now.NextRunAt.Equal(*was.NextRunAt)
+	if step == "" || a.Console == nil || sameRun && now.warnStep() == step {
+		return
+	}
+	text := v1alpha1.StopCalledOffText
+	switch step {
+	case StepRestart:
+		text = v1alpha1.RestartCalledOffText
+	case StepBackup:
+		text = "[Felis] 备份已取消 / The backup was called off"
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), calledOffWait)
+	defer cancel()
+	if _, err := a.Console.RunCommand(ctx, was.Server, "say "+text); err != nil && !errors.Is(err, rcon.ErrDial) {
+		log.Printf("api: schedule %d: tell the players of %s that it was called off: %v", was.ID, was.Server, err)
 	}
 }
 
@@ -984,7 +1007,7 @@ func (a *API) liveFailingFor(s *Schedule) time.Duration {
 }
 
 func (a *API) stopStaleSchedule(ctx context.Context, s *Schedule, detail string) error {
-	pos := RunPos{s.RunStep, s.RunState}
+	pos, was := RunPos{s.RunStep, s.RunState}, *s
 	if s.RunResume {
 		return a.bringBack(ctx, s, pos, ScheduleSkipped, detail)
 	}
@@ -994,7 +1017,10 @@ func (a *API) stopStaleSchedule(ctx context.Context, s *Schedule, detail string)
 			return err
 		}
 	}
-	_, err := a.Schedules.DisableSchedule(ctx, s.ID, detail)
+	disabled, err := a.Schedules.DisableSchedule(ctx, s.ID, detail)
+	if disabled || was.RunState != "" {
+		a.tellCalledOff(ctx, &was, &Schedule{})
+	}
 	return err
 }
 

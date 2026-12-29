@@ -331,6 +331,23 @@ func (s *Schedule) warnStep() string {
 	return ""
 }
 
+// announcedStep is the step that the players were told of and that has not begun, or empty.
+func (s *Schedule) announcedStep() string {
+	if s.WarnMinutes == 0 && s.RunState != phaseRestartNotice {
+		return ""
+	}
+	switch s.RunState {
+	case "":
+		if s.WarnedFor != nil && s.NextRunAt != nil && s.WarnedFor.Equal(*s.NextRunAt) {
+			return s.warnStep()
+		}
+	case phaseQueued, phaseDelaying, phaseRestartNotice:
+		ahead := Schedule{Steps: s.Steps[min(s.RunStep, len(s.Steps)):]}
+		return ahead.warnStep()
+	}
+	return ""
+}
+
 // upcoming is the next run after a moment, or nil when the schedule has none left.
 func (s *Schedule) upcoming(after time.Time) *time.Time {
 	if t := s.nextRun(after); !t.IsZero() {

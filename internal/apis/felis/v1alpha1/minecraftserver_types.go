@@ -111,8 +111,10 @@ const (
 const MaxAutoRestarts = 3
 
 const (
-	StopNoticeWindow  = 30 * time.Second
-	RestartNoticeText = "[Felis] 服务器将在 30 秒后重启，请尽快找安全的地方 / This server restarts in 30 seconds"
+	StopNoticeWindow     = 30 * time.Second
+	StopCalledOffText    = "[Felis] 关闭已取消 / The stop was called off"
+	RestartNoticeText    = "[Felis] 服务器将在 30 秒后重启，请尽快找安全的地方 / This server restarts in 30 seconds"
+	RestartCalledOffText = "[Felis] 重启已取消 / The restart was called off"
 )
 
 // StopCancelable reports a stop whose countdown the operator has not committed yet.

@@ -10,8 +10,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const restartCalledOffText = "[Felis] 重启已取消 / The restart was called off"
-
 // announceRestart returns the time left until a requested restart, which it hands to takeRestartRequest once that is zero.
 func (r *Reconciler) announceRestart(ctx context.Context, server *v1alpha1.MinecraftServer, desired v1alpha1.DesiredState) (time.Duration, error) {
 	request, asked := server.Annotations[v1alpha1.AnnotationRestartNotice]
@@ -28,7 +26,7 @@ func (r *Reconciler) announceRestart(ctx context.Context, server *v1alpha1.Minec
 		if err := r.endRestartNotice(ctx, server, ""); err != nil {
 			return 0, err
 		}
-		r.broadcast(ctx, server, restartCalledOffText)
+		r.broadcast(ctx, server, v1alpha1.RestartCalledOffText)
 		return 0, nil
 	case at != nil:
 		if left := at.Add(v1alpha1.StopNoticeWindow).Sub(r.now().Time); left > 0 {

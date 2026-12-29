@@ -816,9 +816,8 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 }
 
 const (
-	stopNoticeText    = "[Felis] 服务器将在 30 秒后关闭，请尽快找安全的地方 / This server stops in 30 seconds"
-	stopNowText       = "[Felis] 正在保存世界并关闭服务器 / Saving the world and stopping now"
-	stopCalledOffText = "[Felis] 关闭已取消 / The stop was called off"
+	stopNoticeText = "[Felis] 服务器将在 30 秒后关闭，请尽快找安全的地方 / This server stops in 30 seconds"
+	stopNowText    = "[Felis] 正在保存世界并关闭服务器 / Saving the world and stopping now"
 )
 
 // noticeStop returns zero when no players can be notified; idle stops do not wait for an undeliverable warning.
@@ -860,7 +859,7 @@ func (r *Reconciler) warnPlayers(ctx context.Context, server *v1alpha1.Minecraft
 }
 
 func (r *Reconciler) callOffStop(ctx context.Context, server *v1alpha1.MinecraftServer) error {
-	r.broadcast(ctx, server, stopCalledOffText)
+	r.broadcast(ctx, server, v1alpha1.StopCalledOffText)
 	server.Status.StopNoticeAt = nil
 	return r.patchStatus(ctx, server)
 }

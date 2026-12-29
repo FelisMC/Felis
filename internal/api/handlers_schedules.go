@@ -132,12 +132,12 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeScheduleError(w, r, err)
 		return
 	}
-	wasEnabled := s.Enabled
+	was := *s
 	if err := in.apply(s, a.now()); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if !wasEnabled {
+	if !was.Enabled {
 		s.RunCount = 0
 	}
 	if s.Enabled && s.MaxRuns > 0 && s.RunCount >= s.MaxRuns {
@@ -153,6 +153,7 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditSchedule(r, "schedule.update", s)
+	a.tellCalledOff(r.Context(), &was, s)
 	s.CreatedBy = maskStaffAddress(s.CreatedBy)
 	writeJSON(w, http.StatusOK, s)
 }
@@ -176,6 +177,7 @@ func (a *API) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditSchedule(r, "schedule.delete", s)
+	a.tellCalledOff(r.Context(), s, &Schedule{})
 	w.WriteHeader(http.StatusNoContent)
 }
 
