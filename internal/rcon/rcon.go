@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"syscall"
 	"time"
 )
 
@@ -50,27 +51,35 @@ type Conn struct {
 // readyWait is how long Ready listens for the peer having closed the connection.
 const readyWait = 2 * time.Millisecond
 
+// dialAttempts allows for Minecraft before 1.16, which drops up to one in twelve new connections before it reads the login.
+const dialAttempts = 5
+
 // Dial bounds TCP connect and authentication with timeout, then clears the handshake deadline.
 func Dial(addr, password string, timeout time.Duration) (*Conn, error) {
-	var (
-		netConn net.Conn
-		err     error
-	)
+	var deadline time.Time
 	if timeout > 0 {
-		netConn, err = net.DialTimeout("tcp", addr, timeout)
-	} else {
-		netConn, err = net.Dial("tcp", addr)
+		deadline = time.Now().Add(timeout)
 	}
+	for attempt := 1; ; attempt++ {
+		c, err := dial(addr, password, deadline)
+		dropped := errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+		if !dropped || attempt == dialAttempts {
+			return c, err
+		}
+	}
+}
+
+func dial(addr, password string, deadline time.Time) (*Conn, error) {
+	dialer := net.Dialer{Deadline: deadline}
+	netConn, err := dialer.Dial("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 
 	c := &Conn{conn: netConn, r: bufio.NewReader(netConn)}
-	if timeout > 0 {
-		if err := netConn.SetDeadline(time.Now().Add(timeout)); err != nil {
-			netConn.Close()
-			return nil, err
-		}
+	if err := netConn.SetDeadline(deadline); err != nil {
+		netConn.Close()
+		return nil, err
 	}
 	if err := c.auth(password); err != nil {
 		netConn.Close()
