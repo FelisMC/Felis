@@ -86,7 +86,7 @@ try = ["${LOGIN}"]
 [advanced]
 haproxy-protocol = false
 # Milliseconds between two logins from one address, which a household or a tunnel service shares.
-login-ratelimit = 500
+login-ratelimit = 100
 # Velocity would let every backend kick or move any player over this channel.
 bungee-plugin-message-channel = false
 
