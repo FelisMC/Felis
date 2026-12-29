@@ -120,14 +120,14 @@ func (k *K8sRunner) deleteJob(namespace, name string) {
 
 // Run may stream reads early but waits for mutation termination to preserve world-lock ordering; create collisions remain errors.
 func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
-	if k.Browser != nil && !mutates(p.Op) && p.Op != OpDiskUsage {
+	if k.Browser != nil && browses(p.Op) {
 		payload, err := k.Browser.Run(ctx, p, k.startBrowser)
 		// Use bounded one-shot reads when reusable browser workers are at capacity.
 		if !errors.Is(err, errBrowserFull) {
 			return payload, err
 		}
 	}
-	if p.Op != OpDiskUsage {
+	if !scans(p.Op) {
 		if err := k.waitSync(ctx, p.Server); err != nil {
 			return nil, err
 		}
@@ -139,7 +139,7 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 	}
 	finished := false
 	defer func() {
-		if !finished && !mutates(p.Op) && p.Op != OpDiskUsage && ctx.Err() != nil {
+		if !finished && browses(p.Op) && ctx.Err() != nil {
 			k.deleteJob(p.Namespace, job.Name)
 		}
 	}()
@@ -164,7 +164,7 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("%w: pod %s ended before the operation ran: %s", ErrInterrupted, pod.Name, pod.Status.Reason)
 	}
-	if mutates(p.Op) || p.Op == OpDiskUsage {
+	if mutates(p.Op) || scans(p.Op) {
 		// A finished write holds the world until its Job is marked complete, and a finished scan's pod keeps a deleted server's volume.
 		defer k.deleteJob(p.Namespace, job.Name)
 	}

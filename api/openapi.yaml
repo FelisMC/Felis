@@ -7791,6 +7791,38 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /api/v1/internal/mod-tags:
+    get:
+      tags: [internal]
+      operationId: internalModTags
+      summary: Read the tags that the mods of all servers define, which the proxy adds to those of the login space and lobby.
+      x-felis-face: [internal]
+      x-felis-tier: service
+      x-felis-callers: [velocity]
+      security: [{ serviceToken: [] }]
+      parameters:
+        - name: known
+          in: query
+          description: The revision the caller has; the answer leaves tags out while it is current.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The tag names by registry.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: { type: string }
+                  tags:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /api/v1/settings/features:
     get:
       tags: [account]

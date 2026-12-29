@@ -37,6 +37,7 @@ const (
 	OpMove             = "move"
 	OpZip              = "zip"
 	OpExtensions       = "extensions"
+	OpModTags          = "mod-tags"
 	OpLogTail          = "log-tail"
 	OpDiskUsage        = "disk-usage"
 	OpSweep            = "sweep"
@@ -45,8 +46,21 @@ const (
 )
 
 func mutates(op string) bool {
-	return op != OpList && op != OpRead && op != OpSearch && op != OpExtensions && op != OpPaperGlobalRead && op != OpLogTail && op != OpDiskUsage
+	return !browses(op) && !scans(op)
 }
+
+// browses marks what a person reads, which a shared session answers.
+func browses(op string) bool {
+	switch op {
+	case OpList, OpRead, OpSearch, OpExtensions, OpPaperGlobalRead, OpLogTail:
+		return true
+	default:
+		return false
+	}
+}
+
+// scans marks what the platform itself reads in the background.
+func scans(op string) bool { return op == OpDiskUsage || op == OpModTags }
 
 // growsWorld marks the operations that may only fill the space the server has left.
 func growsWorld(op string) bool {
@@ -56,7 +70,7 @@ func growsWorld(op string) bool {
 func validOp(op string) bool {
 	switch op {
 	case OpList, OpRead, OpWrite, OpMkdir, OpDelete, OpRename, OpUpload, OpUnzip, OpSearch, OpCopy, OpMove, OpZip,
-		OpExtensions, OpPaperGlobalRead, OpPaperGlobalPatch, OpLogTail, OpDiskUsage, OpSweep:
+		OpExtensions, OpModTags, OpPaperGlobalRead, OpPaperGlobalPatch, OpLogTail, OpDiskUsage, OpSweep:
 		return true
 	default:
 		return false
@@ -128,6 +142,8 @@ type Result struct {
 	UsedBytes   *int64             `json:"used_bytes,omitempty"`
 	// Closed counts the entries a disk scan could not open.
 	Closed int `json:"closed,omitempty"`
+	// ModTags are the tags that the mods define, by registry.
+	ModTags map[string][]string `json:"mod_tags,omitempty"`
 	// Leftovers lists folders in which a file operation that died left temporary entries.
 	Leftovers []string `json:"leftovers,omitempty"`
 	SweepNow  bool     `json:"sweep_now,omitempty"`
@@ -221,6 +237,8 @@ func Execute(root string, req Request) (Result, error) {
 		return search(r, path, req.Query), nil
 	case OpExtensions:
 		return extensions(r), nil
+	case OpModTags:
+		return modTags(r), nil
 	case OpPaperGlobalRead, OpPaperGlobalPatch:
 		return paperGlobal(r, req), nil
 	case OpLogTail:

@@ -740,6 +740,7 @@ func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Cli
 		if diskFiles != nil {
 			go newDiskSampler(cluster, diskFiles, a, stderr).run(ctx)
 			loop(15*time.Second, "background file operations", a.SettleFileOps)
+			loop(15*time.Second, "tags of the mods", (&api.ModTagSweep{Cluster: cluster, Files: diskFiles, Changes: a.FileChanges, Repo: repo}).Run)
 		}
 		loop(15*time.Second, "build reconcile", func(ctx context.Context) error {
 			_, err := builder.SyncAll(ctx)

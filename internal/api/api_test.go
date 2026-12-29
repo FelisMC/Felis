@@ -1572,6 +1572,8 @@ func (f *fakeRepo) UserCollaboratorRoles(_ context.Context, userID string) (map[
 	return out, nil
 }
 
+func (f *fakeRepo) ModTags(context.Context) ([]map[string][]string, error) { return nil, nil }
+
 func (f *fakeRepo) HasAnyCollaboratorAccess(_ context.Context, userID string) (bool, error) {
 	f.collabMu.RLock()
 	defer f.collabMu.RUnlock()

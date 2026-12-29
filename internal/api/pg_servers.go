@@ -647,6 +647,7 @@ func resetServerRowsTx(ctx context.Context, tx *sql.Tx, name, subdomain string) 
 		`DELETE FROM server_collaborators WHERE server_name = $1`,
 		`DELETE FROM server_aliases WHERE server_name = $1`,
 		`DELETE FROM server_schedules WHERE server_name = $1`,
+		`DELETE FROM server_mod_tags WHERE server_name = $1`,
 		`UPDATE servers s SET world_seq = ` + newestSeq + ` WHERE s.name = $1`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, name); err != nil {
