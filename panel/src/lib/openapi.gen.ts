@@ -7326,7 +7326,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description Nothing was started. maintenance_in_progress: a restore, backup or file write holds the server's world volume. start_failed: the last start failed and its automatic retries are spent (ServerInfo.startGaveUp), or the server stopped after crashing (ServerInfo.crashStopped); it stays down until a person starts it from the panel. server_retiring: the owner gave the server up or an admin is deleting it; it stays down until the reaper archives it. world_reclaiming: the idle reaper is archiving the world; afterwards the server is released with an empty world. disk_full: the server reached its disk quota, or its use could not be measured, and it has not yet received a successful fresh measurement below that quota; the message names the last measured use and the quota in bytes. */
+            /** @description Nothing was started. maintenance_in_progress: a restore or migration holds the server's world volume. start_failed: the last start failed and its automatic retries are spent (ServerInfo.startGaveUp), or the server stopped after crashing (ServerInfo.crashStopped); it stays down until a person starts it from the panel. server_retiring: the owner gave the server up or an admin is deleting it; it stays down until the reaper archives it. world_reclaiming: the idle reaper is archiving the world; afterwards the server is released with an empty world. disk_full: the server reached its disk quota, or its use could not be measured, and it has not yet received a successful fresh measurement below that quota; the message names the last measured use and the quota in bytes. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7335,7 +7335,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description cooldown: the wake cooldown is still active for this server. stopping: an announced stop is counting down. Ask again later. */
+            /** @description cooldown: the wake cooldown is still active for this server. stopping: an announced stop is counting down. world_busy: a backup, export or file write holds the server's world volume. Ask again later. */
             429: {
                 headers: {
                     [name: string]: unknown;

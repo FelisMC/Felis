@@ -493,6 +493,21 @@ public final class WaitingRouterTest {
         AtomicLong now = new AtomicLong(1_000_000_000L);
         router.setClock(now::get);
         try {
+            api.desired.put("eta", "Stopped");
+            api.wakeError.put("eta", "429 world_busy");
+            Fakes.FakePlayer early = player("eta.mc.test", true);
+            choose(early);
+            release(early);
+            advance(now, 5 * 60, 2);
+            assertEq("server being backed up: waiting", 1, router.waitingCount());
+            assertEq("server being backed up: told why", true, early.said("« eta » is being backed up"));
+            assertEq("server being backed up: no promise of a start", false, early.said("Starting « eta »"));
+            api.wakeError.remove("eta");
+            advance(now, 10, 2);
+            assertEq("backup over: starts for the player", true, early.said("Starting « eta »"));
+            net.players.clear();
+            router.tick();
+
             // Starting, then Failed inside the backoff, a recreated pod, and up at 25 min.
             Fakes.FakePlayer slow = player("eta.mc.test", true);
             choose(slow);

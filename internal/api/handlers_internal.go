@@ -200,14 +200,8 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reaping differs from temporary maintenance: completion releases the server with an empty world.
 	if err := a.Cluster.SetDesiredState(r.Context(), name, v1alpha1.DesiredRunning); err != nil {
-		var busy *MaintenanceBusyError
-		if errors.As(err, &busy) && busy.Kind == maintenance.KindReap {
-			writeError(w, r, errWorldReclaiming)
-			return
-		}
-		writeLookupError(w, r, err)
+		writeLookupError(w, r, joinRefusal(err))
 		return
 	}
 	// Consume the cooldown only after a successful wake so capacity refusals and write failures do not throttle retries.
@@ -219,6 +213,22 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 		"name": name, "desiredState": "Running",
 		"phase": info.Phase, "ready": info.Ready,
 	})
+}
+
+// joinRefusal has the player wait for work that ends by itself; during a restore or a move the server stays down on purpose.
+func joinRefusal(err error) error {
+	var busy *MaintenanceBusyError
+	if !errors.As(err, &busy) {
+		return err
+	}
+	switch busy.Kind {
+	case maintenance.KindReap:
+		return errWorldReclaiming // the server comes back with an empty world
+	case maintenance.KindBackup, maintenance.KindExport, maintenance.KindFileWrite, maintenance.KindConfigWrite, maintenance.KindAssignment:
+		return newError(http.StatusTooManyRequests, "world_busy",
+			"%s is running on this server's world, retry shortly", maintenanceLabel(busy.Kind))
+	}
+	return err
 }
 
 // errCrashStopped reuses start_failed so the proxy and lobby show one notice.

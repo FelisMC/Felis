@@ -1055,7 +1055,7 @@ public final class WaitingRouter {
             api.wake(w.serverName, player.getUniqueId());
         } catch (LinkException e) {
             if (e.statusCode() == 429) {
-                waitNotice(player, w, now, stopping(e) ? stoppingText(zh, label) : cooldownText(zh, label));
+                waitNotice(player, w, now, notYetText(zh, label, e, cooldownText(zh, label)));
                 return true;
             }
             if (outage(e)) {
@@ -1229,7 +1229,7 @@ public final class WaitingRouter {
             }
             waiter.cooling = true;
             waiter.nextWakeMillis = waiter.sinceMillis + WAKE_RETRY_MILLIS;
-            waitStarted(player, zh -> stopping(e) ? stoppingText(zh, label) : justStartedText(zh, label));
+            waitStarted(player, zh -> notYetText(zh, label, e, justStartedText(zh, label)));
         }
         queue(player, waiter);
         return Optional.empty();
@@ -1246,14 +1246,18 @@ public final class WaitingRouter {
                     + " and you'll be moved in when it's ready.";
     }
 
-    // felis-api answers 429 both for its start cooldown and for a stop that has been announced to the players.
-    private static boolean stopping(LinkException e) {
-        return "stopping".equals(e.errorCode());
-    }
-
-    private static String stoppingText(boolean zh, String label) {
-        return zh ? "「" + label + "」正在停止，停止后会自动重新启动，就绪后把你传送过去。"
-                  : "« " + label + " » is shutting down. It starts again afterwards, and you'll be moved in when it's ready.";
+    // felis-api answers 429 for its start cooldown, for a stop announced to the players and for short work on the world.
+    private static String notYetText(boolean zh, String label, LinkException e, String cooldown) {
+        return switch (e.errorCode()) {
+            case "stopping" ->
+                    zh ? "「" + label + "」正在停止，停止后会自动重新启动，就绪后把你传送过去。"
+                       : "« " + label + " » is shutting down. It starts again afterwards, and you'll be moved in when it's ready.";
+            case "world_busy" ->
+                    zh ? "「" + label + "」正在备份或保存文件，完成后会自动启动，就绪后把你传送过去。"
+                       : "« " + label + " » is being backed up or having files saved. It starts afterwards,"
+                         + " and you'll be moved in when it's ready.";
+            default -> cooldown;
+        };
     }
 
     private static String startingText(boolean zh, String label) {
@@ -1280,8 +1284,8 @@ public final class WaitingRouter {
         }
         return switch (e.errorCode()) {
             case "maintenance_in_progress" -> Component.text(
-                    zh ? "「" + label + "」正在维护（回档、备份或改文件），请稍后再试。"
-                       : "« " + label + " » is under maintenance (restore, backup or file edit)."
+                    zh ? "「" + label + "」正在维护（回档或迁移），请稍后再试。"
+                       : "« " + label + " » is under maintenance (restore or migration)."
                          + " Please try again shortly.",
                     NamedTextColor.YELLOW);
             case "world_reclaiming" -> Component.text(

@@ -94,6 +94,23 @@ func TestAJoinDoesNotStartAServerWhoseWorldIsBeingRemoved(t *testing.T) {
 	}
 }
 
+func TestAJoinWaitsForABackupAndIsRefusedDuringARestore(t *testing.T) {
+	for _, c := range []struct {
+		kind, want string
+		status     int
+	}{
+		{"backup", "world_busy", http.StatusTooManyRequests},
+		{"restore", "maintenance_in_progress", http.StatusConflict},
+	} {
+		api, cl := newInternalWakeAPI("public")
+		cl.wakeErr["survival"] = &MaintenanceBusyError{Kind: c.kind}
+		w := internalWake(api, `{"mc_uuid":"`+wakeUUID+`"}`)
+		if w.Code != c.status || decodeErr(t, w) != c.want {
+			t.Errorf("join during a %s = %d %s, want %d %s", c.kind, w.Code, w.Body.String(), c.status, c.want)
+		}
+	}
+}
+
 type claimingRepo struct {
 	*fakeRepo
 	recorded []string

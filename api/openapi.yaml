@@ -3696,8 +3696,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >-
-            Nothing was started. maintenance_in_progress: a restore, backup or
-            file write holds the server's world volume. start_failed: the last
+            Nothing was started. maintenance_in_progress: a restore or migration
+            holds the server's world volume. start_failed: the last
             start failed and its automatic retries are spent (ServerInfo.startGaveUp),
             or the server stopped after crashing (ServerInfo.crashStopped); it stays
             down until a person starts it from the panel.
@@ -3714,7 +3714,8 @@ paths:
         '429':
           description: >-
             cooldown: the wake cooldown is still active for this server. stopping: an
-            announced stop is counting down. Ask again later.
+            announced stop is counting down. world_busy: a backup, export or file
+            write holds the server's world volume. Ask again later.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
