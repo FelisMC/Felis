@@ -49,7 +49,7 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 17
 }
 
-// Framework-free self-test main, run by plugins/test.sh via `./gradlew loginTest`.
+// Framework-free self-test mains, run by plugins/test.sh via `./gradlew loginTest clientDataTest`.
 sourceSets {
     loginTest {
         java {
@@ -65,4 +65,12 @@ tasks.register('loginTest', JavaExec) {
     description = 'Runs the LoginFlowTest self-test main.'
     classpath = sourceSets.loginTest.runtimeClasspath
     mainClass = 'best.lolicon.felis.limbo.LoginFlowTest'
+}
+
+tasks.register('clientDataTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks the data that this Limbo sends to clients of other versions.'
+    // Limbo reads its data from every classpath entry and fails on one that does not exist.
+    classpath = sourceSets.loginTest.runtimeClasspath.filter { it.exists() }
+    mainClass = 'best.lolicon.felis.limbo.InfiniburnTagsTest'
 }
