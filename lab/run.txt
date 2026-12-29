@@ -1,9 +1,10 @@
 # "source:" names the branch to build and test, then one scenario per line below it
 source: approved-features
-players debian13 starts vanilla 1.8.9 30
-players debian13 starts vanilla 1.12.2 30
-players debian13 starts paper 1.12.2 30
+players debian13 starts vanilla 1.8.9 40
+players debian13 starts vanilla 1.12.2 40
+players debian13 starts paper 1.12.2 40
 players debian13 starts vanilla 1.15.2 20
+players debian13 starts forge 1.12.2 15
 players debian13 tasks
 players debian13 tasks vanilla 1.8.9
 software debian13 old
