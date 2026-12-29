@@ -81,7 +81,7 @@ public final class FelisLimboPlugin extends LimboPlugin implements Listener {
 
     private void admitOlderClients() {
         try {
-            getServer().getEventsManager().registerEvents(this, new InfiniburnTags());
+            getServer().getEventsManager().registerEvents(this, new ClientTags());
         } catch (IOException e) {
             LOG.log(Level.SEVERE, "FelisLimbo: players with a Minecraft older than 26.2 cannot enter this space", e);
         }

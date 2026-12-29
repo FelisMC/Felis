@@ -17,16 +17,24 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-// A client older than 26.2 needs a tag name in every dimension, and a newer one needs each named tag to arrive.
-public final class InfiniburnTagsTest {
+// A client older than 26.2 needs a tag name in every dimension, a newer one needs each named tag to arrive, and 1.16 to 1.18.1 need every vanilla tag.
+public final class ClientTagsTest {
+    private static final Map<String, Integer> VANILLA_TAGS_1_16_TO_1_18_1 = Map.of(
+            "minecraft:block", 133, "minecraft:item", 72, "minecraft:fluid", 2,
+            "minecraft:entity_type", 10, "minecraft:game_event", 2);
 
     public static void main(String[] args) throws Exception {
-        InfiniburnTags tags = new InfiniburnTags();
+        ClientTags tags = new ClientTags();
         ClientboundUpdateTagsPacket stock = new ClientboundUpdateTagsPacket(RegistryCustom.getRegistries());
         Map<String, Map<String, Integer>> before = sizes(stock);
-        Map<String, Map<String, Integer>> after = sizes(tags.withBlocks(stock));
-        Map<String, Integer> blocks = after.remove("minecraft:block");
+        Map<String, Map<String, Integer>> after = sizes(tags.complete(stock));
+        Map<String, Integer> blocks = new HashMap<>(after.get("minecraft:block"));
+        VANILLA_TAGS_1_16_TO_1_18_1.forEach((registry, count) -> {
+            Map<String, Integer> sent = after.remove(registry);
+            check(registry + " has every vanilla tag: " + sent, sent != null && sent.size() == count);
+        });
         check("the other tags stay as they were", before.equals(after));
+        blocks.values().removeIf(size -> size == 0);
 
         Map<Key, Tag<?>> dimensions = RegistryCustom.DIMENSION_TYPE.getEntries();
         check("Limbo has the four vanilla dimensions", dimensions.size() == 4);
@@ -36,10 +44,10 @@ public final class InfiniburnTagsTest {
             check(dimension + " names a tag: " + tag, tag.startsWith("#minecraft:infiniburn_"));
             named.add(tag.substring(1));
         });
-        check("exactly the named tags are sent: " + blocks, blocks.keySet().equals(named));
+        check("exactly the named tags have blocks: " + blocks, blocks.keySet().equals(named));
         check("bedrock burns only in the End: " + blocks,
                 blocks.equals(Map.of("minecraft:infiniburn_overworld", 2, "minecraft:infiniburn_nether", 2, "minecraft:infiniburn_end", 3)));
-        System.out.println("InfiniburnTagsTest: ok");
+        System.out.println("ClientTagsTest: ok");
     }
 
     private static Map<String, Map<String, Integer>> sizes(ClientboundUpdateTagsPacket packet) throws IOException {

@@ -72,5 +72,5 @@ tasks.register('clientDataTest', JavaExec) {
     description = 'Checks the data that this Limbo sends to clients of other versions.'
     // Limbo reads its data from every classpath entry and fails on one that does not exist.
     classpath = sourceSets.loginTest.runtimeClasspath.filter { it.exists() }
-    mainClass = 'best.lolicon.felis.limbo.InfiniburnTagsTest'
+    mainClass = 'best.lolicon.felis.limbo.ClientTagsTest'
 }
