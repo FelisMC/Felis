@@ -128,7 +128,6 @@
   "archives_empty_hint": "World archives created when a server is deleted appear here.",
   "col_server": "Original server",
   "restore_target_label": "Restore into",
-  "restore_target_placeholder": "Select a server",
   "restore_target_hint": "All files on the selected server are replaced by the archive. A server that has never started needs no safety snapshot.",
   "restore_target_none": "No server is available to restore into.",
   "restore_target_create": "Create a server",

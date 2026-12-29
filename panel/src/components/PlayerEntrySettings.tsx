@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineError, MessageLine } from "@/components/MessageLine";
+import { ServerSelect } from "@/components/ServerSelect";
 import { SettingsCard } from "@/components/SettingsCard";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { entryComponentsHintKey, entryWaitingHintKey, SystemSpace } from "@/lib/capabilities";
@@ -83,33 +84,19 @@ export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () =>
   }
 
   function serverSelect(field: "defaultServer" | "fallbackServer", optional = false) {
-    const value = draft[field];
+    const none =
+      saved?.automaticServer && effectiveNoLobby
+        ? t("entry_automatic", { name: saved.automaticServer })
+        : t("entry_no_default");
     return (
-      <Select
-        value={value || "__unset__"}
+      <ServerSelect
+        id={`entry-${field}`}
+        servers={servers}
+        value={draft[field]}
         disabled={busy || fleet.loading || !!fleet.error}
-        onValueChange={(name) => change({ [field]: name === "__unset__" ? "" : name })}
-      >
-        <SelectTrigger id={`entry-${field}`}>
-          <SelectValue placeholder={t("entry_select_server")} />
-        </SelectTrigger>
-        <SelectContent>
-          {optional && (
-            <SelectItem value="__unset__">
-              {saved?.automaticServer && effectiveNoLobby
-                ? t("entry_automatic", { name: saved.automaticServer })
-                : t("entry_no_default")}
-            </SelectItem>
-          )}
-          {!optional && !value && <SelectItem value="__unset__" disabled>{t("entry_select_server")}</SelectItem>}
-          {value && !servers.some((server) => server.name === value) && <SelectItem value={value}>{value}</SelectItem>}
-          {servers.map((server) => (
-            <SelectItem key={server.name} value={server.name}>
-              {server.displayName || server.name} · {server.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        onChange={(name) => change({ [field]: name })}
+        none={optional ? none : undefined}
+      />
     );
   }
 

@@ -127,7 +127,6 @@
   "archives_empty_hint": "删除服务器时生成的世界归档将显示在此处。",
   "col_server": "原服务器",
   "restore_target_label": "恢复到",
-  "restore_target_placeholder": "选择服务器",
   "restore_target_hint": "所选服务器现有的全部文件将被归档内容替换；从未启动过的服务器无需安全快照。",
   "restore_target_none": "当前没有可恢复到的服务器。",
   "restore_target_create": "前往新建服务器",

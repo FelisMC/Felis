@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { ServerSelect } from "@/components/ServerSelect";
 import { ErrorState, Loading } from "@/components/States";
 import { Callout } from "@/components/ui/callout";
 import { FormField } from "@/components/ui/form-field";
@@ -37,12 +38,7 @@ export function CollaboratorFields({ server, role, disabled, onServerChange, onR
     <div className="space-y-4">
       <p className="text-sm">{t("users_setup_link_collaborator")}</p>
       <FormField id="setup-link-server" label={t("assign_server_label")}>
-        <Select value={server} disabled={disabled} onValueChange={onServerChange}>
-          <SelectTrigger id="setup-link-server"><SelectValue placeholder={t("entry_select_server")} /></SelectTrigger>
-          <SelectContent>
-            {servers.map((s) => <SelectItem key={s.name} value={s.name}>{s.displayName || s.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <ServerSelect id="setup-link-server" servers={servers} value={server} disabled={disabled} onChange={onServerChange} />
       </FormField>
       <FormField id="setup-link-role" label={t("servers:collaborator_role_label")} hint={t(`servers:collaborator_role_${role}_hint`)}>
         <Select value={role} disabled={disabled} onValueChange={(next) => onRoleChange(next as CollaboratorRole)}>

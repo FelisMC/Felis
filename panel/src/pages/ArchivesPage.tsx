@@ -6,6 +6,7 @@ import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
 import { Pagination } from "@/components/Pagination";
 import { RetryNote } from "@/components/RetryNote";
+import type { ServerChoice } from "@/components/ServerSelect";
 import { EmptyState, ErrorState, Loading, RefreshError } from "@/components/States";
 import { api, humanizeError } from "@/lib/api";
 import { backupReasonLabel } from "@/lib/backupReason";
@@ -20,21 +21,16 @@ import { cn } from "@/lib/utils";
 import { DeleteBackupButton, DownloadBackupButton, type ExportTarget } from "./backups/BackupRow";
 import { BACKUP_PAGE_SIZE } from "./backups/backups.utils";
 import { ExportProgress } from "./backups/ExportProgress";
-import { RestoreControls, type RestoreTarget } from "./backups/RestoreControls";
+import { RestoreControls } from "./backups/RestoreControls";
 import { useArchiveDownload } from "./backups/useArchiveDownload";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
 
-function serverLabel(s: { name: string; displayName?: string }): string {
-  return s.displayName && s.displayName !== s.name ? `${s.displayName} (${s.name})` : s.name;
-}
-
 /** Administrators may restore into any server they manage, which leaves out protected ones; everyone else only into servers they own. */
-async function restoreTargets(isAdmin: boolean): Promise<RestoreTarget[]> {
-  const servers = isAdmin
+async function restoreTargets(isAdmin: boolean): Promise<ServerChoice[]> {
+  return isAdmin
     ? (await api.fleet()).filter((s) => !s.system && canManageRole(s.accessRole ?? AccessRoles.None))
     : (await api.myServers()).filter((s) => s.owned);
-  return servers.map((s) => ({ name: s.name, label: serverLabel(s) }));
 }
 
 export function ArchivesPage() {
@@ -140,7 +136,7 @@ function ArchiveRow({
   now: number;
   locale: string;
   showOwner: boolean;
-  targets: RestoreTarget[] | undefined;
+  targets: ServerChoice[] | undefined;
   targetsError: unknown;
   onRetryTargets: () => void;
   exporting: ExportTarget | null;

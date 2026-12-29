@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { InlineError } from "@/components/MessageLine";
 import { RetryNote } from "@/components/RetryNote";
+import { ServerSelect, type ServerChoice } from "@/components/ServerSelect";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { softwareSummary } from "@/components/server-config/config.utils";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { wait } from "@/lib/clock";
@@ -21,11 +21,6 @@ import type { BackupView } from "@/lib/types";
 
 const POLL_MS = 2500;
 const MAX_POLLS = 360; // 15 min: a stop may wait for a notice, a live backup, the save and a grace period of 5 min
-
-export interface RestoreTarget {
-  name: string;
-  label: string;
-}
 
 /** Stops the server only once the API has accepted everything but its running state; with `targets`, `serverName` is just the first choice. */
 export function RestoreControls({
@@ -46,7 +41,7 @@ export function RestoreControls({
   locale: string;
   onReloadStatus?: () => void;
   buttonVariant?: "destructive" | "outline";
-  targets?: RestoreTarget[];
+  targets?: ServerChoice[];
   targetsError?: unknown;
   onRetryTargets?: () => void;
   /** Whether the accepted restore is still underway; callers that cannot tell leave it out. */
@@ -180,18 +175,7 @@ export function RestoreControls({
         <div className="space-y-1.5">
           <Label htmlFor={`restore-target-${backup.id}`}>{t("restore_target_label")}</Label>
           {targets.length > 0 ? (
-            <Select value={target} onValueChange={setPicked} disabled={submitting}>
-              <SelectTrigger id={`restore-target-${backup.id}`}>
-                <SelectValue placeholder={t("restore_target_placeholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                {targets.map((s) => (
-                  <SelectItem key={s.name} value={s.name}>
-                    {s.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ServerSelect id={`restore-target-${backup.id}`} servers={targets} value={target} onChange={setPicked} disabled={submitting} />
           ) : (
             <p className="text-xs text-muted-foreground">
               {t("restore_target_none")}{" "}
