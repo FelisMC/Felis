@@ -632,14 +632,15 @@ longest_grace() {
   kube get pods "$@" -o 'jsonpath={range .items[*]}{.spec.terminationGracePeriodSeconds}{"\n"}{end}' | sort -n | tail -n 1
 }
 
-# end_frozen_servers ends the hibernating servers of a namespace at once: a frozen process ignores the stop signal, and its world was saved before the freeze.
+# end_frozen_servers ends the hibernating servers of a namespace at once, or only those on the node given: a frozen process ignores the stop signal, and its world was saved before the freeze.
 end_frozen_servers() {
-  local servers name stage
-  servers="$(kube -n "$1" get minecraftservers -o 'jsonpath={range .items[*]}{.metadata.name} {.status.hibernation.stage}{"\n"}{end}' 2>/dev/null || true)"
-  while read -r name stage; do
-    [ "$stage" = Frozen ] || continue
-    kube -n "$1" delete pod "${name}-0" --grace-period=1 --wait=false --ignore-not-found >/dev/null 2>&1 || true
+  local servers name stage node pods=()
+  servers="$(kube -n "$1" get minecraftservers -o 'jsonpath={range .items[*]}{.metadata.name} {.status.hibernation.stage} {.status.hibernation.node}{"\n"}{end}' 2>/dev/null || true)"
+  while read -r name stage node; do
+    [ "$stage" = Frozen ] && [ "${2:-$node}" = "$node" ] || continue
+    pods+=("${name}-0")
   done <<< "$servers"
+  [ "${#pods[@]}" = 0 ] || kube -n "$1" delete pod "${pods[@]}" --grace-period=1 --wait=false --ignore-not-found >/dev/null 2>&1 || true
 }
 
 # stop_servers_in shuts down the game servers of a namespace and succeeds once none is left.
@@ -647,12 +648,13 @@ stop_servers_in() {
   local ns="$1" sets grace limit
   local pods=(-n "$ns" -l "$SERVER_SELECTOR")
   sets="$(kube -n "$ns" get statefulsets -l "$SERVER_SELECTOR" -o name)" || return 1
+  # A node keeps to the grace period a stop began with, so the short one comes first.
+  end_frozen_servers "$ns"
   [ -z "$sets" ] || kube -n "$ns" scale statefulset -l "$SERVER_SELECTOR" --replicas=0 >/dev/null || return 1
   grace="$(longest_grace "${pods[@]}")" || return 1
   [ -n "$grace" ] || return 0
   limit=$((grace + 60))
   log "stopping the game servers in ${ns}, which takes up to $(((limit + 59) / 60)) minutes"
-  end_frozen_servers "$ns"
   kube wait --for=delete pod "${pods[@]}" --timeout="${limit}s" >/dev/null 2>&1 || true
   grace="$(longest_grace "${pods[@]}")" && [ -z "$grace" ]
 }
@@ -693,9 +695,10 @@ stop_game_servers() {
 
 # stop_local_servers saves and stops the game servers on a controller that leaves the cluster; those on other nodes keep running.
 stop_local_servers() {
-  local here=(-A -l "$SERVER_SELECTOR" --field-selector "spec.nodeName=${SELF}") grace limit
+  local here=(-A -l "$SERVER_SELECTOR" --field-selector "spec.nodeName=${SELF}") grace limit ns
   # The cordon keeps the StatefulSets from starting these Pods here again.
   close_node
+  for ns in "${GAME_NAMESPACES[@]}"; do end_frozen_servers "$ns" "$SELF"; done
   grace="$(longest_grace "${here[@]}")" \
     || die "k3s did not list the game servers on this host, so nothing was removed; rerun once it answers"
   [ -n "$grace" ] || return 0
