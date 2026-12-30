@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"flag"
@@ -227,7 +228,15 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname),
 		defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname),
 		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, version, panel.Topology{Distributed: distribution != nil, ControllerHA: distribution != nil && os.Getenv("FELIS_CONTROLLER_HA") == "true", NoLobby: cfg.Velocity.LobbyImage == ""}))
-	servers, errc := startAPIListeners(*internalAddr, cfg.Server.Listen, *httpsAddr, *metricsAddr, *tlsCert, *tlsKey, a, externalHandler, stdout)
+	var cert tls.Certificate
+	if *httpsAddr != "" {
+		cert, err = newInClusterNodeControl(cl, platform.ControlNamespace(), cfg).servingCertificate(ctx, cfg, *tlsCert, *tlsKey, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "felis api: panel certificate: %v\n", err)
+			return 1
+		}
+	}
+	servers, errc := startAPIListeners(*internalAddr, cfg.Server.Listen, *httpsAddr, *metricsAddr, cert, a, externalHandler, stdout)
 
 	if fileStage != nil {
 		go every(ctx, 10*time.Minute, func() {
@@ -681,7 +690,7 @@ func checkTrustedProxyConfig(auth config.AuthConfig, hasPeerCheck bool, prog str
 	return fmt.Errorf("%s: [auth] client_ip_header %q is set without non-loopback [auth] trusted_proxies; non-loopback reverse proxies fall back to a shared rate-limit bucket", prog, auth.EffectiveClientIPHeader())
 }
 
-func startAPIListeners(internalAddr, externalAddr, httpsAddr, metricsAddr, tlsCert, tlsKey string, a *api.API, externalHandler http.Handler, stdout io.Writer) ([]*http.Server, chan error) {
+func startAPIListeners(internalAddr, externalAddr, httpsAddr, metricsAddr string, cert tls.Certificate, a *api.API, externalHandler http.Handler, stdout io.Writer) ([]*http.Server, chan error) {
 	internalSrv := newAPIServer(internalAddr, a.InternalHandler())
 	externalSrv := newAPIServer(externalAddr, externalHandler)
 	errc := make(chan error, 4)
@@ -692,7 +701,8 @@ func startAPIListeners(internalAddr, externalAddr, httpsAddr, metricsAddr, tlsCe
 	addrs := fmt.Sprintf("internal=%s external=%s", internalAddr, externalAddr)
 	if httpsAddr != "" {
 		httpsSrv := newAPIServer(httpsAddr, externalHandler)
-		go func() { errc <- httpsSrv.ListenAndServeTLS(tlsCert, tlsKey) }()
+		httpsSrv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
+		go func() { errc <- httpsSrv.ListenAndServeTLS("", "") }()
 		servers = append(servers, httpsSrv)
 		addrs += " https=" + httpsAddr
 	}
