@@ -63,9 +63,6 @@ func (a *API) callOffRestartsBriefly(ctx context.Context, name string) {
 }
 
 func (a *API) handleEmergencyStop(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	name := r.PathValue("name")
 	if err := validateManagedServerName(r, name); err != nil {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_name", "invalid server name"))

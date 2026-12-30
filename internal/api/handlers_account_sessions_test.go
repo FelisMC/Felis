@@ -92,7 +92,7 @@ func TestRevokingThisSessionSignsOut(t *testing.T) {
 func (f *sessionsFixture) addKey(t *testing.T, userID, raw string) {
 	t.Helper()
 	f.repo.settings[APITokensEnabledKey] = []byte("true")
-	tok := &APIToken{ID: "id-" + raw, UserID: userID, Name: "ci", Prefix: raw[:18], CreatedAt: f.api.now()}
+	tok := &APIToken{ID: "id-" + raw, UserID: userID, Name: "ci", Prefix: raw[:18], Scope: KeyRead, CreatedAt: f.api.now()}
 	session := map[string]string{"u1": laptopTok, "u2": alexTok}[userID]
 	if err := f.repo.CreateAPIToken(t.Context(), tok, hashCookie(raw), hashCookie(session), 10, f.api.now()); err != nil {
 		t.Fatalf("CreateAPIToken: %v", err)

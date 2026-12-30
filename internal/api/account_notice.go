@@ -109,6 +109,19 @@ func (a *API) notifyPasskeyAdded(r *http.Request, p *Principal) {
 	a.notifyAccountChange(r, verifiedEmail(p), subject, body)
 }
 
+func (a *API) notifyKeyAdded(r *http.Request, p *Principal, t *APIToken) {
+	what, whatEN := "API 密钥", "API key"
+	if t.App != "" {
+		what, whatEN = "应用授权", "app authorization"
+	}
+	subject, body := accountChangeNotice(
+		"已添加"+what, whatEN+" added",
+		"你的 Felis 账户刚刚添加了一项"+what+"："+t.Name+"。", "Your Felis account just gained an "+whatEN+": "+t.Name+".",
+		"撤销这项"+what, "revoke that "+whatEN,
+		a.now(), a.noticeIP(r))
+	a.notifyAccountChange(r, verifiedEmail(p), subject, body)
+}
+
 func (a *API) notifyStaffEmailSignIn(r *http.Request, to string) {
 	subject, body := accountChangeNotice(
 		"管理员账户通过邮件验证码登录", "staff sign-in with an email code",

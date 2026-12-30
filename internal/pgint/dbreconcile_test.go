@@ -50,12 +50,14 @@ func TestDBRestoreKeepsWhatHappenedSinceTheBackup(t *testing.T) {
 	r.seed(t)
 	r.exec(t, r.url,
 		`UPDATE servers SET retire_requested_at = now(), retire_delete = true WHERE name = 'alice-smp'`,
-		aliceSession)
+		aliceSession,
+		`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash) SELECT 'k1', id, 'ci', 'felis_pat_k1', 'h1' FROM users WHERE username = 'alice'`)
 	bundle := r.backup(t)
 
 	r.exec(t, r.url,
 		`UPDATE servers SET retire_requested_at = NULL, retire_delete = false WHERE name = 'alice-smp'`,
 		`UPDATE sessions SET revoked_at = now()`,
+		`UPDATE api_tokens SET revoked_at = now()`,
 		deleteBobServer,
 		`INSERT INTO users (id, username, role) VALUES ('pgint-dave', 'dave', 'user')`,
 		`INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb, owner_id)
@@ -80,6 +82,7 @@ func TestDBRestoreKeepsWhatHappenedSinceTheBackup(t *testing.T) {
 		`SELECT count(*) FROM server_schedules WHERE server_name = 'late-smp' AND label = 'nightly' AND author_id IS NULL`:                   "1",
 		`SELECT status FROM world_backups WHERE id = 'bk-late'`:                                                                              "present",
 		`SELECT count(*) FROM sessions WHERE revoked_at IS NULL`:                                                                             "0",
+		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:                                                                           "0",
 	})
 }
 

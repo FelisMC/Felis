@@ -130,6 +130,7 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 	mailer, smtpPassword := hostMailer(cfg.SMTP, "felis nano", stderr)
 	a := &api.API{
 		Nano:                        true,
+		Version:                     version,
 		Repo:                        repo,
 		Internal:                    internal,
 		FactorSecretKey:             deriveFactorSecretKey(),

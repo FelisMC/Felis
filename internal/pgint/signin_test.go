@@ -261,7 +261,7 @@ func TestOnlyALiveSessionOfTheAccountCreatesAnAPIKey(t *testing.T) {
 		"an ended session":          ended,
 		"another account's session": newSession(t, stranger.ID, "stranger", mustNow().Add(time.Hour)),
 	} {
-		tok := &api.APIToken{ID: "ended-" + suffix(t), UserID: u.ID, Name: "late", Prefix: "felis_pat_late"}
+		tok := &api.APIToken{ID: "ended-" + suffix(t), UserID: u.ID, Name: "late", Prefix: "felis_pat_late", Scope: api.KeyFull}
 		if err := repo.CreateAPIToken(ctx, tok, "hash-"+tok.ID, session, 10, mustNow()); !errors.Is(err, api.ErrNotFound) {
 			t.Errorf("API key from %s = %v, want ErrNotFound", name, err)
 		}

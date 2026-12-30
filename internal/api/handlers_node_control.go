@@ -66,7 +66,7 @@ func (a *API) handleNodeTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, task)
 }
 func (a *API) handleStartNodeTask(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
+	if !a.nodeControlReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -81,7 +81,7 @@ func (a *API) handleStartNodeTask(w http.ResponseWriter, r *http.Request) {
 	a.startNodeTask(w, r, req)
 }
 func (a *API) handleRetryNodeTask(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
+	if !a.nodeControlReady(w, r) {
 		return
 	}
 	task, err := a.NodeControl.Get(r.Context(), r.PathValue("id"))
@@ -279,16 +279,20 @@ func (a *API) nodeControlReady(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func writeNodeControlError(w http.ResponseWriter, r *http.Request, err error) {
+	writeError(w, r, nodeControlError(r, err))
+}
+
+func nodeControlError(r *http.Request, err error) *apiError {
 	switch {
 	case errors.Is(err, nodecontrol.ErrBusy):
-		writeError(w, r, newError(409, "node_operation_busy", "a node task is already running"))
+		return newError(409, "node_operation_busy", "a node task is already running")
 	case errors.Is(err, nodecontrol.ErrNotFound):
-		writeError(w, r, newError(404, "not_found", "node task not found"))
+		return newError(404, "not_found", "node task not found")
 	case errors.Is(err, nodecontrol.ErrNoOffsiteKey):
-		writeError(w, r, newError(404, "not_found", "no off-site key is kept"))
+		return newError(404, "not_found", "no off-site key is kept")
 	default:
 		log.Printf("api: %s %s: node control (request_id=%s): %v", r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
-		writeError(w, r, newError(503, "node_control_unavailable", "node operations are unavailable; check the felis-api logs"))
+		return newError(503, "node_control_unavailable", "node operations are unavailable; check the felis-api logs")
 	}
 }
 

@@ -1279,11 +1279,17 @@ export interface SessionView {
   current?: boolean;
 }
 
+/** How much of its owner's access a key carries, each including the ones before it. */
+export type KeyScope = "read" | "operate" | "full";
+
 export interface APIToken {
   id: string;
   name: string;
   /** The first 18 characters of the key, enough to recognise it in a list. */
   prefix: string;
+  scope: KeyScope;
+  /** Where an application's sign-in led back to; absent for a key made by hand. */
+  app?: string;
   admin: boolean;
   created_at: string;
   expires_at: string | null;
@@ -1305,6 +1311,52 @@ export type CreatedAPIToken = APIToken & { token: string };
 export interface APITokenSettings {
   enabled: boolean;
   revision: string;
+}
+
+/** The access that a person gives a key or an application. */
+export interface KeyGrant {
+  scope: KeyScope;
+  admin?: boolean;
+  expires_at: string;
+}
+
+/** What an application sent the browser to /authorize with. */
+export interface OAuthRequest {
+  response_type: string;
+  client_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  code_challenge_method: string;
+  state?: string;
+  resource?: string;
+}
+
+export interface OAuthRequestInfo {
+  /** The name the application gives itself; nobody checked it. */
+  client_name: string;
+  redirect_target: string;
+  this_computer: boolean;
+  can_create_admin: boolean;
+  deny_url: string;
+}
+
+/** A change that an API key asked for and that runs once its owner approves it. */
+export interface Approval {
+  id: string;
+  status: "pending" | "running" | "done" | "failed" | "denied" | "expired" | "interrupted";
+  method: string;
+  route: string;
+  path: string;
+  key: { name: string; prefix: string; app?: string };
+  /** Sent only for one pending request, with credentials masked. */
+  body?: unknown;
+  task?: NodeControlRequest;
+  names?: Record<string, string>;
+  result_status?: number;
+  result_code?: string;
+  created_at: string;
+  expires_at: string;
+  decided_at: string | null;
 }
 
 export interface ExecutionNode {

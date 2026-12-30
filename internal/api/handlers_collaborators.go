@@ -57,9 +57,6 @@ func (a *API) collaboratorTarget(w http.ResponseWriter, r *http.Request) (*Serve
 
 func (a *API) handleSetServerProtection(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireNoAPIKey(w, r, p) {
-		return
-	}
 	name := r.PathValue("name")
 	if err := naming.ValidateServerName(name); err != nil {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err))
@@ -219,9 +216,6 @@ func collaboratorEmail(p *Principal, email string) string {
 }
 
 func (a *API) handleRemoveCollaborator(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	rec, ok := a.collaboratorTarget(w, r)
 	if !ok {
 		return

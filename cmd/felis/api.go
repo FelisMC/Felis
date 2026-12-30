@@ -547,6 +547,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		dropManagedProxyTrustInTunnelMode(&cfg.Auth)
 	}
 	a := &api.API{
+		Version:                 version,
 		NoLobby:                 cfg.Velocity.LobbyImage == "",
 		LobbyImage:              cfg.Velocity.LobbyImage,
 		LobbyDisabledByDefault:  !cfg.Velocity.DefaultUseLobby(),

@@ -48,7 +48,13 @@ func (f *tokenFixture) withKey(method, host, path, body, key string, extra ...st
 }
 
 func (f *tokenFixture) keyBody(name string) string {
-	return `{"name":"` + name + `","expires_at":"` + f.api.now().Add(30*24*time.Hour).Format(time.RFC3339) + `"}`
+	return `{"name":"` + name + `","scope":"full","expires_at":"` + f.api.now().Add(30*24*time.Hour).Format(time.RFC3339) + `"}`
+}
+
+func (f *tokenFixture) ownerKey(t *testing.T, scope string) (string, APIToken) {
+	t.Helper()
+	return f.create(t, tokenOpHost, "owner-session",
+		`{"name":"ops","scope":"`+scope+`","admin":true,"expires_at":"`+f.api.now().Add(30*24*time.Hour).Format(time.RFC3339)+`"}`)
 }
 
 func (f *tokenFixture) create(t *testing.T, host, cookie, body string) (key string, tok APIToken) {
@@ -70,9 +76,9 @@ func (f *tokenFixture) create(t *testing.T, host, cookie, body string) (key stri
 func TestEveryAPITokenExpiresWithinAYear(t *testing.T) {
 	f := newTokenFixture(t)
 	until := func(d time.Duration) string {
-		return `{"name":"ci","expires_at":"` + f.api.now().Add(d).Format(time.RFC3339) + `"}`
+		return `{"name":"ci","scope":"read","expires_at":"` + f.api.now().Add(d).Format(time.RFC3339) + `"}`
 	}
-	for _, body := range []string{`{"name":"ci"}`, `{"name":"ci","expires_at":null}`, until(366 * 24 * time.Hour)} {
+	for _, body := range []string{`{"name":"ci","scope":"read"}`, `{"name":"ci","scope":"read","expires_at":null}`, until(366 * 24 * time.Hour)} {
 		if w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", body, "player-session"); w.Code != http.StatusBadRequest || decodeErr(t, w) != "bad_api_token" {
 			t.Fatalf("key %s = %d %s, want 400 bad_api_token", body, w.Code, w.Body.String())
 		}
@@ -110,12 +116,14 @@ func TestAdminAPIToken(t *testing.T) {
 	f := newTokenFixture(t)
 	f.repo.passkeyCreds["owner-key"] = PasskeyCredential{ID: "owner-key", UserID: "owner1", Domain: testPasskeyDomain, UserVerified: true}
 	expiry := func(d time.Duration) string { return f.api.now().Add(d).Format(time.RFC3339) }
-	adminBody := func(d time.Duration) string { return `{"name":"ops","admin":true,"expires_at":"` + expiry(d) + `"}` }
+	adminBody := func(d time.Duration) string {
+		return `{"name":"ops","scope":"full","admin":true,"expires_at":"` + expiry(d) + `"}`
+	}
 
 	if w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", adminBody(24*time.Hour), "player-session"); w.Code != http.StatusForbidden {
 		t.Fatalf("admin key for a player = %d", w.Code)
 	}
-	for _, body := range []string{`{"name":"ops","admin":true}`, adminBody(91 * 24 * time.Hour)} {
+	for _, body := range []string{`{"name":"ops","scope":"full","admin":true}`, adminBody(91 * 24 * time.Hour)} {
 		if w := f.withSession("POST", tokenOpHost, "/api/v1/account/api-tokens", body, "owner-session"); w.Code != http.StatusBadRequest {
 			t.Fatalf("admin key %s = %d", body, w.Code)
 		}

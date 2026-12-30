@@ -250,9 +250,6 @@ func (a *API) handleGetFeatures(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
 		return

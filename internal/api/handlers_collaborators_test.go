@@ -487,20 +487,19 @@ func TestAssignmentKeepsARestoreFromStarting(t *testing.T) {
 	}
 }
 
-func TestAPIKeysCannotChangeWhoRunsAServer(t *testing.T) {
+func TestAPIKeysCannotHandOutAServerAlone(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
 	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-srv-owner", "u-op", CollabRoleOperator, "u-owner"); err != nil {
 		t.Fatal(err)
 	}
-	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, EmailVerified: true, APIKey: "felis_pat_ci"}, nil)
+	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, EmailVerified: true, APIKey: "felis_pat_ci", KeyID: "ci", KeyScope: KeyFull}, nil)
 	h := a.ExternalHandler()
 	for _, c := range []struct{ method, path, body string }{
 		{"PUT", "/api/v1/servers/survival/collaborators/u-mgr", `{"role":"manager"}`},
-		{"DELETE", "/api/v1/servers/survival/collaborators/u-op", ""},
 		{"POST", "/api/v1/servers/survival/assignment", `{"user_id":"u-stranger"}`},
 	} {
-		if w := do(h, c.method, c.path, c.body, jsonHeader); w.Code != http.StatusForbidden || decodeErr(t, w) != "session_required" {
-			t.Errorf("%s %s with an API key = %d %s, want 403 session_required", c.method, c.path, w.Code, w.Body.String())
+		if w := do(h, c.method, c.path, c.body, jsonHeader); w.Code != http.StatusForbidden || decodeErr(t, w) != "approval_required" {
+			t.Errorf("%s %s with an API key = %d %s, want 403 approval_required", c.method, c.path, w.Code, w.Body.String())
 		}
 	}
 	list, err := repo.ServerCollaborators(context.Background(), "survival")

@@ -2,7 +2,7 @@
 
 openapi: 3.1.0
 
-# "when" is one of any, internal, session, setup-locked and json-body, and "code" is the error code that answer carries.
+# "when" is one of any, internal, session, api-key, setup-locked and json-body, and "code" is the error code that answer carries.
 x-felis-common-responses:
   - status: 500
     when: any
@@ -23,6 +23,26 @@ x-felis-common-responses:
     when: session
     code: team_mode_staff_only
     response: { $ref: '#/components/responses/Forbidden' }
+  - status: 403
+    when: api-key
+    code: session_required
+    response: { $ref: '#/components/responses/SessionRequired' }
+  - status: 403
+    when: api-key
+    code: key_scope
+    response: { $ref: '#/components/responses/KeyScopeTooNarrow' }
+  - status: 403
+    when: api-key
+    code: approval_required
+    response: { $ref: '#/components/responses/ApprovalRequired' }
+  - status: 409
+    when: api-key
+    code: approval_limit
+    response: { $ref: '#/components/responses/ApprovalLimit' }
+  - status: 503
+    when: api-key
+    code: secret_key_missing
+    response: { $ref: '#/components/responses/ApprovalUnavailable' }
   - status: 403
     when: setup-locked
     code: setup_required
@@ -53,6 +73,16 @@ info:
     people and the panel; Cloudflare Access, when present, is enforced at the edge).
     Admin-tier external operations additionally require a staff session on the
     operator console host. See `x-felis-face` / `x-felis-tier` on each operation.
+
+    `x-felis-key` on an external operation tells which API keys may use it:
+
+    * `read`, `operate` and `full` name the smallest scope that covers it; a key
+      with less is refused with `403 key_scope`.
+    * `approval` needs a full key, and nothing happens before its owner approves the
+      request in the panel: the call answers `403 approval_required` with the address
+      where they decide. `partly-approval` does so only for some requests, which the
+      operation describes.
+    * `session` takes no API key at all (`403 session_required`).
 
     Behaviour every operation shares, and so not repeated under each:
 
@@ -120,6 +150,8 @@ tags:
     description: Image build and whitelist administration (external face, admin tier).
   - name: users
     description: User administration (external face, admin tier only — exposed solely to owner).
+  - name: mcp
+    description: Agents that run the platform over MCP, and how applications sign in for it (external face).
 
 components:
   securitySchemes:
@@ -156,13 +188,16 @@ components:
       description: >-
         Personal API key (external face), `Authorization: Bearer felis_pat_…`,
         accepted by the operations that list this scheme, while the owner keeps
-        API keys turned on. Operations that list only sessionCookie, such as
-        those that change sign-in methods, accounts or most platform settings,
+        API keys turned on. The key's scope (read, operate or full) limits which of
+        them it may use, see x-felis-key. Operations that list only sessionCookie
+        concern the owner's own sign-in methods, sessions and keys and
         refuse a key with 403 session_required. A key acts as its owner and
         carries staff rights only when created as an admin key and used on the
         operator console. A request carrying both a key and a session cookie is
         refused.
         Only the key's sha-256 is persisted; audit records name it by prefix.
+        POST /mcp also takes the access tokens that applications get by OAuth
+        (felis_oat_…), which no other operation accepts.
 
   responses:
     NoContent:
@@ -301,6 +336,29 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     SessionRequired:
       description: session_required — the request used an API key; this change needs a signed-in session.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    KeyScopeTooNarrow:
+      description: key_scope — the API key's scope does not cover this operation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ApprovalRequired:
+      description: >-
+        approval_required — the request came with an API key and nothing has changed yet. approval
+        gives the address where the key's owner approves or denies it within 24 hours; approving
+        runs the request once. The same request sent again meanwhile answers with the same approval.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ApprovalLimit:
+      description: approval_limit — 10 requests of this API key already wait for approval.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ApprovalUnavailable:
+      description: secret_key_missing — the host has no secret key, so requests for approval cannot be kept.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -744,6 +802,14 @@ components:
           type: array
           description: Sent with quota_exceeded when a claim, a new server or a resize would pass a cap; lists each such cap.
           items: { $ref: '#/components/schemas/QuotaExcess' }
+        approval:
+          type: object
+          description: Sent with approval_required.
+          required: [id, url, expires_at]
+          properties:
+            id: { type: string }
+            url: { type: string, description: The panel page on which the key's owner decides. }
+            expires_at: { type: string, format: date-time }
 
     UpdateWindow:
       type: object
@@ -2857,15 +2923,20 @@ components:
     APIToken:
       type: object
       description: >-
-        One live personal API key as its owner sees it. The key itself is
-        returned only once, in the response that creates it.
-      required: [id, name, prefix, admin, created_at, expires_at, last_used_at]
+        One live personal API key, or one application that its owner let in, as its
+        owner sees it. The key itself is returned only once, in the response that
+        creates it.
+      required: [id, name, prefix, scope, admin, created_at, expires_at, last_used_at]
       properties:
         id: { type: string }
-        name: { type: string, maxLength: 64 }
+        name: { type: string, maxLength: 64, description: The label the owner gave, or the name the application gives itself. }
         prefix:
           type: string
           description: The first characters of the key, shown to tell keys apart and recorded as the audit source.
+        scope: { $ref: '#/components/schemas/KeyScope' }
+        app:
+          type: string
+          description: Where the application's sign-in led back to, such as its host name. Absent for a key made by hand.
         admin:
           type: boolean
           description: Whether the key carries the owner's staff rights on the operator console.
@@ -2879,14 +2950,82 @@ components:
           format: date-time
           description: When the key last authenticated a request, recorded at most once a minute.
 
+    KeyScope:
+      type: string
+      enum: [read, operate, full]
+      description: >-
+        How much of its owner's access a key carries. read looks at everything the owner
+        can see; operate also runs servers day to day (power, console, files, backups,
+        players, schedules); full also creates, deletes and restores, and changes
+        platform settings and users.
+
     APITokenSettings:
       type: object
       required: [enabled, revision]
       properties:
         enabled:
           type: boolean
-          description: Whether personal API keys can be created and used on this platform. Off by default.
+          description: Whether personal API keys can be created and used and applications may connect to /mcp on this platform. Off by default.
         revision: { type: string, description: Opaque revision; stale or concurrent writes return 409. }
+
+    Approval:
+      type: object
+      description: >-
+        A change that an API key asked for and that runs once the key's owner approves it.
+        body, task and names are sent only to a signed-in session that reads one pending request.
+      required: [id, status, method, route, path, key, created_at, expires_at, decided_at]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [pending, running, done, failed, denied, expired, interrupted]
+          description: >-
+            running means approved and under way; done and failed tell how it ended.
+            expired means that nobody decided in time or the key was revoked, so nothing
+            ran. interrupted means that the approved request left no result; check
+            whether it took effect.
+        method: { type: string }
+        route: { type: string, description: The operation's path in this contract. }
+        path: { type: string, description: The path and query that the request was sent to. }
+        key:
+          type: object
+          required: [name, prefix]
+          properties:
+            name: { type: string }
+            prefix: { type: string }
+            app: { type: string }
+        body: { description: 'The JSON body of the request, with passwords and other credentials masked.' }
+        task: { $ref: '#/components/schemas/NodeControlRequest', description: The host task that a retry starts again. }
+        names:
+          type: object
+          additionalProperties: { type: string }
+          description: The usernames of the account ids that the request names.
+        result_status: { type: integer, description: The HTTP status that the approved request ended with. }
+        result_code: { type: string, description: The error code that the approved request ended with. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        decided_at: { type: [string, 'null'], format: date-time }
+
+    OAuthError:
+      type: object
+      description: The error form of RFC 6749, which applications read.
+      required: [error, error_description]
+      properties:
+        error: { type: string }
+        error_description: { type: string }
+
+    OAuthRequest:
+      type: object
+      description: What an application sent the browser to /authorize with.
+      required: [response_type, client_id, redirect_uri, code_challenge, code_challenge_method]
+      properties:
+        response_type: { type: string, const: code }
+        client_id: { type: string }
+        redirect_uri: { type: string }
+        code_challenge: { type: string }
+        code_challenge_method: { type: string, const: S256 }
+        state: { type: string }
+        resource: { type: string }
 
 paths:
   /api/v1/nodes:
@@ -2896,6 +3035,7 @@ paths:
       summary: List execution nodes (administrator).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -2927,6 +3067,7 @@ paths:
       summary: Read durable migration progress.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -2959,6 +3100,7 @@ paths:
         409 no_world_volume means that the server has never been started.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -2999,6 +3141,7 @@ paths:
       summary: Read durable migration progress.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -3037,6 +3180,7 @@ paths:
         503 node_unavailable means that the target node is still offline.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -3074,6 +3218,7 @@ paths:
         ended answers 409 migration_settled.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -3268,6 +3413,7 @@ paths:
         the platform.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
@@ -3349,6 +3495,7 @@ paths:
         availability, for an offline controller.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: node, in: path, required: true, schema: { type: string } }
@@ -3375,7 +3522,8 @@ paths:
         skipped and left where it is. confirm must repeat the node's name.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: node, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4444,6 +4592,7 @@ paths:
         fresh automatic-restart budget. It is audited as retry_start.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4500,6 +4649,7 @@ paths:
       summary: Stop your own server.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4529,6 +4679,7 @@ paths:
       description: With players online, a stop warns them and waits 30 seconds. stopsInSeconds in the server's status reports the time left.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4575,6 +4726,7 @@ paths:
         operator has processed the request. Audited as server.kill.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4606,7 +4758,8 @@ paths:
       description: Owner only; confirm must equal the server's ID (its name field), which the panel fills in after a single confirmation. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4659,6 +4812,7 @@ paths:
         player is online or none can be warned. A request without notice replaces a countdown.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4707,6 +4861,7 @@ paths:
       description: Applies to a restart requested with notice, while restartsInSeconds is in the server's status.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4742,6 +4897,7 @@ paths:
       summary: Claim an unowned server for your linked account.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4791,6 +4947,7 @@ paths:
       summary: Show what giving the server to an account would change (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4823,7 +4980,8 @@ paths:
         true. Audited as server.assign with owner_from, owner_to and over_quota.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4873,7 +5031,8 @@ paths:
         the Owner's account.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4908,6 +5067,7 @@ paths:
       summary: List collaborators and active candidates for a server.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -4937,7 +5097,8 @@ paths:
         than expected_role and role.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: user_id, in: path, required: true, schema: { type: string } }
@@ -4968,7 +5129,8 @@ paths:
       summary: Remove a server collaborator.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: user_id, in: path, required: true, schema: { type: string } }
@@ -5017,6 +5179,7 @@ paths:
         POST /servers/{name}/restart and returns transport platform.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5069,6 +5232,7 @@ paths:
       summary: Stream the running pod's log over SSE. Owner/admin only.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5109,6 +5273,53 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /api/v1/servers/{name}/console/recent:
+    get:
+      tags: [console]
+      operationId: serverConsoleRecent
+      summary: Read the newest console lines of a running server. Owner/admin only.
+      description: >-
+        For callers that cannot follow the event stream. Answers at once with at most
+        1 MiB of the newest lines, oldest first, with Cache-Control no-store.
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-key: read
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - name: lines
+          in: query
+          required: false
+          description: How many lines to read.
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 200 }
+      responses:
+        '200':
+          description: The newest lines.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lines]
+                properties:
+                  lines:
+                    type: array
+                    items: { type: string }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Server not running (not_running).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /api/v1/servers/{name}/console/history:
     get:
       tags: [console]
@@ -5132,6 +5343,7 @@ paths:
         no-store. The running console SSE route is unchanged.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5188,6 +5400,7 @@ paths:
         is stopped. Entries carry the UUID the game checks. A missing file is an empty list.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5241,6 +5454,7 @@ paths:
         on (see the put operation).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5291,6 +5505,7 @@ paths:
         and takes effect at the next start.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5346,6 +5561,7 @@ paths:
         those sources can still be added once they have joined the server.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5382,6 +5598,7 @@ paths:
         The RCON password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5431,6 +5648,7 @@ paths:
         or is stopped. A missing file is an empty list.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5480,6 +5698,7 @@ paths:
         pardon the player first, and ban_needs_stop is returned when it keeps the old ban.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5540,6 +5759,7 @@ paths:
         never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5602,6 +5822,7 @@ paths:
         assembled. The RCON password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5654,6 +5875,7 @@ paths:
         password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5706,6 +5928,7 @@ paths:
         group.<name>.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5770,6 +5993,7 @@ paths:
         A change of owner (claim, reaper release, account deletion) empties it.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5806,6 +6030,7 @@ paths:
         either is harmless. Audited as allowlist.revoke / allowlist.restore.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5859,6 +6084,7 @@ paths:
         server.release / server.delete.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5931,6 +6157,7 @@ paths:
         deleted account stays without an owner. Audited as server.retire_cancel.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -5969,6 +6196,7 @@ paths:
         server.tags.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -6019,6 +6247,7 @@ paths:
         displayName, phase, ready, playersOnline, playersMax and entry without its address.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -6050,6 +6279,7 @@ paths:
         listings or the user's server list.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -6082,6 +6312,7 @@ paths:
         stopped current usage is null, never a zero estimate.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -6875,6 +7106,7 @@ paths:
         API is fenced until setup completes).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -7174,6 +7406,7 @@ paths:
         access.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -7245,6 +7478,7 @@ paths:
         it is read from the official Minecraft services by UUID.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
@@ -7280,6 +7514,7 @@ paths:
       summary: List the servers the caller owns or may claim.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -7310,6 +7545,7 @@ paths:
         has under 3.5 GiB of memory, 409 host_too_small: such a host runs only the platform.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
@@ -7369,6 +7605,7 @@ paths:
         settings, under the same rules as the admin patch.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -7448,6 +7685,7 @@ paths:
       summary: Whether you can create a server, and your quota.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -7465,6 +7703,7 @@ paths:
       summary: The server software types and Java runtimes on offer.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -7497,6 +7736,7 @@ paths:
       description: Read from the software's own metadata through felis-api, cached for ten minutes.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: type, in: path, required: true, schema: { type: string } }
@@ -7528,6 +7768,7 @@ paths:
         reach a server running it (forwarding).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: type, in: path, required: true, schema: { type: string } }
@@ -7561,6 +7802,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -7587,11 +7829,12 @@ paths:
       x-felis-setup-allowed: true
       operationId: startNodeTask
       summary: Execute fixed node operation (Owner).
-      description: Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read. A connection change needs an admin console hostname that is the panel hostname, lies under it, or shares the root domain with it (console_hosts_unrelated), because passkeys cannot be used on any other name.
+      description: Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read. A connection change needs an admin console hostname that is the panel hostname, lies under it, or shares the root domain with it (console_hosts_unrelated), because passkeys cannot be used on any other name. Sent with an API key, the actions fence, unfence, db-backup, db-verify, db-delete, offsite-sync, offsite-list, offsite-check-key, backup-now, rotate-token, domain-check, converge, update, doctor, support-bundle and host-settings start at once; every other action needs approval (approval_required).
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: partly-approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -7617,6 +7860,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -7637,11 +7881,12 @@ paths:
       x-felis-setup-allowed: true
       operationId: retryNodeTask
       summary: Create a new attempt from a failed task (Owner).
-      description: A task that was started with credentials is refused with 400 bad_request, since they are not kept; start a new task with them.
+      description: A task that was started with credentials is refused with 400 bad_request, since they are not kept; start a new task with them. Sent with an API key, it needs approval when starting the task would (approval_required).
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: partly-approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -7665,7 +7910,8 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -7686,6 +7932,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -7703,7 +7950,8 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -7730,7 +7978,8 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -7755,7 +8004,8 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The key. Without it the copies in the bucket cannot be read.
@@ -7777,6 +8027,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: actor, in: query, required: false, schema: { type: string }, description: Case-insensitive substring of the actor. }
@@ -7804,7 +8055,8 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: since, in: query, required: false, schema: { type: string, format: date }, description: "First day, inclusive." }
         - { name: until, in: query, required: false, schema: { type: string, format: date }, description: "Day to stop before, exclusive." }
@@ -7899,6 +8151,7 @@ paths:
       summary: Read effective platform mode and optional component toggles.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -7916,7 +8169,8 @@ paths:
       summary: Update platform operating mode and optional components (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -7941,6 +8195,7 @@ paths:
       summary: Read player entry policy (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -7957,7 +8212,8 @@ paths:
       description: Applies to new connections within the proxy's 15-second refresh interval. A changed useLobby also starts or stops the formal lobby server; an unchanged one leaves that server alone. Does not change online-mode, autostart authorization or existing players.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -7983,6 +8239,7 @@ paths:
       summary: Read platform startup policy (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -7999,7 +8256,8 @@ paths:
       description: Atomically persists an override shared by all replicas. The admission limit applies to panel, in-game and scheduled starts without restarting. It does not stop existing servers or reserve memory. Wake cooldown applies to panel and in-game wakes.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8033,6 +8291,7 @@ paths:
       summary: Read the platform default panel language (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8049,7 +8308,8 @@ paths:
       description: Applies to new visitors and to users who have not chosen a language in the panel. Email language is unaffected.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8077,6 +8337,7 @@ paths:
       summary: Read the panel branding settings (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8093,7 +8354,8 @@ paths:
       description: Applies to visitors on their next page load. The name and notice are stored without leading or trailing whitespace.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8132,7 +8394,8 @@ paths:
         its declared type (bad_image).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8169,7 +8432,8 @@ paths:
       summary: Remove the logo (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The branding without the logo.
@@ -8190,7 +8454,8 @@ paths:
         its declared type (bad_image).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8227,7 +8492,8 @@ paths:
       summary: Remove the sign-in background image (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The branding without the background image.
@@ -8244,6 +8510,7 @@ paths:
       summary: Read whether personal API keys are turned on (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8263,6 +8530,7 @@ paths:
         expired or been revoked.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -8291,6 +8559,7 @@ paths:
       summary: Read the backup and audit retention (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8318,7 +8587,8 @@ paths:
         the next backup or reaper run.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8366,7 +8636,8 @@ paths:
       summary: Hand the retention back to felis.toml (Owner), also when the stored one is unreadable.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The retention now in force (felis.toml's).
@@ -8389,6 +8660,7 @@ paths:
       summary: Read the watchdog heartbeat setting (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8405,7 +8677,8 @@ paths:
       description: The watchdog pings it on its next run, in preference to the host file's URL.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8436,7 +8709,8 @@ paths:
       summary: Remove the panel's heartbeat URL (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The setting, now unset.
@@ -8458,6 +8732,7 @@ paths:
       summary: Read the failover setting (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8473,7 +8748,8 @@ paths:
       summary: Save the failover setting (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8508,6 +8784,7 @@ paths:
       summary: Read the default quota (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8523,7 +8800,8 @@ paths:
       summary: Save the default quota (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8565,6 +8843,7 @@ paths:
         returned; password_set says whether one is stored.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8588,7 +8867,8 @@ paths:
         the submission ports 25, 465, 587 and 2525 are accepted.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8613,7 +8893,8 @@ paths:
       summary: Hand the mail relay back to felis.toml (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The relay now in force.
@@ -8636,7 +8917,8 @@ paths:
         and spends the install's mail budget like any other mail.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8666,6 +8948,7 @@ paths:
       summary: Read authentication sources (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8690,7 +8973,8 @@ paths:
         Nano remains TOML-only.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8734,7 +9018,8 @@ paths:
         behavior, not launcher login or profile lookup. Does not save configuration.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8764,6 +9049,7 @@ paths:
       summary: List the game identities barred from every server, newest first (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8791,6 +9077,7 @@ paths:
         succeeds and changes nothing.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
@@ -8839,6 +9126,7 @@ paths:
       summary: Remove a game identity from the global blacklist (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: mc_uuid, in: path, required: true, schema: { type: string, format: uuid } }
@@ -8863,6 +9151,7 @@ paths:
         unset window reads back as {start:null,end:null}.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8887,7 +9176,8 @@ paths:
         starts no update.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -8923,6 +9213,7 @@ paths:
         first max_age_seconds after the platform was installed it is false. Read-only.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8948,6 +9239,7 @@ paths:
         Read-only: Felis applies no update on its own.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -8976,6 +9268,7 @@ paths:
         owner-less rows.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -9005,6 +9298,7 @@ paths:
         own samples. nodes lists the current figures per node.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - name: include
@@ -9035,6 +9329,7 @@ paths:
         and the backup's former owner can list, restore, download or delete it.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: server, in: query, required: false, schema: { type: string }, description: 'Only this server''s backups' }
@@ -9073,6 +9368,7 @@ paths:
         the backup's server may still read it.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -9114,6 +9410,7 @@ paths:
         delete the backup may download it; everyone else gets 404.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -9164,6 +9461,7 @@ paths:
         Pass safety_snapshot false to restore straight away.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9243,6 +9541,7 @@ paths:
         success is 202 (backing_up).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9308,6 +9607,7 @@ paths:
         2 minutes, receives all of it.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9366,6 +9666,7 @@ paths:
         download.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9417,6 +9718,7 @@ paths:
         store and continue. Audited as export.end when something was ended.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9445,6 +9747,7 @@ paths:
         download. Another user's ticket is 404, as an unknown one is.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: ticket, in: path, required: true, schema: { type: string } }
@@ -9482,6 +9785,7 @@ paths:
         refused, since it would spend the ticket on no body.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: ticket, in: path, required: true, schema: { type: string } }
@@ -9535,6 +9839,7 @@ paths:
         "running" | "succeeded" | "failed".
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9628,6 +9933,7 @@ paths:
         ownership, lifecycle and maintenance gates as the file browser.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9689,6 +9995,7 @@ paths:
         by defaults. Responses are not cached.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9759,6 +10066,7 @@ paths:
         action and fixed path without recording configuration values.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9840,6 +10148,7 @@ paths:
         send it back unchanged to address the entry.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -9916,6 +10225,7 @@ paths:
         come back as a redaction placeholder.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10022,6 +10332,7 @@ paths:
         unknown, for example because the caller disconnected while the Job ran.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10130,6 +10441,7 @@ paths:
         confirms first; this route does not. Audited as file.delete.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10189,6 +10501,7 @@ paths:
         containment as a write. Audited as file.mkdir.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10253,6 +10566,7 @@ paths:
         os.Root containment as a write. Audited as file.rename.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10336,6 +10650,7 @@ paths:
         GET /servers/{name}/file, so previews never count here. Audited as file.download.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10412,6 +10727,7 @@ paths:
         lifecycle gates and os.Root containment as a write. Audited as file.upload.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10527,6 +10843,7 @@ paths:
         untouched, or 24 hours total. Sessions do not survive a felis-api restart.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10598,6 +10915,7 @@ paths:
         stopped server.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10637,6 +10955,7 @@ paths:
         transitions; committing waits for the server to be running or stopped.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10712,6 +11031,7 @@ paths:
       summary: Cancel an upload session and free its room (owner-or-admin, the account that began it).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10759,6 +11079,7 @@ paths:
         unless that op failed. Audited as file.upload with state started.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10830,6 +11151,7 @@ paths:
         the game volume on its node. Audited as file.unzip with state started.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10892,6 +11214,7 @@ paths:
         lifecycle and containment checks as a directory listing.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -10966,6 +11289,7 @@ paths:
         maintenance lock. Audited as file.copy or file.move with state started.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11020,6 +11344,7 @@ paths:
         Audited as file.zip with state started.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11084,6 +11409,7 @@ paths:
         destination path once landing starts.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11158,6 +11484,7 @@ paths:
         server.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11203,6 +11530,7 @@ paths:
         the world. Needs no stopped server.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11240,6 +11568,7 @@ paths:
       summary: List a server's scheduled tasks (owner-or-admin).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11287,6 +11616,7 @@ paths:
         schedule.run by scheduler.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11334,6 +11664,7 @@ paths:
         Audited as schedule.update.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11377,6 +11708,7 @@ paths:
         Audited as schedule.delete.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11415,6 +11747,7 @@ paths:
         itself as schedule.run.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: operate
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -11454,6 +11787,7 @@ paths:
         first. Every route under /users gates on the admin Zero-Trust path.
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: query, in: query, required: false, schema: { type: string }, description: "Substring match on username, email, in-game name or Minecraft UUID" }
@@ -11484,7 +11818,8 @@ paths:
       summary: Create a user (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -11527,6 +11862,7 @@ paths:
       summary: Get user detail (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -11548,7 +11884,8 @@ paths:
       summary: Edit a user (owner only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -11576,7 +11913,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Not an owner (forbidden); a change to the caller's own role or own verified email (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a request with an API key (session_required).
+            Not an owner (forbidden); a change to the caller's own role or own verified email (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11597,7 +11934,8 @@ paths:
         step that fails, archives each world and releases the server.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -11634,10 +11972,11 @@ paths:
       description: >-
         Disabling a user additionally revokes every live session, API key and unused
         sign-in link so the lockout is immediate. Re-enabling clears the flag and
-        restores no API key.
+        restores no API key; sent with an API key, it needs approval (approval_required).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: partly-approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -11680,6 +12019,7 @@ paths:
       summary: Get a user's quotas (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -11709,7 +12049,8 @@ paths:
         new claims and leaves the servers they have alone.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -11765,7 +12106,8 @@ paths:
         (custom false in the answer). A user without one is left as they are.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - name: revision
@@ -11803,6 +12145,7 @@ paths:
       summary: List a user's live sessions (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -11830,7 +12173,8 @@ paths:
       summary: Revoke every live session, API key and unused sign-in link of a user (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -11857,7 +12201,8 @@ paths:
       summary: Revoke a single session of a user (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: hash, in: path, required: true, schema: { type: string } }
@@ -11898,7 +12243,8 @@ paths:
         no-op, not a 404.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -11915,7 +12261,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Not an owner (forbidden); the caller's own account (self_protected); or a request with an API key (session_required).
+            Not an owner (forbidden), or the caller's own account (self_protected).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11933,7 +12279,8 @@ paths:
         method needs a sign-in link. Removing none is a 200 no-op.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -11950,7 +12297,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Not an owner (forbidden); the caller's own account (self_protected); or a request with an API key (session_required).
+            Not an owner (forbidden), or the caller's own account (self_protected).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11969,7 +12316,8 @@ paths:
         is configured; the panel then joins token to its own address.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -11987,7 +12335,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Not an owner (forbidden), or an API key (session_required).
+          description: Not an owner (forbidden).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -12018,7 +12366,8 @@ paths:
         the mint path (v3 → thirdparty, else mojang).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: approval
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -12072,7 +12421,8 @@ paths:
       summary: Remove a single Minecraft UUID binding from a user (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      x-felis-key: full
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: mc_uuid, in: path, required: true, schema: { type: string, format: uuid } }
@@ -12106,6 +12456,7 @@ paths:
       summary: List configured sources for staff game-role designation.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -12130,6 +12481,7 @@ paths:
       description: Staff-only preview; role lookup does not prove account ownership and creates no binding.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: source, in: query, required: true, schema: { type: string } }
@@ -12161,6 +12513,7 @@ paths:
       description: Re-queries the native UUID, maps it on the server, and binds only to the caller. Other users' bindings cannot be overwritten. Panel initialization does not require this operation.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -12199,6 +12552,7 @@ paths:
       summary: Report account-link status and in-game instructions (web side).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -12222,6 +12576,7 @@ paths:
       summary: Consume an in-game link code and bind the account.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -12281,6 +12636,7 @@ paths:
       summary: List Minecraft accounts linked to the caller's account.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -12315,6 +12671,7 @@ paths:
       summary: Unlink a Minecraft account from the caller's own account.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       parameters:
@@ -12362,6 +12719,7 @@ paths:
         unconsumed code.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -12425,6 +12783,7 @@ paths:
         consumed, or mismatched code is a 400.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -12481,6 +12840,7 @@ paths:
         flow proves control of the address via /account/email/verify.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -12530,6 +12890,7 @@ paths:
         not configured on this instance.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       responses:
@@ -12564,6 +12925,7 @@ paths:
         WebAuthn verifier is not configured.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -12615,6 +12977,7 @@ paths:
         not need the WebAuthn verifier, so it succeeds even where begin/finish report 503.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -12647,6 +13010,7 @@ paths:
         verified email a notice.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       parameters:
@@ -12683,6 +13047,7 @@ paths:
         with the one this request came in on marked current.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -12710,6 +13075,7 @@ paths:
         a sign-out; the cookie is cleared and signed_out is true.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: hash, in: path, required: true, schema: { type: string } }
@@ -12746,6 +13112,7 @@ paths:
       summary: Sign out every session of the caller except the one making this request, and revoke every API key and unused sign-in link of the caller.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       responses:
         '200':
@@ -12777,6 +13144,7 @@ paths:
         key is refused with 403 session_required.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       responses:
         '200':
@@ -12807,6 +13175,7 @@ paths:
         signed-in session only.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -12814,11 +13183,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name, expires_at]
+              required: [name, scope, expires_at]
               properties:
                 name: { type: string, minLength: 1, maxLength: 64, description: A single-line label. }
+                scope: { $ref: '#/components/schemas/KeyScope' }
                 expires_at: { type: string, format: date-time }
-                admin: { type: boolean, default: false }
+                admin: { type: boolean, default: false, description: Whether the key carries the owner's staff rights on the operator console. }
       responses:
         '201':
           description: The key; `token` is shown only in this response.
@@ -12857,6 +13227,7 @@ paths:
         404 whoever it belongs to. Managed from a signed-in session only.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -12865,6 +13236,400 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/account/approvals:
+    get:
+      tags: [account]
+      operationId: listApprovals
+      summary: List the changes that the caller's API keys asked approval for (administrator).
+      description: >
+        The 50 newest of the last 7 days. A key sees only what it asked for itself.
+      x-felis-face: [external]
+      x-felis-tier: admin
+      x-felis-key: read
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      responses:
+        '200':
+          description: The requests, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approvals]
+                properties:
+                  approvals:
+                    type: array
+                    items: { $ref: '#/components/schemas/Approval' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/account/approvals/{id}:
+    get:
+      tags: [account]
+      operationId: getApproval
+      summary: Read one change that waits for approval or was decided (administrator).
+      description: >
+        A signed-in session reading a pending request also gets what it would send.
+      x-felis-face: [external]
+      x-felis-tier: admin
+      x-felis-key: read
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Approval' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: approval_unreadable — the host's secret key changed since the request was made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/v1/account/approvals/{id}/approve:
+    post:
+      tags: [account]
+      operationId: approveRequest
+      summary: Approve a change that one of the caller's API keys asked for, and run it (administrator).
+      description: >
+        Runs the kept request once, as the signed-in person who approves it, so their
+        rights at this moment decide. A 200 tells that it ran; approval.status is done
+        or failed, and answer is what the request itself returned.
+      x-felis-face: [external]
+      x-felis-tier: admin
+      x-felis-key: session
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The request ran.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approval]
+                properties:
+                  approval: { $ref: '#/components/schemas/Approval' }
+                  answer: { description: The answer of the approved request; absent when it had none. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: approval_decided — it was already decided, has expired, or its key was revoked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/v1/account/approvals/{id}/deny:
+    post:
+      tags: [account]
+      operationId: denyRequest
+      summary: Deny a change that one of the caller's API keys asked for (administrator).
+      x-felis-face: [external]
+      x-felis-tier: admin
+      x-felis-key: session
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The denied request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Approval' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: approval_decided — it was already decided, has expired, or its key was revoked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: mcp
+      summary: The Model Context Protocol endpoint, for agents that run the platform.
+      description: >
+        Streamable HTTP without sessions: every request carries one JSON-RPC message and
+        its own API key or application token. The tools offered depend on the key's scope
+        and rights, and each of them goes through the operation of this contract that it
+        stands for, with the same checks. A request without a valid key is refused with
+        401 and a WWW-Authenticate header that names the OAuth metadata. Browser sessions
+        are not accepted. GET and DELETE answer 405.
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-key: read
+      security: [{ apiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: One JSON-RPC 2.0 message. }
+      responses:
+        '200':
+          description: The JSON-RPC answer as an event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '202': { description: A notification was accepted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /.well-known/oauth-protected-resource:
+    get: &protectedResource
+      tags: [mcp]
+      operationId: protectedResource
+      summary: Tell applications where to sign in for /mcp (RFC 9728).
+      x-felis-face: [external]
+      x-felis-tier: public
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resource, authorization_servers]
+                properties:
+                  resource: { type: string, description: The address of /mcp on the host that was asked. }
+                  resource_name: { type: string }
+                  authorization_servers: { type: array, items: { type: string } }
+                  bearer_methods_supported: { type: array, items: { type: string } }
+
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      <<: *protectedResource
+      operationId: protectedResourceMCP
+
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [mcp]
+      operationId: authorizationServer
+      summary: Describe how applications sign in with OAuth 2.1 (RFC 8414).
+      x-felis-face: [external]
+      x-felis-tier: public
+      security: []
+      responses:
+        '200':
+          description: The metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, authorization_endpoint, token_endpoint, registration_endpoint]
+                properties:
+                  issuer: { type: string }
+                  authorization_endpoint: { type: string }
+                  token_endpoint: { type: string }
+                  registration_endpoint: { type: string }
+                additionalProperties: true
+
+  /api/v1/oauth/register:
+    post:
+      tags: [mcp]
+      operationId: registerOAuthClient
+      summary: Register an application that wants to sign in (RFC 7591).
+      description: >
+        Nothing is stored; client_id itself carries the registration. A redirect address
+        must use https, or http on the person's own computer, or the scheme of a known
+        editor; others are left out of the registration.
+      x-felis-face: [external]
+      x-felis-tier: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redirect_uris]
+              properties:
+                client_name: { type: string }
+                redirect_uris: { type: array, maxItems: 10, items: { type: string, maxLength: 512 } }
+              additionalProperties: true
+      responses:
+        '201':
+          description: The registration.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, redirect_uris]
+                properties:
+                  client_id: { type: string }
+                  client_id_issued_at: { type: integer }
+                  client_name: { type: string }
+                  redirect_uris: { type: array, items: { type: string } }
+                  token_endpoint_auth_method: { type: string, const: none }
+                  grant_types: { type: array, items: { type: string } }
+                  response_types: { type: array, items: { type: string } }
+        '400':
+          description: invalid_client_metadata or invalid_redirect_uri.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/oauth/token:
+    post:
+      tags: [mcp]
+      operationId: issueOAuthToken
+      summary: Exchange a code or a refresh token for an access token (RFC 6749).
+      description: >
+        For public clients with PKCE. An access token lasts one hour and works only at
+        /mcp. Every use of a refresh token replaces both tokens; presenting a code twice,
+        or a refresh token again later than a minute after its use, revokes the sign-in.
+      x-felis-face: [external]
+      x-felis-tier: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type: { type: string, enum: [authorization_code, refresh_token] }
+                client_id: { type: string }
+                code: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string }
+                refresh_token: { type: string }
+                resource: { type: string }
+      responses:
+        '200':
+          description: The tokens.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, refresh_token, scope]
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, const: Bearer }
+                  expires_in: { type: integer }
+                  refresh_token: { type: string }
+                  scope: { $ref: '#/components/schemas/KeyScope' }
+        '400':
+          description: invalid_request, invalid_grant, invalid_target or unsupported_grant_type.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: temporarily_unavailable — API keys are turned off, or sign-ins cannot be checked now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+
+  /api/v1/oauth/request:
+    get:
+      tags: [mcp]
+      operationId: checkOAuthRequest
+      summary: Check an application's request to sign in, for the page that asks the person.
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-key: session
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: response_type, in: query, required: true, schema: { type: string } }
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string } }
+        - { name: code_challenge_method, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: false, schema: { type: string } }
+        - { name: resource, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: The request is valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_name, redirect_target, this_computer, can_create_admin, deny_url]
+                properties:
+                  client_name: { type: string, description: The name the application gives itself; nobody checked it. }
+                  redirect_target: { type: string, description: The host that receives the access. }
+                  this_computer: { type: boolean, description: Whether the access goes to a program on the person's own computer. }
+                  can_create_admin: { type: boolean, description: Whether the person may also hand over their staff rights. }
+                  deny_url: { type: string, description: Where the browser goes when the person refuses. }
+        '400':
+          description: bad_oauth_request — the application's request is not valid; do not send the browser back to it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: api_tokens_disabled — API keys and applications are turned off; session_required — the request used an API key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/v1/oauth/authorize:
+    post:
+      tags: [mcp]
+      operationId: authorizeApplication
+      summary: Let an application act for the caller at /mcp.
+      description: >
+        Checks the request again and creates the access, which is listed and revoked with
+        the caller's API keys. The limits on scope, staff rights and expiry are those of a
+        key made by hand. The code in redirect_to is valid once, for 5 minutes.
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-key: session
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request, scope, expires_at]
+              properties:
+                request: { $ref: '#/components/schemas/OAuthRequest' }
+                scope: { $ref: '#/components/schemas/KeyScope' }
+                admin: { type: boolean, default: false }
+                expires_at: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Access granted; send the browser to redirect_to.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirect_to]
+                properties:
+                  redirect_to: { type: string }
+        '400':
+          description: bad_oauth_request or bad_api_token — the application's request or the chosen access is not valid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: >-
+            api_tokens_disabled — API keys and applications are turned off; session_required —
+            the request used an API key; forbidden — only staff on the operator console hand
+            over staff rights.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: api_token_limit — the account already let in as many applications as allowed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/account/migrate:
     get:
@@ -12882,6 +13647,7 @@ paths:
         live migration.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -12922,6 +13688,7 @@ paths:
         of band and never returned; requires a verified email on the account.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       responses:
         '202':
@@ -12978,6 +13745,7 @@ paths:
         unknown, expired, consumed, or mismatched code is a 400 invalid_code.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -13040,6 +13808,7 @@ paths:
         the login door does, runs the clone-signal (sign-count) check before confirming.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       responses:
         '200':
@@ -13081,6 +13850,7 @@ paths:
         confirmed with confirm_factor passkey.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -13132,6 +13902,7 @@ paths:
         that works on this host, the code is refused with 409 passkey_required.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -13195,6 +13966,7 @@ paths:
         and another when the code is redeemed.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -13254,6 +14026,7 @@ paths:
         servers and backups moves. A server's claim date stays unchanged.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -13302,6 +14075,7 @@ paths:
       summary: Submit a modpack for admin review (user side). Starts no build.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
@@ -13350,6 +14124,7 @@ paths:
       summary: List the caller's own modpack submissions with each linked build's outcome.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: status, in: query, required: false, schema: { type: string, enum: [pending_review, approved, rejected] } }
@@ -13397,6 +14172,7 @@ paths:
       operationId: submissionLimits
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       summary: The per-upload build-context cap and the internal registry
       description: >-
@@ -13455,6 +14231,7 @@ paths:
         does not answer.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -13520,6 +14297,7 @@ paths:
         submission, 409 once reviewed).
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -13558,6 +14336,7 @@ paths:
         sent again.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -13630,6 +14409,7 @@ paths:
         uploads_store_unavailable with Retry-After.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -13675,6 +14455,7 @@ paths:
         this endpoint cannot probe or clear another user's uploads.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -13704,6 +14485,7 @@ paths:
       summary: Mutate a server spec (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -13860,6 +14642,7 @@ paths:
         demand) and leave out the Dockerfile, which GET /images/build/{id} returns.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: query, in: query, required: false, schema: { type: string }, description: 'Build id or status (exact), or part of the image ref; case-insensitive' }
@@ -13890,6 +14673,7 @@ paths:
       summary: Submit an image build (admin). A build is build-time RCE against the cluster.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
@@ -13941,6 +14725,7 @@ paths:
       summary: Get one build's status (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -13966,6 +14751,7 @@ paths:
       summary: Stream a build's Job log over SSE (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14008,6 +14794,7 @@ paths:
       summary: Cancel a running build (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14041,6 +14828,7 @@ paths:
       summary: The scan gate's verdict and findings for a build (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14069,6 +14857,7 @@ paths:
       summary: Download a build's full Trivy JSON report (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14097,6 +14886,7 @@ paths:
       summary: Download a build's CycloneDX SBOM (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14125,6 +14915,7 @@ paths:
       summary: List whitelisted images (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
@@ -14150,6 +14941,7 @@ paths:
       summary: Whitelist an externally-built image by reference (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
@@ -14180,6 +14972,7 @@ paths:
       summary: Remove an image from the whitelist by reference (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: ref, in: query, required: true, schema: { type: string } }
@@ -14204,6 +14997,7 @@ paths:
       summary: The admin review queue — every user's modpack submissions (admin).
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: status, in: query, required: false, schema: { type: string, enum: [pending_review, approved, rejected] } }
@@ -14253,6 +15047,7 @@ paths:
         of the scan, never instead of it.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14319,6 +15114,7 @@ paths:
         deployment's context store has no implemented transport.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14344,6 +15140,7 @@ paths:
       summary: Reject a submission with a required reason (admin). Starts no build.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14393,6 +15190,7 @@ paths:
         fetch; the admin has explicitly chosen to retire the artifact.
       x-felis-face: [external]
       x-felis-tier: admin
+      x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -14507,6 +15305,7 @@ paths:
       summary: Return whether an authenticator app is enrolled for the current account
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: full
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -14527,6 +15326,7 @@ paths:
       summary: Remove the enrolled authenticator app (refused if last sign-in factor for staff)
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       responses:
@@ -14550,6 +15350,7 @@ paths:
       description: An authenticator already enabled keeps working until the new one's first code is confirmed.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       responses:
@@ -14580,6 +15381,7 @@ paths:
       description: Replacing an enabled authenticator signs out the account's other sessions and revokes its API keys.
       x-felis-face: [external]
       x-felis-tier: app
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -14621,6 +15423,7 @@ paths:
       summary: Return whether the Owner has set a sign-in password
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: full
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -14637,6 +15440,7 @@ paths:
       summary: Set or change the Owner sign-in password
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -14674,6 +15478,7 @@ paths:
       summary: Wipe Owner password hash and disable password sign-in
       x-felis-face: [external]
       x-felis-tier: owner
+      x-felis-key: session
       x-felis-setup-allowed: true
       security: [{ sessionCookie: [] }]
       responses:

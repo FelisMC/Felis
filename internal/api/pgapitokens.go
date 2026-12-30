@@ -9,20 +9,23 @@ import (
 
 const apiTokenLive = `t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > $2)`
 
-const apiTokenColumns = `t.id, t.user_id, t.name, t.prefix, t.admin, t.created_at, t.expires_at, t.last_used_at`
+const (
+	apiTokenColumns = `t.id, t.user_id, t.name, t.prefix, t.scope, t.admin, COALESCE(g.redirect_uri, ''), t.created_at, t.expires_at, t.last_used_at`
+	apiTokenTables  = `api_tokens t LEFT JOIN oauth_grants g ON g.token_id = t.id`
+)
 
 func scanAPIToken(row rowScanner, extra ...any) (*APIToken, error) {
 	var t APIToken
+	var redirect string
 	var expires, used sql.NullTime
-	dest := []any{&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Admin, &t.CreatedAt, &expires, &used}
+	dest := []any{&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Scope, &t.Admin, &redirect, &t.CreatedAt, &expires, &used}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
-	t.ExpiresAt, t.LastUsedAt = nullTimePtr(expires), nullTimePtr(used)
+	t.App, t.ExpiresAt, t.LastUsedAt = redirectTarget(redirect), nullTimePtr(expires), nullTimePtr(used)
 	return &t, nil
 }
 
-// CreateAPIToken locks the user row so concurrent creates cannot exceed the limit and a revocation under way is seen.
 func (p *PGRepo) CreateAPIToken(ctx context.Context, t *APIToken, hash, sessionHash string, limit int, now time.Time) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -30,9 +33,20 @@ func (p *PGRepo) CreateAPIToken(ctx context.Context, t *APIToken, hash, sessionH
 	}
 	defer tx.Rollback()
 
+	if err := lockSignedInUser(ctx, tx, t.UserID, sessionHash, now); err != nil {
+		return err
+	}
+	if err := insertAPIToken(ctx, tx, t, hash, "g.token_id IS NULL", limit, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// lockSignedInUser makes concurrent creates count one after another and lets a revocation under way be seen.
+func lockSignedInUser(ctx context.Context, tx *sql.Tx, userID, sessionHash string, now time.Time) error {
 	var one int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT 1 FROM users WHERE id = $1 AND disabled = false AND deleted_at IS NULL FOR UPDATE`, t.UserID).Scan(&one); err != nil {
+		`SELECT 1 FROM users WHERE id = $1 AND disabled = false AND deleted_at IS NULL FOR UPDATE`, userID).Scan(&one); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -42,32 +56,35 @@ func (p *PGRepo) CreateAPIToken(ctx context.Context, t *APIToken, hash, sessionH
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
 		                WHERE s.token_hash = $1 AND s.user_id = $3 AND `+sessionLive+`)`,
-		sessionHash, now, t.UserID).Scan(&signedIn); err != nil {
+		sessionHash, now, userID).Scan(&signedIn); err != nil {
 		return err
 	}
 	if !signedIn {
 		return ErrNotFound
 	}
+	return nil
+}
+
+// insertAPIToken holds the user to limit live keys of the kind that the condition kind selects.
+func insertAPIToken(ctx context.Context, tx *sql.Tx, t *APIToken, hash, kind string, limit int, now time.Time) error {
 	var n int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FROM api_tokens t WHERE t.user_id = $1 AND `+apiTokenLive, t.UserID, now).Scan(&n); err != nil {
+		`SELECT count(*) FROM `+apiTokenTables+` WHERE t.user_id = $1 AND `+apiTokenLive+` AND `+kind, t.UserID, now).Scan(&n); err != nil {
 		return err
 	}
 	if n >= limit {
 		return ErrAPITokenLimit
 	}
-	if err := tx.QueryRowContext(ctx,
-		`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, admin, created_at, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`,
-		t.ID, t.UserID, t.Name, t.Prefix, hash, t.Admin, now, t.ExpiresAt).Scan(&t.CreatedAt); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return tx.QueryRowContext(ctx,
+		`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scope, admin, created_at, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING created_at`,
+		t.ID, t.UserID, t.Name, t.Prefix, hash, string(t.Scope), t.Admin, now, t.ExpiresAt).Scan(&t.CreatedAt)
 }
 
 func (p *PGRepo) ListAPITokens(ctx context.Context, userID string, now time.Time) ([]APIToken, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT `+apiTokenColumns+` FROM api_tokens t WHERE t.user_id = $1 AND `+apiTokenLive+`
+		`SELECT `+apiTokenColumns+` FROM `+apiTokenTables+` WHERE t.user_id = $1 AND `+apiTokenLive+`
+		   AND (g.token_id IS NULL OR g.code_used_at IS NOT NULL)
 		 ORDER BY t.created_at DESC, t.id`, userID, now)
 	if err != nil {
 		return nil, err
@@ -100,8 +117,9 @@ func (p *PGRepo) APITokenUser(ctx context.Context, hash string, now time.Time) (
 	var u StaffUser
 	t, err := scanAPIToken(p.db.QueryRowContext(ctx,
 		`SELECT `+apiTokenColumns+`, u.id, u.username, COALESCE(u.email, ''), u.role::text, COALESCE(u.email_verified, false)
-		 FROM api_tokens t JOIN users u ON u.id = t.user_id
-		 WHERE t.token_hash = $1 AND `+apiTokenLive+` AND u.disabled = false AND u.deleted_at IS NULL`, hash, now),
+		 FROM `+apiTokenTables+` JOIN users u ON u.id = t.user_id
+		 WHERE t.token_hash = $1 AND `+apiTokenLive+` AND (g.token_id IS NULL OR g.access_expires_at > $2)
+		   AND u.disabled = false AND u.deleted_at IS NULL`, hash, now),
 		&u.ID, &u.Username, &u.Email, &u.Role, &u.EmailVerified)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

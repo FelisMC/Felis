@@ -32,10 +32,13 @@ var ErrAPITokenLimit = errors.New("api token limit reached")
 
 // APIToken never carries the key itself; Prefix is the start of the key shown to its owner.
 type APIToken struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Prefix     string     `json:"prefix"`
-	Admin      bool       `json:"admin"`
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Prefix string   `json:"prefix"`
+	Scope  KeyScope `json:"scope"`
+	Admin  bool     `json:"admin"`
+	// App is the address that an application signed in from; a key made by hand has none.
+	App        string     `json:"app,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
@@ -52,12 +55,13 @@ func hashAPIToken(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// bearerAPIToken takes the tokens of applications at /mcp alone, the only resource they are issued for.
 func bearerAPIToken(r *http.Request) (string, bool) {
 	scheme, key, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(key, apiTokenPrefix) {
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return "", false
 	}
-	return key, true
+	return key, strings.HasPrefix(key, apiTokenPrefix) || r.URL.Path == mcpPath && strings.HasPrefix(key, oauthAccessPrefix)
 }
 
 // keyOnlyRequest is a request authenticated by an API key alone, which a browser cannot forge across sites.
@@ -81,19 +85,26 @@ func apiTokensEnabled(ctx context.Context, repo Repo) (bool, error) {
 	return enabled, nil
 }
 
+// keysAccepted needs both sign-in and API keys to be on.
+func keysAccepted(ctx context.Context, repo Repo) (bool, error) {
+	signIn, err := localAuthEnabledStatus(ctx, repo)
+	if err != nil || !signIn {
+		return false, err
+	}
+	return apiTokensEnabled(ctx, repo)
+}
+
 func (s SessionAuth) authenticateAPIToken(r *http.Request, key string) (*Principal, error) {
 	if _, err := r.Cookie(sessionCookieName); err == nil {
 		return nil, fmt.Errorf("a request carries either a session or an API key")
 	}
 	ctx := r.Context()
-	for _, check := range []func(context.Context, Repo) (bool, error){localAuthEnabledStatus, apiTokensEnabled} {
-		on, err := check(ctx, s.Repo)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errAuthBackend, err)
-		}
-		if !on {
-			return nil, fmt.Errorf("api keys are disabled")
-		}
+	accepted, err := keysAccepted(ctx, s.Repo)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", errAuthBackend, err)
+	case !accepted:
+		return nil, fmt.Errorf("api keys are disabled")
 	}
 	now := s.now()
 	u, tok, err := s.Repo.APITokenUser(ctx, hashAPIToken(key), now)
@@ -116,6 +127,8 @@ func (s SessionAuth) authenticateAPIToken(r *http.Request, key string) (*Princip
 		ViaAdminAccess: tok.Admin && s.viaAdminAccess(r, u.Role),
 		EmailVerified:  u.EmailVerified,
 		APIKey:         tok.Prefix,
+		KeyID:          tok.ID,
+		KeyScope:       tok.Scope,
 	}, nil
 }
 
@@ -152,26 +165,61 @@ func (a *API) handleListAPITokens(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func validateCreateAPIToken(rawName string, expiresAt *time.Time, admin bool, now time.Time) (string, error) {
-	name := strings.TrimSpace(rawName)
+type keyRequest struct {
+	Name      string     `json:"name"`
+	Scope     KeyScope   `json:"scope"`
+	Admin     bool       `json:"admin"`
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+// newKeyRecord checks what the signed-in person p asked for; the caller still gives the key its Prefix.
+func newKeyRecord(p *Principal, req keyRequest, now time.Time) (*APIToken, error) {
+	refuse := func(format string, a ...any) error {
+		return newError(http.StatusBadRequest, "bad_api_token", format, a...)
+	}
+	name := strings.TrimSpace(req.Name)
 	maxLife := apiTokenMaxLife
-	if admin {
+	if req.Admin {
 		maxLife = adminTokenMaxLife
 	}
 	switch {
 	case name == "" || utf8.RuneCountInString(name) > maxAPITokenName:
-		return "", newError(http.StatusBadRequest, "bad_api_token", "name must be 1 to %d characters", maxAPITokenName)
+		return nil, refuse("name must be 1 to %d characters", maxAPITokenName)
 	case strings.IndexFunc(name, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0:
-		return "", newError(http.StatusBadRequest, "bad_api_token", "name must be a single line")
-	case expiresAt == nil:
-		return "", newError(http.StatusBadRequest, "bad_api_token", "a key needs an expiry date")
-	case !expiresAt.After(now):
-		return "", newError(http.StatusBadRequest, "bad_api_token", "expires_at must be in the future")
-	case expiresAt.Sub(now) > maxLife:
-		return "", newError(http.StatusBadRequest, "bad_api_token", "a key lasts at most %d days", int(maxLife/(24*time.Hour)))
-	default:
-		return name, nil
+		return nil, refuse("name must be a single line")
+	case !req.Scope.valid():
+		return nil, refuse("scope must be read, operate or full")
+	case req.ExpiresAt == nil:
+		return nil, refuse("a key needs an expiry date")
+	case !req.ExpiresAt.After(now):
+		return nil, refuse("expires_at must be in the future")
+	case req.ExpiresAt.Sub(now) > maxLife:
+		return nil, refuse("a key lasts at most %d days", int(maxLife/(24*time.Hour)))
+	case req.Admin && !p.IsAdmin():
+		return nil, newError(http.StatusForbidden, "forbidden", "only staff on the operator console create admin keys")
 	}
+	return &APIToken{
+		ID: randid.Hex(12), UserID: p.UserID, Name: name, Scope: req.Scope, Admin: req.Admin, ExpiresAt: new(req.ExpiresAt.UTC()),
+	}, nil
+}
+
+func writeKeyLimitError(w http.ResponseWriter, r *http.Request, err error, limit int, what string) {
+	switch {
+	case errors.Is(err, ErrAPITokenLimit):
+		writeError(w, r, newError(http.StatusConflict, "api_token_limit", "an account has at most %d %s", limit, what))
+	case errors.Is(err, ErrNotFound):
+		writeError(w, r, errUnauthorized)
+	default:
+		writeError(w, r, err)
+	}
+}
+
+func keyAudit(t *APIToken) map[string]any {
+	detail := map[string]any{"id": t.ID, "prefix": t.Prefix, "scope": t.Scope, "admin": t.Admin}
+	if t.App != "" {
+		detail["app"] = t.App
+	}
+	return detail
 }
 
 func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
@@ -183,53 +231,31 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	var body struct {
-		Name      string     `json:"name"`
-		ExpiresAt *time.Time `json:"expires_at"`
-		Admin     bool       `json:"admin"`
-	}
+	var body keyRequest
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	enabled, err := apiTokensEnabled(r.Context(), a.Repo)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !enabled {
-		writeError(w, r, newError(http.StatusForbidden, "api_tokens_disabled", "API keys are turned off on this platform"))
+	if !a.requireAPITokens(w, r) {
 		return
 	}
 	now := a.now()
-	name, err := validateCreateAPIToken(body.Name, body.ExpiresAt, body.Admin, now)
+	tok, err := newKeyRecord(p, body, now)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if body.Admin && !p.IsAdmin() {
-		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only staff on the operator console create admin keys"))
-		return
-	}
 	key, prefix, hash := newAPIToken()
-	tok := APIToken{ID: randid.Hex(12), UserID: p.UserID, Name: name, Prefix: prefix, Admin: body.Admin}
-	if body.ExpiresAt != nil {
-		tok.ExpiresAt = new(body.ExpiresAt.UTC())
-	}
-	switch err := a.Repo.CreateAPIToken(r.Context(), &tok, hash, callerSessionHash(r, p), maxAPITokensPerUser, now); {
-	case errors.Is(err, ErrAPITokenLimit):
-		writeError(w, r, newError(http.StatusConflict, "api_token_limit", "an account has at most %d API keys", maxAPITokensPerUser))
-		return
-	case errors.Is(err, ErrNotFound):
-		writeError(w, r, errUnauthorized)
-		return
-	case err != nil:
-		writeError(w, r, err)
+	tok.Prefix = prefix
+	if err := a.Repo.CreateAPIToken(r.Context(), tok, hash, callerSessionHash(r, p), maxAPITokensPerUser, now); err != nil {
+		writeKeyLimitError(w, r, err, maxAPITokensPerUser, "API keys")
 		return
 	}
-	a.auditDetail(r, "account.api_token.create", "", map[string]any{"id": tok.ID, "prefix": tok.Prefix, "admin": tok.Admin})
+	a.auditDetail(r, "account.api_token.create", "", keyAudit(tok))
+	a.notifyKeyAdded(r, p, tok)
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, struct {
-		APIToken
+		*APIToken
 		Token string `json:"token"`
 	}{tok, key})
 }

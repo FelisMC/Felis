@@ -30,6 +30,7 @@ const testPasskeyDomain = "console." + testRoot
 
 type fakeRepo struct {
 	apiTokens    []fakeAPIToken
+	approvals    []Approval
 	bySub        map[string]*ServerRecord
 	byName       map[string]*ServerRecord
 	linked       map[string]bool

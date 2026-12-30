@@ -86,6 +86,8 @@ type apiError struct {
 	msg    string
 	wait   time.Duration // sent as Retry-After, rounded up to whole seconds
 	over   []QuotaExcess // sent beside the error when a quota refuses the request
+
+	approval *approvalTicket // sent beside the error when the key's owner has to approve the request first
 }
 
 func (e *apiError) Error() string { return e.msg }
@@ -204,6 +206,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if len(ae.over) > 0 {
 		body["over"] = ae.over
+	}
+	if ae.approval != nil {
+		body["approval"] = ae.approval
 	}
 	writeJSON(w, ae.status, body)
 }

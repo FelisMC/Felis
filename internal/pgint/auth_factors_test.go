@@ -95,7 +95,7 @@ func TestUpdateUserRoleChangeRevokesSessionsKeysAndDevices(t *testing.T) {
 
 	sessHash := newSession(t, u.ID, "role-sess", now.Add(time.Hour))
 	if err := repo.CreateAPIToken(ctx, &api.APIToken{
-		ID: "tok-plain-" + suffix(t), UserID: u.ID, Name: "plain", Prefix: "felis_pat_11111111",
+		ID: "tok-plain-" + suffix(t), UserID: u.ID, Name: "plain", Prefix: "felis_pat_11111111", Scope: api.KeyFull,
 	}, "hash-plain-"+suffix(t), sessHash, 10, now); err != nil {
 		t.Fatalf("CreateAPIToken plain: %v", err)
 	}

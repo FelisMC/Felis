@@ -875,6 +875,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/servers/{name}/console/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the newest console lines of a running server. Owner/admin only.
+         * @description For callers that cannot follow the event stream. Answers at once with at most 1 MiB of the newest lines, oldest first, with Cache-Control no-store.
+         */
+        get: operations["serverConsoleRecent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/servers/{name}/console/history": {
         parameters: {
             query?: never;
@@ -1774,7 +1794,7 @@ export interface paths {
         put?: never;
         /**
          * Execute fixed node operation (Owner).
-         * @description Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read. A connection change needs an admin console hostname that is the panel hostname, lies under it, or shares the root domain with it (console_hosts_unrelated), because passkeys cannot be used on any other name.
+         * @description Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read. A connection change needs an admin console hostname that is the panel hostname, lies under it, or shares the root domain with it (console_hosts_unrelated), because passkeys cannot be used on any other name. Sent with an API key, the actions fence, unfence, db-backup, db-verify, db-delete, offsite-sync, offsite-list, offsite-check-key, backup-now, rotate-token, domain-check, converge, update, doctor, support-bundle and host-settings start at once; every other action needs approval (approval_required).
          */
         post: operations["startNodeTask"];
         delete?: never;
@@ -1811,7 +1831,7 @@ export interface paths {
         put?: never;
         /**
          * Create a new attempt from a failed task (Owner).
-         * @description A task that was started with credentials is refused with 400 bad_request, since they are not kept; start a new task with them.
+         * @description A task that was started with credentials is refused with 400 bad_request, since they are not kept; start a new task with them. Sent with an API key, it needs approval when starting the task would (approval_required).
          */
         post: operations["retryNodeTask"];
         delete?: never;
@@ -3182,7 +3202,7 @@ export interface paths {
         put?: never;
         /**
          * Disable or re-enable a user (admin only, cannot disable self).
-         * @description Disabling a user additionally revokes every live session, API key and unused sign-in link so the lockout is immediate. Re-enabling clears the flag and restores no API key.
+         * @description Disabling a user additionally revokes every live session, API key and unused sign-in link so the lockout is immediate. Re-enabling clears the flag and restores no API key; sent with an API key, it needs approval (approval_required).
          */
         post: operations["disableUser"];
         delete?: never;
@@ -3693,6 +3713,231 @@ export interface paths {
          * @description Scoped to the caller: an id that is not one of the caller's live keys is a 404 whoever it belongs to. Managed from a signed-in session only.
          */
         delete: operations["revokeMyAPIToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the changes that the caller's API keys asked approval for (administrator).
+         * @description The 50 newest of the last 7 days. A key sees only what it asked for itself.
+         */
+        get: operations["listApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one change that waits for approval or was decided (administrator).
+         * @description A signed-in session reading a pending request also gets what it would send.
+         */
+        get: operations["getApproval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/approvals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a change that one of the caller's API keys asked for, and run it (administrator).
+         * @description Runs the kept request once, as the signed-in person who approves it, so their rights at this moment decide. A 200 tells that it ran; approval.status is done or failed, and answer is what the request itself returned.
+         */
+        post: operations["approveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/approvals/{id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deny a change that one of the caller's API keys asked for (administrator). */
+        post: operations["denyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The Model Context Protocol endpoint, for agents that run the platform.
+         * @description Streamable HTTP without sessions: every request carries one JSON-RPC message and its own API key or application token. The tools offered depend on the key's scope and rights, and each of them goes through the operation of this contract that it stands for, with the same checks. A request without a valid key is refused with 401 and a WWW-Authenticate header that names the OAuth metadata. Browser sessions are not accepted. GET and DELETE answer 405.
+         */
+        post: operations["mcp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-protected-resource": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tell applications where to sign in for /mcp (RFC 9728). */
+        get: operations["protectedResource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-protected-resource/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tell applications where to sign in for /mcp (RFC 9728). */
+        get: operations["protectedResourceMCP"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-authorization-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Describe how applications sign in with OAuth 2.1 (RFC 8414). */
+        get: operations["authorizationServer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register an application that wants to sign in (RFC 7591).
+         * @description Nothing is stored; client_id itself carries the registration. A redirect address must use https, or http on the person's own computer, or the scheme of a known editor; others are left out of the registration.
+         */
+        post: operations["registerOAuthClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a code or a refresh token for an access token (RFC 6749).
+         * @description For public clients with PKCE. An access token lasts one hour and works only at /mcp. Every use of a refresh token replaces both tokens; presenting a code twice, or a refresh token again later than a minute after its use, revokes the sign-in.
+         */
+        post: operations["issueOAuthToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check an application's request to sign in, for the page that asks the person. */
+        get: operations["checkOAuthRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let an application act for the caller at /mcp.
+         * @description Checks the request again and creates the access, which is listed and revoked with the caller's API keys. The limits on scope, staff rights and expiry are those of a key made by hand. The code in redirect_to is valid once, for 5 minutes.
+         */
+        post: operations["authorizeApplication"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4641,6 +4886,14 @@ export interface components {
             };
             /** @description Sent with quota_exceeded when a claim, a new server or a resize would pass a cap; lists each such cap. */
             over?: components["schemas"]["QuotaExcess"][];
+            /** @description Sent with approval_required. */
+            approval?: {
+                id: string;
+                /** @description The panel page on which the key's owner decides. */
+                url: string;
+                /** Format: date-time */
+                expires_at: string;
+            };
         };
         /** @description The optional Owner-set maintenance window, an absolute [start,end) interval. The installer refuses to upgrade the controller host before start; from start on, and while both ends are null (unset), it does not restrict upgrades. Keys are always present; their values are null when unset. */
         UpdateWindow: {
@@ -6338,12 +6591,16 @@ export interface components {
             /** @description Whether further accounts match beyond the listed candidates. */
             more_candidates: boolean;
         };
-        /** @description One live personal API key as its owner sees it. The key itself is returned only once, in the response that creates it. */
+        /** @description One live personal API key, or one application that its owner let in, as its owner sees it. The key itself is returned only once, in the response that creates it. */
         APIToken: {
             id: string;
+            /** @description The label the owner gave */
             name: string;
             /** @description The first characters of the key, shown to tell keys apart and recorded as the audit source. */
             prefix: string;
+            scope: components["schemas"]["KeyScope"];
+            /** @description Where the application's sign-in led back to, such as its host name. Absent for a key made by hand. */
+            app?: string;
             /** @description Whether the key carries the owner's staff rights on the operator console. */
             admin: boolean;
             /** Format: date-time */
@@ -6359,11 +6616,70 @@ export interface components {
              */
             last_used_at: string | null;
         };
+        /**
+         * @description How much of its owner's access a key carries. read looks at everything the owner can see; operate also runs servers day to day (power, console, files, backups, players, schedules); full also creates, deletes and restores, and changes platform settings and users.
+         * @enum {string}
+         */
+        KeyScope: "read" | "operate" | "full";
         APITokenSettings: {
-            /** @description Whether personal API keys can be created and used on this platform. Off by default. */
+            /** @description Whether personal API keys can be created and used and applications may connect to /mcp on this platform. Off by default. */
             enabled: boolean;
             /** @description Opaque revision; stale or concurrent writes return 409. */
             revision: string;
+        };
+        /** @description A change that an API key asked for and that runs once the key's owner approves it. body, task and names are sent only to a signed-in session that reads one pending request. */
+        Approval: {
+            id: string;
+            /**
+             * @description running means approved and under way; done and failed tell how it ended. expired means that nobody decided in time or the key was revoked, so nothing ran. interrupted means that the approved request left no result; check whether it took effect.
+             * @enum {string}
+             */
+            status: "pending" | "running" | "done" | "failed" | "denied" | "expired" | "interrupted";
+            method: string;
+            /** @description The operation's path in this contract. */
+            route: string;
+            /** @description The path and query that the request was sent to. */
+            path: string;
+            key: {
+                name: string;
+                prefix: string;
+                app?: string;
+            };
+            /** @description The JSON body of the request, with passwords and other credentials masked. */
+            body?: unknown;
+            /** @description The host task that a retry starts again. */
+            task?: components["schemas"]["NodeControlRequest"];
+            /** @description The usernames of the account ids that the request names. */
+            names?: {
+                [key: string]: string;
+            };
+            /** @description The HTTP status that the approved request ended with. */
+            result_status?: number;
+            /** @description The error code that the approved request ended with. */
+            result_code?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+        };
+        /** @description The error form of RFC 6749, which applications read. */
+        OAuthError: {
+            error: string;
+            error_description: string;
+        };
+        /** @description What an application sent the browser to /authorize with. */
+        OAuthRequest: {
+            /** @constant */
+            response_type: "code";
+            client_id: string;
+            redirect_uri: string;
+            code_challenge: string;
+            /** @constant */
+            code_challenge_method: "S256";
+            state?: string;
+            resource?: string;
         };
     };
     responses: {
@@ -6581,6 +6897,42 @@ export interface components {
         };
         /** @description session_required — the request used an API key; this change needs a signed-in session. */
         SessionRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description key_scope — the API key's scope does not cover this operation. */
+        KeyScopeTooNarrow: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description approval_required — the request came with an API key and nothing has changed yet. approval gives the address where the key's owner approves or denies it within 24 hours; approving runs the request once. The same request sent again meanwhile answers with the same approval. */
+        ApprovalRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description approval_limit — 10 requests of this API key already wait for approval. */
+        ApprovalLimit: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description secret_key_missing — the host has no secret key, so requests for approval cannot be kept. */
+        ApprovalUnavailable: {
             headers: {
                 [name: string]: unknown;
             };
@@ -8775,6 +9127,47 @@ export interface operations {
             };
             /** @description This session already holds as many console streams as it may (too_many_streams). */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    serverConsoleRecent: {
+        parameters: {
+            query?: {
+                /** @description How many lines to read. */
+                lines?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newest lines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        lines: string[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Server not running (not_running). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15623,7 +16016,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden); a change to the caller's own role or own verified email (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a request with an API key (session_required). */
+            /** @description Not an owner (forbidden); a change to the caller's own role or own verified email (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15943,7 +16336,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden); the caller's own account (self_protected); or a request with an API key (session_required). */
+            /** @description Not an owner (forbidden), or the caller's own account (self_protected). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15979,7 +16372,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden); the caller's own account (self_protected); or a request with an API key (session_required). */
+            /** @description Not an owner (forbidden), or the caller's own account (self_protected). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16017,7 +16410,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden), or an API key (session_required). */
+            /** @description Not an owner (forbidden). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16945,9 +17338,13 @@ export interface operations {
                 "application/json": {
                     /** @description A single-line label. */
                     name: string;
+                    scope: components["schemas"]["KeyScope"];
                     /** Format: date-time */
                     expires_at: string;
-                    /** @default false */
+                    /**
+                     * @description Whether the key carries the owner's staff rights on the operator console.
+                     * @default false
+                     */
                     admin?: boolean;
                 };
             };
@@ -17002,6 +17399,475 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requests, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        approvals: components["schemas"]["Approval"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description approval_unreadable — the host's secret key changed since the request was made. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    approveRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request ran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        approval: components["schemas"]["Approval"];
+                        /** @description The answer of the approved request; absent when it had none. */
+                        answer?: unknown;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description approval_decided — it was already decided, has expired, or its key was revoked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    denyRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The denied request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description approval_decided — it was already decided, has expired, or its key was revoked. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    mcp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The JSON-RPC answer as an event stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description A notification was accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    protectedResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The address of /mcp on the host that was asked. */
+                        resource: string;
+                        resource_name?: string;
+                        authorization_servers: string[];
+                        bearer_methods_supported?: string[];
+                    };
+                };
+            };
+        };
+    };
+    protectedResourceMCP: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The address of /mcp on the host that was asked. */
+                        resource: string;
+                        resource_name?: string;
+                        authorization_servers: string[];
+                        bearer_methods_supported?: string[];
+                    };
+                };
+            };
+        };
+    };
+    authorizationServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        issuer: string;
+                        authorization_endpoint: string;
+                        token_endpoint: string;
+                        registration_endpoint: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    registerOAuthClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    client_name?: string;
+                    redirect_uris: string[];
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The registration. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        client_id: string;
+                        client_id_issued_at?: number;
+                        client_name?: string;
+                        redirect_uris: string[];
+                        /** @constant */
+                        token_endpoint_auth_method?: "none";
+                        grant_types?: string[];
+                        response_types?: string[];
+                    };
+                };
+            };
+            /** @description invalid_client_metadata or invalid_redirect_uri. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthError"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    issueOAuthToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @enum {string} */
+                    grant_type: "authorization_code" | "refresh_token";
+                    client_id: string;
+                    code?: string;
+                    redirect_uri?: string;
+                    code_verifier?: string;
+                    refresh_token?: string;
+                    resource?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The tokens. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        access_token: string;
+                        /** @constant */
+                        token_type: "Bearer";
+                        expires_in: number;
+                        refresh_token: string;
+                        scope: components["schemas"]["KeyScope"];
+                    };
+                };
+            };
+            /** @description invalid_request, invalid_grant, invalid_target or unsupported_grant_type. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthError"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description temporarily_unavailable — API keys are turned off, or sign-ins cannot be checked now. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthError"];
+                };
+            };
+        };
+    };
+    checkOAuthRequest: {
+        parameters: {
+            query: {
+                response_type: string;
+                client_id: string;
+                redirect_uri: string;
+                code_challenge: string;
+                code_challenge_method: string;
+                state?: string;
+                resource?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request is valid. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The name the application gives itself; nobody checked it. */
+                        client_name: string;
+                        /** @description The host that receives the access. */
+                        redirect_target: string;
+                        /** @description Whether the access goes to a program on the person's own computer. */
+                        this_computer: boolean;
+                        /** @description Whether the person may also hand over their staff rights. */
+                        can_create_admin: boolean;
+                        /** @description Where the browser goes when the person refuses. */
+                        deny_url: string;
+                    };
+                };
+            };
+            /** @description bad_oauth_request — the application's request is not valid; do not send the browser back to it. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description api_tokens_disabled — API keys and applications are turned off; session_required — the request used an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    authorizeApplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    request: components["schemas"]["OAuthRequest"];
+                    scope: components["schemas"]["KeyScope"];
+                    /** @default false */
+                    admin?: boolean;
+                    /** Format: date-time */
+                    expires_at: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Access granted; send the browser to redirect_to. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        redirect_to: string;
+                    };
+                };
+            };
+            /** @description bad_oauth_request or bad_api_token — the application's request or the chosen access is not valid. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description api_tokens_disabled — API keys and applications are turned off; session_required — the request used an API key; forbidden — only staff on the operator console hand over staff rights. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description api_token_limit — the account already let in as many applications as allowed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     migrateStatus: {

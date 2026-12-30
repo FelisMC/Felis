@@ -21,7 +21,9 @@ type Principal struct {
 	EmailVerified bool
 	ViaSession    bool
 	// APIKey is the displayed prefix of the API key that authenticated the request.
-	APIKey string
+	APIKey   string
+	KeyID    string
+	KeyScope KeyScope
 	// SessionRenewedUntil is set when this request extended the session, so the cookie must be reissued.
 	SessionRenewedUntil time.Time
 }

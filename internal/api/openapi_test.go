@@ -1,6 +1,7 @@
 package api
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,6 +27,9 @@ type oasOp struct {
 	Callers []string `json:"x-felis-callers"`
 	// Setup marks an operation a setup-lockdown session may still use.
 	Setup bool `json:"x-felis-setup-allowed"`
+	// Key tells which API keys may use an operation.
+	Key      string                `json:"x-felis-key"`
+	Security []map[string][]string `json:"security"`
 }
 
 type oasFacet struct {
@@ -33,6 +37,8 @@ type oasFacet struct {
 	tier    string
 	callers map[string]bool
 	setup   bool
+	key     string
+	takes   map[string]bool
 }
 
 func TestOpenAPIMatchesServedRoutes(t *testing.T) {
@@ -69,7 +75,32 @@ func TestOpenAPIMatchesServedRoutes(t *testing.T) {
 			t.Errorf("%s: x-felis-callers mismatch — served %v, documented %v",
 				key, oasSortedKeys(s.callers), oasSortedKeys(d.callers))
 		}
+		if s.key != d.key {
+			t.Errorf("%s: x-felis-key mismatch — served %q, documented %q", key, s.key, d.key)
+		}
+		if !oasSameSet(s.takes, d.takes) {
+			t.Errorf("%s: security mismatch — served %v, documented %v", key, oasSortedKeys(s.takes), oasSortedKeys(d.takes))
+		}
 	}
+}
+
+// oasServedKey names the key rule and the credentials of an external route as the contract does.
+func oasServedKey(rt apiRoute) (string, map[string]bool) {
+	route := rt.Method + " " + rt.Pattern
+	need, accepted := keyScopeFor(route)
+	switch {
+	case rt.Public:
+		return "", map[string]bool{}
+	case !accepted:
+		return "session", map[string]bool{"sessionCookie": true}
+	case rt.Pattern == mcpPath:
+		return string(need), map[string]bool{"apiKey": true}
+	case approvedKeyRoutes[route]:
+		need = "approval"
+	case partlyApprovedKeyRoutes[route] != nil:
+		need = "partly-approval"
+	}
+	return string(need), map[string]bool{"sessionCookie": true, "apiKey": true}
 }
 
 func oasServedFacets(t *testing.T) map[string]oasFacet {
@@ -80,7 +111,7 @@ func oasServedFacets(t *testing.T) map[string]oasFacet {
 		key := method + " " + pattern
 		f, ok := out[key]
 		if !ok {
-			f = oasFacet{faces: map[string]bool{}, callers: map[string]bool{}}
+			f = oasFacet{faces: map[string]bool{}, callers: map[string]bool{}, takes: map[string]bool{}}
 		}
 		for _, c := range callers {
 			f.callers[string(c)] = true
@@ -99,6 +130,9 @@ func oasServedFacets(t *testing.T) map[string]oasFacet {
 			tier = "public"
 		}
 		add(rt.Method, rt.Pattern, "internal", tier, rt.SetupAllowed, rt.Callers...)
+		if !rt.Public {
+			out[rt.Method+" "+rt.Pattern].takes["serviceToken"] = true
+		}
 	}
 	for _, rt := range a.externalAPIRoutes() {
 		var tier string
@@ -113,6 +147,12 @@ func oasServedFacets(t *testing.T) map[string]oasFacet {
 			tier = "app"
 		}
 		add(rt.Method, rt.Pattern, "external", tier, rt.SetupAllowed)
+		route := rt.Method + " " + rt.Pattern
+		f := out[route]
+		key, takes := oasServedKey(rt)
+		f.key = key
+		maps.Copy(f.takes, takes)
+		out[route] = f
 	}
 	return out
 }
@@ -161,7 +201,13 @@ func oasDocumentedFacets(t *testing.T) map[string]oasFacet {
 			for _, c := range op.Callers {
 				callers[c] = true
 			}
-			out[key] = oasFacet{faces: faces, tier: op.Tier, callers: callers, setup: op.Setup}
+			takes := map[string]bool{}
+			for _, scheme := range op.Security {
+				for name := range scheme {
+					takes[name] = true
+				}
+			}
+			out[key] = oasFacet{faces: faces, tier: op.Tier, callers: callers, setup: op.Setup, key: op.Key, takes: takes}
 		}
 	}
 	return out

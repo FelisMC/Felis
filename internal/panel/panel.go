@@ -172,8 +172,13 @@ func (h *handler) setPageHeaders(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func servedByAPI(path string) bool {
+	return path == "/healthz" || path == "/readyz" || path == "/mcp" ||
+		strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/.well-known/")
+}
+
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || strings.HasPrefix(r.URL.Path, "/api/") {
+	if servedByAPI(r.URL.Path) {
 		h.api.ServeHTTP(w, r)
 		return
 	}

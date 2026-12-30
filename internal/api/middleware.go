@@ -84,6 +84,9 @@ func viaTLSEdge(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
+// cookieFreePaths never act on a session cookie, so an application's web page may post to them.
+var cookieFreePaths = []string{mcpPath, oauthRegisterPath, oauthTokenPath}
+
 // rejectCrossSiteWrites also rejects sibling-subdomain writes, which SameSite=Lax cookies allow.
 func rejectCrossSiteWrites(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +95,7 @@ func rejectCrossSiteWrites(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !keyOnlyRequest(r) && !sameOriginRequest(r) {
+		if !keyOnlyRequest(r) && !sameOriginRequest(r) && !slices.Contains(cookieFreePaths, r.URL.Path) {
 			writeError(w, r, newError(http.StatusForbidden, "cross_site",
 				"requests from another site may not change anything here"))
 			return
@@ -204,7 +207,10 @@ func (a *API) requireExternal(next http.Handler) http.Handler {
 			writeError(w, r, errAuthUnavailable)
 			return
 		}
-		if err != nil || p == nil {
+		if err != nil || p == nil || (r.URL.Path == mcpPath && p.APIKey == "") {
+			if r.URL.Path == mcpPath {
+				challengeForToken(w, r)
+			}
 			writeError(w, r, errUnauthorized)
 			return
 		}

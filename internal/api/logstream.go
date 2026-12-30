@@ -75,14 +75,26 @@ func logSinceFromRequest(r *http.Request, now time.Time) time.Time {
 	return t
 }
 
-// logEvent drops lines at or before since and ids each event by its kubelet timestamp.
-func logEvent(raw string, since, now time.Time) (string, bool) {
-	ts, text := now, raw
+type logTailKey struct{}
+
+// withLogTail asks for the last lines a log has now, without following it.
+func withLogTail(ctx context.Context, lines int64) context.Context {
+	return context.WithValue(ctx, logTailKey{}, lines)
+}
+
+// stampedLogLine splits off the kubelet timestamp; a line without one counts as written now.
+func stampedLogLine(raw string, now time.Time) (time.Time, string) {
 	if stamp, rest, ok := strings.Cut(raw, " "); ok {
 		if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
-			ts, text = t, rest
+			return t, rest
 		}
 	}
+	return now, raw
+}
+
+// logEvent drops lines at or before since and ids each event by its kubelet timestamp.
+func logEvent(raw string, since, now time.Time) (string, bool) {
+	ts, text := stampedLogLine(raw, now)
 	if !since.IsZero() && !ts.After(since) {
 		return "", false
 	}
@@ -93,6 +105,10 @@ func logEvent(raw string, since, now time.Time) (string, bool) {
 
 func podLogOptions(ctx context.Context, container string, tail int64) *corev1.PodLogOptions {
 	opts := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true}
+	if lines, ok := ctx.Value(logTailKey{}).(int64); ok {
+		opts.Follow, opts.TailLines = false, &lines
+		return opts
+	}
 	if since, ok := logSinceFromContext(ctx); ok {
 		st := metav1.NewTime(since)
 		opts.SinceTime = &st

@@ -35,7 +35,9 @@ type API struct {
 	CustomImagesByDefault   bool
 	AllowSubmissionsDefault bool
 	// Nano mounts only login control (nanoRoutes): sign-in, accounts, auth sources and the proxy plugin's calls.
-	Nano     bool
+	Nano bool
+	// Version is the build that /mcp introduces itself with.
+	Version  string
 	Repo     Repo
 	Cluster  Cluster
 	Usage    *UsageSampler
@@ -179,6 +181,10 @@ type API struct {
 
 	exportsOnce sync.Once
 	exports     *exportRegistry
+
+	mcpOnce sync.Once
+	mcp     *mcpEndpoint
+	mcpErr  error
 
 	// FactorSecretKey is a dedicated 32-byte AES-256 key sourced outside Postgres for encrypting TOTP secrets at rest.
 	FactorSecretKey []byte
@@ -401,6 +407,15 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/auth/op-login/finish", Public: true, AuthDoor: true, h: a.handleOpLoginFinish},
 		{Method: "POST", Pattern: "/api/v1/auth/bind", Public: true, AuthDoor: true, h: a.handleBindRedeem},
 
+		{Method: "POST", Pattern: mcpPath, h: a.handleMCP},
+		{Method: "GET", Pattern: resourceMetadataPath, Public: true, h: a.handleProtectedResource},
+		{Method: "GET", Pattern: resourceMetadataPath + mcpPath, Public: true, h: a.handleProtectedResource},
+		{Method: "GET", Pattern: "/.well-known/oauth-authorization-server", Public: true, h: a.handleAuthorizationServer},
+		{Method: "POST", Pattern: oauthRegisterPath, Public: true, AuthDoor: true, h: a.handleOAuthRegister},
+		{Method: "POST", Pattern: oauthTokenPath, Public: true, AuthDoor: true, h: a.handleOAuthToken},
+		{Method: "GET", Pattern: "/api/v1/oauth/request", h: a.handleOAuthRequest},
+		{Method: "POST", Pattern: "/api/v1/oauth/authorize", h: a.handleOAuthAuthorize},
+
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/wake", h: a.handleWake},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/stop", h: a.handleStop},
 		{Method: "DELETE", Pattern: "/api/v1/servers/{name}/stop", h: a.handleCancelStop},
@@ -415,6 +430,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "DELETE", Pattern: "/api/v1/servers/{name}/collaborators/{user_id}", Admin: true, h: a.handleRemoveCollaborator},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/command", h: a.handleCommand},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/console", h: a.handleServerConsole},
+		{Method: "GET", Pattern: "/api/v1/servers/{name}/console/recent", h: a.handleRecentConsole},
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/console/history", h: a.handleConsoleHistory},
 		{Method: "POST", Pattern: "/api/v1/servers/{name}/access/whitelist", h: a.handleAccessWhitelist},
 		{Method: "PUT", Pattern: "/api/v1/servers/{name}/access/whitelist", h: a.handleAccessWhitelistSwitch},
@@ -555,6 +571,10 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "GET", Pattern: "/api/v1/account/api-tokens", h: a.handleListAPITokens},
 		{Method: "POST", Pattern: "/api/v1/account/api-tokens", h: a.handleCreateAPIToken},
 		{Method: "DELETE", Pattern: "/api/v1/account/api-tokens/{id}", h: a.handleRevokeAPIToken},
+		{Method: "GET", Pattern: "/api/v1/account/approvals", Admin: true, h: a.handleListApprovals},
+		{Method: "GET", Pattern: "/api/v1/account/approvals/{id}", Admin: true, h: a.handleGetApproval},
+		{Method: "POST", Pattern: "/api/v1/account/approvals/{id}/approve", Admin: true, h: a.handleApprove},
+		{Method: "POST", Pattern: "/api/v1/account/approvals/{id}/deny", Admin: true, h: a.handleDeny},
 		{Method: "GET", Pattern: "/api/v1/account/migrate", h: a.handleMigrateStatus},
 		{Method: "POST", Pattern: "/api/v1/account/migrate/confirm/otp/start", h: a.handleMigrateConfirmOTPStart},
 		{Method: "POST", Pattern: "/api/v1/account/migrate/confirm/otp/verify", h: a.handleMigrateConfirmOTPVerify},
@@ -676,6 +696,10 @@ var nanoRoutes = routeSet(
 	"GET /api/v1/account/sessions", "DELETE /api/v1/account/sessions/{hash}", "POST /api/v1/account/sessions/revoke-others",
 	"GET /api/v1/account/api-tokens", "POST /api/v1/account/api-tokens", "DELETE /api/v1/account/api-tokens/{id}",
 	"GET /api/v1/settings/api-tokens", "PUT /api/v1/settings/api-tokens",
+	"GET /api/v1/account/approvals", "GET /api/v1/account/approvals/{id}",
+	"POST /api/v1/account/approvals/{id}/approve", "POST /api/v1/account/approvals/{id}/deny",
+	"POST "+mcpPath, "GET "+resourceMetadataPath, "GET "+resourceMetadataPath+mcpPath, "GET /.well-known/oauth-authorization-server",
+	"POST "+oauthRegisterPath, "POST "+oauthTokenPath, "GET /api/v1/oauth/request", "POST /api/v1/oauth/authorize",
 	"GET /api/v1/settings/auth-sources", "PUT /api/v1/settings/auth-sources", "POST /api/v1/settings/auth-sources/test",
 	"GET /api/v1/settings/player-blacklist", "POST /api/v1/settings/player-blacklist", "DELETE /api/v1/settings/player-blacklist/{mc_uuid}",
 	"GET /api/v1/settings/smtp", "PUT /api/v1/settings/smtp", "DELETE /api/v1/settings/smtp", "POST /api/v1/settings/smtp/test",
@@ -728,6 +752,9 @@ func (a *API) buildFace(face apiFace, routes []apiRoute, guard func(http.Handler
 		if isPanelUse(rt) {
 			h = a.notesPanelUse(h)
 		}
+		if face == faceExternal {
+			h = a.keyGate(rt, h)
+		}
 		if (face == faceInternal) != (len(rt.Callers) > 0) {
 			panic(fmt.Sprintf("%s route %s %s: internal routes list their callers, external ones none", face, rt.Method, rt.Pattern))
 		}
@@ -746,7 +773,8 @@ func (a *API) buildFace(face apiFace, routes []apiRoute, guard func(http.Handler
 		auth.HandleFunc(pattern, tagRoute(rt.Pattern, h))
 	}
 	guarded := guard(auth)
-	mux.Handle("/api/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	local := a.observe(face, withRecover(auth))
+	signedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := auth.Handler(r)
 		if pattern == "" {
 			writeNoRoute(w, r, mux, auth)
@@ -754,8 +782,12 @@ func (a *API) buildFace(face apiFace, routes []apiRoute, guard func(http.Handler
 		}
 		// Record the route before authentication so refused requests retain the correct metric label.
 		noteRoute(r, pattern)
-		guarded.ServeHTTP(w, r)
-	}))
+		guarded.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKeyRoutes, local)))
+	})
+	mux.Handle("/api/v1/", signedIn)
+	if face == faceExternal {
+		mux.Handle(mcpPath, signedIn)
+	}
 	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if face == faceExternal && r.URL.Path != "/healthz" && !a.AdminEdgeAllowed(r) {
 			writeError(w, r, newError(http.StatusForbidden, "access_denied",
@@ -782,7 +814,7 @@ func writeNoRoute(w http.ResponseWriter, r *http.Request, muxes ...*http.ServeMu
 		probe := r.Clone(r.Context())
 		probe.Method = m
 		for _, mux := range muxes {
-			if _, p := mux.Handler(probe); p != "" && p != "/api/v1/" {
+			if _, p := mux.Handler(probe); strings.Contains(p, " ") {
 				allow = append(allow, m)
 				break
 			}
@@ -843,6 +875,7 @@ const (
 	ctxKeyPrincipal
 	ctxKeyReqInfo
 	ctxKeyCaller
+	ctxKeyRoutes
 )
 
 func requestIDFromContext(ctx context.Context) string {

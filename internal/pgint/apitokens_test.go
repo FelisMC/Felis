@@ -14,7 +14,7 @@ import (
 
 func newKey(t *testing.T, userID, tag string, expires *time.Time) (*api.APIToken, string) {
 	t.Helper()
-	tok := &api.APIToken{ID: tag + "-" + suffix(t), UserID: userID, Name: tag, Prefix: "felis_pat_" + tag}
+	tok := &api.APIToken{ID: tag + "-" + suffix(t), UserID: userID, Name: tag, Prefix: "felis_pat_" + tag, Scope: api.KeyFull}
 	tok.ExpiresAt = expires
 	hash := "hash-" + tok.ID
 	session := newSession(t, userID, "key-"+tag, mustNow().Add(time.Hour))
@@ -33,7 +33,7 @@ func TestAPITokenLimitHoldsUnderConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			tok := &api.APIToken{ID: "race-" + suffix(t), UserID: u.ID, Name: "race", Prefix: "felis_pat_race"}
+			tok := &api.APIToken{ID: "race-" + suffix(t), UserID: u.ID, Name: "race", Prefix: "felis_pat_race", Scope: api.KeyFull}
 			errs[i] = repo.CreateAPIToken(context.Background(), tok, "hash-"+tok.ID, session, 3, mustNow())
 		}()
 	}
@@ -95,7 +95,7 @@ func TestAPITokenLookupSkipsDeadKeysAndUsers(t *testing.T) {
 
 func TestAdminAPITokenMustExpire(t *testing.T) {
 	u := newUser(t, "admin", "key-admin")
-	tok := &api.APIToken{ID: "admin-" + suffix(t), UserID: u.ID, Name: "ops", Prefix: "felis_pat_ops", Admin: true}
+	tok := &api.APIToken{ID: "admin-" + suffix(t), UserID: u.ID, Name: "ops", Prefix: "felis_pat_ops", Scope: api.KeyFull, Admin: true}
 	session := newSession(t, u.ID, "key-admin", mustNow().Add(time.Hour))
 	err := repo.CreateAPIToken(context.Background(), tok, "hash-"+tok.ID, session, 10, mustNow())
 	if err == nil || errors.Is(err, api.ErrNotFound) {

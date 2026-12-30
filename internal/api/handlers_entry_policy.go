@@ -393,9 +393,6 @@ type setEntryPolicyRequest struct {
 }
 
 func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
 		return

@@ -6,6 +6,7 @@ DECLARE
 BEGIN
   UPDATE public.sessions SET revoked_at = now() WHERE revoked_at IS NULL;
   UPDATE public.trusted_devices SET revoked_at = now() WHERE revoked_at IS NULL;
+  UPDATE public.api_tokens SET revoked_at = now() WHERE revoked_at IS NULL;
   -- felis-api takes this for an unfinished switch of the lobby and puts the lobby in the state the restored settings name.
   INSERT INTO public.platform_settings (key, value) VALUES ('lobby_switch', '"2000-01-01T00:00:00Z"')
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();

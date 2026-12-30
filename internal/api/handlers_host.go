@@ -27,8 +27,7 @@ func (a *API) handleHostOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleHostQuiet(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	if !requireNoAPIKey(w, r, p) || !a.nodeControlReady(w, r) {
+	if !a.nodeControlReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -65,8 +64,7 @@ func (a *API) handleHostQuiet(w http.ResponseWriter, r *http.Request) {
 
 // handleHostIgnore stops or resumes mail for one watchdog check; the check keeps running.
 func (a *API) handleHostIgnore(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	if !requireNoAPIKey(w, r, p) || !a.nodeControlReady(w, r) {
+	if !a.nodeControlReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -117,7 +115,7 @@ func (a *API) handleOffsiteKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleNodeTaskArtifact(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
+	if !a.nodeControlReady(w, r) {
 		return
 	}
 	id := r.PathValue("id")
@@ -149,9 +147,6 @@ func (a *API) handleNodeTaskArtifact(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleAuditExport(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	if a.AuditExport == nil {
 		writeError(w, r, newError(503, "audit_export_unavailable", "audit export is not available"))
 		return

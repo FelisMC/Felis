@@ -189,9 +189,6 @@ func (a *API) handleGetBranding(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetBranding(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
 		return
@@ -241,9 +238,6 @@ func (a *API) handleSetBranding(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleSetBrandingImage(kind brandingImageKind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-			return
-		}
 		contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || (contentType != "image/png" && contentType != "image/webp") {
 			writeError(w, r, newError(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be image/png or image/webp"))
@@ -281,9 +275,6 @@ func (a *API) handleSetBrandingImage(kind brandingImageKind) http.HandlerFunc {
 
 func (a *API) handleClearBrandingImage(kind brandingImageKind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-			return
-		}
 		if err := a.Repo.SetSetting(r.Context(), kind.key, []byte("null")); err != nil {
 			writeError(w, r, err)
 			return

@@ -548,6 +548,23 @@ type Repo interface {
 
 	// CreateAPIToken fills CreatedAt, or returns ErrAPITokenLimit when the user already has limit live keys and ErrNotFound when the session that asked has ended.
 	CreateAPIToken(ctx context.Context, t *APIToken, hash, sessionHash string, limit int, now time.Time) error
+	// CreateOAuthGrant is CreateAPIToken for an application, with its own limit; the key works once the code is redeemed.
+	CreateOAuthGrant(ctx context.Context, t *APIToken, g OAuthGrant, sessionHash string, limit int, now time.Time) error
+	// RedeemOAuthCode returns the key and the end of its access token, or ErrNotFound for a wrong or expired code;
+	// a code used before revokes the key, which comes back with ErrOAuthReplayed.
+	RedeemOAuthCode(ctx context.Context, q OAuthRedemption, next OAuthTokenHashes, now time.Time) (*APIToken, time.Time, error)
+	// RefreshOAuthGrant answers like RedeemOAuthCode and accepts the refresh token it replaced last for the time of retry.
+	RefreshOAuthGrant(ctx context.Context, presented, clientID string, next OAuthTokenHashes, retry time.Duration, now time.Time) (*APIToken, time.Time, error)
+
+	// CreateApproval stores q, or fills q with the same request that already waits and returns false;
+	// it returns ErrApprovalLimit when limit requests of the key wait and ErrNotFound when the key has ended.
+	CreateApproval(ctx context.Context, q *Approval, limit int, now time.Time) (bool, error)
+	// ListApprovals lists the newest requests of the user, or of one key unless keyID is empty.
+	ListApprovals(ctx context.Context, userID, keyID string, limit int, now time.Time) ([]Approval, error)
+	Approval(ctx context.Context, userID, keyID, id string, now time.Time) (*Approval, error)
+	// DecideApproval moves a waiting request to its next status and returns it with its body, or ErrConflict when it no longer waits.
+	DecideApproval(ctx context.Context, userID, id string, to ApprovalStatus, now time.Time) (*Approval, error)
+	FinishApproval(ctx context.Context, q *Approval) error
 	// ListAPITokens lists the user's live keys, newest first.
 	ListAPITokens(ctx context.Context, userID string, now time.Time) ([]APIToken, error)
 	// RevokeAPIToken returns ErrNotFound for another user's or an already revoked key.

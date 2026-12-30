@@ -78,9 +78,6 @@ func (a *API) handleGetFailoverPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetFailoverPolicy(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
 		return
@@ -248,7 +245,7 @@ type FailoverResult struct {
 const failoverTimeout = 2 * time.Minute
 
 func (a *API) handleFailover(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.distributedReady(w, r) {
+	if !a.distributedReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {

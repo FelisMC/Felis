@@ -239,9 +239,6 @@ func (a *API) requireNotOwner(w http.ResponseWriter, r *http.Request, id, refusa
 
 func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireNoAPIKey(w, r, p) {
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
@@ -289,11 +286,12 @@ func (a *API) takeDownDeletedUserServer(ctx context.Context, name string) error 
 	return errors.Join(stopErr, a.Cluster.ClearOwnerSettings(ctx, name, info.UID))
 }
 
+type disableUserRequest struct {
+	Disabled *bool `json:"disabled"`
+}
+
 func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireNoAPIKey(w, r, p) {
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
@@ -306,9 +304,7 @@ func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body struct {
-		Disabled *bool `json:"disabled"`
-	}
+	var body disableUserRequest
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeError(w, r, err)
 		return
@@ -361,9 +357,6 @@ func (a *API) handleGetQuotas(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireNoAPIKey(w, r, p) {
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
@@ -418,9 +411,6 @@ func writeQuotaError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (a *API) handleClearQuotas(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
@@ -456,9 +446,6 @@ func (a *API) handleListUserSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
@@ -479,9 +466,6 @@ func (a *API) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRevokeUserSession(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	id := r.PathValue("id")
 	tokenHash := r.PathValue("hash")
 	if id == "" || tokenHash == "" {
@@ -609,9 +593,6 @@ func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) {
-	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
-		return
-	}
 	userID := r.PathValue("id")
 	if userID == "" {
 		writeError(w, r, errBadRequest)
