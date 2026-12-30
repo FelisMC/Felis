@@ -214,12 +214,14 @@ func (s *diskUsageScan) enterStaging(name string, stat unix.Stat_t) {
 	}
 }
 
-// addStaged counts a new file's data up to its allocated space, because used contains no more than that.
+// addStaged counts a new file's data up to its allocated space and takes the space that XFS reserves past the end of a growing file out of used.
 func (s *diskUsageScan) addStaged(stat unix.Stat_t) {
-	size := min(stat.Size, stat.Blocks*512)
+	allocated, block := stat.Blocks*512, max(int64(stat.Blksize), 1)
+	size := min(stat.Size, allocated)
 	if s.staging == "" || size <= 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG {
 		return
 	}
+	s.used -= max(allocated-(size+block-1)/block*block, 0)
 	if _, ok := s.staged[s.staging]; ok || len(s.staged) < maxStagedOps {
 		s.staged[s.staging] += size
 	}
