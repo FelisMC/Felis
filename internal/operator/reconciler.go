@@ -790,8 +790,11 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 			}
 			r.broadcast(ctx, server, stopNowText)
 		}
+		// The kubelet keeps to the grace period a stop began with, so the short one of a hung process comes before the scale-down.
 		if hung == nil {
 			r.saveBeforeStop(ctx, server, &sts)
+		} else if err := r.endHung(ctx, server, hung); err != nil {
+			return ctrl.Result{}, err
 		}
 		zero := int32(0)
 		sts.Spec.Replicas = &zero
@@ -801,9 +804,6 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 	}
 
 	if sts.Status.Replicas > 0 || sts.Status.ReadyReplicas > 0 {
-		if err := r.endHung(ctx, server, hung); err != nil {
-			return ctrl.Result{}, err
-		}
 		r.markStopping(server)
 		if err := r.patchStatus(ctx, server); err != nil {
 			return ctrl.Result{}, err

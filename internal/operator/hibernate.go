@@ -614,13 +614,13 @@ func (r *Reconciler) hungPod(ctx context.Context, server *v1alpha1.MinecraftServ
 	return nil, nil
 }
 
-// endHung deletes the pod of a hung process, or shortens the grace period of a deletion under way.
+// endHung deletes the pod of a hung process unless it is being deleted already.
 func (r *Reconciler) endHung(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) error {
-	// A grace period above zero keeps the replacement from starting while the hung process still holds the world lock.
-	grace := min(graceSeconds(server), hungGraceSeconds)
-	if pod == nil || pod.DeletionGracePeriodSeconds != nil && *pod.DeletionGracePeriodSeconds <= grace {
+	if pod == nil || pod.DeletionTimestamp != nil {
 		return nil
 	}
+	// A grace period above zero keeps the replacement from starting while the hung process still holds the world lock.
+	grace := min(graceSeconds(server), hungGraceSeconds)
 	return client.IgnoreNotFound(r.Delete(ctx, pod, client.GracePeriodSeconds(grace), client.Preconditions{UID: &pod.UID}))
 }
 
