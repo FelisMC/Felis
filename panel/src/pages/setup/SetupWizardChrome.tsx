@@ -267,7 +267,7 @@ export function SetupShell({
           </p>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">{children}</div>
+        <div className="relative min-h-0 flex-1 overflow-y-auto pr-0.5">{children}</div>
 
         <footer className="mt-4 shrink-0 space-y-2.5 border-t border-border/70 pt-3">
           {hasHint && (

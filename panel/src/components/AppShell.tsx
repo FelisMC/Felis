@@ -148,7 +148,7 @@ export function AppShell() {
 
                 <main
                   ref={setMain}
-                  className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 md:px-6"
+                  className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 md:px-6"
                 >
                   <div
                     ref={routeContentRef}
