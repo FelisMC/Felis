@@ -66,7 +66,11 @@ import type {
   PublicBranding,
   APITokenList,
   APITokenSettings,
+  Approval,
   CreatedAPIToken,
+  KeyGrant,
+  OAuthRequest,
+  OAuthRequestInfo,
   FailoverPolicySettings,
   ArchivePolicy,
   ArchivePolicySettings,
@@ -1202,10 +1206,21 @@ export const api = rejectingSync({
 
   listAPITokens: () => request<APITokenList>("GET", "/account/api-tokens"),
 
-  createAPIToken: (body: { name: string; expires_at: string; admin?: boolean }) =>
-    request<CreatedAPIToken>("POST", "/account/api-tokens", body),
+  createAPIToken: (body: KeyGrant & { name: string }) => request<CreatedAPIToken>("POST", "/account/api-tokens", body),
 
   revokeAPIToken: (id: string) => request<void>("DELETE", urlPath`/account/api-tokens/${id}`),
+
+  checkOAuthRequest: (search: string) => request<OAuthRequestInfo>("GET", `/oauth/request${search}`),
+
+  authorizeApplication: (body: KeyGrant & { request: OAuthRequest }) => request<{ redirect_to: string }>("POST", "/oauth/authorize", body),
+
+  listApprovals: () => request<{ approvals: Approval[] }>("GET", "/account/approvals").then((r) => r.approvals),
+
+  getApproval: (id: string) => request<Approval>("GET", urlPath`/account/approvals/${id}`),
+
+  approveRequest: (id: string) => longRequest<{ approval: Approval; answer?: unknown }>("POST", urlPath`/account/approvals/${id}/approve`),
+
+  denyRequest: (id: string) => request<Approval>("POST", urlPath`/account/approvals/${id}/deny`),
 
   // Account migration starts in-game and uses step-up confirmation before source-code issue and target redemption.
   migrateStatus: () =>

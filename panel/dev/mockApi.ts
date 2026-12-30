@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { mockArchive, mockZip } from "./fileArchives";
+import { mockAgentTokens, mockApprovals } from "./mockAgentAccess";
 import {
   applyScenarioOverrides,
   applyServerFault,
@@ -31,6 +32,9 @@ import type {
   BrandingSettings,
   APIToken,
   APITokenSettings,
+  Approval,
+  KeyGrant,
+  OAuthRequest,
   MailSettings,
   MailSettingsRequest,
   ArchivePolicySettings,
@@ -167,6 +171,7 @@ interface MockState {
   brandingImages: Partial<Record<BrandingImageKind, { type: string; data: Buffer }>>;
   apiTokenSettings: APITokenSettings;
   apiTokens: Record<AccountID, APIToken[]>;
+  approvals: Approval[];
   mailSettings: MailSettings;
   mailPassword: string;
   archivePolicy: ArchivePolicySettings;
@@ -931,7 +936,8 @@ function initialState(): MockState {
     branding: { name: "", notice: "", show_powered_by: true, has_logo: false, has_background: false, revision: "initial" },
     brandingImages: {},
     apiTokenSettings: { enabled: false, revision: "initial" },
-    apiTokens: {},
+    apiTokens: { owner: mockAgentTokens() },
+    approvals: mockApprovals(),
     mailSettings: { source: "host", host: "smtp.mock.felis.local", port: 587, from: "noreply@mock.felis.local", username: "noreply@mock.felis.local", password_set: true, require_tls: true, max_per_hour: 0, revision: "" },
     mailPassword: "mock",
     archivePolicy: hostArchivePolicy(),
@@ -2575,6 +2581,61 @@ async function handleMockPlayerBlacklist(ctx: SessionContext): Promise<boolean> 
   return true;
 }
 
+/** Runs an approved request far enough for the panel to show its answer. */
+function runMockApproval(ctx: SessionContext, { route: target, body }: Approval): unknown {
+  if (target.endsWith("/node-control/tasks")) return runMockHostTask(ctx.state, body as NodeControlRequest, ctx.account.id);
+  if (!target.endsWith("/setup-link")) return {};
+  const token = randomBytes(32).toString("base64url");
+  return { token, url: `http://localhost/setup#token=${token}`, expires_at: new Date(Date.now() + DAY_MS).toISOString() };
+}
+
+async function handleMockAgentAccess(ctx: SessionContext): Promise<boolean> {
+  const key = route(ctx);
+  if (key === "GET oauth/request") {
+    const params = new URL(ctx.req.url ?? "/", "http://localhost").searchParams;
+    const back = params.get("redirect_uri") ?? "";
+    if (!URL.canParse(back)) {
+      sendError(ctx.res, 400, "bad_oauth_request", "the redirect address is not valid");
+      return true;
+    }
+    const url = new URL(back);
+    const local = url.protocol !== "https:";
+    sendJSON(ctx.res, 200, {
+      client_name: params.get("client_id") ?? "", redirect_target: url.host, this_computer: local,
+      can_create_admin: isAdmin(ctx.account.role), deny_url: `${back}?error=access_denied`,
+    });
+    return true;
+  }
+  if (key === "POST oauth/authorize") {
+    const { request } = await readJSON<{ request: OAuthRequest }>(ctx.req);
+    sendJSON(ctx.res, 200, { redirect_to: `${request.redirect_uri}?code=mock` });
+    return true;
+  }
+  const match = key.match(/^(GET|POST) account\/approvals(?:\/([0-9a-f]{24})(\/approve|\/deny)?)?$/);
+  if (!match) return false;
+  if (!isAdmin(ctx.account.role)) {
+    sendError(ctx.res, 403, "forbidden", "admin role required");
+    return true;
+  }
+  const [, , id, decision] = match;
+  const listed = (approval: Approval) => ({ ...approval, body: undefined, names: undefined });
+  if (!id) {
+    sendJSON(ctx.res, 200, { approvals: ctx.state.approvals.map(listed) });
+    return true;
+  }
+  const approval = ctx.state.approvals.find((item) => item.id === id);
+  if (!approval) sendError(ctx.res, 404, "not_found", "no such request");
+  else if (!decision) sendJSON(ctx.res, 200, approval.status === "pending" ? approval : listed(approval));
+  else if (approval.status !== "pending") sendError(ctx.res, 409, "approval_decided", "this request was already decided or has expired");
+  else {
+    approval.decided_at = new Date().toISOString();
+    approval.status = decision === "/deny" ? "denied" : "done";
+    if (decision === "/deny") sendJSON(ctx.res, 200, listed(approval));
+    else sendJSON(ctx.res, 200, { approval: listed(approval), answer: runMockApproval(ctx, approval) });
+  }
+  return true;
+}
+
 async function handleSession(ctx: SessionContext): Promise<boolean> {
   if (ctx.parts[2] === "exports" && ctx.parts[3] && ctx.method === "GET") {
     const item = ctx.state.fileExports[ctx.parts[3]];
@@ -2592,6 +2653,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
   if (await handleMockHost(ctx)) return true;
   if (await handleMockSoftware(ctx)) return true;
   if (await handleMockPlayerBlacklist(ctx)) return true;
+  if (await handleMockAgentAccess(ctx)) return true;
   switch (route(ctx)) {
     case "GET settings/features": {
       sendJSON(ctx.res, 200, featuresView(ctx.state));
@@ -3250,12 +3312,13 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       });
       return true;
     case "POST account/api-tokens": {
-      const body = await readJSON<{ name: string; expires_at: string; admin?: boolean }>(ctx.req);
+      const body = await readJSON<{ name: string } & KeyGrant>(ctx.req);
       const secret = `felis_pat_${randomBytes(32).toString("base64url")}`;
       const token: APIToken = {
         id: `tok-${Date.now()}`,
         name: body.name.trim(),
         prefix: secret.slice(0, 18),
+        scope: body.scope,
         admin: body.admin === true,
         created_at: new Date().toISOString(),
         expires_at: body.expires_at,

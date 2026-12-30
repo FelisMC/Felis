@@ -3,9 +3,9 @@ import { HardDrive, Loader2, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { OptionCard } from "@/components/OptionCard";
 import type { HostOverviewState } from "@/pages/admin/platform/hostConfig.utils";
 import { S3Fields, STORAGE_MODES, useStorageForm } from "@/pages/admin/platform/storageForm";
-import { SetupOptionCard } from "./SetupOptionCard";
 import { SetupTaskMessage } from "./SetupTaskMessage";
 import type { ReportDirty } from "./useStepLeave";
 
@@ -27,7 +27,7 @@ export function SetupStorageForm({ overview, onDirty }: { overview: HostOverview
 
       <div role="radiogroup" aria-label={t("admin:storage_title")} className="grid gap-3 md:grid-cols-2">
         {STORAGE_MODES.map((mode) => (
-          <SetupOptionCard
+          <OptionCard
             key={mode}
             active={current !== undefined && draft.mode === mode}
             icon={HardDrive}

@@ -35,13 +35,14 @@ function hostStageLabel(t: TFunction, task: NodeControlTask): string {
   return t(`admin:host_done_${task.request.action}`, { defaultValue: stage });
 }
 
-/** hostTaskLabels names a task's action and stage, falling back to the node-control copy. */
+/** hostActionLabel names a host action, falling back to the node-control copy. */
+export function hostActionLabel(t: TFunction, action: string): string {
+  return t(`admin:host_action_${action}`, { defaultValue: t(`admin:node_control_${action}`, { defaultValue: action }) });
+}
+
+/** hostTaskLabels names a task's action and stage. */
 export function hostTaskLabels(t: TFunction, task: NodeControlTask) {
-  const { action } = task.request;
-  return {
-    action: t(`admin:host_action_${action}`, { defaultValue: t(`admin:node_control_${action}`, { defaultValue: action }) }),
-    stage: hostStageLabel(t, task),
-  };
+  return { action: hostActionLabel(t, task.request.action), stage: hostStageLabel(t, task) };
 }
 
 // An install that lists no actions runs every one.

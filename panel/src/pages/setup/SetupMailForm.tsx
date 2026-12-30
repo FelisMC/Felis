@@ -4,9 +4,9 @@ import { MailActions } from "@/components/mail-settings/MailActions";
 import { MailFields } from "@/components/mail-settings/MailFields";
 import { useMailSettings } from "@/components/mail-settings/useMailSettings";
 import { MessageLine } from "@/components/MessageLine";
+import { OptionCard } from "@/components/OptionCard";
 import { humanizeError, isTransient } from "@/lib/api";
 import { STATUS_POLL_FAST_MS, useConfig, usePolling } from "@/lib/hooks";
-import { SetupOptionCard } from "./SetupOptionCard";
 import type { ReportDirty } from "./useStepLeave";
 
 export function SetupMailForm({
@@ -34,13 +34,13 @@ export function SetupMailForm({
   return (
     <div className="space-y-5">
       <div role="radiogroup" className="grid gap-3 md:grid-cols-2">
-        <SetupOptionCard
+        <OptionCard
           active={skipped}
           title={t("setup_mail_skip_label")}
           description={t(nano ? "setup_mail_skip_desc_nano" : "setup_mail_skip_desc")}
           onSelect={() => onSkipChange(true)}
         />
-        <SetupOptionCard
+        <OptionCard
           active={!skipped}
           title={t("setup_mail_enable_label")}
           description={t(nano ? "setup_mail_enable_desc_nano" : "setup_mail_enable_desc")}

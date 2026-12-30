@@ -1,7 +1,8 @@
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function SetupOptionCard({ active, title, description, icon: Icon, disabled, onSelect }: {
+/** OptionCard is one choice of a radiogroup, with a line that explains it. */
+export function OptionCard({ active, title, description, icon: Icon, disabled, onSelect }: {
   active: boolean;
   title: string;
   description: string;

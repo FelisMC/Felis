@@ -15,7 +15,7 @@ import { UnsavedPrompt } from "@/components/shell/UnsavedPrompt";
 import { Loading } from "@/components/States";
 import { ToastProvider } from "@/components/Toaster";
 import { ValidParam } from "@/components/ValidParam";
-import { SERVER_NAME_PARAM, USER_ID_PARAM } from "@/lib/params";
+import { APPROVAL_ID_PARAM, SERVER_NAME_PARAM, USER_ID_PARAM } from "@/lib/params";
 import { Login } from "@/pages/Login";
 import { ConsoleMoved } from "@/pages/ConsoleMoved";
 import { Dashboard } from "@/pages/Dashboard";
@@ -57,6 +57,13 @@ const ServerSettings = lazyWithReload(() =>
   import("@/pages/ServerSettings").then((m) => ({ default: m.ServerSettings })),
 );
 const Account = lazyWithReload(() => import("@/pages/Account").then((m) => ({ default: m.Account })));
+const Authorize = lazyWithReload(() => import("@/pages/Authorize").then((m) => ({ default: m.Authorize })));
+const ApprovalsPage = lazyWithReload(() =>
+  import("@/pages/account/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })),
+);
+const ApprovalPage = lazyWithReload(() =>
+  import("@/pages/account/ApprovalPage").then((m) => ({ default: m.ApprovalPage })),
+);
 const MySubmissionsPage = lazyWithReload(() =>
   import("@/pages/MySubmissionsPage").then((m) => ({ default: m.MySubmissionsPage })),
 );
@@ -105,6 +112,15 @@ const router = createBrowserRouter([
           />
 
           <Route element={<RequireAuth />}>
+            {/* Outside AppShell: an application opens it, and the answer leads back there. */}
+            <Route
+              path="/authorize"
+              element={
+                <Suspense fallback={<Loading />}>
+                  <Authorize />
+                </Suspense>
+              }
+            />
             <Route element={<AppShell />}>
               {/* User-Side — app-tier; a Felis-nano panel runs no servers, so FullFelisOnly sends these to /account. */}
               <Route element={<FullFelisOnly />}>
@@ -131,6 +147,12 @@ const router = createBrowserRouter([
               <Route path="archives" element={<ArchivesPage />} />
               </Route>
               <Route path="account" element={<Account />} />
+              <Route path="account/approvals" element={<RequireAdmin />}>
+                <Route index element={<ApprovalsPage />} />
+                <Route path=":id" element={<ValidParam param="id" pattern={APPROVAL_ID_PARAM} />}>
+                  <Route index element={<ApprovalPage />} />
+                </Route>
+              </Route>
 
               {/* /admin has no landing page, so it redirects to the first concrete view. */}
               <Route path="admin" element={<RequireAdmin />}>

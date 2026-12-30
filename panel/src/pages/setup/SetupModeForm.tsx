@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Save, Shield, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
+import { OptionCard } from "@/components/OptionCard";
 import { FeaturesConfirmDialogs } from "@/components/platform-mode/FeaturesConfirmDialogs";
 import { FeatureToggles } from "@/components/platform-mode/FeatureToggles";
 import type { FeaturesConfirmation } from "@/components/platform-mode/platformMode.utils";
@@ -9,7 +10,6 @@ import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
 import { Button } from "@/components/ui/button";
 import { humanizeError, isTransient } from "@/lib/api";
 import { STATUS_POLL_FAST_MS, usePolling } from "@/lib/hooks";
-import { SetupOptionCard } from "./SetupOptionCard";
 import type { ReportDirty } from "./useStepLeave";
 
 const MODES = [
@@ -33,7 +33,7 @@ export function SetupModeForm({ onDirty }: { onDirty: ReportDirty }) {
       {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
       <div role="radiogroup" aria-label={t("admin:features_title")} className="grid gap-3 md:grid-cols-2">
         {MODES.map(({ value, icon }) => (
-          <SetupOptionCard
+          <OptionCard
             key={value}
             active={draft.mode === value}
             icon={icon}

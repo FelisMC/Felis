@@ -9,6 +9,7 @@ import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useHostTask } from "@/components/HostTask";
+import { OptionCard } from "@/components/OptionCard";
 import { api, type SetupState } from "@/lib/api";
 import { isJobFailed } from "@/lib/domain";
 import { useAsyncAction, useStable } from "@/lib/hooks";
@@ -28,7 +29,6 @@ import {
   type HostOverviewState,
 } from "@/pages/admin/platform/hostConfig.utils";
 import { useKeptConnection } from "@/pages/admin/platform/useKeptConnection";
-import { SetupOptionCard } from "./SetupOptionCard";
 import { SetupTaskMessage } from "./SetupTaskMessage";
 import type { ReportDirty } from "./useStepLeave";
 
@@ -169,7 +169,7 @@ export function SetupAccessForm({
         </div>
         <div role="radiogroup" aria-label={t("admin:access_mode")} className="grid gap-3 md:grid-cols-3">
           {ACCESS_MODES.map((opt) => (
-            <SetupOptionCard
+            <OptionCard
               key={opt}
               active={conn !== undefined && mode === opt}
               title={t(`admin:access_mode_${opt}`)}

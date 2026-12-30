@@ -15,6 +15,7 @@ import { PageHeaderHostContext } from "@/components/PageHeader";
 import { MainScrollContext } from "@/components/MainScroll";
 import { ShellContext, type ActiveServerMeta } from "@/components/ShellContext";
 import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
+import { ApprovalsBanner } from "./shell/ApprovalsBanner";
 import {
   BrandMark,
   ConnectionBanner,
@@ -84,6 +85,7 @@ export function AppShell() {
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
         <ConnectionBanner />
         <ConfigBanner />
+        {isAdmin && <ApprovalsBanner />}
 
         <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-topbar px-3 md:px-4">
           <div className="flex min-w-0 items-center gap-2.5">
