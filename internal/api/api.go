@@ -208,6 +208,7 @@ type API struct {
 	failover failoverState
 
 	brandingCache brandingCache
+	avatars       avatarCache
 
 	ownerBound atomic.Bool
 
@@ -440,6 +441,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "GET", Pattern: "/api/v1/servers/{name}/config/paper-global", h: a.handleReadPaperGlobal},
 		{Method: "PATCH", Pattern: "/api/v1/servers/{name}/config/paper-global", h: a.handlePatchPaperGlobal},
 		{Method: "GET", Pattern: "/api/v1/me", SetupAllowed: true, h: a.handleMe},
+		{Method: "GET", Pattern: "/api/v1/players/{mc_uuid}/avatar", SetupAllowed: true, h: a.handlePlayerAvatar},
 		{Method: "GET", Pattern: "/api/v1/me/servers", SetupAllowed: true, h: a.handleMyServers},
 		{Method: "GET", Pattern: "/api/v1/software", h: a.handleSoftwareCatalog},
 		{Method: "GET", Pattern: "/api/v1/software/{type}/versions", h: a.handleSoftwareVersions},
@@ -663,7 +665,7 @@ var nanoRoutes = routeSet(
 	"POST /api/v1/auth/op-login/start", "GET /api/v1/auth/op-login/status/{id}", "POST /api/v1/auth/op-login/finish",
 	"POST /api/v1/auth/bind",
 	"GET /api/v1/panel/language", "GET /api/v1/branding", "GET /api/v1/branding/logo", "GET /api/v1/branding/background",
-	"GET /api/v1/me",
+	"GET /api/v1/me", "GET /api/v1/players/{mc_uuid}/avatar",
 	"POST /api/v1/account/link/start", "POST /api/v1/account/link/verify", "GET /api/v1/account/links", "DELETE /api/v1/account/links/{mc_uuid}", "GET /api/v1/account/link/sources",
 	"GET /api/v1/account/link/profile", "POST /api/v1/account/link/profile",
 	"POST /api/v1/account/email/start", "POST /api/v1/account/email/verify", "POST /api/v1/account/email",

@@ -271,6 +271,7 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 
 	a.recordRecentHasJoined(canonical.String(), prof.Name)
 	a.savePlayerName(r.Context(), canonical.String())
+	a.savePlayerProfile(r.Context(), canonical.String(), prof)
 	prof.ID = hex.EncodeToString(canonical[:])
 	if prof.Properties == nil {
 		prof.Properties = []json.RawMessage{} // encode an array instead of null
@@ -339,6 +340,15 @@ func (a *API) savePlayerName(ctx context.Context, mcUUID string) {
 	defer cancel()
 	if err := a.Repo.SavePlayerName(ctx, mcUUID, join.playerName); err != nil {
 		log.Printf("api: save the in-game name of %s: %v", mcUUID, err)
+	}
+}
+
+// savePlayerProfile only logs a failure, so that the login goes on.
+func (a *API) savePlayerProfile(ctx context.Context, mcUUID string, prof *sessionProfile) {
+	ctx, cancel := context.WithTimeout(ctx, savePlayerNameWait)
+	defer cancel()
+	if err := a.Repo.SavePlayerProfile(ctx, mcUUID, prof.Name, skinURLOf(prof.Properties)); err != nil {
+		log.Printf("api: save the skin of %s: %v", mcUUID, err)
 	}
 }
 

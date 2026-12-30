@@ -188,7 +188,25 @@ func (a *API) loadAccessList(w http.ResponseWriter, r *http.Request, file access
 		writeFileEditError(w, r, err)
 		return nil, nil, false
 	}
-	return info, map[string]any{"name": name, "players": list.listed()}, true
+	players := list.listed()
+	a.identifyOfflinePlayers(r.Context(), players)
+	return info, map[string]any{"name": name, "players": players}, true
+}
+
+// identifyOfflinePlayers finds the players behind the UUIDs that a game derived from their names.
+func (a *API) identifyOfflinePlayers(ctx context.Context, players []listedPlayer) {
+	var names []string
+	for _, p := range players {
+		if p.Identity == identityOffline {
+			names = append(names, p.Name)
+		}
+	}
+	known := a.playersByName(ctx, names)
+	for i, p := range players {
+		if p.Identity == identityOffline {
+			players[i].MCUUID = known[p.Name]
+		}
+	}
 }
 
 // whitelistEnabled reads the saved setting; a file edited while the game runs takes effect at the next start.

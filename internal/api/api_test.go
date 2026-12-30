@@ -100,6 +100,7 @@ type fakeRepo struct {
 	discoverableFull       bool                                  // forces the capped-out path (ErrTooManyDiscoverableChallenges)
 	seededUsers            []seededUser
 	thirdPartyNames        map[string][3]string // mc_uuid -> profile name, in-game name, sources revision
+	skins                  map[string]string    // mc_uuid -> skin URL
 	fakeQuotas             map[string]*QuotaView
 	deletedIDs             map[string]bool // soft-deleted user ids, kept dead for the liveness guards
 	pingErr                error
@@ -239,6 +240,7 @@ func newFakeRepo() *fakeRepo {
 		setupTokens:       map[string]fakeSetupToken{},
 		blacklist:         map[string]bool{},
 		thirdPartyNames:   map[string][3]string{},
+		skins:             map[string]string{},
 		passkeyCreds:      map[string]PasskeyCredential{},
 		passkeyChallenges: map[string]*fakePasskeyChallenge{},
 
@@ -2480,6 +2482,23 @@ func (f *fakeRepo) RevokeAllUserSessions(_ context.Context, userID string) error
 }
 
 func (f *fakeRepo) SavePlayerName(context.Context, string, string) error { return nil }
+
+func (f *fakeRepo) SavePlayerProfile(_ context.Context, mcUUID, _, skinURL string) error {
+	f.skins[mcUUID] = skinURL
+	return nil
+}
+
+func (f *fakeRepo) PlayerSkin(_ context.Context, mcUUID string) (string, error) {
+	skinURL, ok := f.skins[mcUUID]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return skinURL, nil
+}
+
+func (f *fakeRepo) PlayersByName(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
 
 func (f *fakeRepo) ListUserLinks(_ context.Context, userID string) ([]LinkedAccount, error) {
 	out := []LinkedAccount{}

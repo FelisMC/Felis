@@ -417,6 +417,12 @@ components:
                 The kind of account, judged by the UUID and name. offline is the UUID a game
                 derives from the name, which matches no player on a server that receives
                 identities from the proxy.
+            mc_uuid:
+              type: string
+              format: uuid
+              description: >-
+                For identity offline, the player who last logged in to the platform under
+                this name; omitted when there is none.
 
     AuthSource:
       type: object
@@ -2564,6 +2570,13 @@ components:
           description: >-
             In-game name of a linked Minecraft account at its latest login. Omitted
             until that player logs in, and in the answers to creating and changing a user.
+        mc_uuid:
+          type: string
+          format: uuid
+          description: >-
+            The linked Minecraft account that player_name names, or another linked one while
+            none has a name. Omitted without a linked account, and in the answers to creating
+            and changing a user.
         email: { type: string }
         role: { type: string, enum: [owner, admin, user] }
         disabled: { type: boolean }
@@ -2580,6 +2593,7 @@ components:
         id: { type: string }
         username: { type: string }
         player_name: { type: string, description: In-game name of a linked Minecraft account at its latest login; omitted until that player logs in. }
+        mc_uuid: { type: string, format: uuid, description: 'The linked Minecraft account that player_name names, or another linked one while none has a name; omitted without a linked account.' }
         email: { type: string }
         role: { type: string, enum: [owner, admin, user] }
         disabled: { type: boolean }
@@ -5378,12 +5392,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [name, online, max, players, output]
+                required: [name, online, max, players, mc_uuids, output]
                 properties:
                   name: { type: string }
                   online: { type: integer }
                   max: { type: integer }
                   players: { type: array, items: { type: string } }
+                  mc_uuids:
+                    type: object
+                    additionalProperties: { type: string, format: uuid }
+                    description: >-
+                      The Minecraft account of each listed player, by name. A name under which
+                      nobody has logged in to the platform is left out.
                   output: { type: string }
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -7191,6 +7211,10 @@ paths:
                       Address of the admin console. Present only when role is admin or
                       owner and the request arrived on another address, where is_admin is
                       false.
+                  mc_uuid:
+                    type: string
+                    format: uuid
+                    description: The caller's first linked Minecraft account; omitted without one.
                   email_verified:
                     type: boolean
                     description: >-
@@ -7206,6 +7230,45 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           description: The account settings could not be read (auth_unavailable).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/v1/players/{mc_uuid}/avatar:
+    get:
+      tags: [account]
+      operationId: getPlayerAvatar
+      summary: Read the head of a player's skin.
+      description: >-
+        The front of the head with its outer layer, as a small square image. The skin is the
+        one of the player's latest login to the platform. For a player who never logged in,
+        it is read from the official Minecraft services by UUID.
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: mc_uuid, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: If-None-Match, in: header, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: The head, 8 to 64 pixels wide depending on the resolution of the skin.
+          headers:
+            ETag:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, const: 'private, max-age=600' }
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '204': { description: 'The player has no skin of their own, or the platform does not know it.' }
+        '304': { description: The head is unchanged since the ETag in If-None-Match. }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: The site that holds the skin cannot be read at the moment (avatar_unavailable).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

@@ -85,6 +85,8 @@ type listedPlayer struct {
 	Expires string `json:"expires,omitempty"`
 	// Identity is set by listed only.
 	Identity playerIdentity `json:"identity"`
+	// MCUUID is set by identifyOfflinePlayers only.
+	MCUUID string `json:"mc_uuid,omitempty"`
 }
 
 // playerIdentity is the kind of account behind a listed UUID.

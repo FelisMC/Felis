@@ -258,7 +258,7 @@ func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView,
 		u.disabled, u.email_verified,
 		u.created_at, u.updated_at,
 		COALESCE((SELECT count(*) FROM servers s WHERE s.owner_id = u.id AND s.deleted_at IS NULL), 0),
-		` + playerNameOfUser + `
+		` + playerNameOfUser + `, ` + playerUUIDOfUser + `
 	  FROM users u` + where
 	argn++
 	q += fmt.Sprintf(` ORDER BY u.created_at DESC, u.id LIMIT $%d OFFSET $%d`, argn, argn+1)
@@ -275,7 +275,7 @@ func (p *PGRepo) ListUsers(ctx context.Context, opts ListUsersOpts) ([]UserView,
 		var v UserView
 		if err := rows.Scan(&v.ID, &v.Username, &v.Email, &v.Role,
 			&v.Disabled, &v.EmailVerified,
-			&v.CreatedAt, &v.UpdatedAt, &v.ServerCount, &v.PlayerName); err != nil {
+			&v.CreatedAt, &v.UpdatedAt, &v.ServerCount, &v.PlayerName, &v.MCUUID); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, v)
@@ -288,13 +288,13 @@ func (p *PGRepo) UserDetail(ctx context.Context, userID string) (*UserDetail, er
 		u.disabled, u.email_verified,
 		u.created_at, u.updated_at, u.deleted_at,
 		COALESCE((SELECT count(*) FROM servers s WHERE s.owner_id = u.id AND s.deleted_at IS NULL), 0),
-		` + playerNameOfUser + `
+		` + playerNameOfUser + `, ` + playerUUIDOfUser + `
 	  FROM users u WHERE u.id = $1`
 	var d UserDetail
 	switch err := p.db.QueryRowContext(ctx, q, userID).Scan(
 		&d.ID, &d.Username, &d.Email, &d.Role,
 		&d.Disabled, &d.EmailVerified,
-		&d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ServerCount, &d.PlayerName); {
+		&d.CreatedAt, &d.UpdatedAt, &d.DeletedAt, &d.ServerCount, &d.PlayerName, &d.MCUUID); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:

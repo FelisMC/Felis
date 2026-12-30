@@ -1611,6 +1611,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/players/{mc_uuid}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the head of a player's skin.
+         * @description The front of the head with its outer layer, as a small square image. The skin is the one of the player's latest login to the platform. For a player who never logged in, it is read from the official Minecraft services by UUID.
+         */
+        get: operations["getPlayerAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/servers": {
         parameters: {
             query?: never;
@@ -4348,6 +4368,11 @@ export interface components {
              * @enum {string}
              */
             identity: "premium" | "third_party" | "offline";
+            /**
+             * Format: uuid
+             * @description For identity offline, the player who last logged in to the platform under this name; omitted when there is none.
+             */
+            mc_uuid?: string;
         };
         AuthSource: {
             tag: string;
@@ -6090,6 +6115,11 @@ export interface components {
             username: string;
             /** @description In-game name of a linked Minecraft account at its latest login. Omitted until that player logs in, and in the answers to creating and changing a user. */
             player_name?: string;
+            /**
+             * Format: uuid
+             * @description The linked Minecraft account that player_name names, or another linked one while none has a name. Omitted without a linked account, and in the answers to creating and changing a user.
+             */
+            mc_uuid?: string;
             email?: string;
             /** @enum {string} */
             role: "owner" | "admin" | "user";
@@ -6107,6 +6137,11 @@ export interface components {
             username: string;
             /** @description In-game name of a linked Minecraft account at its latest login; omitted until that player logs in. */
             player_name?: string;
+            /**
+             * Format: uuid
+             * @description The linked Minecraft account that player_name names, or another linked one while none has a name; omitted without a linked account.
+             */
+            mc_uuid?: string;
             email?: string;
             /** @enum {string} */
             role: "owner" | "admin" | "user";
@@ -9024,6 +9059,10 @@ export interface operations {
                         online: number;
                         max: number;
                         players: string[];
+                        /** @description The Minecraft account of each listed player, by name. A name under which nobody has logged in to the platform is left out. */
+                        mc_uuids: {
+                            [key: string]: string;
+                        };
                         output: string;
                     };
                 };
@@ -10786,6 +10825,11 @@ export interface operations {
                          * @description Address of the admin console. Present only when role is admin or owner and the request arrived on another address, where is_admin is false.
                          */
                         admin_url?: string;
+                        /**
+                         * Format: uuid
+                         * @description The caller's first linked Minecraft account; omitted without one.
+                         */
+                        mc_uuid?: string;
                         /** @description Whether the account's email has been verified; the panel nudges unverified accounts through the email-OTP flow. */
                         email_verified: boolean;
                         /** @description Whether this host can register and verify passkeys, which needs a panel domain. */
@@ -10797,6 +10841,57 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             /** @description The account settings could not be read (auth_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getPlayerAvatar: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                mc_uuid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The head, 8 to 64 pixels wide depending on the resolution of the skin. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "Cache-Control"?: "private, max-age=600";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The player has no skin of their own, or the platform does not know it. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The head is unchanged since the ETag in If-None-Match. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The site that holds the skin cannot be read at the moment (avatar_unavailable). */
             503: {
                 headers: {
                     [name: string]: unknown;

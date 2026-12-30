@@ -526,6 +526,13 @@ type Repo interface {
 	// SaveThirdPartyName returns ErrConflict when gameName, ignoring case, was ever given to another player.
 	SaveThirdPartyName(ctx context.Context, mcUUID, profileName, gameName, sourcesRevision string) error
 
+	// SavePlayerProfile keeps the in-game name and skin address of the player's latest login.
+	SavePlayerProfile(ctx context.Context, mcUUID, gameName, skinURL string) error
+	// PlayerSkin is empty for a player without a skin of their own and returns ErrNotFound for one who never logged in.
+	PlayerSkin(ctx context.Context, mcUUID string) (string, error)
+	// PlayersByName maps each of names, ignoring case, to the UUID of the player who last logged in under it.
+	PlayersByName(ctx context.Context, names []string) (map[string]string, error)
+
 	UserByUsername(ctx context.Context, username string) (*StaffUser, error)
 	UserByID(ctx context.Context, id string) (*StaffUser, error)
 	// UserByEmail is case-insensitive and resolves only verified addresses on live accounts, regardless of role.
@@ -624,11 +631,12 @@ type ListUsersOpts struct {
 	Offset int
 }
 
-// UserView.PlayerName is set by ListUsers and UserDetail only, and is empty until a linked player logs in to the game.
+// UserView.PlayerName and MCUUID are set by ListUsers and UserDetail only; the name is empty until a linked player logs in to the game.
 type UserView struct {
 	ID            string    `json:"id"`
 	Username      string    `json:"username"`
 	PlayerName    string    `json:"player_name,omitempty"`
+	MCUUID        string    `json:"mc_uuid,omitempty"`
 	Email         string    `json:"email,omitempty"`
 	Role          string    `json:"role"`
 	Disabled      bool      `json:"disabled"`

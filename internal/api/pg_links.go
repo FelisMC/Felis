@@ -316,10 +316,54 @@ func (p *PGRepo) SavePlayerName(ctx context.Context, mcUUID, name string) error 
 	return err
 }
 
+func (p *PGRepo) SavePlayerProfile(ctx context.Context, mcUUID, gameName, skinURL string) error {
+	_, err := p.db.ExecContext(ctx,
+		`INSERT INTO player_profiles (mc_uuid, game_name, skin_url) VALUES ($1, $2, $3)
+		 ON CONFLICT (mc_uuid) DO UPDATE
+		   SET game_name = EXCLUDED.game_name, skin_url = EXCLUDED.skin_url, seen_at = now()`,
+		mcUUID, gameName, skinURL)
+	return err
+}
+
+func (p *PGRepo) PlayerSkin(ctx context.Context, mcUUID string) (string, error) {
+	var skinURL string
+	err := p.db.QueryRowContext(ctx, `SELECT skin_url FROM player_profiles WHERE mc_uuid = $1`, mcUUID).Scan(&skinURL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return skinURL, err
+}
+
+func (p *PGRepo) PlayersByName(ctx context.Context, names []string) (map[string]string, error) {
+	rows, err := p.db.QueryContext(ctx,
+		`SELECT DISTINCT ON (n.name) n.name, p.mc_uuid::text
+		   FROM unnest($1::text[]) AS n(name)
+		   JOIN player_profiles p ON lower(p.game_name) = lower(n.name)
+		  ORDER BY n.name, p.seen_at DESC`, names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	players := map[string]string{}
+	for rows.Next() {
+		var name, mcUUID string
+		if err := rows.Scan(&name, &mcUUID); err != nil {
+			return nil, err
+		}
+		players[name] = mcUUID
+	}
+	return players, rows.Err()
+}
+
 // playerNameOfUser selects the in-game name of the user u, first that of the player who created the account.
 const playerNameOfUser = `COALESCE((SELECT al.player_name FROM account_links al
 	WHERE al.user_id = u.id AND al.player_name IS NOT NULL
 	ORDER BY (al.mc_uuid::text = u.username) DESC, al.verified_at LIMIT 1), '')`
+
+// playerUUIDOfUser selects the player playerNameOfUser names, or any linked player while none has a name.
+const playerUUIDOfUser = `COALESCE((SELECT al.mc_uuid::text FROM account_links al
+	WHERE al.user_id = u.id
+	ORDER BY (al.player_name IS NOT NULL) DESC, (al.mc_uuid::text = u.username) DESC, al.verified_at LIMIT 1), '')`
 
 func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error) {
 	rows, err := p.db.QueryContext(ctx,

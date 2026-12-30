@@ -416,6 +416,8 @@ export interface ListedPlayer {
   reason?: string;
   expires?: string;
   identity: PlayerIdentity;
+  /** For an offline identity: the player who last logged in to the platform under this name. */
+  mc_uuid?: string;
 }
 
 export interface AccessListResult {
@@ -500,6 +502,8 @@ export interface PlayersResult {
   online: number;
   max: number;
   players: string[];
+  /** Keyed by name; without the names nobody has logged in to the platform under. */
+  mc_uuids: Record<string, string>;
   output: string;
 }
 
@@ -888,6 +892,8 @@ export interface Identity {
   is_owner: boolean;
   /** The admin console's address, sent only to admins and owners signed in at another address. */
   admin_url?: string;
+  /** The first linked Minecraft account; omitted without one. */
+  mc_uuid?: string;
   email_verified?: boolean;
   passkey_available?: boolean;
   mail_available?: boolean;
@@ -1191,6 +1197,8 @@ export interface UserView {
   username: string;
   /** In-game name of a linked Minecraft account; omitted until that player logs in to the game. */
   player_name?: string;
+  /** A linked Minecraft account; omitted without one. */
+  mc_uuid?: string;
   /** Omitted for accounts created without one (bind-code / op-login only). */
   email?: string;
   role: "admin" | "user" | "owner";

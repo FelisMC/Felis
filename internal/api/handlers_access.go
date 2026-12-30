@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -132,8 +133,22 @@ func (a *API) handleAccessPlayers(w http.ResponseWriter, r *http.Request) {
 		players.Names = rcon.PlainNames(run, players.Names)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "online": players.Online, "max": players.Max, "players": players.Names, "output": rcon.StripColors(out),
+		"name": name, "online": players.Online, "max": players.Max, "players": players.Names,
+		"mc_uuids": a.playersByName(r.Context(), players.Names), "output": rcon.StripColors(out),
 	})
+}
+
+// playersByName leaves out unknown players, and all of them when the read fails.
+func (a *API) playersByName(ctx context.Context, names []string) map[string]string {
+	if len(names) == 0 {
+		return map[string]string{}
+	}
+	players, err := a.Repo.PlayersByName(ctx, names)
+	if err != nil {
+		log.Printf("access: read the players behind %d names: %v", len(names), err)
+		return map[string]string{}
+	}
+	return players
 }
 
 // kickRequest omits free-text reasons to prevent RCON argument injection.

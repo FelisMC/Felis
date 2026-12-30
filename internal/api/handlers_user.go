@@ -405,6 +405,11 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	links, err := a.Repo.ListUserLinks(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	me := map[string]any{
 		"user_id":           p.UserID,
 		"username":          u.Username,
@@ -415,6 +420,9 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		"email_verified":    u.EmailVerified,
 		"passkey_available": a.Passkey != nil,
 		"mail_available":    a.mailer(r.Context()) != nil,
+	}
+	if len(links) > 0 {
+		me["mc_uuid"] = links[0].MCUUID
 	}
 	if adminURL := a.adminURL(); adminURL != "" && staffRole(p.Role) && !hostIsAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) {
 		me["admin_url"] = adminURL
