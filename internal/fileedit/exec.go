@@ -460,6 +460,9 @@ const NameMax = 255
 // landChecked writes and syncs the temporary sibling tmp before rename so failures preserve either the old or complete new file.
 func landChecked(r *os.Root, name, tmp, target string, mode fs.FileMode, fill func(io.Writer) error, check func() Result) (Result, error) {
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Result{Code: CodeNotFound, Error: fmt.Sprintf("folder %s does not exist", path.Dir(name))}, nil
+	}
 	if err != nil {
 		return writeFailure(err, name), nil
 	}
