@@ -22,6 +22,7 @@ import { Loading, ErrorState, EmptyState } from "@/components/States";
 import { PageHeader } from "@/components/PageHeader";
 import { Pagination } from "@/components/Pagination";
 import { accountLabel } from "@/components/assign.utils";
+import { PlayerAvatar } from "@/components/players/PlayerAvatar";
 import { CreateUserDialog } from "@/components/CreateUserDialog";
 import { SelfServiceQuotaCard } from "@/components/SelfServiceQuotaCard";
 import { api } from "@/lib/api";
@@ -184,23 +185,28 @@ function UserRow({ user, locale, showServers }: { user: UserView; locale: string
       )}
     >
       <td className="px-3.5 py-2.5">
-        <Link
-          to={`/admin/users/${user.id}`}
-          className="font-medium text-foreground hover:text-primary hover:underline"
-        >
-          {accountLabel(user, t)}
-        </Link>
-        {user.email && (
-          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
-            <Mail className="h-3 w-3 shrink-0 opacity-75" />
-            {user.email}
-            {!user.email_verified && (
-              <span className="text-amber-600 dark:text-amber-400" title={t("users_email_unverified_hint")}>
-                {t("users_email_unverified")}
-              </span>
+        <div className="flex items-center gap-2.5">
+          <PlayerAvatar uuid={user.mc_uuid} className="h-7 w-7" />
+          <div>
+            <Link
+              to={`/admin/users/${user.id}`}
+              className="font-medium text-foreground hover:text-primary hover:underline"
+            >
+              {accountLabel(user, t)}
+            </Link>
+            {user.email && (
+              <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                <Mail className="h-3 w-3 shrink-0 opacity-75" />
+                {user.email}
+                {!user.email_verified && (
+                  <span className="text-amber-600 dark:text-amber-400" title={t("users_email_unverified_hint")}>
+                    {t("users_email_unverified")}
+                  </span>
+                )}
+              </div>
             )}
           </div>
-        )}
+        </div>
       </td>
       <td className="hidden px-3.5 py-2.5 sm:table-cell">
         <RoleBadge role={user.role} />

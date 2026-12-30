@@ -19,6 +19,7 @@ import { ROLE_LABEL_KEY } from "@/components/RoleBadge";
 import { BrandLogo } from "@/components/BrandLogo";
 import { DocsLink } from "@/components/DocsLink";
 import { InlineError } from "@/components/MessageLine";
+import { PlayerAvatar } from "@/components/players/PlayerAvatar";
 import { PoweredBy } from "@/components/PoweredBy";
 import { phaseColor } from "@/components/phase.utils";
 import { type ActiveServerMeta } from "@/components/ShellContext";
@@ -141,6 +142,7 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
           )}
           title={account}
         >
+          {identity?.mc_uuid && <PlayerAvatar uuid={identity.mc_uuid} className="-ml-1 h-4.5 w-4.5 rounded-[3px]" />}
           {account && (
             <span className="max-w-[160px] truncate font-medium text-foreground">
               {account}
@@ -167,14 +169,17 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
   return (
     <div className="px-3 py-1.5">
       <div className="flex min-w-0 items-center gap-2">
-        <Link to="/account" className="min-w-0 flex-1 leading-tight">
-          {account && (
-            <div className="truncate text-xs font-medium text-foreground" title={account}>
-              {account}
+        <Link to="/account" className="flex min-w-0 flex-1 items-center gap-2 leading-tight">
+          {identity?.mc_uuid && <PlayerAvatar uuid={identity.mc_uuid} className="h-7 w-7" />}
+          <div className="min-w-0">
+            {account && (
+              <div className="truncate text-xs font-medium text-foreground" title={account}>
+                {account}
+              </div>
+            )}
+            <div className={account ?"mt-0.5 text-[11px] text-muted-foreground" : "text-xs font-medium text-foreground"}>
+              {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
             </div>
-          )}
-          <div className={account ?"mt-0.5 text-[11px] text-muted-foreground" : "text-xs font-medium text-foreground"}>
-            {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
           </div>
         </Link>
         <button

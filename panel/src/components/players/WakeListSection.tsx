@@ -8,6 +8,7 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import type { AllowlistEntry, AutostartPolicy } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { PlayerAvatar } from "./PlayerAvatar";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton, LoadError, PagerFooter, SearchBox, usePagedNames } from "./shared";
 import type { Feedback } from "./accessLists.utils";
 
@@ -127,7 +128,8 @@ export function WakeListSection({
                           e.can_wake ? "bg-card/25 hover:bg-accent/40" : "bg-muted/30",
                         )}
                       >
-                        <div className="min-w-0">
+                        <PlayerAvatar uuid={e.mc_uuid} className="h-8 w-8" />
+                        <div className="min-w-0 flex-1">
                           <div className="flex min-w-0 items-center gap-2">
                           <span
                             className={cn(

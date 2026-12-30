@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InlineError } from "@/components/MessageLine";
 import { sourceLabel as configuredSourceLabel } from "@/components/players/accessLists.utils";
+import { PlayerAvatar } from "@/components/players/PlayerAvatar";
 import { ErrorState, Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -116,8 +117,9 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
               {accounts.map((acc) => (
                 <div
                   key={acc.mc_uuid}
-                  className="flex items-center justify-between rounded-md border border-border/50 bg-muted/20 pl-3 pr-1 py-2 text-sm"
+                  className="flex items-center justify-between gap-3 rounded-md border border-border/50 bg-muted/20 pl-3 pr-1 py-2 text-sm"
                 >
+                  <PlayerAvatar uuid={acc.mc_uuid} className="h-9 w-9" />
                   <div className="min-w-0 flex-1">
                     {acc.player_name && <span className="block truncate font-medium">{acc.player_name}</span>}
                     <span className="font-mono text-xs truncate block">{acc.mc_uuid}</span>

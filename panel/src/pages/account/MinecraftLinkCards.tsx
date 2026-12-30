@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loading, ErrorState } from "@/components/States";
 import { InlineError } from "@/components/MessageLine";
+import { PlayerAvatar } from "@/components/players/PlayerAvatar";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute } from "@/lib/format";
 import type { LinkedAccount, MinecraftProfile } from "@/lib/types";
@@ -54,7 +55,8 @@ export function LinkedState({
                 key={link.mc_uuid}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 px-3 py-2"
               >
-                <div className="min-w-0 space-y-0.5">
+                <PlayerAvatar uuid={link.mc_uuid} className="h-9 w-9" />
+                <div className="min-w-0 flex-1 space-y-0.5">
                   {link.player_name && <div className="truncate font-medium text-foreground">{link.player_name}</div>}
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">

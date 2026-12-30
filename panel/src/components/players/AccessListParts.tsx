@@ -17,6 +17,7 @@ import {
   shortUUID,
   sourceLabel,
 } from "./accessLists.utils";
+import { PlayerAvatar } from "./PlayerAvatar";
 import { LoadError, PagerFooter, PlayerField, SearchBox, usePagedNames } from "./shared";
 
 /** Every list read starts a job on the world volume, so a list loads only once its section is first opened. */
@@ -147,7 +148,8 @@ export function ListedName({
   const { t } = useTranslation("servers");
   const offline = player.identity === "offline";
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className="flex min-w-0 items-center gap-2">
+      <PlayerAvatar uuid={player.mc_uuid ?? player.uuid} />
       <span className={cn("truncate font-mono text-[13px] font-medium", className)} title={`${listedName(player)}\n${player.uuid}`}>
         {listedName(player)}
         {repeated && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">{shortUUID(player.uuid)}</span>}

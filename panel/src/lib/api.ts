@@ -1385,6 +1385,10 @@ export function buildLogsStreamURL(apiBase: string, id: string): string {
   return apiBase + urlPath`/images/build/${id}/logs`;
 }
 
+export function playerAvatarURL(apiBase: string, mcUUID: string): string {
+  return apiBase + urlPath`/players/${mcUUID}/avatar`;
+}
+
 /** streamRefusal rejects with the reason a stream is refused, which EventSource does not expose. */
 export async function streamRefusal(url: string): Promise<null> {
   const { apiBase } = await loadConfig();

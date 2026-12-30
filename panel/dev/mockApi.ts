@@ -1206,6 +1206,7 @@ function identity(accountInfo: MockAccount, playerAddress = false): Identity {
     is_admin: staff && !playerAddress,
     is_owner: isOwner(accountInfo.role) && !playerAddress,
     admin_url: staff && playerAddress ? `https://op.console.${ROOT_DOMAIN}` : undefined,
+    mc_uuid: accountInfo.linked ? MC_UUID : undefined,
     email_verified: accountInfo.emailVerified,
   };
 }
@@ -3357,6 +3358,13 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
           return true;
         }
       }
+      if (is("GET", ctx) && ctx.parts[2] === "players" && ctx.parts[4] === "avatar") {
+        const head = mockHead(ctx.parts[3]);
+        ctx.res.statusCode = head ? 200 : 204;
+        if (head) ctx.res.setHeader("Content-Type", "image/svg+xml");
+        ctx.res.end(head);
+        return true;
+      }
       if (ctx.method === "DELETE" && ctx.parts[2] === "account" && ctx.parts[3] === "sessions" && ctx.parts[4]) {
         const hash = ctx.parts[4];
         const list = accountSessions(ctx.account);
@@ -3460,6 +3468,7 @@ async function handleUserRoute(ctx: SessionContext): Promise<boolean> {
       return {
         id: `mock-${acc.id}`,
         username: acc.id,
+        mc_uuid: acc.linked ? MC_UUID : undefined,
         email: acc.email,
         role: acc.role,
         disabled: !!acc.disabled,
@@ -5414,6 +5423,18 @@ function mockUUID(name: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** A face colored by the UUID, or null for the one player in eight without a skin. */
+function mockHead(uuid: string): string | null {
+  const [seed, hair, skin, eyes] = createHash("sha256").update(uuid).digest();
+  if (seed % 8 === 0) return null;
+  const colors: Record<string, string> = {
+    h: `hsl(${hair} 45% 28%)`, s: `hsl(${15 + (skin % 25)} 50% 68%)`, e: `hsl(${eyes} 60% 40%)`, w: "#fff", m: "#7a4638",
+  };
+  const face = ["hhhhhhhh", "hhhhhhhh", "hssssssh", "ssssssss", "swessews", "sssmmsss", "ssmssmss", "ssmmmmss"];
+  const pixels = face.flatMap((row, y) => [...row].map((c, x) => `<rect x="${x}" y="${y}" width="1" height="1" fill="${colors[c]}"/>`));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges">${pixels.join("")}</svg>`;
+}
+
 function listedMock(name: string): { uuid: string; name: string; identity: "premium" } {
   return { uuid: mockUUID(name), name, identity: "premium" };
 }
@@ -5505,6 +5526,7 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
       online: access.online.length,
       max,
       players: [...access.online],
+      mc_uuids: Object.fromEntries(access.online.map((player) => [player, mockUUID(player)])),
       output: listOutput(access.online, max),
     });
     return true;

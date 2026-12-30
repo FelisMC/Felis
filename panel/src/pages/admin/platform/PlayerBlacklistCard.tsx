@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { MessageLine } from "@/components/MessageLine";
 import { sourceLabel } from "@/components/players/accessLists.utils";
+import { PlayerAvatar } from "@/components/players/PlayerAvatar";
 import { ErrorState, Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,7 +38,8 @@ function BlacklistRow({ entry, onRemoved }: { entry: PlayerBlacklistEntry; onRem
   return (
     <li className="space-y-2 px-3.5 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 space-y-1">
+        <PlayerAvatar uuid={entry.mc_uuid} className="h-9 w-9" />
+        <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm font-medium">{entry.username || t("player_blacklist_unnamed")}</p>
           <code className="block break-all font-mono text-xs text-muted-foreground">{entry.mc_uuid}</code>
           <p className="wrap-break-word text-xs text-muted-foreground">

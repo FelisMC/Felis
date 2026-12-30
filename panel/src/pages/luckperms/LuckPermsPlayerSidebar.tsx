@@ -1,6 +1,7 @@
 import type { SubmitEvent } from "react";
 import { Loader2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { PlayerAvatar } from "@/components/players/PlayerAvatar";
 import { ListRefreshButton, LoadError } from "@/components/players/shared";
 import { SearchInput } from "@/components/SearchInput";
 import { Button } from "@/components/ui/button";
@@ -67,7 +68,10 @@ export function LuckPermsPlayerSidebar({
             : "hover:bg-muted/40 text-muted-foreground bg-transparent border-transparent",
         )}
       >
-        <span>{player}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <PlayerAvatar uuid={roster.data?.mc_uuids[player]} className="h-5 w-5" />
+          <span className="truncate">{player}</span>
+        </span>
         {selectedPlayer === player && <div className="h-1.5 w-1.5 rounded-full bg-primary" />}
       </button>
     ));

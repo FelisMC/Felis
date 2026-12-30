@@ -7,6 +7,7 @@ import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { LIST_ROW } from "./AccessListParts";
+import { PlayerAvatar } from "./PlayerAvatar";
 import { CollapsibleSection, FeedbackLine, ListRefreshButton, LoadError, PagerFooter, SearchBox, usePagedNames } from "./shared";
 import { rconReply, type Feedback } from "./accessLists.utils";
 
@@ -149,7 +150,7 @@ export function OnlineSection({
                     return (
                       <div key={p} className={LIST_ROW}>
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+                          <PlayerAvatar uuid={data?.mc_uuids[p]} />
                           <span className="truncate font-mono text-[13px] font-medium text-foreground" title={p}>{p}</span>
                         </span>
                         {c ? (
