@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -89,8 +90,8 @@ func TestArchiveServiceLearnsWhatTheArchiveLeavesOut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(world, "level.dat"), []byte("world"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, link := range []string{"world_nether", "world_the_end"} {
-		if err := os.Symlink("level.dat", filepath.Join(world, link)); err != nil {
+	for _, pipe := range []string{"events", "commands"} {
+		if err := syscall.Mkfifo(filepath.Join(world, pipe), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

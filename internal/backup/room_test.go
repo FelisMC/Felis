@@ -27,7 +27,7 @@ func TestARestoreStopsAtTheReserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	own := func(*os.Root, string) error { return nil }
+	own := func(*os.Root, string, int, int) error { return nil }
 	for _, tc := range []struct {
 		name string
 		room *Reserve

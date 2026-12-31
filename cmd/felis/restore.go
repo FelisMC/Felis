@@ -31,6 +31,7 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	backupRoot := fs.String("backup-root", "/backups", "mount path of the backup PVC (archive refs must resolve under it)")
 	worldsRoot := fs.String("worlds-root", "/world", "mount path of the world PVC the archive extracts into")
 	gameOwner := fs.Bool("game-owner", false, "give every restored file and directory to the game user")
+	recordedOwners := fs.Bool("recorded-owners", false, "give every restored file and directory to the user and group the archive recorded")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -79,10 +80,13 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 		},
 		ReadBack: *source != "",
 	}
-	if *gameOwner {
-		archiver.Own = func(root *os.Root, name string) error {
+	switch {
+	case *gameOwner:
+		archiver.Own = func(root *os.Root, name string, _, _ int) error {
 			return root.Lchown(name, int(naming.GameUID), int(naming.GameGID))
 		}
+	case *recordedOwners:
+		archiver.Own = (*os.Root).Lchown
 	}
 
 	if err := archiver.RestoreVerified(ctx, backup.ArchiveRef(*ref), *server, *sum); err != nil {

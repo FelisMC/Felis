@@ -52,6 +52,13 @@ func TestTarLocalRoundTrip(t *testing.T) {
 		"playerdata/uuid.dat": "player-state",
 	}
 	writeTree(t, src, want)
+	links := map[string]string{"current": "region", "data/spawn": "../level.dat", "zoneinfo": "/usr/share/zoneinfo", "gone": "nowhere"}
+	for rel, target := range links {
+		if err := os.Symlink(target, filepath.Join(src, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTree(t, dst, map[string]string{"current/stale.dat": "from before the restore"})
 
 	archiver := &backup.TarLocal{
 		BackupRoot: backupRoot,
@@ -85,6 +92,11 @@ func TestTarLocalRoundTrip(t *testing.T) {
 		}
 		if string(got) != content {
 			t.Errorf("restored %s = %q, want %q", rel, got, content)
+		}
+	}
+	for rel, target := range links {
+		if got, err := os.Readlink(filepath.Join(dst, filepath.FromSlash(rel))); err != nil || got != target {
+			t.Errorf("restored link %s = %q, %v, want %q", rel, got, err, target)
 		}
 	}
 
@@ -527,7 +539,7 @@ func TestTarLocalHalfRestoredWorldStaysMarked(t *testing.T) {
 	}
 	marker := filepath.Join(dst, backup.IncompleteRestoreMarker)
 
-	interrupted := &backup.TarLocal{BackupRoot: backupRoot, Resolve: archiver.Resolve, Own: func(_ *os.Root, name string) error {
+	interrupted := &backup.TarLocal{BackupRoot: backupRoot, Resolve: archiver.Resolve, Own: func(_ *os.Root, name string, _, _ int) error {
 		if filepath.Base(name) == "r.0.0.mca" {
 			return errors.New("disk gave out")
 		}
@@ -568,7 +580,7 @@ func TestTarLocalWorldThatReadsBackWrongStaysMarked(t *testing.T) {
 		BackupRoot: t.TempDir(),
 		Resolve:    staticResolver(map[string]string{"src": src, "dst": dst}),
 		ReadBack:   true,
-		Own: func(root *os.Root, name string) error {
+		Own: func(root *os.Root, name string, _, _ int) error {
 			if !altered || filepath.Base(name) != "r.0.0.mca" {
 				return nil
 			}

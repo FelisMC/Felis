@@ -46,11 +46,14 @@ type TarLocal struct {
 	MaxRestoreBytes int64
 	// MinFree is the share of the disk that Archive leaves free.
 	MinFree float64
-	// Own, when set, receives every file and directory a restore writes, by its path inside the target root.
-	Own func(root *os.Root, name string) error
+	// Own, when set, receives every file and directory a restore writes.
+	Own Owner
 	// ReadBack compares every restored file with the archive before the world may start.
 	ReadBack bool
 }
+
+// Owner sets who owns name, a path inside root; uid and gid are the ones the archive recorded.
+type Owner func(root *os.Root, name string, uid, gid int) error
 
 func (t *TarLocal) maxRestoreBytes() int64 {
 	if t.MaxRestoreBytes > 0 {
@@ -333,7 +336,7 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 
 	own := t.Own
 	if own == nil {
-		own = func(*os.Root, string) error { return nil }
+		own = func(*os.Root, string, int, int) error { return nil }
 	}
 	if err := markRestoreIncomplete(root, dstDir); err != nil {
 		return err
@@ -454,6 +457,7 @@ func writeTarRegularFile(root *os.Root, tw *tar.Writer, rel, name string, info o
 	}
 	defer src.Close()
 	hdr := &tar.Header{Name: name, Mode: mode, ModTime: info.ModTime(), Size: info.Size(), Typeflag: tar.TypeReg}
+	recordOwner(hdr, info)
 	if err := tw.WriteHeader(hdr); err != nil {
 		return err
 	}
@@ -464,7 +468,13 @@ func writeTarRegularFile(root *os.Root, tw *tar.Writer, rel, name string, info o
 	return nil
 }
 
-// writeTarGz preserves regular-file and directory modes and times while stripping special bits and reporting skipped unsupported entries.
+func recordOwner(hdr *tar.Header, info fs.FileInfo) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		hdr.Uid, hdr.Gid = int(st.Uid), int(st.Gid)
+	}
+}
+
+// writeTarGz preserves modes and times while stripping special bits, keeps links only without a filter, and reports skipped unsupported entries.
 func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) (tarStats, error) {
 	var st tarStats
 	root, err := os.OpenRoot(srcDir)
@@ -498,6 +508,7 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 		switch {
 		case d.IsDir():
 			hdr := &tar.Header{Name: rel + "/", Mode: mode, ModTime: info.ModTime(), Typeflag: tar.TypeDir}
+			recordOwner(hdr, info)
 			if err := tw.WriteHeader(hdr); err != nil {
 				return err
 			}
@@ -505,6 +516,18 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 			return nil
 		case d.Type().IsRegular():
 			return writeTarRegularFile(root, tw, filepath.FromSlash(rel), rel, info, mode, filter, &st)
+		case filter == nil && d.Type() == fs.ModeSymlink:
+			target, err := root.Readlink(filepath.FromSlash(rel))
+			if err != nil {
+				return err
+			}
+			hdr := &tar.Header{Name: rel, Linkname: target, Mode: mode, ModTime: info.ModTime(), Typeflag: tar.TypeSymlink}
+			recordOwner(hdr, info)
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			st.entries++
+			return nil
 		default:
 			st.skipped = append(st.skipped, rel)
 			return nil
@@ -524,9 +547,10 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 
 // Apply directory metadata only after all extraction and pruning writes finish.
 type dirMeta struct {
-	rel   string
-	mode  fs.FileMode
-	mtime time.Time
+	rel      string
+	mode     fs.FileMode
+	mtime    time.Time
+	uid, gid int
 }
 
 // cleanTarRel keeps names byte for byte, including backslashes and bytes that are not UTF-8.
@@ -539,7 +563,7 @@ func cleanTarRel(name string) (string, error) {
 }
 
 // ensureRootDir creates rel and its parents inside root, replacing any pre-existing symlinks or non-directories along the path.
-func ensureRootDir(root *os.Root, rel string, own func(*os.Root, string) error) error {
+func ensureRootDir(root *os.Root, rel string, own Owner) error {
 	if rel == "" || rel == "." {
 		return nil
 	}
@@ -565,14 +589,14 @@ func ensureRootDir(root *os.Root, rel string, own func(*os.Root, string) error) 
 		if err := root.Mkdir(native, 0o750); err != nil {
 			return err
 		}
-		if err := own(root, native); err != nil {
+		if err := own(root, native, 0, 0); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, remaining *int64, maxBytes int64, room *Reserve, own func(*os.Root, string) error) error {
+func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, remaining *int64, maxBytes int64, room *Reserve, own Owner) error {
 	if err := ensureRootDir(root, path.Dir(rel), own); err != nil {
 		return err
 	}
@@ -604,7 +628,7 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 	if err := out.Close(); err != nil {
 		return err
 	}
-	if err := own(root, native); err != nil {
+	if err := own(root, native, hdr.Uid, hdr.Gid); err != nil {
 		return err
 	}
 	if recordedTime(hdr.ModTime) {
@@ -615,8 +639,26 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 	return nil
 }
 
+// extractTarLink recreates a link with any target, because root follows none that leads out of it.
+func extractTarLink(root *os.Root, rel string, hdr *tar.Header, own Owner) error {
+	if rel == "." {
+		return fmt.Errorf("backup: archive link targets root: %q", hdr.Name)
+	}
+	if err := ensureRootDir(root, path.Dir(rel), own); err != nil {
+		return err
+	}
+	native := filepath.FromSlash(rel)
+	if err := root.RemoveAll(native); err != nil {
+		return err
+	}
+	if err := root.Symlink(hdr.Linkname, native); err != nil {
+		return err
+	}
+	return own(root, native, hdr.Uid, hdr.Gid)
+}
+
 // readTarGz returns an incomplete keep-set on failure; never prune from it, and apply directory metadata only after extraction.
-func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, room *Reserve, own func(*os.Root, string) error) (map[string]struct{}, []dirMeta, error) {
+func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, room *Reserve, own Owner) (map[string]struct{}, []dirMeta, error) {
 	if maxBytes <= 0 {
 		maxBytes = MaxArchiveBytes
 	}
@@ -662,12 +704,17 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, 
 				return nil, nil, err
 			}
 			rememberKept(keep, rel)
-			dirs = append(dirs, dirMeta{rel: filepath.FromSlash(rel), mode: mode, mtime: hdr.ModTime})
+			dirs = append(dirs, dirMeta{rel: filepath.FromSlash(rel), mode: mode, mtime: hdr.ModTime, uid: hdr.Uid, gid: hdr.Gid})
 		case tar.TypeReg:
 			if rel == "." {
 				return nil, nil, fmt.Errorf("backup: archive regular entry targets root: %q", hdr.Name)
 			}
 			if err := extractTarReg(root, rel, hdr, tr, &remaining, maxBytes, room, own); err != nil {
+				return nil, nil, err
+			}
+			rememberKept(keep, rel)
+		case tar.TypeSymlink:
+			if err := extractTarLink(root, rel, hdr, own); err != nil {
 				return nil, nil, err
 			}
 			rememberKept(keep, rel)
@@ -677,10 +724,10 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, 
 }
 
 // restoreDirMeta visits deepest directories first so parent timestamps survive child updates.
-func restoreDirMeta(root *os.Root, dirs []dirMeta, own func(*os.Root, string) error) error {
+func restoreDirMeta(root *os.Root, dirs []dirMeta, own Owner) error {
 	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].rel) > len(dirs[j].rel) })
 	for _, d := range dirs {
-		if err := own(root, d.rel); err != nil {
+		if err := own(root, d.rel, d.uid, d.gid); err != nil {
 			return fmt.Errorf("backup: restore owner of %s: %w", d.rel, err)
 		}
 		if err := root.Chmod(d.rel, d.mode); err != nil {
