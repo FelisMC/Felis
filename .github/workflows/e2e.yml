@@ -1,32 +1,10 @@
 name: e2e
 
+# A pull request or push does not wait for these; release.yml calls them.
 on:
-  push:
-    branches: [main]
-    paths: &e2e_paths
-      - 'charts/**'
-      - 'deploy/install.sh'
-      - 'deploy/uninstall.sh'
-      - 'deploy/velocity/**'
-      - 'deploy/limbo/**'
-      - 'deploy/lobby/**'
-      - 'deploy/licenses/**'
-      - 'deploy/render-third-party-notices.sh'
-      - 'deploy/game-stack.lock'
-      - 'deploy/nano/**'
-      - 'deploy/e2e_nano_*.sh'
-      - 'scripts/**'
-      - 'game_version.go'
-      - 'plugins/**'
-      - 'cmd/**'
-      - 'internal/**'
-      - 'panel/**'
-      - 'Dockerfile'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/e2e.yml'
-  pull_request:
-    paths: *e2e_paths
+  schedule:
+    - cron: '17 19 * * *'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -37,7 +15,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A night without new commits has nothing to test.
+  due:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=0
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            passed="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow e2e.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
+          fi
+          if [ "$passed" = 0 ]; then echo run=true; else echo run=false; fi >> "$GITHUB_OUTPUT"
+
   nano-compose:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -102,6 +100,8 @@ jobs:
           bash deploy/e2e_nano_velocity.sh "$RUNNER_TEMP/felis-velocity.jar" "$RUNNER_TEMP/nano/felis-link.properties"
 
   helm-e2e:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 70
     steps:
@@ -156,7 +156,7 @@ jobs:
           cache-from: |
             type=gha,scope=e2e
             type=gha
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e' || '' }}
+          cache-to: ${{ github.event_name == 'schedule' &&'type=gha,mode=max,scope=e2e' || '' }}
 
       - name: Read the game stack lock
         id: lock
@@ -182,7 +182,7 @@ jobs:
             VIAREWIND_SHA256=${{ steps.lock.outputs.VIAREWIND_SHA256 }}
           outputs: type=docker,dest=/tmp/felis-velocity-e2e.tar
           cache-from: type=gha,scope=e2e-velocity
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-velocity' || '' }}
+          cache-to: ${{ github.event_name == 'schedule' &&'type=gha,mode=max,scope=e2e-velocity' || '' }}
 
       - name: Build local linux/amd64 login space image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -201,7 +201,7 @@ jobs:
             LIMBO_SCHEM_SHA256=${{ steps.lock.outputs.LIMBO_SCHEM_SHA256 }}
           outputs: type=docker,dest=/tmp/felis-login-e2e.tar
           cache-from: type=gha,scope=e2e-login
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-login' || '' }}
+          cache-to: ${{ github.event_name == 'schedule' &&'type=gha,mode=max,scope=e2e-login' || '' }}
 
       - name: Build local linux/amd64 lobby image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -219,7 +219,7 @@ jobs:
             LUCKPERMS_JAR_SHA256=${{ steps.lock.outputs.LUCKPERMS_JAR_SHA256 }}
           outputs: type=docker,dest=/tmp/felis-lobby-e2e.tar
           cache-from: type=gha,scope=e2e-lobby
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-lobby' || '' }}
+          cache-to: ${{ github.event_name == 'schedule' &&'type=gha,mode=max,scope=e2e-lobby' || '' }}
 
       - name: Install k3s and import built image
         run: |
@@ -1508,6 +1508,8 @@ jobs:
 
   controller-ha:
     # One controller set up the way --ha sets it up: k3s on embedded etcd, Longhorn and the chart's replicated volumes.
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
