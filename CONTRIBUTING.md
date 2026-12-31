@@ -84,10 +84,10 @@ Felis keeps a test only when it guards one of the following:
 1. Paths that delete or overwrite user data: reaping, backups, restores, archives and file editing.
 2. Upgrades of a released version that must keep existing data, such as schema migrations.
 3. Permission and access checks: a request that must be refused, a credential that must be revoked.
-4. Behavior that only a real dependency shows: PostgreSQL (`internal/pgint`), Kubernetes admission (`-tags k8sint`), Velocity (`plugins/test.sh`), and the Helm and Compose deployments (`.github/workflows/e2e.yml`).
+4. Behavior that only a real dependency shows: PostgreSQL (`internal/pgint`), Kubernetes admission (`-tags k8sint`, run by hand against a test cluster) and Velocity (`plugins/test.sh`).
 5. Concurrency faults that only appear at run time.
 
-Other changes are verified by the static checks in section 1 and by the deployment tests.
+Other changes are verified by the static checks in section 1; changes to installation, upgrades or backups are also tried on a real installation.
 
 - **Prove the test can fail**: Before committing a test, break the logic it guards and confirm the test fails. A test that still passes is not committed.
 - **Take expectations from outside the code under test**: Expected values come from the requirement, the reported failure, or an independent source such as a protocol or schema, never from the output of the implementation.
