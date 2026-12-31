@@ -120,6 +120,8 @@ spec:
               value: {{ include "felis.gameImage" (list . "lobby" .Values.velocity.lobbyImage) | quote }}
             - name: FELIS_GAME_PORT
               value: {{ .Values.velocity.gamePort | quote }}
+            - name: FELIS_TUNNEL_ENTRY
+              value: {{ printf "felis-velocity.%s:%s" .Release.Namespace (include "felis.tunnelPort" .) | quote }}
             {{- if .Values.velocity.lobbyEula }}
             - name: FELIS_LOBBY_EULA
               value: "true"

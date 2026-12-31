@@ -20,6 +20,7 @@ final class FelisVelocityConfig {
     static final String ENV_ADMIN_HOSTNAME = "FELIS_ADMIN_HOSTNAME";
     static final String ENV_PANEL_PORT = "FELIS_PANEL_PORT";
     static final String ENV_MODE = "FELIS_PROXY_MODE";
+    static final String ENV_TUNNEL_PORT = "FELIS_TUNNEL_PORT"; // set by the platform's proxy image only
     private static final String KEY_ROOT_DOMAIN = "root-domain";
     private static final String KEY_LOGIN = "login-server";
     private static final String KEY_LOBBY = "lobby-server";

@@ -161,6 +161,7 @@ public final class FelisVelocityPlugin {
             logger.error("Felis: this Velocity build differs from the supported one, so it cannot sign players in to "
                     + "every server.", e);
         }
+        openTunnelEntry(System.getenv(FelisVelocityConfig.ENV_TUNNEL_PORT));
         MotdResponder motd = new MotdResponder(registry, () -> entryPolicy, config.loginServer(), config.lobbyServer());
         proxy.getEventManager().register(this, router);
         proxy.getEventManager().register(this, motd);
@@ -186,6 +187,18 @@ public final class FelisVelocityPlugin {
         this.routingActive = true;
         logger.info("Felis routing ready: rootDomain={}, login={}, lobby={}. /link, /felis and /invite registered.",
                 config.rootDomain(), config.loginServer(), config.lobbyServer());
+    }
+
+    private void openTunnelEntry(String port) {
+        if (port == null || port.isBlank()) {
+            return;
+        }
+        try {
+            TunnelEntry.open(proxy, Integer.parseInt(port.trim()));
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            logger.error("Felis: port {} for the tunnels of the platform's programs could not be opened, so no player "
+                    + "joins through one.", port, e);
+        }
     }
 
     /** Unregisters Velocity's built-in /server (it shadows the backend's) unless another plugin owns it. */

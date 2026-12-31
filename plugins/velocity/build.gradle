@@ -84,13 +84,14 @@ sourceSets {
             include 'best/lolicon/felis/velocity/ControlChannelTest.java'
             include 'best/lolicon/felis/velocity/BackendLoginsTest.java'
             include 'best/lolicon/felis/velocity/UnsignedKeyTest.java'
+            include 'best/lolicon/felis/velocity/TunnelEntryTest.java'
         }
         compileClasspath += sourceSets.main.output + configurations.compileClasspath
         runtimeClasspath += output + compileClasspath
     }
 }
 
-def routingMains = ['ServerRegistryTest', 'WaitingRouterTest', 'ControlChannelTest', 'BackendLoginsTest', 'UnsignedKeyTest']
+def routingMains = ['ServerRegistryTest', 'WaitingRouterTest', 'ControlChannelTest', 'BackendLoginsTest', 'UnsignedKeyTest', 'TunnelEntryTest']
 routingMains.each { name ->
     tasks.register(name, JavaExec) {
         group = 'verification'
@@ -102,7 +103,7 @@ routingMains.each { name ->
 
 tasks.register('routingTest') {
     group = 'verification'
-    description = 'Runs the routing self-tests (ServerRegistry, WaitingRouter, ControlChannel, BackendLogins, UnsignedKey).'
+    description = 'Runs the routing self-tests (ServerRegistry, WaitingRouter, ControlChannel, BackendLogins, UnsignedKey, TunnelEntry).'
     dependsOn routingMains
 }
 

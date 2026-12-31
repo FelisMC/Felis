@@ -290,6 +290,11 @@ api: 9090
 operator: 8080
 {{- end -}}
 
+{{/* felis.tunnelPort takes players from the platform's programs, whose PROXY header names each player's address. */}}
+{{- define "felis.tunnelPort" -}}
+{{- ternary 25567 25566 (eq (int .Values.velocity.gamePort) 25566) -}}
+{{- end -}}
+
 {{/* felis.dnsEgress lets a pod resolve names through the cluster DNS. */}}
 {{- define "felis.dnsEgress" -}}
 - to:

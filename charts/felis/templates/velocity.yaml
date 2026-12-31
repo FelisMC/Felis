@@ -63,6 +63,8 @@ spec:
                   key: secret
             - name: FELIS_GAME_PORT
               value: {{ .Values.velocity.gamePort | quote }}
+            - name: FELIS_TUNNEL_PORT
+              value: {{ include "felis.tunnelPort" . | quote }}
             - name: VELOCITY_XMX
               value: {{ .Values.velocity.xmx | quote }}
             # A heap set in the panel; the entrypoint prefers it to VELOCITY_XMX.
@@ -81,6 +83,8 @@ spec:
             - name: minecraft
               containerPort: {{ .Values.velocity.gamePort }}
               hostPort: {{ .Values.velocity.gamePort }}
+            - name: tunnel
+              containerPort: {{ include "felis.tunnelPort" . }}
           readinessProbe:
             tcpSocket:
               port: minecraft
@@ -132,4 +136,7 @@ spec:
     - name: minecraft
       port: {{ .Values.velocity.gamePort }}
       targetPort: minecraft
+    - name: tunnel
+      port: {{ include "felis.tunnelPort" . }}
+      targetPort: tunnel
 {{- end }}

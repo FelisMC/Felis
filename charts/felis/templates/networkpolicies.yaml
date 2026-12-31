@@ -71,6 +71,39 @@ spec:
       ports:
         - protocol: TCP
           port: 25565
+{{- if .Values.velocity.enabled }}
+---
+# Whoever reaches the tunnel port names the address a player seems to come from, so only programs get there.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: felis-velocity-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: felis
+      app.kubernetes.io/component: velocity
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.velocity.gamePort }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.minecraft | quote }}
+          podSelector:
+            matchLabels:
+              felis.lolicon.best/managed-by: felis-operator
+              felis.lolicon.best/program: "true"
+      ports:
+        - protocol: TCP
+          port: {{ include "felis.tunnelPort" . }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
