@@ -264,7 +264,7 @@ export function TopbarBreadcrumb({
     return (
       <div key={`server:${activeServer.name}`} className="flex min-w-0 animate-fade-in items-center gap-1.5 text-xs">
         <Link
-          to={activeServer.program ? "/programs" : serverListPath()}
+          to={activeServer.program ? "/admin/programs" : serverListPath()}
           className="inline-flex h-6 shrink-0 items-center rounded-md px-1.5 text-muted-foreground transition-colors duration-150 hover:bg-accent/70 hover:text-foreground"
         >
           {t(activeServer.program ? "programs" : "my_servers")}

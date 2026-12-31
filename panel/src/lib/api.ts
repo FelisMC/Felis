@@ -24,7 +24,6 @@ import type {
   CreateProgramRequest,
   FrpSettings,
   FrpSettingsRequest,
-  Program,
   ProgramPatch,
   ProgramSpec,
   SelfCreateRequest,
@@ -838,7 +837,7 @@ export const api = rejectingSync({
     startTimeoutSeconds?: number;
   }) => longRequest<{ name: string; patched: string[] }>("PATCH", urlPath`/me/servers/${name}`, req),
 
-  listPrograms: () => request<{ programs: Program[] }>("GET", "/programs").then((r) => r.programs ?? []),
+  listPrograms: () => request<{ programs: ServerStatus[] }>("GET", "/programs").then((r) => r.programs ?? []),
   createProgram: (req: CreateProgramRequest) =>
     longRequest<{ name: string; desiredState: string }>("POST", "/programs", req),
   // Changes only the given fields; resources, startup settings and ports go through the server patches.

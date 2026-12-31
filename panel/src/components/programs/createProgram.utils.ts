@@ -1,88 +1,95 @@
 import { computeResourceState, identityIssue } from "@/components/create-server/createServer.utils";
 import { gibQuantity } from "@/components/gib.utils";
-import type { CreateProgramRequest, ExecutionNode, FrpSettingsRequest, ProgramKind } from "@/lib/types";
-import { DEFAULT_FRP_PORT, DEFAULT_GAME_PORT, frpHostValid, frpRequest, parsePort } from "./frp.utils";
-import { runReady, type RunChoice } from "./program.utils";
-
-export interface FrpServerForm {
-  serverAddr: string;
-  serverPort: string;
-  token: string;
-  /** Leads a port of the frp server to the game entry. */
-  publishGame: boolean;
-  gamePort: string;
-}
+import { extraPortsValid, type ExtraPortDraft } from "@/components/server-config/config.utils";
+import type { CreateProgramRequest, ExecutionNode, StartupEnvVar } from "@/lib/types";
+import { EMPTY_RUN, runIssue, runRequest, runsFrpClient, type RunChoice } from "./program.utils";
 
 export interface CreateProgramForm {
-  kind: ProgramKind;
   /** Empty until the display name gives one or it is typed; the server then assigns it. */
   name: string;
   displayName: string;
   nodeName: string;
   run: RunChoice;
-  frp: FrpServerForm;
-  /** null until the person changes the value suggested for the kind. */
-  memory: string | null;
-  storage: string | null;
+  env: StartupEnvVar[];
+  ports: ExtraPortDraft[];
+  memory: string;
+  storage: string;
   cpu: string | null;
 }
 
-export const SUGGESTED_SIZE: Record<ProgramKind, { memory: string; storage: string }> = {
-  frpc: { memory: "128 MiB", storage: "1" },
-  jar: { memory: "512 MiB", storage: "5" },
-  image: { memory: "256 MiB", storage: "5" },
+export const NEW_PROGRAM: CreateProgramForm = {
+  name: "",
+  displayName: "",
+  nodeName: "",
+  run: EMPTY_RUN,
+  env: [],
+  ports: [],
+  memory: "512 MiB",
+  storage: "5",
+  cpu: null,
 };
 
-export function newProgramForm(): CreateProgramForm {
-  return {
-    kind: "frpc",
-    name: "",
-    displayName: "",
-    nodeName: "",
-    run: { java: 21, jar: "", image: "", command: [] },
-    frp: { serverAddr: "", serverPort: DEFAULT_FRP_PORT, token: "", publishGame: false, gamePort: DEFAULT_GAME_PORT },
-    memory: null,
-    storage: null,
-    cpu: null,
-  };
+const FRP_CONFIG = "frpc.toml";
+const PRESET_JAR = "app.jar";
+
+/** The presets fill in the form; every field stays editable. */
+export const PRESETS = {
+  frp: {
+    run: { ...EMPTY_RUN, image: "docker.io/fatedier/frpc:v0.73.0", commandLine: `frpc -c ${FRP_CONFIG}` },
+    memory: "128 MiB",
+    storage: "1",
+  },
+  java: {
+    run: {
+      ...EMPTY_RUN,
+      image: "docker.io/library/eclipse-temurin:21-jre",
+      commandLine: `java -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -jar ${PRESET_JAR}`,
+    },
+    memory: "512 MiB",
+    storage: "5",
+  },
+} satisfies Record<string, Pick<CreateProgramForm, "run" | "memory" | "storage">>;
+
+export type Preset = keyof typeof PRESETS;
+
+const usesPresetJar = (run: RunChoice) => run.commandLine === PRESETS.java.run.commandLine;
+
+/** withChosenJar puts the name of the only chosen jar into the command of the Java preset. */
+export function withChosenJar(run: RunChoice, files: readonly File[]): RunChoice {
+  const jars = files.filter((file) => file.name.toLowerCase().endsWith(".jar"));
+  if (!usesPresetJar(run) || jars.length !== 1) return run;
+  const [{ name }] = jars;
+  const word = /^[\w.+][\w.+-]*$/.test(name) ? name : `'./${name.replaceAll("'", `'\\''`)}'`;
+  return { ...run, commandLine: run.commandLine.replace(PRESET_JAR, () => word) };
 }
 
 type Resources = ReturnType<typeof computeResourceState>;
 
-function frpReady(frp: FrpServerForm): boolean {
-  return (
-    frpHostValid(frp.serverAddr.trim()) &&
-    parsePort(frp.serverPort) !== null &&
-    (!frp.publishGame || parsePort(frp.gamePort) !== null)
-  );
+const portsOf = (ports: ExtraPortDraft[]) => ports.map(({ protocol, port }) => ({ protocol, port: Number(port) }));
+
+function envValid(env: StartupEnvVar[]): boolean {
+  const names = new Set(env.map(({ name }) => name));
+  return names.size === env.length && env.every(({ name }) => /^[a-z_][a-z0-9_.-]{0,127}$/i.test(name));
 }
 
 /** createProgramBlocker names the first thing the form still needs, in the order the fields appear. */
 export function createProgramBlocker(form: CreateProgramForm, resources: Resources, workers: ExecutionNode[] | null): string | null {
   if (!form.name && !form.displayName.trim()) return "servers:create_blocker_name";
   if (identityIssue(form.name)) return "servers:create_blocker_identity";
-  if (form.kind === "frpc" ? !frpReady(form.frp) : !runReady(form.kind, form.run)) return `programs:blocker_${form.kind}`;
+  const issue = runIssue(form.run);
+  if (issue) return `issue_${issue}`;
+  if (!envValid(form.env)) return "issue_env";
+  if (!extraPortsValid(portsOf(form.ports), true)) return "servers:edit_blocker_ports";
   if (workers && !workers.some((node) => node.name === form.nodeName)) return "servers:create_blocker_node";
   if (resources.memoryIssue || resources.storageIssue || resources.cpu?.issue) return "servers:create_blocker_resources";
   return null;
 }
 
-/** missingForStart names what the program still needs before a first start is of any use. */
-export function missingForStart(form: CreateProgramForm, jarFile: File | null): string | null {
-  if (form.kind === "jar" && !jarFile) return "servers:create_server_start_needs_jar";
-  if (form.kind === "frpc" && !form.frp.publishGame) return "programs:start_needs_tunnels";
-  return null;
-}
-
-function runFields(form: CreateProgramForm): Pick<CreateProgramRequest, "java" | "jar" | "image" | "command"> {
-  switch (form.kind) {
-    case "frpc":
-      return {};
-    case "jar":
-      return { java: form.run.java, jar: form.run.jar.trim() };
-    case "image":
-      return { image: form.run.image.trim(), command: form.run.command };
-  }
+/** startNeeds names what the first start of a filled-in preset still lacks. */
+export function startNeeds({ run }: CreateProgramForm, files: readonly File[]): "tunnels" | "files" | null {
+  if (usesPresetJar(run) && files.length === 0) return "files";
+  const readsFrpConfig = runsFrpClient(run.image, run.commandLine) && run.commandLine.includes(FRP_CONFIG);
+  return readsFrpConfig && !files.some((file) => file.name === FRP_CONFIG) ? "tunnels" : null;
 }
 
 export function createProgramRequest(form: CreateProgramForm, resources: Resources, distributed: boolean): CreateProgramRequest {
@@ -90,29 +97,12 @@ export function createProgramRequest(form: CreateProgramForm, resources: Resourc
   return {
     name: form.name,
     ...(displayName && displayName !== form.name && { displayName }),
-    kind: form.kind,
-    ...runFields(form),
+    ...runRequest(form.run),
+    env: form.env,
+    extraPorts: portsOf(form.ports),
     memory: gibQuantity(resources.memoryGiB!),
     storage: gibQuantity(resources.storageGiB!),
     ...(resources.cpu?.milli && { cpu: `${resources.cpu.milli}m` }),
     ...(distributed && { nodeName: form.nodeName }),
   };
-}
-
-/** firstFrpSettings is the new client's configuration, with a tunnel to the game entry when one was asked for. */
-export function firstFrpSettings(program: string, frp: FrpServerForm, revision: string): FrpSettingsRequest {
-  const game = {
-    id: "game",
-    name: `${program}-minecraft`,
-    protocol: "tcp",
-    target: "game",
-    server: "",
-    address: "",
-    port: "",
-    remotePort: frp.gamePort,
-  } as const;
-  return frpRequest(
-    { serverAddr: frp.serverAddr, serverPort: frp.serverPort, user: "", token: frp.token, tunnels: frp.publishGame ? [game] : [] },
-    revision,
-  );
 }

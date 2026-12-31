@@ -18,6 +18,8 @@ import type { CollaboratorCandidate, CollaboratorRole, ServerCollaborator } from
 
 interface ServerAccessCardProps {
   serverName: string;
+  /** Only administrators work with programs, so they have no collaborators. */
+  isProgram: boolean;
   isProtected: boolean;
   isOwner: boolean;
   onProtectionChanged: () => void;
@@ -33,6 +35,7 @@ function candidateLabel(c: CollaboratorCandidate, t: TFunction): string {
 /** Manages protected-server status (Owner) and per-server collaborators (Owner/Admin). */
 export function ServerAccessCard({
   serverName,
+  isProgram,
   isProtected,
   isOwner,
   onProtectionChanged,
@@ -43,8 +46,8 @@ export function ServerAccessCard({
   const [debounced, setDebounced] = useState("");
   useSearchDebounce(search.trim(), debounced, setDebounced);
   const query = useAsync(
-    () => api.listServerCollaborators(serverName, debounced),
-    [serverName, debounced],
+    () => (isProgram ? Promise.resolve(null) : api.listServerCollaborators(serverName, debounced)),
+    [isProgram, serverName, debounced],
     { keepPrevious: true },
   );
   const data = query.data?.server === serverName ? query.data : null;
@@ -264,21 +267,23 @@ export function ServerAccessCard({
           </div>
         </SettingRow>
       )}
-      <SettingRow
-        block
-        label={t("collaborators_section_title")}
-        hint={<>
-          <p>{t("collaborators_section_hint")}</p>
-          <p>{t(isCommunityMode ? "collaborator_account_hint_community" : "collaborator_account_hint_team")}</p>
-          <p>{t("collaborator_role_operator_hint")}</p>
-          <p>{t("collaborator_role_manager_hint")}</p>
-        </>}
-      >
-        <div className="grid gap-3 pt-1">
-          {renderCollaboratorContent()}
-          {messageFor("collaborators")}
-        </div>
-      </SettingRow>
+      {!isProgram && (
+        <SettingRow
+          block
+          label={t("collaborators_section_title")}
+          hint={<>
+            <p>{t("collaborators_section_hint")}</p>
+            <p>{t(isCommunityMode ? "collaborator_account_hint_community" : "collaborator_account_hint_team")}</p>
+            <p>{t("collaborator_role_operator_hint")}</p>
+            <p>{t("collaborator_role_manager_hint")}</p>
+          </>}
+        >
+          <div className="grid gap-3 pt-1">
+            {renderCollaboratorContent()}
+            {messageFor("collaborators")}
+          </div>
+        </SettingRow>
+      )}
     </SettingsSection>
   );
 }

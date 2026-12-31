@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Container, FileArchive, Plus, Waypoints, type LucideIcon } from "lucide-react";
+import { FileArchive, Plus, Waypoints, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { computeResourceState, formatSelfQuotaSummary, refusedField, type RefusedIdentity } from "@/components/create-server/createServer.utils";
+import { computeResourceState, refusedField, type RefusedIdentity } from "@/components/create-server/createServer.utils";
 import { ServerIdentityFields } from "@/components/create-server/ServerIdentityFields";
 import { ServerNodeField } from "@/components/create-server/ServerNodeField";
 import { ServerResourcesFields } from "@/components/create-server/ServerResourcesFields";
 import { StartCheckbox } from "@/components/create-server/StartCheckbox";
 import { uploadFile } from "@/components/files/uploadFile";
 import { InlineError } from "@/components/MessageLine";
-import { OptionCard } from "@/components/OptionCard";
+import { extraPortsValid } from "@/components/server-config/config.utils";
+import { EnvList } from "@/components/server-config/EnvList";
+import { ExtraPortList } from "@/components/server-config/ExtraPortList";
 import { useToast } from "@/components/Toaster";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -20,49 +22,48 @@ import type { RuntimeConfig } from "@/lib/config";
 import { formatBytes } from "@/lib/format";
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { deriveServerSlug } from "@/lib/naming";
-import type { ProgramKind, ServerQuota } from "@/lib/types";
-import { cn } from "@/lib/utils";
-import { CreateFrpFields } from "./CreateFrpFields";
 import {
   createProgramBlocker,
   createProgramRequest,
-  firstFrpSettings,
-  missingForStart,
-  newProgramForm,
-  SUGGESTED_SIZE,
+  NEW_PROGRAM,
+  PRESETS,
+  startNeeds,
+  withChosenJar,
   type CreateProgramForm,
+  type Preset,
 } from "./createProgram.utils";
-import { MIN_PROGRAM_MEMORY_GIB, programKinds } from "./program.utils";
+import { MIN_PROGRAM_MEMORY_GIB, type RunChoice } from "./program.utils";
+import { ProgramFilesField } from "./ProgramFilesField";
 import { ProgramRunFields } from "./ProgramRunFields";
 
-const KIND_ICON: Record<ProgramKind, LucideIcon> = { frpc: Waypoints, jar: FileArchive, image: Container };
+const PRESET_BUTTONS: { preset: Preset; icon: LucideIcon }[] = [
+  { preset: "frp", icon: Waypoints },
+  { preset: "java", icon: FileArchive },
+];
 
 interface Props {
   cfg: RuntimeConfig;
-  /** The caller's own quota; absent for the staff, whose programs have no owner. */
-  quota?: ServerQuota;
   /** Called when no answer to a create arrived, so the page rereads its programs. */
   onOutcomeUnknown: () => void;
 }
 
-/** CreateProgramDialog creates a program, then opens its page. */
-export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
+/** CreateProgramDialog creates a program, uploads its first files, then opens its page. */
+export function CreateProgramDialog({ cfg, onOutcomeUnknown }: Props) {
   const { t } = useTranslation(["programs", "servers"]);
   const navigate = useNavigate();
   const toast = useToast();
-  const staff = !quota;
-  const distributed = staff && isDistributedConfig(cfg);
+  const distributed = isDistributedConfig(cfg);
 
   const [open, setOpen] = useState(false);
   const nodes = useAsync(() => (open && distributed ? api.nodes() : Promise.resolve(null)), [open, distributed]);
   const workers = (nodes.data ?? []).filter((n) => n.role === "worker" && n.ready && n.approved);
-  const usage = useAsync(() => (open && staff ? api.fleetUsage({ freeMemory: true }) : Promise.resolve(null)), [open, staff]);
+  const usage = useAsync(() => (open ? api.fleetUsage({ freeMemory: true }) : Promise.resolve(null)), [open]);
 
-  const [draft, setDraft] = useState(newProgramForm);
+  const [draft, setDraft] = useState(NEW_PROGRAM);
+  const [files, setFiles] = useState<File[]>([]);
   const [slugTouched, setSlugTouched] = useState(false);
   const [showSlugField, setShowSlugField] = useState(false);
   const [start, setStart] = useState(true);
-  const [jarFile, setJarFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState<RefusedIdentity | null>(null);
   // Another attempt could create a second program until the person has checked the list.
@@ -73,7 +74,7 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
   const [destination, setDestination] = useState<string | null>(null);
   const work = useRef<AbortController | null>(null);
 
-  // Leaving the page stops the jar upload.
+  // Leaving the page stops the upload.
   useEffect(() => () => work.current?.abort(), []);
 
   // An effect, so that the upload guard is released before the page changes.
@@ -83,50 +84,60 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
 
   // The only worker needs no choice.
   const form: CreateProgramForm = { ...draft, nodeName: draft.nodeName || (workers.length === 1 ? workers[0].name : "") };
-  const suggested = SUGGESTED_SIZE[form.kind];
-  const storage = form.storage ?? suggested.storage;
   const resources = computeResourceState({
     cpuInput: form.cpu,
-    memoryInput: form.memory ?? suggested.memory,
-    storageInput: storage,
+    memoryInput: form.memory,
+    storageInput: form.storage,
     memoryTouched: true,
-    selfQuota: quota,
     freeMemory: usage.data?.freeMemory,
     distributed,
     nodeName: form.nodeName,
     workers,
     minMemoryGiB: MIN_PROGRAM_MEMORY_GIB,
   });
-  const quotaSummary = resources.limits && resources.quotaUsage ? formatSelfQuotaSummary(resources.limits, resources.quotaUsage) : null;
-
-  const uploadJar = form.kind === "jar" && !!jarFile;
-  const missing = missingForStart(form, jarFile);
-  useUnsavedGuard(submitting && uploadJar, "upload");
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const missing = startNeeds(form, files);
+  useUnsavedGuard(submitting && files.length > 0, "upload");
   const blocker = createProgramBlocker(form, resources, distributed ? workers : null);
   const canSubmit = !submitting && !outcomeUnknown && (!!created || blocker === null);
+  const ports = form.ports.map(({ protocol, port }) => ({ protocol, port: Number(port) }));
 
   function edit(change: Partial<CreateProgramForm>) {
     setDraft((f) => ({ ...f, ...change }));
     setError(null);
   }
 
+  function editRun(change: Partial<RunChoice>) {
+    edit({ run: { ...form.run, ...change } });
+  }
+
+  function chooseFiles(next: File[]) {
+    setFiles(next);
+    edit({ run: withChosenJar(form.run, next) });
+  }
+
+  function applyPreset(preset: Preset) {
+    const { run, ...size } = PRESETS[preset];
+    edit({ run: withChosenJar(run, files), ...size });
+  }
+
   /** Leaves the parent's list alone, since the new program's page opens next. */
-  function openProgram(name: string, needsTunnels: boolean) {
+  function openProgram(name: string) {
     setOpen(false);
-    setDraft(newProgramForm());
+    setDraft(NEW_PROGRAM);
+    setFiles([]);
     setSlugTouched(false);
     setShowSlugField(false);
     setStart(true);
-    setJarFile(null);
     setCreated(null);
-    setDestination(`/servers/${name}${needsTunnels ? "/tunnels" : ""}`);
+    setDestination(`/servers/${name}${missing === "tunnels" ? "/tunnels" : ""}`);
   }
 
   function openChange(next: boolean) {
     if (!next && submitting && !created) return;
     if (!next && created) {
       work.current?.abort();
-      openProgram(created, form.kind === "frpc");
+      openProgram(created);
       return;
     }
     setOpen(next);
@@ -147,14 +158,14 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
     try {
       name ??= (await api.createProgram(createProgramRequest(form, resources, distributed))).name;
       setCreated(name);
-      if (!controller.signal.aborted) await writeContent(name, retried, controller.signal);
+      if (!controller.signal.aborted) await uploadFiles(name, retried, controller.signal);
       if (controller.signal.aborted) return;
       if (start && !missing) await startProgram(name);
       if (controller.signal.aborted) return;
-      openProgram(name, form.kind === "frpc" && !form.frp.publishGame);
+      openProgram(name);
     } catch (e) {
       if (controller.signal.aborted) return;
-      if (name) setError(t(uploadJar ? "servers:create_server_upload_failed" : "create_frp_failed", { error: humanizeError(e) }));
+      if (name) setError(t("servers:create_server_upload_failed", { error: humanizeError(e) }));
       else showCreateError(e);
     } finally {
       setSubmitting(false);
@@ -162,14 +173,13 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
     }
   }
 
-  async function writeContent(name: string, retried: boolean, signal: AbortSignal) {
-    if (uploadJar && jarFile) {
-      setUploaded(0);
-      await uploadFile(name, form.run.jar.trim(), jarFile, { overwrite: retried, onProgress: setUploaded, signal });
-    }
-    if (form.kind === "frpc") {
-      const revision = retried ? (await api.readFrp(name)).revision : "";
-      await api.writeFrp(name, firstFrpSettings(name, form.frp, revision));
+  async function uploadFiles(name: string, overwrite: boolean, signal: AbortSignal) {
+    let sent = 0;
+    for (const file of files) {
+      const before = sent;
+      setUploaded(before);
+      await uploadFile(name, file.name, file, { overwrite, signal, onProgress: (bytes) => setUploaded(before + bytes) });
+      sent += file.size;
     }
   }
 
@@ -209,27 +219,21 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
       <DialogContent className="sm:max-w-2xl" onEscapeKeyDown={(e) => { if (submitting) e.preventDefault(); }}>
         <DialogHeader>
           <DialogTitle>{t("create_title")}</DialogTitle>
-          <DialogDescription>{t(staff ? "create_desc" : "create_desc_self")}</DialogDescription>
+          <DialogDescription>{t("create_desc")}</DialogDescription>
         </DialogHeader>
 
         <fieldset disabled={submitting || !!created} className="grid min-w-0 gap-4">
-          {quotaSummary && (
-            <p className="rounded-md border border-border bg-muted/40 p-2.5 text-xs text-muted-foreground">
-              {t(quotaSummary.cpu ? "servers:self_create_quota_cpu" : "servers:self_create_quota", quotaSummary)}
-            </p>
-          )}
-
-          <div role="radiogroup" aria-label={t("create_kind")} className={cn("grid gap-3", staff ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
-            {programKinds(staff).map((kind) => (
-              <OptionCard
-                key={kind}
-                active={form.kind === kind}
-                icon={KIND_ICON[kind]}
-                title={t(`kind_${kind}`)}
-                description={t(kind === "frpc" && !staff ? "kind_frpc_desc_self" : `kind_${kind}_desc`)}
-                onSelect={() => edit({ kind })}
-              />
-            ))}
+          <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 text-sm font-medium">{t("presets")}</span>
+              {PRESET_BUTTONS.map(({ preset, icon: Icon }) => (
+                <Button key={preset} type="button" size="sm" variant="outline" onClick={() => applyPreset(preset)}>
+                  <Icon className="h-4 w-4" />
+                  {t(`preset_${preset}`)}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("presets_hint")}</p>
           </div>
 
           <ServerIdentityFields
@@ -243,25 +247,29 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
             onChangeName={(name) => { setSlugTouched(name !== ""); edit({ name }); }}
           />
 
-          {form.kind === "frpc" ? (
-            <CreateFrpFields
-              frp={form.frp}
-              canPublishGame={staff}
-              onChange={(change) => edit({ frp: { ...form.frp, ...change } })}
-            />
-          ) : (
-            <ProgramRunFields
-              idPrefix="cp-run"
-              kind={form.kind}
-              choice={form.run}
-              onChange={(change) => {
-                setDraft((f) => ({ ...f, run: { ...f.run, ...change } }));
-                setError(null);
-              }}
-              jarFile={jarFile}
-              onJarFile={setJarFile}
-            />
-          )}
+          <ProgramRunFields
+            idPrefix="cp"
+            run={form.run}
+            onChange={editRun}
+            more={
+              <>
+                <fieldset className="min-w-0 space-y-3 rounded-md border border-border p-3">
+                  <legend className="px-1 text-sm font-medium">{t("servers:extra_ports_title")}</legend>
+                  <p id="cp-ports-hint" className="text-xs leading-relaxed text-muted-foreground">{t("ports_hint")}</p>
+                  <ExtraPortList
+                    id="cp-ports"
+                    ports={form.ports}
+                    invalid={!extraPortsValid(ports, true)}
+                    disabled={submitting || !!created}
+                    onChange={(next) => edit({ ports: next })}
+                  />
+                </fieldset>
+                <EnvList id="cp" env={form.env} onChange={(env) => edit({ env })} />
+              </>
+            }
+          >
+            <ProgramFilesField id="cp-files" files={files} onChange={chooseFiles} />
+          </ProgramRunFields>
 
           {distributed && (
             <ServerNodeField
@@ -276,7 +284,7 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
           <ServerResourcesFields
             cpu={resources.cpu}
             memory={resources.memory}
-            storage={storage}
+            storage={form.storage}
             memoryLeft={resources.memoryLeft}
             storageLeft={resources.storageLeft}
             freeBytes={null}
@@ -286,14 +294,14 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
             overFree={resources.overFree}
             onCpuChange={(cpu) => edit({ cpu })}
             onMemoryChange={(memory) => edit({ memory })}
-            onStorageChange={(next) => edit({ storage: next })}
+            onStorageChange={(storage) => edit({ storage })}
           />
 
-          <StartCheckbox checked={start} missing={missing && t(missing)} onChange={setStart} />
+          <StartCheckbox checked={start} missing={missing && t(`start_needs_${missing}`)} onChange={setStart} />
 
-          {uploaded !== null && jarFile && (
+          {uploaded !== null && (
             <p role="status" className="text-xs text-muted-foreground">
-              {t("servers:create_server_uploading", { sent: formatBytes(uploaded), total: formatBytes(jarFile.size) })}
+              {t("servers:create_server_uploading", { sent: formatBytes(uploaded), total: formatBytes(totalBytes) })}
             </p>
           )}
           <InlineError message={outcomeUnknown ? t("servers:create_server_outcome_unknown") : error} />
@@ -304,7 +312,7 @@ export function CreateProgramDialog({ cfg, quota, onOutcomeUnknown }: Props) {
           onCancel={() => openChange(false)}
           onConfirm={submit}
           disabled={!canSubmit}
-          loading={submitting && !(created && uploadJar)}
+          loading={submitting && !(created && files.length > 0)}
           cancelLabel={t(created ? "servers:create_server_close" : "servers:create_server_cancel")}
           confirmLabel={t(created && !submitting ? "create_retry" : "servers:create_server_submit")}
           confirmVariant="default"

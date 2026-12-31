@@ -7,7 +7,7 @@ import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { useFeatures } from "@/lib/features";
 import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
-import type { AutostartPolicy, FleetServer, IdleAction, Phase, ProgramKind, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
+import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { quantityGiB } from "@/components/gib.utils";
 import { useToast } from "@/components/Toaster";
@@ -52,8 +52,8 @@ export interface ServerConfigProps {
   playerCountUnknown?: boolean;
   /** What the server runs from the runtime image; absent for a server image. */
   currentSoftware?: ServerSoftware;
-  /** Set for a program, which has neither server software nor players. */
-  programKind?: ProgramKind;
+  /** A program has neither server software nor players, and no owner. */
+  isProgram?: boolean;
   legacyForwarding?: boolean;
   currentResume?: boolean;
   currentCrashRestart?: boolean;
@@ -65,11 +65,6 @@ export interface ServerConfigProps {
   /** owner edits a server of the caller's own (PATCH /me/servers/{name}), without an image and within their quota; admin is the staff patch. */
   mode?: "admin" | "owner";
   onUpdated: () => void;
-}
-
-/** listOwned lists all servers, or all programs, with their owners. */
-function listOwned(programs: boolean): Promise<Pick<FleetServer, "name" | "owner" | "owned" | "ownerUnknown">[]> {
-  return programs ? api.listPrograms() : api.fleet();
 }
 
 function startupHintKey(serverName: string, isOwner: boolean): string {
@@ -93,7 +88,7 @@ export function ServerConfigForm({
   currentIdleAction = "hibernate",
   playerCountUnknown = false,
   currentSoftware,
-  programKind,
+  isProgram = false,
   legacyForwarding = false,
   currentResume = true,
   currentCrashRestart = true,
@@ -137,20 +132,16 @@ export function ServerConfigForm({
   const toast = useToast();
   const { features } = useFeatures();
   const teamMode = features.mode === "team";
-  const isProgram = programKind !== undefined;
   const canEditImage = mode === "admin" && features.customImages && !isProgram;
   const admin = mode === "admin";
   const images = useAsync(() => (canEditImage ? api.listImages() : Promise.resolve([])), [canEditImage]);
   const { isOwner } = useTier();
-  const showOwner = isOwner && !systemService && !teamMode;
+  const showOwner = isOwner && !systemService && !teamMode && !isProgram;
   const [assignOpen, setAssignOpen] = useState(false);
-  const fleet = useAsync(() => (showOwner ? listOwned(isProgram) : Promise.resolve(null)), [showOwner, isProgram]);
+  const fleet = useAsync(() => (showOwner ? api.fleet() : Promise.resolve(null)), [showOwner]);
   const ownerRow = fleet.data?.find((s) => s.name === serverName);
   const ownerName = ownerRow?.owner ?? "";
-  const ownerLabel =
-    isProgram && ownerRow && !ownerName
-      ? t("programs:owner_platform")
-      : resolveOwnerLabel(ownerName, fleet.loading, !!fleet.data, ownerRow?.ownerUnknown, !!ownerRow, t);
+  const ownerLabel = resolveOwnerLabel(ownerName, fleet.loading, !!fleet.data, ownerRow?.ownerUnknown, !!ownerRow, t);
 
   const {
     source, setSource, changingSoftware, setChangingSoftware, software, setSoftware, softwareConfirmed, setSoftwareConfirmed,
@@ -180,7 +171,7 @@ export function ServerConfigForm({
   });
   const storedCpu = stored.cpu.trim();
 
-  const drafts = useStartupDraft(serverName, currentExtraPorts);
+  const drafts = useStartupDraft(serverName, isProgram, currentExtraPorts);
   const { error, setError, submitting, uploaded, executeSave } = useServerConfigSave(serverName);
 
   function set<K extends keyof EditServerForm>(k: K, v: EditServerForm[K]) {
@@ -392,7 +383,7 @@ export function ServerConfigForm({
           inDialog={inDialog}
           startupHint={t(startupHintKey(serverName, isOwner))}
           startupLocked={loginOwnerOnly(serverName, isOwner)}
-          programKind={programKind}
+          isProgram={isProgram}
           network={network}
           submitting={submitting}
           portsId={drafts.portsId}

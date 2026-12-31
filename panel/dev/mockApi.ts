@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { mockArchive, mockZip } from "./fileArchives";
 import { mockAgentTokens, mockApprovals } from "./mockAgentAccess";
-import { emptyFrp, newProgram, patchedProgram, savedFrp, seedFrp, seedPrograms, type ProgramRefusal } from "./mockPrograms";
+import { emptyFrp, newProgram, patchedProgram, savedFrp, seedFrp, seedPrograms } from "./mockPrograms";
 import {
   applyScenarioOverrides,
   applyServerFault,
@@ -61,7 +61,6 @@ import type {
   CreateProgramRequest,
   FrpSettings,
   FrpSettingsRequest,
-  Program,
   ProgramPatch,
   ServerNotify,
   ServerStatus,
@@ -773,8 +772,8 @@ function initialState(): MockState {
         image: "registry.felis.svc:5000/felis/limbo:demo", memory: "512Mi", storageSize: "1Gi",
       }),
       ...generatedServers(),
-      ...seedPrograms().map(({ name, displayName, owner, phase, ...rest }) =>
-        server(name, displayName, phase, owner, { subdomain: "", playersOnline: 0, playersMax: 0, idleStopSeconds: 0, ...rest }),
+      ...seedPrograms().map(({ name, displayName, phase, ...rest }) =>
+        server(name, displayName, phase, null, { subdomain: "", playersOnline: 0, playersMax: 0, idleStopSeconds: 0, ...rest }),
       ),
     ],
     frp: { frp: seedFrp() },
@@ -1274,7 +1273,7 @@ function canRetireServer(accountInfo: MockAccount, serverInfo: MockServer, del: 
   if (isOwner(accountInfo.role)) return true;
   if (serverInfo.protected) return false;
   if (isAdmin(accountInfo.role)) return true;
-  return (!del || !!serverInfo.program) && serverInfo.owner === accountInfo.id;
+  return !del && serverInfo.owner === accountInfo.id;
 }
 
 function hasAnyCollaborator(state: MockState, accountId: string): boolean {
@@ -1287,7 +1286,7 @@ function hasAnyCollaborator(state: MockState, accountId: string): boolean {
 
 function canSee(state: MockState, accountInfo: MockAccount, serverInfo: MockServer): boolean {
   if (resolveAccessRole(state, accountInfo, serverInfo) !== "none") return true;
-  return !serverInfo.protected && !serverInfo.reaperExempt && serverInfo.owner === null;
+  return !serverInfo.program && !serverInfo.protected && !serverInfo.reaperExempt && serverInfo.owner === null;
 }
 
 function visibleServers(state: MockState, accountInfo: MockAccount): MyServerView[] {
@@ -2648,21 +2647,7 @@ async function handleMockAgentAccess(ctx: SessionContext): Promise<boolean> {
   return true;
 }
 
-function sendProgramRefusal(res: ServerResponse, code: ProgramRefusal): void {
-  sendError(res, code === "bad_program" || code === "bad_frp" ? 400 : 403, code, code);
-}
-
-function programView(state: MockState, accountInfo: MockAccount, program: MockServer): Program {
-  const { owner } = program;
-  return {
-    ...statusView(state, program, accountInfo),
-    ...(owner && { owner: state.accounts[owner]?.email ?? owner }),
-    owned: owner === accountInfo.id,
-  };
-}
-
-async function createMockProgram(ctx: SessionContext, manages: (server: string) => boolean): Promise<void> {
-  const staff = isAdmin(ctx.account.role);
+async function createMockProgram(ctx: SessionContext): Promise<void> {
   const body = await readJSON<CreateProgramRequest>(ctx.req);
   let name = body.name?.trim() ?? "";
   for (let n = 1; !name; n++) if (!findServer(ctx.state, `program-${n}`)) name = `program-${n}`;
@@ -2670,34 +2655,37 @@ async function createMockProgram(ctx: SessionContext, manages: (server: string) 
     sendError(ctx.res, 409, "already_exists", `${name} already exists`);
     return;
   }
-  const made = newProgram(body, staff, manages);
-  if (typeof made === "string") {
-    sendProgramRefusal(ctx.res, made);
+  const made = newProgram(body);
+  if (!made) {
+    sendError(ctx.res, 400, "bad_program", "the image or the start command is not usable");
     return;
   }
-  const { displayName, memory, cpu, storage: storageSize, nodeName } = body;
-  const created = server(name, displayName ?? name, "Stopped", staff ? null : ctx.account.id, {
+  const { displayName, memory, cpu, storage: storageSize, nodeName, args = [], env = [] } = body;
+  const created = server(name, displayName ?? name, "Stopped", null, {
     subdomain: "", playersOnline: 0, playersMax: 0, idleStopSeconds: 0, memory, cpu, storageSize, nodeName, ...made,
   });
+  const ports = prepareMockExtraPorts(ctx.state, created, body.extraPorts ?? []);
+  if (typeof ports === "string") {
+    sendError(ctx.res, 400, ports, "extra ports are not usable");
+    return;
+  }
+  created.extraPorts = ports;
   ctx.state.servers.push(created);
+  ctx.state.startupSettings.set(name, { java_flags: [], args, env, stop_commands: [] });
   ctx.state.files[name] = emptyVolume();
   sendJSON(ctx.res, 201, { name, desiredState: "Stopped" });
 }
 
 async function handleMockPrograms(ctx: SessionContext): Promise<boolean> {
   const { state, account: caller, res } = ctx;
-  const staff = isAdmin(caller.role);
-  const manages = (name: string) => {
-    const target = findServer(state, name);
-    return !!target && !target.program && hasManageAccess(state, caller, target);
-  };
+  if (!isAdmin(caller.role)) {
+    sendError(res, 403, "forbidden", "administrator account required");
+    return true;
+  }
   const [name, area] = ctx.parts.slice(3);
   if (!name) {
-    if (is("POST", ctx)) await createMockProgram(ctx, manages);
-    else {
-      const visible = state.servers.filter((s) => s.program && resolveAccessRole(state, caller, s) !== "none");
-      sendJSON(res, 200, { programs: visible.map((s) => programView(state, caller, s)) });
-    }
+    if (is("POST", ctx)) await createMockProgram(ctx);
+    else sendJSON(res, 200, { programs: state.servers.filter((s) => s.program).map((s) => statusView(state, s, caller)) });
     return true;
   }
   const target = findServer(state, name);
@@ -2707,10 +2695,12 @@ async function handleMockPrograms(ctx: SessionContext): Promise<boolean> {
   }
   const current = { program: target.program, image: target.image ?? "" };
   if (area !== "frp") {
-    const next = patchedProgram(current, await readJSON<ProgramPatch>(ctx.req), staff, manages);
-    if (typeof next === "string") sendProgramRefusal(res, next);
+    const patch = await readJSON<ProgramPatch>(ctx.req);
+    const next = patchedProgram(current, patch);
+    if (!next) sendError(res, 400, "bad_program", "the image or the start command is not usable");
     else {
       Object.assign(target, next);
+      if (patch.args) state.startupSettings.set(name, { ...mockStartupSettings(state, name), args: patch.args });
       sendJSON(res, 200, { name, ...next });
     }
     return true;
@@ -2725,14 +2715,13 @@ async function handleMockPrograms(ctx: SessionContext): Promise<boolean> {
     sendError(res, 409, "file_changed", "frpc.toml changed since it was read");
     return true;
   }
-  const next = savedFrp(stored, body, current.program.reach ?? {}, staff, manages);
-  if (typeof next === "string") {
-    sendProgramRefusal(res, next);
+  const next = savedFrp(stored, body);
+  if (!next) {
+    sendError(res, 400, "bad_frp", "give the address of the frp server");
     return true;
   }
-  state.frp[name] = next.settings;
-  target.program = { ...target.program, reach: next.reach };
-  sendJSON(res, 200, next.settings);
+  state.frp[name] = next;
+  sendJSON(res, 200, next);
   return true;
 }
 
@@ -4579,6 +4568,10 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
   }
   if (serverInfo.reaperExempt && !isAdmin(ctx.account.role)) {
     sendError(ctx.res, 400, "bad_name", "system service is reserved for staff");
+    return true;
+  }
+  if (serverInfo.program && !isAdmin(ctx.account.role)) {
+    sendError(ctx.res, 404, "not_found", "no such server");
     return true;
   }
   if (is("GET", ctx) && ctx.parts[4] === "status") {

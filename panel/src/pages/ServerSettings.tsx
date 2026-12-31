@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ForwardingDialog } from "@/components/ForwardingDialog";
-import { ProgramReachRow, ProgramRunRow } from "@/components/programs/ProgramSettingsRows";
+import { ProgramRunRow } from "@/components/programs/ProgramSettingsRows";
 import { DangerZone, IdleRemovalNotice, RetireNotice } from "@/components/Retirement";
 import { ServerAccessCard } from "@/components/ServerAccessCard";
 import { ServerConfigForm } from "@/components/ServerConfigForm";
@@ -22,10 +22,8 @@ import { useTier } from "@/lib/tier";
 import type { AutostartPolicy, FleetServer } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
 
-type NoticeRow = Pick<FleetServer, "name" | "owner" | "owned" | "ownerUnknown">;
-
 /** receivesNotices follows the mail's own rule: the server's owner, or the platform owners while it has none. */
-function receivesNotices(server: NoticeRow | undefined, isOwner: boolean): boolean {
+function receivesNotices(server: FleetServer | undefined, isOwner: boolean): boolean {
   if (!server || server.ownerUnknown) return false;
   return server.owned || (isOwner && !server.owner);
 }
@@ -36,12 +34,10 @@ function NotifyStatus({ name, isProgram, ownsAsPlayer }: { name: string; isProgr
   const { identity, isAdmin, isOwner } = useTier();
   const unavailable = identity?.mail_available === false;
   const unverified = !unavailable && identity?.email_verified === false;
-  const lookup = isAdmin && unverified;
-  const rows = useAsync<NoticeRow[] | null>(async () => {
-    if (!lookup) return null;
-    return isProgram ? api.listPrograms() : api.fleet();
-  }, [lookup, isProgram]);
-  const recipient = ownsAsPlayer || receivesNotices(rows.data?.find((s) => s.name === name), isOwner);
+  const lookup = isAdmin && unverified && !isProgram;
+  const fleet = useAsync(() => (lookup ? api.fleet() : Promise.resolve(null)), [lookup]);
+  // A program has no owner, so its notices go to the platform owners.
+  const recipient = isProgram ? isOwner : ownsAsPlayer || receivesNotices(fleet.data?.find((s) => s.name === name), isOwner);
   if (!unavailable && !(unverified && recipient)) return null;
   return (
     <span className="mt-1 block text-amber-700 dark:text-amber-300">
@@ -73,8 +69,8 @@ export function ServerSettings() {
   const teamMode = features.mode === "team";
   const editable = canManage;
   const forwarding = isOwner && !system && !isProgram;
-  const remover = { isOwner, isAdmin, accessRole, isProtected: data.protected, isProgram };
-  const showAccessCard = !system && (isOwner || (isAdmin && !data.protected));
+  const remover = { isOwner, isAdmin, accessRole, isProtected: data.protected };
+  const showAccessCard = !system && (isOwner || (isAdmin && !data.protected && !isProgram));
   const releaseLocked = !teamMode && !!data.protected && !isOwner && accessRole === AccessRoles.Owner;
   const ownsAsPlayer = !isAdmin && !system && accessRole === AccessRoles.Owner;
   const { room, withoutQuota } = useResourceRoom(data, resourceLimitedBy(isAdmin && canManage, ownsAsPlayer && !teamMode));
@@ -117,7 +113,7 @@ export function ServerSettings() {
           currentIdleAction={data.idleAction}
           playerCountUnknown={data.playerCountUnknown}
           currentSoftware={data.software}
-          programKind={program?.kind}
+          isProgram={isProgram}
           legacyForwarding={data.legacyForwarding}
           currentResume={data.resumeAfterHostRestart}
           currentCrashRestart={data.restartOnCrash}
@@ -127,8 +123,8 @@ export function ServerSettings() {
           currentExtraPorts={data.extraPorts}
           currentExtraPortsPending={data.extraPortsPending}
           onUpdated={reload}
-          runContent={program && <ProgramRunRow name={name} status={data} program={program} staff={isAdmin} onUpdated={reload} />}
-          network={program ? <ProgramReachRow name={name} program={program} staff={isAdmin} onUpdated={reload} /> : forwardingRow}
+          runContent={program && <ProgramRunRow name={name} status={data} program={program} onUpdated={reload} />}
+          network={forwardingRow}
           resourcesHint={resourcesHint ? t(resourcesHint) : undefined}
           room={room}
           usedDisk={measuredDisk(data.disk)?.usedBytes}
@@ -141,6 +137,7 @@ export function ServerSettings() {
       {showAccessCard && (
         <ServerAccessCard
           serverName={name}
+          isProgram={isProgram}
           isProtected={!!data.protected}
           isOwner={isOwner}
           onProtectionChanged={reload}

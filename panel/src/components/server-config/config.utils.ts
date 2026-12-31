@@ -9,7 +9,6 @@ import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
 import type {
   AutostartPolicy,
   IdleAction,
-  ProgramKind,
   ServerExtraPort,
   ServerNotify,
   ServerSettingsBase,
@@ -97,12 +96,6 @@ export const STARTUP_LISTS = [
   { key: "args", max: 128 },
   { key: "stop_commands", max: 16 },
 ] as const;
-/** startupLists names the argument lists that apply to a server, or to a program of the given kind. */
-export function startupLists(program?: ProgramKind) {
-  if (!program) return STARTUP_LISTS;
-  return STARTUP_LISTS.filter(({ key }) => key === "args" || (key === "java_flags" && program === "jar"));
-}
-
 export const MAX_EXTRA_PORTS = 5;
 export type ExtraPortDraft = { protocol: ServerExtraPort["protocol"]; port: string };
 
@@ -128,11 +121,14 @@ export function forwardingLabelKey(legacyForwarding: boolean, software?: ServerS
   return software?.forwarding === "none" ? "software_identity_none_badge" : "forwarding_modern";
 }
 
-export function extraPortsValid(extraPorts: ServerExtraPort[]): boolean {
+/** The TCP ports the platform manages on a game server. */
+const MANAGED_PORTS = [25565, 25575];
+
+export function extraPortsValid(extraPorts: ServerExtraPort[], isProgram = false): boolean {
   if (extraPorts.length > MAX_EXTRA_PORTS) return false;
   const portsOk = extraPorts.every(
     ({ protocol, port }) =>
-      Number.isInteger(port) && port >= 1 && port <= 65535 && !(protocol === "TCP" && [25565, 25575].includes(port)),
+      Number.isInteger(port) && port >= 1 && port <= 65535 && (isProgram || protocol !== "TCP" || !MANAGED_PORTS.includes(port)),
   );
   if (!portsOk) return false;
   return new Set(extraPorts.map(({ protocol, port }) => `${protocol}:${port}`)).size === extraPorts.length;

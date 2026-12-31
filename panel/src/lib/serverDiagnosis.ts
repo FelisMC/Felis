@@ -46,11 +46,10 @@ type Startup = NonNullable<ServerStatus["startup"]>;
 
 const INSTALL_CONTAINER = "install-server";
 
-const REACH_NOT_APPLIED = "ReachNotApplied";
-const HELD_REASONS: ReadonlySet<string> = new Set(["NodeAddressReachable", "NetworkPolicyMissing", REACH_NOT_APPLIED]);
+const HELD_REASONS: ReadonlySet<string> = new Set(["NodeAddressReachable", "NetworkPolicyMissing"]);
 const REFUSED_REASONS: ReadonlySet<string> = new Set(["InvalidSpec", "EgressGateUnavailable"]);
 
-/** startupHeld reports whether the platform holds the start back until its network rules are in place. */
+/** startupHeld reports whether the platform holds the start back until its network rules are repaired. */
 export function startupHeld(startup: Startup): boolean {
   return HELD_REASONS.has(startup.reason ?? "");
 }
@@ -69,16 +68,12 @@ export type RunContent = Pick<ServerStatus, "software" | "program">;
 
 /** crashAction opens the page that undoes the usual cause of a crash; vanilla servers take no plugins or mods. */
 function crashAction({ software, program }: RunContent): DiagnosisActionKind {
-  if (program) return "files";
-  return software?.type === "vanilla" ? "settings" : "extensions";
+  return program || software?.type === "vanilla" ? "settings" : "extensions";
 }
 
 function classifyStartupReason(reason: string, message: string, container: string | undefined, content: RunContent): StartupClass {
   if (container === INSTALL_CONTAINER && reason === "Error") {
     return { summaryKey: "diag_software_install_failed", suggestionKey: "diag_software_install_failed_hint", actionKind: "settings" };
-  }
-  if (reason === REACH_NOT_APPLIED) {
-    return { summaryKey: "diag_reach_hold", suggestionKey: "diag_reach_hold_hint" };
   }
   if (HELD_REASONS.has(reason)) {
     return { summaryKey: "diag_isolation_hold", suggestionKey: "diag_isolation_hold_hint" };
@@ -97,7 +92,7 @@ function classifyStartupReason(reason: string, message: string, container: strin
     return { summaryKey: "diag_unschedulable_generic", actionKind: "settings" };
   }
   if (reason === "ImagePullBackOff" || reason === "ErrImagePull" || reason === "InvalidImageName") {
-    if (message.includes("/mirror/")) return { summaryKey: "diag_runtime_pull", suggestionKey: "diag_runtime_pull_hint" };
+    if (message.includes("/mirror/eclipse-temurin:")) return { summaryKey: "diag_runtime_pull", suggestionKey: "diag_runtime_pull_hint" };
     return { summaryKey: "diag_image_pull", actionKind: "settings" };
   }
   if (reason === "OOMKilled" || /exit(?:ed with)? code 137\b/i.test(message)) {

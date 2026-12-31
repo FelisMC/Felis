@@ -39,13 +39,10 @@ export interface RemovalActor {
   isAdmin: boolean;
   accessRole: EffectiveAccessRole;
   isProtected?: boolean;
-  isProgram?: boolean;
 }
 
-/** canDeleteServer includes the owner of a program, which is never given up to somebody else. */
 export function canDeleteServer(who: RemovalActor): boolean {
-  const ownProgram = !!who.isProgram && who.accessRole === AccessRoles.Owner;
-  return who.isOwner || ((who.isAdmin || ownProgram) && !who.isProtected);
+  return who.isOwner || (who.isAdmin && !who.isProtected);
 }
 
 /** Reports whether the caller may give the server up: its owner and the platform's staff, unless it is protected. */

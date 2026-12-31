@@ -1,82 +1,88 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { CustomJarField } from "@/components/CustomJarField";
 import { StartupArgumentList } from "@/components/server-config/SettingsLayout";
-import { RUNTIMES, type Runtime } from "@/components/software.utils";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { MAX_COMMAND_PARTS, type RunChoice } from "./program.utils";
+import { Textarea } from "@/components/ui/textarea";
+import { MountList } from "./MountList";
+import { MAX_ARGS, type RunChoice } from "./program.utils";
 
 interface ProgramRunFieldsProps {
   idPrefix: string;
-  kind: "jar" | "image";
-  choice: RunChoice;
+  run: RunChoice;
   onChange: (change: Partial<RunChoice>) => void;
-  jarFile: File | null;
-  onJarFile: (file: File | null) => void;
-  /** The existing program whose files are listed for a jar already there. */
-  server?: string;
-  disabled?: boolean;
+  /** Shows the settings most programs leave alone from the start. */
+  expanded?: boolean;
+  /** Further fields among those settings. */
+  more?: ReactNode;
+  /** Fields between the command and those settings. */
+  children?: ReactNode;
 }
 
-/** ProgramRunFields picks the jar and its Java version, or the image and its command. */
-export function ProgramRunFields({ idPrefix, kind, choice, onChange, jarFile, onJarFile, server, disabled = false }: ProgramRunFieldsProps) {
-  const { t } = useTranslation(["servers", "programs"]);
-
-  if (kind === "image") {
-    return (
-      <>
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-image`}>{t("programs:image")}</Label>
-          <Input
-            id={`${idPrefix}-image`}
-            className="font-mono"
-            placeholder="docker.io/library/nginx:1.29"
-            autoComplete="off"
-            spellCheck={false}
-            value={choice.image}
-            disabled={disabled}
-            onChange={(e) => onChange({ image: e.target.value })}
-            aria-describedby={`${idPrefix}-image-hint`}
-          />
-          <p id={`${idPrefix}-image-hint`} className="text-xs leading-relaxed text-muted-foreground">{t("programs:image_hint")}</p>
-        </div>
-        <StartupArgumentList
-          label={t("programs:command")}
-          hint={t("programs:command_hint")}
-          values={choice.command}
-          max={MAX_COMMAND_PARTS}
-          onChange={(command) => onChange({ command })}
-        />
-      </>
-    );
-  }
-
+/** ProgramRunFields edits the image, the command and everything else that decides what a program runs. */
+export function ProgramRunFields({ idPrefix, run, onChange, expanded = false, more, children }: ProgramRunFieldsProps) {
+  const { t } = useTranslation("programs");
+  const ownCommand = run.commandLine.trim() !== "";
   return (
     <>
-      <div className="grid gap-2">
-        <Label htmlFor={`${idPrefix}-java`}>{t("software_java")}</Label>
-        <Select value={String(choice.java)} disabled={disabled} onValueChange={(v) => onChange({ java: Number(v) as Runtime })}>
-          <SelectTrigger id={`${idPrefix}-java`} aria-describedby={`${idPrefix}-java-hint`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {RUNTIMES.map((version) => (
-              <SelectItem key={version} value={String(version)}>{t("software_java_option", { version })}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p id={`${idPrefix}-java-hint`} className="text-xs text-muted-foreground">{t("software_java_custom_hint")}</p>
-      </div>
-      <CustomJarField
-        idPrefix={idPrefix}
-        path={choice.jar}
-        onPath={(jar) => onChange({ jar })}
-        file={jarFile}
-        onFile={onJarFile}
-        server={server}
-        disabled={disabled}
-      />
+      <FormField id={`${idPrefix}-image`} label={t("image")} hint={t("image_hint")}>
+        <Input
+          id={`${idPrefix}-image`}
+          className="font-mono"
+          placeholder="docker.io/library/nginx:1.29"
+          autoComplete="off"
+          spellCheck={false}
+          value={run.image}
+          onChange={(e) => onChange({ image: e.target.value })}
+        />
+      </FormField>
+      <FormField id={`${idPrefix}-command`} label={t("command")} hint={t("command_hint")}>
+        <Textarea
+          id={`${idPrefix}-command`}
+          className="min-h-16 font-mono"
+          rows={2}
+          placeholder="./my-program --port 8080"
+          spellCheck={false}
+          value={run.commandLine}
+          onChange={(e) => onChange({ commandLine: e.target.value })}
+        />
+      </FormField>
+      {children}
+      <details className="group rounded-lg border border-border p-3" open={expanded}>
+        <DisclosureSummary>{t("more_settings")}</DisclosureSummary>
+        <div className="mt-4 grid min-w-0 gap-4">
+          {!ownCommand && (
+            <StartupArgumentList
+              label={t("args")}
+              hint={t("args_hint")}
+              values={run.args}
+              max={MAX_ARGS}
+              onChange={(args) => onChange({ args })}
+            />
+          )}
+          {more}
+          <MountList mounts={run.mounts} onChange={(mounts) => onChange({ mounts })} />
+          <FormField id={`${idPrefix}-user`} label={t("run_as")} hint={t("run_as_hint")}>
+            <Input
+              id={`${idPrefix}-user`}
+              className="max-w-48 font-mono"
+              placeholder="root"
+              autoComplete="off"
+              value={run.runAs}
+              onChange={(e) => onChange({ runAs: e.target.value })}
+            />
+          </FormField>
+          <label className="flex cursor-pointer items-start gap-2 text-sm">
+            <Checkbox className="mt-0.5" checked={run.openToServers} onChange={(e) => onChange({ openToServers: e.target.checked })} />
+            <span>
+              {t("open_to_servers")}
+              <span className="block text-xs leading-relaxed text-muted-foreground">{t("open_to_servers_hint")}</span>
+            </span>
+          </label>
+        </div>
+      </details>
     </>
   );
 }

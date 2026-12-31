@@ -2,22 +2,16 @@ import { useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import programI18n from "@/i18n/programPages";
-import { AdminConsoleNotice } from "@/components/AdminConsole";
-import { CreateBlockedNote } from "@/components/create-server/CreateBlockedNote";
-import { createBlock } from "@/components/create-server/createAccess.utils";
-import { InlineError } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
 import { Pagination } from "@/components/Pagination";
 import { CreateProgramDialog } from "@/components/programs/CreateProgramDialog";
 import { SearchInput } from "@/components/SearchInput";
 import { EmptyState, ErrorState, Loading, RefreshError } from "@/components/States";
 import { Button } from "@/components/ui/button";
-import { api, humanizeError } from "@/lib/api";
-import { useCapabilities } from "@/lib/features";
+import { api } from "@/lib/api";
 import { matchScore } from "@/lib/fuzzy";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
-import { useTier } from "@/lib/tier";
-import type { Program } from "@/lib/types";
+import type { ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ProgramList } from "./ProgramList";
 
@@ -26,10 +20,10 @@ const PAGE_SIZE = 20;
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-function findPrograms(programs: readonly Program[], query: string): Program[] {
+function findPrograms(programs: readonly ServerStatus[], query: string): ServerStatus[] {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return programs
-    .filter((p) => terms.length === 0 || matchScore([p.name, p.displayName ?? "", p.owner ?? "", ...(p.tags ?? [])], terms) >= 0)
+    .filter((p) => terms.length === 0 || matchScore([p.name, p.displayName ?? "", p.image ?? "", ...(p.tags ?? [])], terms) >= 0)
     .sort((a, b) => byName.compare(a.displayName || a.name, b.displayName || b.name));
 }
 
@@ -42,16 +36,10 @@ export function ProgramsPage() {
 }
 
 function ProgramsView() {
-  const { t } = useTranslation(["programs", "ops", "servers"]);
-  const { identity, isAdmin } = useTier();
-  const { isTeamMode, loaded } = useCapabilities();
+  const { t } = useTranslation(["programs", "ops"]);
   const cfg = useConfig();
   const programs = useAsync(() => api.listPrograms(), [], { coalesce: true });
   usePolling(programs.reload, REFRESH_MS);
-  const usesQuota = !isAdmin && !isTeamMode;
-  const quota = useAsync(() => (usesQuota ? api.myServerQuota() : Promise.resolve(null)), [usesQuota]);
-  const blocked = isAdmin || identity?.admin_url ? null : createBlock(loaded, isTeamMode, quota.data);
-  const canCreate = isAdmin || !!quota.data?.canCreate;
 
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -63,16 +51,9 @@ function ProgramsView() {
   const [refreshing, setRefreshing] = useState(false);
   if (refreshing && !programs.loading) setRefreshing(false);
 
-  function reloadAll() {
-    programs.reload();
-    quota.reload();
-  }
-
   function renderList() {
     if (!programs.data) return programs.error ? <ErrorState error={programs.error} onRetry={programs.reload} /> : <Loading />;
-    if (programs.data.length === 0) {
-      return <EmptyState title={t("empty_title")} hint={t(canCreate ? "empty_hint" : "empty_hint_readonly")} />;
-    }
+    if (programs.data.length === 0) return <EmptyState title={t("empty_title")} hint={t("empty_hint")} />;
     return (
       <>
         {programs.error != null && <RefreshError error={programs.error} />}
@@ -89,11 +70,7 @@ function ProgramsView() {
         {found.length === 0 ? (
           <EmptyState title={t("search_none", { query: query.trim() })} />
         ) : (
-          <ProgramList
-            programs={found.slice((shownPage - 1) * PAGE_SIZE, shownPage * PAGE_SIZE)}
-            showOwner={isAdmin && !isTeamMode}
-            onChanged={reloadAll}
-          />
+          <ProgramList programs={found.slice((shownPage - 1) * PAGE_SIZE, shownPage * PAGE_SIZE)} onChanged={programs.reload} />
         )}
         {lastPage > 1 && <Pagination page={shownPage} pageSize={PAGE_SIZE} total={found.length} onChange={setPage} />}
       </>
@@ -115,22 +92,15 @@ function ProgramsView() {
               title={t("ops:fleet_refresh")}
               onClick={() => {
                 setRefreshing(true);
-                reloadAll();
+                programs.reload();
               }}
             >
               <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
             </Button>
-            {cfg && canCreate && (
-              <CreateProgramDialog cfg={cfg} quota={quota.data ?? undefined} onOutcomeUnknown={reloadAll} />
-            )}
+            {cfg && <CreateProgramDialog cfg={cfg} onOutcomeUnknown={programs.reload} />}
           </>
         }
       />
-      <AdminConsoleNotice />
-      {blocked && <CreateBlockedNote block={blocked} quota={quota.data} />}
-      {quota.error != null && !quota.data && (
-        <InlineError message={t("servers:self_create_quota_failed", { reason: humanizeError(quota.error) })} className="text-xs" />
-      )}
       {renderList()}
     </div>
   );

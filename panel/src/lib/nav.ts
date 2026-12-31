@@ -53,7 +53,6 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: "/", key: "dashboard", icon: LayoutDashboard, end: true },
       { to: "/servers", key: "my_servers", icon: Server },
-      { to: "/programs", key: "programs", icon: Container },
       { to: "/archives", key: "archives", icon: Archive },
       { to: "/submissions", key: "my_submissions", icon: Upload, requires: "submissions" },
       { to: "/account", key: "account", icon: UserRound, nano: true },
@@ -65,6 +64,7 @@ const NAV_SECTIONS: NavSection[] = [
     adminOnly: true,
     ownerOnly: false,
     items: [
+      { to: "/admin/programs", key: "programs", icon: Container },
       { to: "/admin/lobby", key: "admin_lobby", noLobbyKey: "admin_login_space", icon: DoorOpen },
       { to: "/admin/images", key: "admin_images_hub", icon: Boxes, requires: "customImages" },
     ],

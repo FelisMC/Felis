@@ -31,7 +31,7 @@ const editedStartupKeys = ({ original, draft }: StartupState) =>
 const pick = (settings: ServerStartupSettings, keys: readonly (keyof ServerStartupSettings)[]) =>
   Object.fromEntries(keys.map((key) => [key, settings[key]])) as Partial<ServerStartupSettings>;
 
-export function useStartupDraft(serverName: string, currentExtraPorts?: ServerExtraPort[]) {
+export function useStartupDraft(serverName: string, isProgram: boolean, currentExtraPorts?: ServerExtraPort[]) {
   const portsId = useId();
   const portsKey = JSON.stringify((currentExtraPorts ?? []).map(({ protocol, port }) => ({ protocol, port })));
   const [ports, setPorts] = useState<PortsState | null>(null);
@@ -67,7 +67,7 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
   const currentPorts = ports?.name === serverName ? ports : null;
   const extraPorts = portsOf(currentPorts?.draft ?? []);
   const extraPortsChanged = currentPorts !== null && portsEdited(currentPorts);
-  const extraPortsOk = extraPortsValid(extraPorts);
+  const extraPortsOk = extraPortsValid(extraPorts, isProgram);
 
   function setPortDraft(draft: ExtraPortDraft[]) {
     setPorts((previous) => (previous?.name === serverName ? { ...previous, draft } : previous));

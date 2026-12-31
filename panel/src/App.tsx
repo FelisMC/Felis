@@ -150,7 +150,6 @@ const router = createBrowserRouter([
                   <Route path="settings" element={<ServerSettings />} />
                 </Route>
               </Route>
-              <Route path="programs" element={<ProgramsPage />} />
               <Route path="submissions" element={<MySubmissionsPage />} />
               <Route path="archives" element={<ArchivesPage />} />
               </Route>
@@ -166,6 +165,7 @@ const router = createBrowserRouter([
               <Route path="admin" element={<RequireAdmin />}>
                 <Route index element={<NanoSwitch nano={<Navigate to="/admin/auth-sources" replace />} full={<Navigate to="/admin/lobby" replace />} />} />
                 <Route element={<FullFelisOnly />}>
+                  <Route path="programs" element={<ProgramsPage />} />
                   <Route path="lobby" element={<LobbyPage />} />
                   <Route path="images" element={<ImagesHubPage />} />
                   <Route path="builds" element={<Navigate to="/admin/images?tab=builds" replace />} />

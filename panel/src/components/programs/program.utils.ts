@@ -1,74 +1,83 @@
-import type { TFunction } from "i18next";
-import { jarPathValid, type Runtime } from "@/components/software.utils";
 import { splitImageRef } from "@/lib/format";
-import type { ProgramKind, ProgramReach, ProgramSpec } from "@/lib/types";
+import type { CreateProgramRequest, ProgramMount, ProgramSpec } from "@/lib/types";
 
 /** The memory a program needs at least, in GiB; mirrors minProgramMemory in internal/api/programs.go. */
 export const MIN_PROGRAM_MEMORY_GIB = 64 / 1024;
 
-/** Mirrors maxProgramCommand and maxProgramArgument in internal/api/handlers_programs.go. */
-export const MAX_COMMAND_PARTS = 64;
-const MAX_COMMAND_PART_BYTES = 4096;
+/** Mirror the limits in internal/apis/felis/v1alpha1/program.go. */
+const MAX_COMMAND_BYTES = 8192;
+export const MAX_MOUNTS = 16;
 
-/** Mirrors the limits of ProgramReach in internal/apis/felis/v1alpha1/program.go. */
-export const MAX_REACH_TARGETS = 16;
+/** Mirrors maxStartupArgs in internal/api/startup_settings.go. */
+export const MAX_ARGS = 128;
 
-/** programKinds lists what the caller may create. */
-export function programKinds(staff: boolean): ProgramKind[] {
-  return staff ? ["frpc", "jar", "image"] : ["frpc", "jar"];
+/** RunChoice is what a program runs, as edited. */
+export interface RunChoice {
+  image: string;
+  /** Empty runs the image's own command, with args. */
+  commandLine: string;
+  args: string[];
+  /** Empty is root. */
+  runAs: string;
+  mounts: ProgramMount[];
+  openToServers: boolean;
+}
+
+export const EMPTY_RUN: RunChoice = { image: "", commandLine: "", args: [], runAs: "", mounts: [], openToServers: false };
+
+export function runChoiceOf(program: ProgramSpec, image: string, args: string[]): RunChoice {
+  return {
+    image: splitImageRef(image).tag,
+    commandLine: program.commandLine ?? "",
+    args,
+    runAs: program.runAs ?? "",
+    mounts: program.mounts ?? [],
+    openToServers: !!program.openToServers,
+  };
+}
+
+/** runRequest leaves out the arguments that a command line replaces. */
+export function runRequest(run: RunChoice): Required<ProgramSpec & Pick<CreateProgramRequest, "image" | "args">> {
+  const commandLine = run.commandLine.trim();
+  return {
+    image: run.image.trim(),
+    commandLine,
+    args: commandLine ? [] : run.args,
+    runAs: run.runAs.trim(),
+    mounts: run.mounts.map(({ path, source }) => ({ path: path.trim(), source: source.trim() })),
+    openToServers: run.openToServers,
+  };
+}
+
+function namesPlace(path: string): boolean {
+  return !/[:\\]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+export function mountValid({ path, source }: ProgramMount): boolean {
+  const target = path.trim();
+  return target.startsWith("/") && target !== "/data" && namesPlace(target.slice(1)) && namesPlace(source.trim());
+}
+
+export type RunIssue = "image" | "command" | "run_as" | "mounts";
+
+/** runIssue names the first thing wrong with a choice. */
+export function runIssue(run: RunChoice): RunIssue | null {
+  if (!run.image.trim()) return "image";
+  if (new TextEncoder().encode(run.commandLine.trim()).length > MAX_COMMAND_BYTES) return "command";
+  if (!/^(\d{1,9}(:\d{1,9})?)?$/.test(run.runAs.trim())) return "run_as";
+  const paths = new Set(run.mounts.map(({ path }) => path.trim()));
+  if (paths.size < run.mounts.length || !run.mounts.every(mountValid)) return "mounts";
+  return null;
 }
 
 /** programSummary says what a program runs in one line. */
-export function programSummary(t: TFunction, program: ProgramSpec, image = ""): string {
-  const kind = t(`programs:kind_${program.kind}`);
-  switch (program.kind) {
-    case "frpc":
-      return kind;
-    case "jar":
-      return `${kind} · ${program.jar}`;
-    case "image":
-      return `${kind} · ${splitImageRef(image).tag}`;
-  }
+export function programSummary(program: ProgramSpec, image = ""): string {
+  const name = splitImageRef(image).tag.replace(/^docker\.io\/(library\/)?/, "");
+  const [command] = (program.commandLine ?? "").split("\n");
+  return command ? `${name} · ${command}` : name;
 }
 
-/** RunChoice is what a jar or an image program runs, as edited. */
-export interface RunChoice {
-  java: Runtime;
-  jar: string;
-  image: string;
-  /** Empty runs the image's own command. */
-  command: string[];
-}
-
-function commandValid(command: readonly string[]): boolean {
-  const encoder = new TextEncoder();
-  return (
-    command[0] !== "" &&
-    command.length <= MAX_COMMAND_PARTS &&
-    command.every((part) => encoder.encode(part).length <= MAX_COMMAND_PART_BYTES)
-  );
-}
-
-/** runReady reports whether a choice names everything its kind needs. */
-export function runReady(kind: "jar" | "image", choice: RunChoice): boolean {
-  if (kind === "jar") return jarPathValid(choice.jar.trim());
-  return choice.image.trim() !== "" && commandValid(choice.command);
-}
-
-/** reachTargets names everything a program may connect to besides the internet. */
-export function reachTargets(t: TFunction, reach: ProgramReach | undefined): string[] {
-  return [...(reach?.gameEntry ? [t("programs:reach_game_entry")] : []), ...(reach?.servers ?? []), ...(reach?.cidrs ?? [])];
-}
-
-const ADDRESS_RE = /^[0-9a-f:.]*[:.][0-9a-f:.]*$/i;
-
-/** addressShape reports whether text looks like an IP address; the API decides whether it is a private one. */
-export function addressShape(text: string): boolean {
-  return ADDRESS_RE.test(text);
-}
-
-/** networkShape reports whether text looks like an IP address or a network in CIDR notation. */
-export function networkShape(text: string): boolean {
-  const [address, bits = "0", ...rest] = text.split("/");
-  return addressShape(address) && /^\d{1,3}$/.test(bits) && rest.length === 0;
+/** runsFrpClient tells the programs whose tunnels the panel edits, by their image and command. */
+export function runsFrpClient(image: string, commandLine = ""): boolean {
+  return /\bfrpc\b/.test(`${image} ${commandLine}`);
 }

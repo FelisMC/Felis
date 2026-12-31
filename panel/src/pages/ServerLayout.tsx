@@ -16,7 +16,7 @@ import { pendingPower, phaseColor, shownPhase, startFailure } from "@/components
 import { PowerButton } from "@/components/PowerButton";
 import { RailIndicator } from "@/components/shell/ShellParts";
 import { ShellContext } from "@/components/ShellContext";
-import { programSummary } from "@/components/programs/program.utils";
+import { programSummary, runsFrpClient } from "@/components/programs/program.utils";
 import { ErrorState, Loading } from "@/components/States";
 import { TechnicalDetails } from "@/components/TechnicalDetails";
 import { Button } from "@/components/ui/button";
@@ -55,9 +55,9 @@ const GAME_TABS = ["players", "extensions", "luckperms"];
 const TUNNELS_TAB = "tunnels";
 
 /** absentTabs names the tabs that do not apply to what the server runs. */
-function absentTabs(program: ServerStatus["program"]): string[] {
+function absentTabs({ program, image = "" }: ServerStatus): string[] {
   if (!program) return [TUNNELS_TAB];
-  return program.kind === "frpc" ? GAME_TABS : [...GAME_TABS, TUNNELS_TAB];
+  return runsFrpClient(image, program.commandLine) ? GAME_TABS : [...GAME_TABS, TUNNELS_TAB];
 }
 
 function ServerSidebarRail({
@@ -185,7 +185,7 @@ export function ServerLayout() {
     return () => setActiveServer(null);
   }, [setActiveServer, name, displayName, currentPhase, program]);
 
-  const listPath = program ? "/programs" : serverListPath();
+  const listPath = program ? "/admin/programs" : serverListPath();
   const backLink = <BackLink to={listPath} label={t("my_servers_breadcrumb")} />;
   const back = <div>{backLink}</div>;
   const errorDetails = extractErrorTechnicalDetails(error);
@@ -206,7 +206,7 @@ export function ServerLayout() {
   const failure = startFailure(data);
   const startup = data.startup;
   const base = `/servers/${name}`;
-  const absent = absentTabs(data.program).map((tab) => `${base}/${tab}`);
+  const absent = absentTabs(data).map((tab) => `${base}/${tab}`);
   if (absent.includes(pathname)) return <Navigate to={base} replace />;
   const allTabs: LinkTab[] = readonly ? [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }] : [
     { to: base, end: true, label: t("tab_console"), icon: Terminal },
@@ -227,7 +227,7 @@ export function ServerLayout() {
   const tabs = allTabs.filter(({ to }) => !absent.includes(to));
   const facts = [
     data.software && softwareSummary(t, data.software),
-    data.program && programSummary(t, data.program, data.image),
+    data.program && programSummary(data.program, data.image),
     data.phase === "Running" && !program && !data.playerCountUnknown && t("header_players", { online: data.playersOnline, max: data.playersMax }),
   ].filter(Boolean);
   const context: ServerContext = {

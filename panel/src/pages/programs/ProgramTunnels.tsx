@@ -10,13 +10,12 @@ import {
   MAX_FRP_TOKEN,
   MAX_TUNNELS,
   MAX_TUNNEL_NAME,
-  newTunnelName,
+  newTunnel,
   tunnelIssue,
-  tunnelTargets,
   type TunnelDraft,
+  type TunnelServer,
 } from "@/components/programs/frp.utils";
 import { FrpServerFields } from "@/components/programs/FrpServerFields";
-import { reachableServers } from "@/components/programs/reachableServers";
 import { TunnelRow } from "@/components/programs/TunnelRow";
 import { SettingsCard } from "@/components/SettingsCard";
 import { TabHeader } from "@/components/TabHeader";
@@ -26,18 +25,25 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useSettingsDraft } from "@/lib/hooks";
-import { useTier } from "@/lib/tier";
 import { useServer } from "@/pages/ServerLayout";
+
+/** tunnelServers lists everything of the platform with a name a tunnel can use, except the system servers and the program itself. */
+async function tunnelServers(self: string): Promise<TunnelServer[]> {
+  const [servers, programs] = await Promise.all([api.fleet(), api.listPrograms()]);
+  return [
+    ...servers.filter((s) => !s.system).map((s) => ({ ...s, isProgram: false })),
+    ...programs.filter((p) => p.name !== self).map((p) => ({ ...p, isProgram: true })),
+  ];
+}
 
 /** ProgramTunnels edits which ports of the frp server lead where. */
 export function ProgramTunnels() {
   const { name, data, reload } = useServer();
   const { t } = useTranslation("programs");
-  const { isAdmin } = useTier();
   const running = data.phase === "Running" && data.desiredState === "Running";
   return (
     <div className="space-y-4">
-      <TabHeader description={t(isAdmin ? "tunnels_desc" : "tunnels_desc_self")} />
+      <TabHeader description={t("tunnels_desc")} />
       {running || data.phase === "Stopped" ? (
         <TunnelsCard key={name} running={running} />
       ) : (
@@ -48,18 +54,16 @@ export function ProgramTunnels() {
 }
 
 function TunnelsCard({ running }: { running: boolean }) {
-  const { name, data, reload } = useServer();
+  const { name, reload } = useServer();
   const { t } = useTranslation("programs");
   const toast = useToast();
-  const { isAdmin } = useTier();
   const load = useCallback(() => api.readFrp(name), [name]);
   const form = useSettingsDraft(load, frpDraft);
   const { saved, draft, disabled, edit } = form;
-  const servers = useAsync(() => reachableServers(isAdmin), [isAdmin]);
+  const servers = useAsync(() => tunnelServers(name), [name]);
   const [restartDue, setRestartDue] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const added = useRef(0);
-  const targets = tunnelTargets(isAdmin, data.program?.reach);
   const tunnels = draft?.tunnels ?? [];
 
   function editTunnel(id: string, change: Partial<TunnelDraft>) {
@@ -67,23 +71,8 @@ function TunnelsCard({ running }: { running: boolean }) {
   }
 
   function addTunnel() {
-    const target = targets[0];
     added.current += 1;
-    edit({
-      tunnels: [
-        ...tunnels,
-        {
-          id: `new-${added.current}`,
-          name: newTunnelName(target === "game" ? `${name}-minecraft` : `${name}-tunnel`, tunnels),
-          protocol: "tcp",
-          target,
-          server: "",
-          address: "",
-          port: "",
-          remotePort: "",
-        },
-      ],
-    });
+    edit({ tunnels: [...tunnels, newTunnel(`new-${added.current}`, name, tunnels)] });
   }
 
   async function save() {
@@ -166,7 +155,7 @@ function TunnelsCard({ running }: { running: boolean }) {
             {servers.error != null && <InlineError message={t("tunnels_servers_failed", { reason: humanizeError(servers.error) })} />}
             {tunnels.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-                {t(isAdmin ? "tunnels_empty" : "tunnels_empty_self")}
+                {t("tunnels_empty")}
               </p>
             ) : (
               <ul className="grid gap-3">
@@ -175,7 +164,6 @@ function TunnelsCard({ running }: { running: boolean }) {
                     key={tunnel.id}
                     tunnel={tunnel}
                     issue={tunnelIssue(tunnel, tunnels)}
-                    targets={targets}
                     servers={servers.data}
                     disabled={disabled}
                     onChange={(change) => editTunnel(tunnel.id, change)}

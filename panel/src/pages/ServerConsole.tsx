@@ -45,7 +45,7 @@ export function ServerConsole() {
       name={name}
       nodeName={data.nodeName}
       retiring={data.retiring}
-      canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected, isProgram: !!data.program })}
+      canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected })}
       onChanged={reload}
     />
   ) : (

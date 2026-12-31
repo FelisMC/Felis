@@ -87,57 +87,47 @@ export interface ServerSettingsBase extends Partial<ServerStartupSettings> {
   extraPorts?: ServerExtraPortRequest[];
 }
 
-export type ProgramKind = "frpc" | "jar" | "image";
-
-/** What a program may connect to besides the public internet. */
-export interface ProgramReach {
-  gameEntry?: boolean;
-  /** Servers whose extra ports are open to the program. */
-  servers?: string[];
-  /** Private networks or addresses. */
-  cidrs?: string[];
+/** Shows a file or folder of the program's files at another path of the container. */
+export interface ProgramMount {
+  path: string;
+  /** Relative to the program's files. */
+  source: string;
 }
 
 export interface ProgramSpec {
-  kind: ProgramKind;
-  java?: SoftwareRequest["java"];
-  jar?: string;
-  /** Replaces the entrypoint of an image program. */
-  command?: string[];
-  reach?: ProgramReach;
+  /** Runs through /bin/sh; absent for the image's own command. */
+  commandLine?: string;
+  /** uid or uid:gid; absent for root. */
+  runAs?: string;
+  mounts?: ProgramMount[];
+  /** Game servers may connect to the program. */
+  openToServers?: boolean;
 }
 
-export interface Program extends ServerStatus {
-  /** Display text; absent for a program without an owner. */
-  owner?: string;
-  owned: boolean;
-}
-
-export interface CreateProgramRequest {
+export interface CreateProgramRequest extends ProgramSpec {
   /** May be empty with a display name: the server then picks the first free program-<n>. */
   name?: string;
   displayName?: string;
-  kind: ProgramKind;
-  image?: string;
-  command?: string[];
-  java?: ProgramSpec["java"];
-  jar?: string;
-  reach?: ProgramReach;
+  image: string;
+  /** Arguments for the image's own command. */
+  args?: string[];
+  env?: StartupEnvVar[];
+  extraPorts?: ServerExtraPortRequest[];
   memory: string;
   cpu?: string;
   storage: string;
   nodeName?: string;
 }
 
-export type ProgramPatch = Partial<Pick<CreateProgramRequest, "image" | "command" | "java" | "jar" | "reach">>;
+export type ProgramPatch = Partial<ProgramSpec & Pick<CreateProgramRequest, "image" | "args">>;
 
-/** One port of the frp server, leading to exactly one of the game entry, a server's port or an address's port. */
+/** One port of the frp server, leading to the game entry or to a port of host. */
 export interface FrpTunnel {
   name: string;
   protocol: "tcp" | "udp";
   gameEntry?: boolean;
-  server?: string;
-  address?: string;
+  /** A server or program by its name, or any other host name or IP address. */
+  host?: string;
   port?: number;
   /** 0 lets the frp server choose. */
   remotePort: number;

@@ -26,12 +26,11 @@ import { useArchiveDownload } from "./backups/useArchiveDownload";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
 
-/** Administrators may restore into any server or program they manage, which leaves out protected ones; everyone else only into their own. */
+/** Administrators may restore into any server or program they manage, which leaves out protected ones; everyone else only into servers they own. */
 async function restoreTargets(isAdmin: boolean): Promise<ServerChoice[]> {
-  const programs = await api.listPrograms();
-  return isAdmin
-    ? [...(await api.fleet()).filter((s) => !s.system), ...programs].filter((s) => canManageRole(s.accessRole ?? AccessRoles.None))
-    : [...(await api.myServers()), ...programs].filter((s) => s.owned);
+  if (!isAdmin) return (await api.myServers()).filter((s) => s.owned);
+  const [servers, programs] = await Promise.all([api.fleet(), api.listPrograms()]);
+  return [...servers.filter((s) => !s.system), ...programs].filter((s) => canManageRole(s.accessRole ?? AccessRoles.None));
 }
 
 export function ArchivesPage() {
@@ -109,7 +108,7 @@ export function ArchivesPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t("archives_title")} subtitle={t("archives_subtitle")} />
+      <PageHeader title={t("archives_title")} subtitle={t(isAdmin ? "archives_subtitle_staff" : "archives_subtitle")} />
       {!!listQ.error && !!listQ.data && <RefreshError error={listQ.error} />}
       {!!targetsQ.error && (
         <RetryNote message={t("restore_targets_failed", { reason: humanizeError(targetsQ.error) })} onRetry={targetsQ.reload} />
