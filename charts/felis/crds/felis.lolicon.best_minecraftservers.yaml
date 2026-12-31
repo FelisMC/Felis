@@ -198,6 +198,73 @@ spec:
                 description: OnlineMode mirrors server.properties online-mode; wake
                   and claim rules hold only when the proxy enforces online-mode=true.
                 type: boolean
+              program:
+                description: Program runs something other than a game server.
+                properties:
+                  command:
+                    description: Command replaces the image's entrypoint.
+                    items:
+                      maxLength: 4096
+                      type: string
+                    maxItems: 64
+                    type: array
+                  jar:
+                    description: Jar is the program's jar, relative to its directory.
+                    maxLength: 255
+                    type: string
+                  java:
+                    description: Java is the major version of the runtime image a
+                      jar program runs on.
+                    enum:
+                    - 8
+                    - 17
+                    - 21
+                    - 25
+                    format: int32
+                    type: integer
+                  kind:
+                    description: ProgramKind is how a program starts.
+                    enum:
+                    - frpc
+                    - jar
+                    - image
+                    type: string
+                  reach:
+                    description: ProgramReach lists what a program may connect to
+                      besides the public internet.
+                    properties:
+                      cidrs:
+                        description: CIDRs admits private networks; node and Pod addresses
+                          inside them stay closed.
+                        items:
+                          maxLength: 43
+                          type: string
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: set
+                      gameEntry:
+                        description: GameEntry admits the port players join through.
+                        type: boolean
+                      servers:
+                        description: Servers admits the extra ports of these servers,
+                          never their game port, which trusts the identity it is told.
+                        items:
+                          maxLength: 63
+                          type: string
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: set
+                    type: object
+                required:
+                - kind
+                type: object
+                x-kubernetes-validations:
+                - message: a jar program names a jar and a Java version; other programs
+                    name neither
+                  rule: 'self.kind == ''jar'' ? has(self.jar) && has(self.java) :
+                    !has(self.jar) && !has(self.java)'
+                - message: only an image program sets a command
+                  rule: self.kind == 'image' || !has(self.command)
               rcon:
                 description: Rcon configures the RCON endpoint used for readiness
                   probes and graceful shutdown.
@@ -429,6 +496,11 @@ spec:
                 ''TCP'' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon)
                 || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup)
                 || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))'
+            - message: A program has neither server software nor RCON.
+              rule: '!has(self.program) || (!has(self.software) && !(has(self.rcon)
+                && has(self.rcon.enabled) && self.rcon.enabled))'
+            - message: A server cannot become a program, nor a program a server.
+              rule: has(self.program) == has(oldSelf.program)
           status:
             properties:
               autoRestarts:
@@ -656,7 +728,7 @@ spec:
                     type: string
                   reason:
                     description: Reason is the container termination reason, such
-                      as OOMKilled or Error.
+                      as OOMKilled or Error, or CrashUnresponsive.
                     type: string
                 required:
                 - at

@@ -71,11 +71,57 @@ func (in *MinecraftServerList) DeepCopyObject() runtime.Object {
 }
 
 // DeepCopyInto copies the receiver into out.
+func (in *ProgramSpec) DeepCopyInto(out *ProgramSpec) {
+	*out = *in
+	if in.Command != nil {
+		out.Command = make([]string, len(in.Command))
+		copy(out.Command, in.Command)
+	}
+	in.Reach.DeepCopyInto(&out.Reach)
+}
+
+// DeepCopy returns a deep copy of the receiver.
+func (in *ProgramSpec) DeepCopy() *ProgramSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(ProgramSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out.
+func (in *ProgramReach) DeepCopyInto(out *ProgramReach) {
+	*out = *in
+	if in.Servers != nil {
+		out.Servers = make([]string, len(in.Servers))
+		copy(out.Servers, in.Servers)
+	}
+	if in.CIDRs != nil {
+		out.CIDRs = make([]string, len(in.CIDRs))
+		copy(out.CIDRs, in.CIDRs)
+	}
+}
+
+// DeepCopy returns a deep copy of the receiver.
+func (in *ProgramReach) DeepCopy() *ProgramReach {
+	if in == nil {
+		return nil
+	}
+	out := new(ProgramReach)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out.
 func (in *MinecraftServerSpec) DeepCopyInto(out *MinecraftServerSpec) {
 	*out = *in
 	if in.Software != nil {
 		s := *in.Software
 		out.Software = &s
+	}
+	if in.Program != nil {
+		out.Program = in.Program.DeepCopy()
 	}
 	if in.JavaFlags != nil {
 		l := make([]string, len(in.JavaFlags))

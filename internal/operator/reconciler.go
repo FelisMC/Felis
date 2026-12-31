@@ -589,6 +589,15 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 		return ctrl.Result{RequeueAfter: requeueSecret}, nil
 	}
 
+	if server.IsProgram() {
+		if err := r.applyReach(ctx, server); err != nil {
+			if apierrors.IsConflict(err) {
+				return ctrl.Result{}, err
+			}
+			return r.holdStart(ctx, server, "ReachNotApplied", "what the program may connect to could not be applied: "+err.Error())
+		}
+	}
+
 	desired, err := r.desiredStatefulSet(server, passwordStamp)
 	if err != nil {
 		r.markFailed(server, statefulSetErrorReason(err), err.Error())

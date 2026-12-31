@@ -20,6 +20,8 @@ const (
 	LabelComponent = GroupName + "/component"
 	// LabelSystemRole marks setup-owned system servers with their reserved role name, such as "login".
 	LabelSystemRole = GroupName + "/system-role"
+	// LabelProgram marks the Pod of a program, which the proxy's tunnel port admits.
+	LabelProgram = GroupName + "/program"
 	// Legacy forwarding trusts the game port; its label affects routing without restarting the backend.
 	LabelForwarding = GroupName + "/forwarding"
 	// AnnotationStartRetry resets the Failed-start budget and pins the Pod until consumed.
@@ -159,6 +161,8 @@ type MinecraftServerList struct {
 }
 
 // +kubebuilder:validation:XValidation:rule="!has(self.extraPorts) || self.extraPorts.all(p, p.protocol != 'TCP' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon) || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup) || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))",message="Extra ports cannot expose a managed TCP port."
+// +kubebuilder:validation:XValidation:rule="!has(self.program) || (!has(self.software) && !(has(self.rcon) && has(self.rcon.enabled) && self.rcon.enabled))",message="A program has neither server software nor RCON."
+// +kubebuilder:validation:XValidation:rule="has(self.program) == has(oldSelf.program)",message="A server cannot become a program, nor a program a server."
 type MinecraftServerSpec struct {
 	// Subdomain is the per-server label under the deployment zone and the only routing identity.
 	Subdomain string `json:"subdomain"`
@@ -184,6 +188,8 @@ type MinecraftServerSpec struct {
 	Image string `json:"image"`
 	// Software installs onto the world volume before each start; absent Software means a complete server image.
 	Software *SoftwareSpec `json:"software,omitempty"`
+	// Program runs something other than a game server.
+	Program *ProgramSpec `json:"program,omitempty"`
 	// WorldSeed becomes level-seed when the software first starts without one in server.properties.
 	// +kubebuilder:validation:MaxLength=64
 	WorldSeed string `json:"worldSeed,omitempty"`

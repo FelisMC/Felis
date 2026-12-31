@@ -57,11 +57,15 @@ func buildExtraService(server *v1alpha1.MinecraftServer, existing *corev1.Servic
 			}
 		}
 		service.Spec.Ports = append(service.Spec.Ports, corev1.ServicePort{
-			Name:     strings.ToLower(string(port.Protocol)) + "-" + fmt.Sprint(port.Port),
+			Name:     extraPortName(port),
 			Protocol: port.Protocol, Port: port.Port, TargetPort: intstr.FromInt32(port.Port), NodePort: nodePort,
 		})
 	}
 	return service
+}
+
+func extraPortName(port v1alpha1.ExtraPort) string {
+	return strings.ToLower(string(port.Protocol)) + "-" + fmt.Sprint(port.Port)
 }
 
 func buildExtraPolicy(server *v1alpha1.MinecraftServer) *networkingv1.NetworkPolicy {
@@ -72,13 +76,17 @@ func buildExtraPolicy(server *v1alpha1.MinecraftServer) *networkingv1.NetworkPol
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 		},
 	}
+	policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{Ports: extraPolicyPorts(server)}}
+	return policy
+}
+
+func extraPolicyPorts(server *v1alpha1.MinecraftServer) []networkingv1.NetworkPolicyPort {
 	ports := make([]networkingv1.NetworkPolicyPort, 0, len(server.Spec.ExtraPorts))
 	for _, requested := range server.Spec.ExtraPorts {
 		protocol, port := requested.Protocol, intstr.FromInt32(requested.Port)
 		ports = append(ports, networkingv1.NetworkPolicyPort{Protocol: &protocol, Port: &port})
 	}
-	policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{Ports: ports}}
-	return policy
+	return ports
 }
 
 func (r *Reconciler) reconcileExtraPorts(ctx context.Context, server *v1alpha1.MinecraftServer) error {

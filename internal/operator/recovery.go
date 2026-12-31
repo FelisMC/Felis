@@ -120,8 +120,9 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 		return r.observeEviction(ctx, server, prev)
 	}
 	crash := v1alpha1.CrashRecord{At: r.now()}
-	servedPlayers := prev.PodUID == run.PodUID && prev.Ready
-	if !system && servedPlayers {
+	// A program may finish before it was ever seen ready.
+	started := server.IsProgram() || prev.PodUID == run.PodUID && prev.Ready
+	if !system && started {
 		clean := exitedCleanly(game)
 		end, err := r.lastWords(ctx, server, pod)
 		if err != nil && r.endedJustNow(game) {
@@ -294,7 +295,7 @@ type ending struct {
 }
 
 func (r *Reconciler) lastWords(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ending, error) {
-	if r.EndedLog == nil {
+	if r.EndedLog == nil || server.IsProgram() {
 		return ending{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, endedLogTimeout)

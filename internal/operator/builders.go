@@ -69,6 +69,9 @@ func podLabelsFor(server *v1alpha1.MinecraftServer) map[string]string {
 	if role := server.Labels[v1alpha1.LabelSystemRole]; role != "" {
 		l[v1alpha1.LabelSystemRole] = role
 	}
+	if server.IsProgram() {
+		l[v1alpha1.LabelProgram] = "true"
+	}
 	return l
 }
 
@@ -84,6 +87,9 @@ func rconPort(server *v1alpha1.MinecraftServer) int32 {
 func graceSeconds(server *v1alpha1.MinecraftServer) int64 {
 	if server.Spec.Lifecycle.TerminationGracePeriodSeconds > 0 {
 		return server.Spec.Lifecycle.TerminationGracePeriodSeconds
+	}
+	if server.IsProgram() {
+		return programGraceSeconds
 	}
 	return defaultGraceSeconds
 }
@@ -122,9 +128,26 @@ func buildClientService(server *v1alpha1.MinecraftServer) *corev1.Service {
 		},
 		Spec: corev1.ServiceSpec{
 			Selector: gamePodSelector(server),
-			Ports:    servicePorts(server),
+			Ports:    append(servicePorts(server), extraServicePorts(server)...),
 		},
 	}
+}
+
+// extraServicePorts lets a program reach the extra ports under the server's name.
+func extraServicePorts(server *v1alpha1.MinecraftServer) []corev1.ServicePort {
+	if v1alpha1.ValidateExtraPorts(server.Spec) != nil {
+		return nil
+	}
+	ports := make([]corev1.ServicePort, 0, len(server.Spec.ExtraPorts))
+	for _, extra := range server.Spec.ExtraPorts {
+		ports = append(ports, corev1.ServicePort{
+			Name:       extraPortName(extra),
+			Port:       extra.Port,
+			TargetPort: intstr.FromInt32(extra.Port),
+			Protocol:   extra.Protocol,
+		})
+	}
+	return ports
 }
 
 func servicePorts(server *v1alpha1.MinecraftServer) []corev1.ServicePort {
@@ -246,7 +269,11 @@ func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, o podOpt
 
 	// Prepare volume ownership before forwarding config, then wait for egress policy before executing the server image.
 	initContainers := []corev1.Container{prepareDataInitContainer(felisImage)}
-	if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
+	if server.IsProgram() {
+		if err := applyProgram(&container, server); err != nil {
+			return nil, err
+		}
+	} else if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
 		initContainers = append(initContainers, forwardingInitContainer(felisImage, server))
 		if server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLobbyServer {
 			container.Env = append(container.Env, corev1.EnvVar{Name: "FELIS_MANAGED_FORWARDING", Value: "true"})
@@ -485,7 +512,8 @@ func isLoginSpace(server *v1alpha1.MinecraftServer) bool {
 }
 
 func needsForwardingSecret(server *v1alpha1.MinecraftServer) bool {
-	if server.Labels[v1alpha1.LabelForwarding] == v1alpha1.ForwardingLegacy {
+	// The secret vouches for any player to every server, so a program never gets it.
+	if server.IsProgram() || server.Labels[v1alpha1.LabelForwarding] == v1alpha1.ForwardingLegacy {
 		return false
 	}
 	if server.Spec.Software != nil && server.Spec.Software.Forwarding != software.ForwardingVelocity {
