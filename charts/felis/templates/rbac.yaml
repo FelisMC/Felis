@@ -436,6 +436,14 @@ rules:
     resources: ["networkpolicies"]
     resourceNames: ["felis-server-egress"]
     verbs: ["get"]
+  # felis-api knows which servers are protected, whose game port stays closed to programs.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["felis-allow-game-from-programs"]
+    verbs: ["get", "update"]
   # The panel's support bundle lists the workloads here.
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets"]

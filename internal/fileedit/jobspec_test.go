@@ -1,10 +1,12 @@
 package fileedit
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	"felis.lolicon.best/internal/maintenance"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -112,26 +114,18 @@ func TestFilesJobIsolation(t *testing.T) {
 		}
 	})
 
-	// The ops that create a file or folder hand it to the game uid, so only they keep CHOWN.
-	t.Run("only the creating ops keep CHOWN", func(t *testing.T) {
-		for _, tc := range []struct {
-			op    string
-			chown bool
-		}{
-			{OpList, false}, {OpRead, false}, {OpExtensions, false}, {OpDelete, false}, {OpRename, false},
-			{OpWrite, true}, {OpMkdir, true}, {OpUpload, true}, {OpUnzip, true},
+	t.Run("only the creating ops keep CHOWN and only the changing ones FOWNER", func(t *testing.T) {
+		reads, changes, creates := "[DAC_OVERRIDE]", "[DAC_OVERRIDE FOWNER]", "[CHOWN DAC_OVERRIDE FOWNER]"
+		for _, tc := range []struct{ op, want string }{
+			{OpList, reads}, {OpRead, reads}, {OpExtensions, reads}, {OpDelete, changes}, {OpRename, changes},
+			{OpWrite, creates}, {OpMkdir, creates}, {OpUpload, creates}, {OpUnzip, creates},
 		} {
 			j, err := FilesJob(opParams(tc.op))
 			if err != nil {
 				t.Fatalf("%s: FilesJob: %v", tc.op, err)
 			}
-			add := j.Spec.Template.Spec.Containers[0].SecurityContext.Capabilities.Add
-			want := []corev1.Capability{"DAC_OVERRIDE"}
-			if tc.chown {
-				want = []corev1.Capability{"CHOWN", "DAC_OVERRIDE"}
-			}
-			if !slices.Equal(add, want) {
-				t.Errorf("%s capabilities = %v, want %v", tc.op, add, want)
+			if add := j.Spec.Template.Spec.Containers[0].SecurityContext.Capabilities.Add; fmt.Sprint(add) != tc.want {
+				t.Errorf("%s capabilities = %v, want %s", tc.op, add, tc.want)
 			}
 		}
 	})
@@ -153,14 +147,16 @@ func TestFilesJobIsolation(t *testing.T) {
 	})
 }
 
-func TestFilesJobWorldMountIsReadOnlyForReads(t *testing.T) {
+func TestReadingFilesJobsNeitherWriteNorHoldTheWorld(t *testing.T) {
 	cases := []struct {
 		op           string
 		wantReadOnly bool
 	}{
 		{OpList, true},
 		{OpRead, true},
+		{OpSearch, true},
 		{OpExtensions, true},
+		{OpModTags, true},
 		{OpPaperGlobalRead, true},
 		{OpPaperGlobalPatch, false},
 		{OpLogTail, true},
@@ -185,6 +181,9 @@ func TestFilesJobWorldMountIsReadOnlyForReads(t *testing.T) {
 			if gotMount != tc.wantReadOnly || gotVol != tc.wantReadOnly {
 				t.Fatalf("op %s: mount.readOnly=%v volume.readOnly=%v, want %v",
 					tc.op, gotMount, gotVol, tc.wantReadOnly)
+			}
+			if _, holds := maintenance.JobKind(job); holds == tc.wantReadOnly {
+				t.Fatalf("op %s: holds the world = %v, want %v", tc.op, holds, !tc.wantReadOnly)
 			}
 		})
 	}

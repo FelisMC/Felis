@@ -6,15 +6,12 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	"felis.lolicon.best/internal/naming"
 	"github.com/BurntSushi/toml"
 )
 
@@ -30,14 +27,14 @@ const (
 
 var frpHostRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 
-// frpTunnel forwards RemotePort of the frp server to exactly one of the game entry, a port of Server, or a port of Address.
+// frpTunnel forwards RemotePort of the frp server to the game entry, or to Port of Host.
 type frpTunnel struct {
 	Name      string `json:"name"`
 	Protocol  string `json:"protocol"`
 	GameEntry bool   `json:"gameEntry,omitempty"`
-	Server    string `json:"server,omitempty"`
-	Address   string `json:"address,omitempty"`
-	Port      int    `json:"port,omitempty"`
+	// Host is the name of a server or program, or any other host name or IP address.
+	Host string `json:"host,omitempty"`
+	Port int    `json:"port,omitempty"`
 	// RemotePort=0 lets the frp server choose.
 	RemotePort int `json:"remotePort"`
 }
@@ -64,6 +61,8 @@ var errFrpUnreadable = newError(http.StatusConflict, "frp_unreadable",
 
 func validPort(port int) bool { return port > 0 && port <= 65535 }
 
+func validFrpHost(host string) bool { return net.ParseIP(host) != nil || frpHostRE.MatchString(host) }
+
 func validFrpText(s string, limit int) bool {
 	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit && !strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f })
 }
@@ -76,42 +75,21 @@ func (t frpTunnel) validate() error {
 		return badFrp("tunnel %q must be tcp or udp", t.Name)
 	case t.RemotePort != 0 && !validPort(t.RemotePort):
 		return badFrp("the remote port of tunnel %q must be between 1 and 65535, or 0 to let the frp server choose", t.Name)
-	}
-	targets := 0
-	for _, set := range []bool{t.GameEntry, t.Server != "", t.Address != ""} {
-		if set {
-			targets++
-		}
-	}
-	switch {
-	case targets != 1:
-		return badFrp("tunnel %q must lead to one of the game entry, a server or an address", t.Name)
 	case t.GameEntry && t.Protocol != "tcp":
 		return badFrp("tunnel %q leads to the game entry, which is tcp", t.Name)
-	case t.GameEntry && t.Port != 0:
-		return badFrp("tunnel %q leads to the game entry, whose port the platform sets", t.Name)
+	case t.GameEntry && (t.Host != "" || t.Port != 0):
+		return badFrp("tunnel %q leads to the game entry, whose address the platform sets", t.Name)
+	case !t.GameEntry && !validFrpHost(t.Host):
+		return badFrp("tunnel %q must lead to the game entry, a server, a host name or an IP address", t.Name)
 	case !t.GameEntry && !validPort(t.Port):
 		return badFrp("the target port of tunnel %q must be between 1 and 65535", t.Name)
-	}
-	if t.Server != "" {
-		if err := naming.ValidateServerName(t.Server); err != nil {
-			return badFrp("tunnel %q: invalid server name: %v", t.Name, err)
-		}
-	}
-	if t.Address != "" {
-		_, addrErr := netip.ParseAddr(t.Address)
-		_, lanErr := v1alpha1.ParseLANPrefix(t.Address)
-		if addrErr != nil || lanErr != nil {
-			return badFrp("tunnel %q: %q is not an address in a private network", t.Name, t.Address)
-		}
 	}
 	return nil
 }
 
 func (s *frpSettings) validate() error {
-	host := net.ParseIP(s.ServerAddr) != nil || frpHostRE.MatchString(s.ServerAddr)
 	switch {
-	case !host:
+	case !validFrpHost(s.ServerAddr):
 		return badFrp("give the address of the frp server as a host name or an IP address")
 	case !validPort(s.ServerPort):
 		return badFrp("the port of the frp server must be between 1 and 65535")
@@ -131,25 +109,6 @@ func (s *frpSettings) validate() error {
 		names[t.Name] = true
 	}
 	return nil
-}
-
-// reach is what the tunnels, and an frp server inside a private network, need the program to connect to.
-func (s *frpSettings) reach() v1alpha1.ProgramReach {
-	var reach v1alpha1.ProgramReach
-	if lan, err := v1alpha1.ParseLANPrefix(s.ServerAddr); err == nil {
-		reach.CIDRs = append(reach.CIDRs, lan.String())
-	}
-	for _, t := range s.Tunnels {
-		switch {
-		case t.GameEntry:
-			reach.GameEntry = true
-		case t.Server != "":
-			reach.Servers = append(reach.Servers, t.Server)
-		default:
-			reach.CIDRs = append(reach.CIDRs, t.Address)
-		}
-	}
-	return reach
 }
 
 // frpConfig is frpc.toml with everything in it.
@@ -220,13 +179,10 @@ func tomlInt(table map[string]any, key string) int {
 func tunnelOf(proxy map[string]any, entry string) (t frpTunnel, ok bool) {
 	t = frpTunnel{Name: tomlString(proxy, "name"), Protocol: tomlString(proxy, "type"), RemotePort: tomlInt(proxy, "remotePort")}
 	host, port := tomlString(proxy, "localIP"), tomlInt(proxy, "localPort")
-	switch {
-	case entry != "" && net.JoinHostPort(host, strconv.Itoa(port)) == entry:
+	if entry != "" && net.JoinHostPort(host, strconv.Itoa(port)) == entry {
 		t.GameEntry = true
-	case net.ParseIP(host) != nil:
-		t.Address, t.Port = host, port
-	default:
-		t.Server, t.Port = host, port
+	} else {
+		t.Host, t.Port = host, port
 	}
 	return t, t.validate() == nil
 }
@@ -307,8 +263,8 @@ func (t frpTunnel) proxy(old map[string]any, entry string) (map[string]any, erro
 	if before.GameEntry {
 		delete(transport, "proxyProtocolVersion")
 	}
-	switch {
-	case t.GameEntry:
+	proxy["localIP"], proxy["localPort"] = t.Host, t.Port
+	if t.GameEntry {
 		host, port, err := net.SplitHostPort(entry)
 		if err != nil {
 			return nil, newError(http.StatusConflict, "no_game_entry", "this platform has no game entry a tunnel could lead to")
@@ -319,10 +275,6 @@ func (t frpTunnel) proxy(old map[string]any, entry string) (map[string]any, erro
 		}
 		proxy["localIP"], proxy["localPort"] = host, number
 		transport["proxyProtocolVersion"] = frpPlayerAddress
-	case t.Server != "":
-		proxy["localIP"], proxy["localPort"] = t.Server, t.Port
-	default:
-		proxy["localIP"], proxy["localPort"] = t.Address, t.Port
 	}
 	setOrDrop(proxy, "transport", transport)
 	return proxy, nil

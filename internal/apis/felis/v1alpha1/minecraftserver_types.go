@@ -20,8 +20,10 @@ const (
 	LabelComponent = GroupName + "/component"
 	// LabelSystemRole marks setup-owned system servers with their reserved role name, such as "login".
 	LabelSystemRole = GroupName + "/system-role"
-	// LabelProgram marks the Pod of a program, which the proxy's tunnel port admits.
+	// LabelProgram marks the Pod of a program for the chart's network policies.
 	LabelProgram = GroupName + "/program"
+	// LabelOpenToServers marks the Pod of a program that game servers may connect to.
+	LabelOpenToServers = GroupName + "/open-to-servers"
 	// Legacy forwarding trusts the game port; its label affects routing without restarting the backend.
 	LabelForwarding = GroupName + "/forwarding"
 	// AnnotationStartRetry resets the Failed-start budget and pins the Pod until consumed.
@@ -160,7 +162,7 @@ type MinecraftServerList struct {
 	Items           []MinecraftServer `json:"items"`
 }
 
-// +kubebuilder:validation:XValidation:rule="!has(self.extraPorts) || self.extraPorts.all(p, p.protocol != 'TCP' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon) || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup) || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))",message="Extra ports cannot expose a managed TCP port."
+// +kubebuilder:validation:XValidation:rule="has(self.program) || !has(self.extraPorts) || self.extraPorts.all(p, p.protocol != 'TCP' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon) || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup) || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))",message="Extra ports cannot expose a managed TCP port."
 // +kubebuilder:validation:XValidation:rule="!has(self.program) || (!has(self.software) && !(has(self.rcon) && has(self.rcon.enabled) && self.rcon.enabled))",message="A program has neither server software nor RCON."
 // +kubebuilder:validation:XValidation:rule="has(self.program) == has(oldSelf.program)",message="A server cannot become a program, nor a program a server."
 type MinecraftServerSpec struct {

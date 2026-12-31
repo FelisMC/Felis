@@ -112,6 +112,9 @@ func (e *Exporter) Start(ctx context.Context, r Request) (string, error) {
 			return "", err
 		}
 		claim, node = world.Claim, world.Node
+		if world.Program {
+			c.RunAsUser, c.RunAsGroup = 0, 0
+		}
 	}
 	secretName := TokenSecretName(r.ID)
 	job, err := ExportJob(JobParams{

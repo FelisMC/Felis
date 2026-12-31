@@ -306,12 +306,16 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 	}, nil
 }
 
-// filesCapabilities permits DAC_OVERRIDE for game-owned private files and CHOWN only for operations that create files.
+// filesCapabilities lets root work with files of any owner; only operations that create files may give them away.
 func filesCapabilities(op string) []corev1.Capability {
-	if op == OpWrite || op == OpPaperGlobalPatch || op == OpMkdir || op == OpUpload || op == OpUnzip || op == OpCopy || op == OpMove || op == OpZip {
-		return []corev1.Capability{"CHOWN", "DAC_OVERRIDE"}
+	switch op {
+	case OpWrite, OpPaperGlobalPatch, OpMkdir, OpUpload, OpUnzip, OpCopy, OpMove, OpZip:
+		return []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"}
+	case OpDelete, OpRename:
+		return []corev1.Capability{"DAC_OVERRIDE", "FOWNER"}
+	default:
+		return []corev1.Capability{"DAC_OVERRIDE"}
 	}
-	return []corev1.Capability{"DAC_OVERRIDE"}
 }
 
 func filesAnnotations(p JobParams) map[string]string {

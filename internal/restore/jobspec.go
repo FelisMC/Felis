@@ -55,6 +55,8 @@ type JobParams struct {
 	RunAsUser       int64
 	RunAsGroup      int64
 	FSGroup         int64
+	// KeepOwners restores the recorded owners instead of handing every file to the game user.
+	KeepOwners bool
 
 	TTLAfterFinished time.Duration
 }
@@ -70,6 +72,10 @@ func restoreLabels(p JobParams) map[string]string {
 }
 
 func buildRestoreContainer(p JobParams, limits corev1.ResourceList) corev1.Container {
+	owners := "--game-owner"
+	if p.KeepOwners {
+		owners = "--recorded-owners"
+	}
 	return corev1.Container{
 		Name:    "restore",
 		Image:   p.Image,
@@ -80,7 +86,7 @@ func buildRestoreContainer(p JobParams, limits corev1.ResourceList) corev1.Conta
 			"--archive-store", p.ArchiveStore,
 			"--backup-root", p.BackupRoot,
 			"--worlds-root", p.WorldsRoot,
-			"--game-owner",
+			owners,
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: worldVolume, MountPath: p.WorldsRoot},
@@ -92,7 +98,7 @@ func buildRestoreContainer(p JobParams, limits corev1.ResourceList) corev1.Conta
 			Privileged:               new(false),
 			AllowPrivilegeEscalation: new(false),
 			ReadOnlyRootFilesystem:   new(true),
-			// Restored entries keep their recorded modes and times and go back to the game user, who owns the world.
+			// Restored entries get back their recorded modes and times and change owners.
 			Capabilities: &corev1.Capabilities{
 				Drop: []corev1.Capability{"ALL"},
 				Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},

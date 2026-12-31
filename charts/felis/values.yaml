@@ -112,6 +112,10 @@ networkPolicies:
   serverEgressDenyCIDRs: []
   # Extra CIDRs explicitly allowed from game-server egress.
   serverEgressAllowCIDRs: []
+  # Pod and Service networks of the cluster, of which programs reach only the parts meant for them; the defaults are those of k3s.
+  clusterCIDRs:
+    - 10.42.0.0/16
+    - 10.43.0.0/16
   # Node CIDRs allowed to pull from the in-cluster registry on port 5000 (distributed workers).
   registryNodeCIDRs: []
   # External package mirror CIDRs allowed from build pods (empty = no internet egress from builds).

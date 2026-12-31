@@ -138,6 +138,112 @@ spec:
       ports:
         - protocol: TCP
           port: 8090
+    - to:
+        - podSelector:
+            matchLabels:
+              felis.lolicon.best/managed-by: felis-operator
+              felis.lolicon.best/open-to-servers: "true"
+---
+# A program reaches every address outside the cluster's own networks except cloud metadata, and inside them the servers, the other programs, the proxy and the panel.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: felis-program-egress
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      felis.lolicon.best/managed-by: felis-operator
+      felis.lolicon.best/program: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+              - 100.100.100.200/32
+              {{- range .Values.networkPolicies.clusterCIDRs }}
+              {{- if not (contains ":" .) }}
+              - {{ . | quote }}
+              {{- end }}
+              {{- end }}
+        - ipBlock:
+            cidr: "::/0"
+            except:
+              - "fe80::/10"
+              {{- range .Values.networkPolicies.clusterCIDRs }}
+              {{- if contains ":" . }}
+              - {{ . | quote }}
+              {{- end }}
+              {{- end }}
+        - podSelector:
+            matchLabels:
+              felis.lolicon.best/managed-by: felis-operator
+              felis.lolicon.best/component: server
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: felis
+              app.kubernetes.io/component: velocity
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: felis
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 8443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: felis-program-ingress
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      felis.lolicon.best/managed-by: felis-operator
+      felis.lolicon.best/program: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              felis.lolicon.best/managed-by: felis-operator
+              felis.lolicon.best/program: "true"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: felis-program-from-servers
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      felis.lolicon.best/managed-by: felis-operator
+      felis.lolicon.best/open-to-servers: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              felis.lolicon.best/managed-by: felis-operator
+              felis.lolicon.best/component: server
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

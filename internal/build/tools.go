@@ -45,17 +45,8 @@ func (c Config) ToolRefs() []string {
 	return []string{c.BuildKitImage, c.BuildKitRootlessImage, c.TrivyImage, c.TrivyDBRepository, c.TrivyJavaDBRepository}
 }
 
-// frpcTool is the frp client of the programs; its mirror tag stays, so that a new version reaches them under the same name.
-var frpcTool = Tool{Name: "frpc", Source: "docker.io/fatedier/frpc:v0.73.0@sha256:b5ae01db8e23a15afc0a72c717a7e5c62ba9ec279fa52b46251f3cb9fc56dc89", Mirror: "mirror/frpc:0"}
-
-// FrpcImageRef is the platform registry reference of the frp client.
-func FrpcImageRef(registry string) string {
-	return strings.TrimSuffix(registry, "/") + "/" + frpcTool.Mirror
-}
-
-// Mirror digest-pinned runtime images alongside tools; protect mirror repositories from pruning.
+// Mirror digest-pinned Java runtimes alongside tools; protect mirror repositories from pruning.
 var RuntimeImages = []Tool{
-	frpcTool,
 	{Name: "runtime-java25", Source: "docker.io/library/eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a", Mirror: "mirror/eclipse-temurin:25-jre"},
 	{Name: "runtime-java21", Source: "docker.io/library/eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b", Mirror: "mirror/eclipse-temurin:21-jre"},
 	{Name: "runtime-java17", Source: "docker.io/library/eclipse-temurin:17-jre@sha256:7b3f930567d8ba7b2abb76dda6a57a4ee8d626e561358e59913dd10a86284acf", Mirror: "mirror/eclipse-temurin:17-jre"},

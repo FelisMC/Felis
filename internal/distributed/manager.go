@@ -238,7 +238,7 @@ func (m *Manager) CreateRestoreJob(ctx context.Context, p restore.JobParams) err
 	if err != nil {
 		return err
 	}
-	p.WorldPVC = world.Claim
+	p.WorldPVC, p.KeepOwners = world.Claim, world.Program
 	p, err = m.restoreParams(ctx, p)
 	if err != nil {
 		return err

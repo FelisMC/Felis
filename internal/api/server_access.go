@@ -37,6 +37,7 @@ type serverAccessInput struct {
 	Protected    bool
 	CollabRole   string
 	System       bool
+	Program      bool
 	Action       ServerAction
 }
 
@@ -61,7 +62,8 @@ func effectiveAccessRole(in serverAccessInput) string {
 		}
 		return AccessRoleReadonly
 	default:
-		if in.System {
+		// A program runs any command as root, so it is for staff alone.
+		if in.System || in.Program {
 			return AccessRoleNone
 		}
 		if ownServer {
@@ -108,14 +110,12 @@ func canManageCollaborators(platformRole string, protected bool) bool {
 	}
 }
 
-// canDeleteServer includes the owner of a program, which is never given up to somebody else.
 func canDeleteServer(p *Principal, rec *ServerRecord) bool {
-	ownProgram := rec.Program && rec.OwnerID != "" && rec.OwnerID == p.UserID
-	return p.IsOwner() || ((p.IsAdmin() || ownProgram) && !rec.Protected)
+	return p.IsOwner() || (p.IsAdmin() && !rec.Protected)
 }
 
 func canReleaseServer(p *Principal, rec *ServerRecord) bool {
-	ownServer := rec.OwnerID != "" && rec.OwnerID == p.UserID
+	ownServer := !rec.Program && rec.OwnerID != "" && rec.OwnerID == p.UserID
 	return canDeleteServer(p, rec) || (ownServer && !rec.Protected)
 }
 
@@ -132,7 +132,7 @@ func principalPlatformRole(p *Principal) string {
 func (a *API) serverAccess(ctx context.Context, p *Principal, name string, rec *ServerRecord) (serverAccessInput, error) {
 	in := serverAccessInput{UserID: p.UserID, PlatformRole: principalPlatformRole(p), System: naming.IsSystemServer(name)}
 	if rec != nil {
-		in.ServerOwner, in.Protected = rec.OwnerID, rec.Protected
+		in.ServerOwner, in.Protected, in.Program = rec.OwnerID, rec.Protected, rec.Program
 	}
 	if in.System || p.IsOwner() || p.UserID == "" {
 		return in, nil

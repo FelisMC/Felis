@@ -61,7 +61,7 @@ func ValidateExtraPorts(spec MinecraftServerSpec) error {
 		if port.Protocol != corev1.ProtocolTCP && port.Protocol != corev1.ProtocolUDP || port.Port < 1 || port.Port > 65535 {
 			return errors.New("extra ports require TCP or UDP and a port from 1 to 65535")
 		}
-		if port.Protocol == corev1.ProtocolTCP && (port.Port == 25565 || port.Port == 25575 || port.Port == spec.Rcon.Port || port.Port == spec.Startup.HealthHTTPPort) {
+		if spec.Program == nil && port.Protocol == corev1.ProtocolTCP && (port.Port == 25565 || port.Port == 25575 || port.Port == spec.Rcon.Port || port.Port == spec.Startup.HealthHTTPPort) {
 			return errors.New("extra ports cannot expose a managed TCP port")
 		}
 		if _, ok := seen[port]; ok {

@@ -3,118 +3,103 @@ package v1alpha1
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"path"
+	"strconv"
 	"strings"
 )
 
-// ProgramKind is how a program starts.
-type ProgramKind string
-
 const (
-	// ProgramFrpc runs the frp client of the platform's frp image with frpc.toml from the volume.
-	ProgramFrpc ProgramKind = "frpc"
-	// ProgramJar runs a jar from the volume on a Java runtime image.
-	ProgramJar ProgramKind = "jar"
-	// ProgramImage runs an image by its own entrypoint or by Command.
-	ProgramImage ProgramKind = "image"
-)
-
-const (
-	MaxProgramServers = 16
-	MaxProgramCIDRs   = 16
+	MaxProgramCommand = 8192
+	MaxProgramMounts  = 16
+	maxProgramPath    = 255
+	// programDir is where the container always sees the program's directory.
+	programDir = "/data"
 )
 
 // ProgramSpec turns the resource into a program: a container without players, RCON, routing or hibernation.
-// +kubebuilder:validation:XValidation:rule="self.kind == 'jar' ? has(self.jar) && has(self.java) : !has(self.jar) && !has(self.java)",message="a jar program names a jar and a Java version; other programs name neither"
-// +kubebuilder:validation:XValidation:rule="self.kind == 'image' || !has(self.command)",message="only an image program sets a command"
 type ProgramSpec struct {
-	// +kubebuilder:validation:Enum=frpc;jar;image
-	Kind ProgramKind `json:"kind"`
-	// Java is the major version of the runtime image a jar program runs on.
-	// +kubebuilder:validation:Enum=8;17;21;25
-	Java int32 `json:"java,omitempty"`
-	// Jar is the program's jar, relative to its directory.
-	// +kubebuilder:validation:MaxLength=255
-	Jar string `json:"jar,omitempty"`
-	// Command replaces the image's entrypoint.
-	// +kubebuilder:validation:MaxItems=64
-	// +kubebuilder:validation:items:MaxLength=4096
-	Command []string     `json:"command,omitempty"`
-	Reach   ProgramReach `json:"reach,omitempty"`
+	// CommandLine runs through /bin/sh in the program's directory; empty runs the image's own command with spec.args.
+	// +kubebuilder:validation:MaxLength=8192
+	CommandLine string `json:"commandLine,omitempty"`
+	// RunAs is the container's user as uid or uid:gid; empty is root.
+	// +kubebuilder:validation:Pattern=`^[0-9]{1,9}(:[0-9]{1,9})?$`
+	RunAs string `json:"runAs,omitempty"`
+	// Mounts show parts of the program's directory at further paths of the container.
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=map
+	// +listMapKey=path
+	Mounts []ProgramMount `json:"mounts,omitempty"`
+	// OpenToServers lets game servers connect to every port of the program.
+	OpenToServers bool `json:"openToServers,omitempty"`
 }
 
-// ProgramReach lists what a program may connect to besides the public internet.
-type ProgramReach struct {
-	// GameEntry admits the port players join through.
-	GameEntry bool `json:"gameEntry,omitempty"`
-	// Servers admits the extra ports of these servers, never their game port, which trusts the identity it is told.
-	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:items:MaxLength=63
-	// +listType=set
-	Servers []string `json:"servers,omitempty"`
-	// CIDRs admits private networks; node and Pod addresses inside them stay closed.
-	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:items:MaxLength=43
-	// +listType=set
-	CIDRs []string `json:"cidrs,omitempty"`
+// ProgramMount shows Source, relative to the program's directory, at Path; a Source that does not exist becomes a folder.
+type ProgramMount struct {
+	// +kubebuilder:validation:MaxLength=255
+	Path string `json:"path"`
+	// +kubebuilder:validation:MaxLength=255
+	Source string `json:"source"`
 }
 
 // IsProgram reports a resource that runs a program instead of a game server.
 func (s *MinecraftServer) IsProgram() bool { return s.Spec.Program != nil }
 
-var lanRanges = []netip.Prefix{
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("fc00::/7"),
-}
-
-// ParseLANPrefix accepts an address or CIDR inside a private range and returns it in canonical form.
-func ParseLANPrefix(raw string) (netip.Prefix, error) {
-	raw = strings.TrimSpace(raw)
-	prefix, err := netip.ParsePrefix(raw)
-	if err != nil {
-		addr, addrErr := netip.ParseAddr(raw)
-		if addrErr != nil || addr.Zone() != "" {
-			return netip.Prefix{}, fmt.Errorf("%q is not an address or CIDR", raw)
-		}
-		prefix = netip.PrefixFrom(addr, addr.BitLen())
+// User returns the uid and gid of RunAs; a missing gid is the uid.
+func (p *ProgramSpec) User() (uid, gid int64, err error) {
+	if p.RunAs == "" {
+		return 0, 0, nil
 	}
-	prefix = prefix.Masked()
-	for _, lan := range lanRanges {
-		if lan.Bits() <= prefix.Bits() && lan.Contains(prefix.Addr()) {
-			return prefix, nil
+	user, group, paired := strings.Cut(p.RunAs, ":")
+	if !paired {
+		group = user
+	}
+	parsed := [2]uint64{}
+	for i, id := range [2]string{user, group} {
+		if parsed[i], err = strconv.ParseUint(id, 10, 31); err != nil {
+			return 0, 0, fmt.Errorf("the user must be a number such as 1000, or two such as 1000:1000, and %q is neither", p.RunAs)
 		}
 	}
-	return netip.Prefix{}, fmt.Errorf("%q is not inside a private network range", raw)
+	return int64(parsed[0]), int64(parsed[1]), nil
 }
 
 // ValidateProgram checks what the CRD schema cannot express.
 func ValidateProgram(p *ProgramSpec) error {
-	switch p.Kind {
-	case ProgramFrpc, ProgramImage:
-	case ProgramJar:
-		if !validProgramJar(p.Jar) {
-			return errors.New("the jar must be a .jar file inside the program's directory")
-		}
-	default:
-		return fmt.Errorf("unknown program kind %q", p.Kind)
+	if len(p.CommandLine) > MaxProgramCommand || strings.ContainsRune(p.CommandLine, 0) {
+		return fmt.Errorf("the start command has at most %d bytes", MaxProgramCommand)
 	}
-	if len(p.Reach.Servers) > MaxProgramServers || len(p.Reach.CIDRs) > MaxProgramCIDRs {
-		return fmt.Errorf("a program reaches at most %d servers and %d networks", MaxProgramServers, MaxProgramCIDRs)
+	if _, _, err := p.User(); err != nil {
+		return err
 	}
-	for _, cidr := range p.Reach.CIDRs {
-		if _, err := ParseLANPrefix(cidr); err != nil {
+	if len(p.Mounts) > MaxProgramMounts {
+		return fmt.Errorf("a program has at most %d mounts", MaxProgramMounts)
+	}
+	seen := make(map[string]bool, len(p.Mounts))
+	for _, m := range p.Mounts {
+		if err := m.validate(); err != nil {
 			return err
 		}
+		if seen[m.Path] {
+			return fmt.Errorf("two mounts share the path %q", m.Path)
+		}
+		seen[m.Path] = true
 	}
 	return nil
 }
 
-func validProgramJar(jar string) bool {
-	return jar != "" && len(jar) <= 255 && path.Clean(jar) == jar && !path.IsAbs(jar) &&
-		jar != ".." && !strings.HasPrefix(jar, "../") && strings.HasSuffix(strings.ToLower(jar), ".jar") &&
-		!strings.ContainsFunc(jar, func(r rune) bool { return r < ' ' || r == 0x7f })
+func (m ProgramMount) validate() error {
+	clean := func(p string) bool {
+		return p != "" && len(p) <= maxProgramPath && path.Clean(p) == p &&
+			!strings.ContainsFunc(p, func(r rune) bool { return r < ' ' || r == 0x7f || r == ':' || r == '\\' })
+	}
+	switch {
+	case !clean(m.Path) || !path.IsAbs(m.Path):
+		return fmt.Errorf("the container path %q must be absolute, such as /etc/nginx/conf.d", m.Path)
+	case m.Path == "/" || m.Path == programDir:
+		return fmt.Errorf("nothing can be mounted at %s", m.Path)
+	case !clean(m.Source) || path.IsAbs(m.Source) || m.Source == ".":
+		return errors.New("a mount needs a path inside the program's files, such as conf.d")
+	case m.Source == ".." || strings.HasPrefix(m.Source, "../"):
+		return errors.New("a mount cannot lead out of the program's files")
+	}
+	return nil
 }

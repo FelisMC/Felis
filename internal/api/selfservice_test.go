@@ -69,16 +69,9 @@ func (f *fakeRepo) SeedOwnedServer(_ context.Context, name, subdomain, userID st
 	return now, nil
 }
 
-func (f *fakeRepo) SeedProgram(ctx context.Context, name, ownerID string, res ResourceSpec) (time.Time, error) {
-	if ownerID == "" {
-		f.byName[name] = &ServerRecord{Name: name, Program: true}
-		return time.Time{}, nil
-	}
-	at, err := f.SeedOwnedServer(ctx, name, name, ownerID, res)
-	if err == nil {
-		f.byName[name].Program = true
-	}
-	return at, err
+func (f *fakeRepo) SeedProgram(_ context.Context, name string, _ ResourceSpec) error {
+	f.byName[name] = &ServerRecord{Name: name, Program: true}
+	return nil
 }
 
 func (f *fakeRepo) DiscardSeededServer(_ context.Context, name, ownerID string, claimedAt time.Time) error {

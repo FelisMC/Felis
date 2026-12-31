@@ -1118,7 +1118,7 @@ func (r patchServerRequest) setsRecovery() bool {
 // setsGame reports a setting that a program lacks or that PATCH /api/v1/programs/{name} changes.
 func (r patchServerRequest) setsGame() bool {
 	return r.AutostartPolicy != nil || r.Image != nil || r.Software != nil || r.IdleStopSeconds != nil || r.IdleAction != nil ||
-		r.StopCommands != nil || r.StartTimeoutSeconds != nil
+		r.JavaFlags != nil || r.Args != nil || r.StopCommands != nil || r.StartTimeoutSeconds != nil
 }
 
 func (r patchServerRequest) setsLoginExecutable() bool {
@@ -1407,7 +1407,7 @@ func applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body p
 		writeError(w, r, err)
 		return corev1.ResourceRequirements{}, false, false
 	}
-	if body.Memory != nil || memMoved {
+	if info.Program == nil && (body.Memory != nil || memMoved) {
 		patch.JavaMemory = &javaMemory
 	}
 	patch.Resources, patch.SizeBase = &resources, sizeOf(info)

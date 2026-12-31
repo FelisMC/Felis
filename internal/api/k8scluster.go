@@ -33,6 +33,7 @@ type K8sCluster struct {
 	DiskWorldResolver    placement.Resolver
 	ExtraPortsPublicIP   string
 	ControllerHA         bool
+	NoNetworkPolicies    bool
 	distributed          bool
 	controller           string
 	c                    client.Client
@@ -104,7 +105,7 @@ func (k *K8sCluster) GetServer(ctx context.Context, name string) (*ServerInfo, e
 			return nil, err
 		}
 		// Stopped waits for the operator too, because world maintenance only proceeds once its status says Stopped.
-		if len(pods.Items) > 0 || (err == nil && (sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0)) || ms.Status.Phase != v1alpha1.PhaseStopped {
+		if len(pods.Items) > 0 || (err == nil && (sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0)) || !settledStopped(&ms) {
 			info.Phase = string(v1alpha1.PhaseStopping)
 		}
 		return info, nil
@@ -236,6 +237,7 @@ func (k *K8sCluster) CreateServer(ctx context.Context, in CreateServerInput) err
 	}
 	if in.Program != nil {
 		ms.Spec.Program, ms.Spec.FallbackServer = in.Program, ""
+		ms.Spec.Args, ms.Spec.Env, ms.Spec.ExtraPorts = in.Args, in.Env, in.ExtraPorts
 		ms.Spec.Idle, ms.Spec.Rcon = v1alpha1.IdleSpec{}, v1alpha1.RconSpec{}
 	}
 	if err := k.c.Create(ctx, ms); err != nil {
@@ -543,6 +545,11 @@ func (k *K8sCluster) startWith(ctx context.Context, name, annotation string) err
 	})
 }
 
+// settledStopped includes a server without a phase: the operator has not seen it yet, so it has never run.
+func settledStopped(ms *v1alpha1.MinecraftServer) bool {
+	return ms.Status.Phase == v1alpha1.PhaseStopped || ms.Status.Phase == ""
+}
+
 // AcquireMaintenance persists the admission lock; after Job creation and ReleaseMaintenance, the Job holds the volume.
 func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) (string, error) {
 	assigning := kind == maintenance.KindAssignment
@@ -564,7 +571,7 @@ func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) 
 		}
 		whileUp := assigning || kind == maintenance.KindBackup && ms.Frozen()
 		if !whileUp && (kind != maintenance.KindConfigWrite || !naming.IsSystemServer(name)) {
-			if desired != v1alpha1.DesiredStopped || ms.Status.Ready || ms.Status.Phase != v1alpha1.PhaseStopped {
+			if desired != v1alpha1.DesiredStopped || ms.Status.Ready || !settledStopped(&ms) {
 				return ErrNotStopped
 			}
 			if up, err := k.gamePodExists(ctx, name); err != nil {

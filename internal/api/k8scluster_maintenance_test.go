@@ -108,6 +108,20 @@ func TestAnAssignmentHoldsTheWorldOfAServerThatIsUp(t *testing.T) {
 	}
 }
 
+func TestANewServerTakesFilesBeforeTheOperatorHasSeenIt(t *testing.T) {
+	ctx := context.Background()
+	server := stoppedServer()
+	server.Status = v1alpha1.MinecraftServerStatus{}
+	k, _ := lockCluster(t, server)
+	info, err := k.GetServer(ctx, "survival")
+	if err != nil || !fullyStopped(*info) {
+		t.Errorf("a server that has never run counts as %+v, %v", info, err)
+	}
+	if _, err := k.AcquireMaintenance(ctx, "survival", maintenance.KindFileWrite); err != nil {
+		t.Errorf("a file write: %v", err)
+	}
+}
+
 func TestAWorldWaitsForTheRemovalOfTheOldVolume(t *testing.T) {
 	ctx := context.Background()
 	volume := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{

@@ -714,7 +714,7 @@ func (m *Manager) startRestore(ctx context.Context, s *v1alpha1.MinecraftServer,
 	p, err := m.restoreParams(ctx, restore.JobParams{
 		Server: op.Server, WorldPVC: op.TargetPVC, BackupRef: op.Backup.Ref, SHA256: op.Backup.SHA256,
 		ArchiveStore: "tarLocal", Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image,
-		WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: backup.JobDeadline(op.Backup.Size),
+		WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: backup.JobDeadline(op.Backup.Size), KeepOwners: s.IsProgram(),
 	})
 	if err != nil {
 		return passingError{err}

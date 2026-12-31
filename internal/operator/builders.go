@@ -71,6 +71,9 @@ func podLabelsFor(server *v1alpha1.MinecraftServer) map[string]string {
 	}
 	if server.IsProgram() {
 		l[v1alpha1.LabelProgram] = "true"
+		if server.Spec.Program.OpenToServers {
+			l[v1alpha1.LabelOpenToServers] = "true"
+		}
 	}
 	return l
 }
@@ -120,7 +123,7 @@ func buildHeadlessService(server *v1alpha1.MinecraftServer) *corev1.Service {
 }
 
 func buildClientService(server *v1alpha1.MinecraftServer) *corev1.Service {
-	return &corev1.Service{
+	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      server.Name,
 			Namespace: server.Namespace,
@@ -131,6 +134,11 @@ func buildClientService(server *v1alpha1.MinecraftServer) *corev1.Service {
 			Ports:    append(servicePorts(server), extraServicePorts(server)...),
 		},
 	}
+	if server.IsProgram() {
+		// Without an address of its own, the name leads to every port the program listens on.
+		svc.Spec.ClusterIP, svc.Spec.Ports = corev1.ClusterIPNone, nil
+	}
+	return svc
 }
 
 // extraServicePorts lets a program reach the extra ports under the server's name.
@@ -269,11 +277,7 @@ func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, o podOpt
 
 	// Prepare volume ownership before forwarding config, then wait for egress policy before executing the server image.
 	initContainers := []corev1.Container{prepareDataInitContainer(felisImage)}
-	if server.IsProgram() {
-		if err := applyProgram(&container, server); err != nil {
-			return nil, err
-		}
-	} else if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
+	if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
 		initContainers = append(initContainers, forwardingInitContainer(felisImage, server))
 		if server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLobbyServer {
 			container.Env = append(container.Env, corev1.EnvVar{Name: "FELIS_MANAGED_FORWARDING", Value: "true"})
@@ -334,6 +338,11 @@ func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, o podOpt
 	}
 	if server.Spec.Software != nil {
 		if err := applySoftware(&sts.Spec.Template.Spec, server, o); err != nil {
+			return nil, err
+		}
+	}
+	if server.IsProgram() {
+		if err := applyProgram(&sts.Spec.Template.Spec, server, o); err != nil {
 			return nil, err
 		}
 	}
@@ -561,7 +570,7 @@ func forwardingInitContainer(felisImage string, server *v1alpha1.MinecraftServer
 const egressGateWait = 30 * time.Second
 
 // egressGateInitContainer always fails closed before executing untrusted server code.
-func egressGateInitContainer(felisImage, gateProbe string) corev1.Container {
+func egressGateInitContainer(felisImage, gateProbe string, options ...string) corev1.Container {
 	cmd := []string{
 		felisBinaryPath, "egress-gate",
 		"--wait", egressGateWait.String(),
@@ -570,6 +579,7 @@ func egressGateInitContainer(felisImage, gateProbe string) corev1.Container {
 	if gateProbe != "" {
 		cmd = append(cmd, "--probe", gateProbe)
 	}
+	cmd = append(cmd, options...)
 	return corev1.Container{
 		Name:                     "egress-gate",
 		Image:                    felisImage,
@@ -581,11 +591,11 @@ func egressGateInitContainer(felisImage, gateProbe string) corev1.Container {
 }
 
 // prepareDataInitContainer needs CHOWN and DAC_OVERRIDE because hostPath ignores fsGroup and private directories require traversal rights.
-func prepareDataInitContainer(felisImage string) corev1.Container {
+func prepareDataInitContainer(felisImage string, options ...string) corev1.Container {
 	return corev1.Container{
 		Name:    "prepare-data",
 		Image:   felisImage,
-		Command: []string{felisBinaryPath, "init-volume", "--data", dataMountPath},
+		Command: append([]string{felisBinaryPath, "init-volume", "--data", dataMountPath}, options...),
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: dataVolumeName, MountPath: dataMountPath},
 		},

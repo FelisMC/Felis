@@ -164,6 +164,7 @@ type API struct {
 	ticks         scheduleTicks
 	failingChains sync.Map // snapshot Job → when its restore first failed to start
 	panelUses     sync.Map // server → when its use in the panel was last noted
+	gamePortsMu   sync.Mutex
 
 	auditMu      sync.Mutex
 	auditKept    []AuditEntry // entries the database has not taken yet, oldest first
@@ -467,11 +468,11 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "GET", Pattern: "/api/v1/me/server-quota", h: a.handleMyServerQuota},
 		{Method: "POST", Pattern: "/api/v1/me/servers", h: a.handleSelfCreateServer},
 		{Method: "PATCH", Pattern: "/api/v1/me/servers/{name}", h: a.handleOwnerPatchServer},
-		{Method: "GET", Pattern: "/api/v1/programs", h: a.handleListPrograms},
-		{Method: "POST", Pattern: "/api/v1/programs", h: a.handleCreateProgram},
-		{Method: "PATCH", Pattern: "/api/v1/programs/{name}", h: a.handlePatchProgram},
-		{Method: "GET", Pattern: "/api/v1/programs/{name}/frp", h: a.handleReadFrp},
-		{Method: "PUT", Pattern: "/api/v1/programs/{name}/frp", h: a.handleWriteFrp},
+		{Method: "GET", Pattern: "/api/v1/programs", Admin: true, h: a.handleListPrograms},
+		{Method: "POST", Pattern: "/api/v1/programs", Admin: true, h: a.handleCreateProgram},
+		{Method: "PATCH", Pattern: "/api/v1/programs/{name}", Admin: true, h: a.handlePatchProgram},
+		{Method: "GET", Pattern: "/api/v1/programs/{name}/frp", Admin: true, h: a.handleReadFrp},
+		{Method: "PUT", Pattern: "/api/v1/programs/{name}/frp", Admin: true, h: a.handleWriteFrp},
 		{Method: "GET", Pattern: "/api/v1/backups", h: a.handleListBackups},
 		{Method: "DELETE", Pattern: "/api/v1/backups/{id}", h: a.handleDeleteBackup},
 		{Method: "POST", Pattern: "/api/v1/backups/{id}/export", h: a.handleExportArchive},

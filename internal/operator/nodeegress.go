@@ -15,7 +15,7 @@ import (
 
 // nodeReachableFromServers names a node address that felis-server-egress lets game servers reach, checked only before a game pod is created.
 func (r *Reconciler) nodeReachableFromServers(ctx context.Context, server *v1alpha1.MinecraftServer) (string, error) {
-	if r.NodeLister == nil {
+	if r.NodeLister == nil || server.IsProgram() {
 		return "", nil
 	}
 	if zero, err := r.scaledToZero(ctx, server); err != nil || !zero {

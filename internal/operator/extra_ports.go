@@ -76,17 +76,13 @@ func buildExtraPolicy(server *v1alpha1.MinecraftServer) *networkingv1.NetworkPol
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 		},
 	}
-	policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{Ports: extraPolicyPorts(server)}}
-	return policy
-}
-
-func extraPolicyPorts(server *v1alpha1.MinecraftServer) []networkingv1.NetworkPolicyPort {
 	ports := make([]networkingv1.NetworkPolicyPort, 0, len(server.Spec.ExtraPorts))
 	for _, requested := range server.Spec.ExtraPorts {
 		protocol, port := requested.Protocol, intstr.FromInt32(requested.Port)
 		ports = append(ports, networkingv1.NetworkPolicyPort{Protocol: &protocol, Port: &port})
 	}
-	return ports
+	policy.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{Ports: ports}}
+	return policy
 }
 
 func (r *Reconciler) reconcileExtraPorts(ctx context.Context, server *v1alpha1.MinecraftServer) error {

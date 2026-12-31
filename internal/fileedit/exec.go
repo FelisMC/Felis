@@ -459,7 +459,7 @@ const NameMax = 255
 
 // landChecked writes and syncs the temporary sibling tmp before rename so failures preserve either the old or complete new file.
 func landChecked(r *os.Root, name, tmp, target string, mode fs.FileMode, fill func(io.Writer) error, check func() Result) (Result, error) {
-	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	f, err := r.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Result{Code: CodeNotFound, Error: fmt.Sprintf("folder %s does not exist", path.Dir(name))}, nil
 	}
@@ -485,6 +485,10 @@ func landChecked(r *os.Root, name, tmp, target string, mode fs.FileMode, fill fu
 		}
 		return writeFailure(err, name), nil
 	}
+	if err := allowRunning(f, mode); err != nil {
+		f.Close()
+		return writeFailure(err, name), nil
+	}
 	// Sync before rename for durability and check Close errors instead of discarding buffered-write failures.
 	if err := syncWritten(f); err != nil {
 		f.Close()
@@ -493,8 +497,8 @@ func landChecked(r *os.Root, name, tmp, target string, mode fs.FileMode, fill fu
 	if err := f.Close(); err != nil {
 		return writeFailure(err, name), nil
 	}
-	// Return ownership to the game UID so the server can rewrite the file; prepare-data repairs leftovers on restart.
-	_ = ownWritten(r, tmp)
+	// A start repairs the owners of a game server's files where this fails.
+	_ = ownWritten(r, tmp, target)
 	if check != nil {
 		defer lockReplacements(r)()
 		if res := check(); res.Code != "" {
@@ -617,7 +621,7 @@ func mkdir(r *os.Root, name string) Result {
 		}
 		return writeFailure(err, name)
 	}
-	_ = ownWritten(r, name)
+	_ = ownWritten(r, name, path.Dir(name))
 	syncDir(r, path.Dir(name))
 	return Result{}
 }
@@ -830,9 +834,34 @@ func digest(b []byte) string {
 
 var syncWritten = func(f *os.File) error { return f.Sync() }
 
-// ownWritten changes ownership through os.Root so symlinks cannot redirect it outside the mount.
-var ownWritten = func(r *os.Root, name string) error {
-	return r.Chown(name, int(naming.GameUID), int(naming.GameGID))
+// ownWritten gives name the owner of the file at target, or of the folder that will hold it.
+var ownWritten = func(r *os.Root, name, target string) error {
+	info, err := r.Lstat(target)
+	for errors.Is(err, fs.ErrNotExist) && target != "." {
+		target = path.Dir(target)
+		info, err = r.Lstat(target)
+	}
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return r.Lchown(name, int(st.Uid), int(st.Gid))
+}
+
+// allowRunning lets whoever may read a program or script run it as well, since an upload carries no permissions.
+func allowRunning(f *os.File, mode fs.FileMode) error {
+	head := make([]byte, 4)
+	n, err := f.ReadAt(head, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if head = head[:n]; !bytes.Equal(head, []byte("\x7fELF")) && !bytes.HasPrefix(head, []byte("#!")) {
+		return nil
+	}
+	return f.Chmod(mode | mode>>2&0o111)
 }
 
 var volumeFaults = []syscall.Errno{

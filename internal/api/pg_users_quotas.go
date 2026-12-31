@@ -562,7 +562,7 @@ func (p *PGRepo) closeAccount(ctx context.Context, userID string) ([]string, err
 	if _, err := tx.ExecContext(ctx,
 		`WITH retiring AS (
 		   UPDATE servers
-		   SET retire_requested_at = COALESCE(retire_requested_at, now()), retire_delete = retire_delete OR program
+		   SET retire_requested_at = COALESCE(retire_requested_at, now())
 		   WHERE owner_id = $1 AND deleted_at IS NULL
 		   RETURNING name)
 		 DELETE FROM server_allowlist WHERE server_name IN (SELECT name FROM retiring)`,

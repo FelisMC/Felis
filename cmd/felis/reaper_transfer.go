@@ -45,7 +45,7 @@ func volumeWorld(cl client.Reader, namespace string) placement.Resolver {
 		if err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &s); err != nil {
 			return placement.World{}, err
 		}
-		world := placement.World{Claim: s.WorldPVC()}
+		world := placement.World{Claim: s.WorldPVC(), Program: s.IsProgram()}
 		hosts, err := volumeHosts(ctx, cl, namespace, world.Claim)
 		if err != nil || len(hosts) == 0 {
 			return world, err

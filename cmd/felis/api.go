@@ -203,6 +203,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	cluster := api.NewK8sCluster(cl, cfg.K8s.Namespace).WithServerCache(serverCache, serversSynced).WithDistributed(distribution != nil, os.Getenv("FELIS_CONTROLLER_NODE"))
 	cluster.DiskWorldResolver = worldResolver
 	cluster.ControllerHA = os.Getenv("FELIS_CONTROLLER_HA") == "true"
+	cluster.NoNetworkPolicies = os.Getenv("FELIS_NETWORK_POLICIES") == "false"
 	cluster.ExtraPortsPublicIP = cmp.Or(cfg.Velocity.PublicIP, os.Getenv("FELIS_PUBLIC_ADDRESS"))
 	wireDistributionBackupRecorder(distribution, archive, drv.DB(), stdout, stderr)
 
@@ -746,6 +747,7 @@ func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Cli
 		loop(time.Minute, "player activity", func(ctx context.Context) error { return recordPlayed(ctx, cluster, repo) })
 		loop(time.Minute, "server sizes", (&api.SizeSweep{Cluster: cluster, Repo: repo}).Run)
 		loop(time.Minute, "lobby switch", a.SettleLobbySwitch)
+		loop(time.Minute, "game ports open to programs", a.SyncProgramAccess)
 		loop(time.Minute, "CronJob dates", func(ctx context.Context) error {
 			return releaseCronJobs(ctx, cl, []string{platform.ControlNamespace(), cmp.Or(cfg.K8s.Namespace, platform.DefaultMinecraftNamespace)}, stderr)
 		})

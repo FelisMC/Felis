@@ -201,70 +201,44 @@ spec:
               program:
                 description: Program runs something other than a game server.
                 properties:
-                  command:
-                    description: Command replaces the image's entrypoint.
+                  commandLine:
+                    description: CommandLine runs through /bin/sh in the program's
+                      directory; empty runs the image's own command with spec.args.
+                    maxLength: 8192
+                    type: string
+                  mounts:
+                    description: Mounts show parts of the program's directory at further
+                      paths of the container.
                     items:
-                      maxLength: 4096
-                      type: string
-                    maxItems: 64
+                      description: ProgramMount shows Source, relative to the program's
+                        directory, at Path; a Source that does not exist becomes a
+                        folder.
+                      properties:
+                        path:
+                          maxLength: 255
+                          type: string
+                        source:
+                          maxLength: 255
+                          type: string
+                      required:
+                      - path
+                      - source
+                      type: object
+                    maxItems: 16
                     type: array
-                  jar:
-                    description: Jar is the program's jar, relative to its directory.
-                    maxLength: 255
+                    x-kubernetes-list-map-keys:
+                    - path
+                    x-kubernetes-list-type: map
+                  openToServers:
+                    description: OpenToServers lets game servers connect to every
+                      port of the program.
+                    type: boolean
+                  runAs:
+                    description: RunAs is the container's user as uid or uid:gid;
+                      empty is root.
+                    pattern: ^[0-9]{1,9}(:[0-9]{1,9})?$
                     type: string
-                  java:
-                    description: Java is the major version of the runtime image a
-                      jar program runs on.
-                    enum:
-                    - 8
-                    - 17
-                    - 21
-                    - 25
-                    format: int32
-                    type: integer
-                  kind:
-                    description: ProgramKind is how a program starts.
-                    enum:
-                    - frpc
-                    - jar
-                    - image
-                    type: string
-                  reach:
-                    description: ProgramReach lists what a program may connect to
-                      besides the public internet.
-                    properties:
-                      cidrs:
-                        description: CIDRs admits private networks; node and Pod addresses
-                          inside them stay closed.
-                        items:
-                          maxLength: 43
-                          type: string
-                        maxItems: 16
-                        type: array
-                        x-kubernetes-list-type: set
-                      gameEntry:
-                        description: GameEntry admits the port players join through.
-                        type: boolean
-                      servers:
-                        description: Servers admits the extra ports of these servers,
-                          never their game port, which trusts the identity it is told.
-                        items:
-                          maxLength: 63
-                          type: string
-                        maxItems: 16
-                        type: array
-                        x-kubernetes-list-type: set
-                    type: object
-                required:
-                - kind
                 type: object
-                x-kubernetes-validations:
-                - message: a jar program names a jar and a Java version; other programs
-                    name neither
-                  rule: 'self.kind == ''jar'' ? has(self.jar) && has(self.java) :
-                    !has(self.jar) && !has(self.java)'
-                - message: only an image program sets a command
-                  rule: self.kind == 'image' || !has(self.command)
               rcon:
                 description: Rcon configures the RCON endpoint used for readiness
                   probes and graceful shutdown.
@@ -492,10 +466,10 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: Extra ports cannot expose a managed TCP port.
-              rule: '!has(self.extraPorts) || self.extraPorts.all(p, p.protocol !=
-                ''TCP'' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon)
+              rule: has(self.program) || !has(self.extraPorts) || self.extraPorts.all(p,
+                p.protocol != 'TCP' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon)
                 || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup)
-                || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))'
+                || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))
             - message: A program has neither server software nor RCON.
               rule: '!has(self.program) || (!has(self.software) && !(has(self.rcon)
                 && has(self.rcon.enabled) && self.rcon.enabled))'

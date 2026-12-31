@@ -61,10 +61,15 @@ func cmdEgressGate(args []string, stdout, stderr io.Writer) int {
 	probe := fs.String("probe", "", "comma-separated host:port endpoints the pod's NetworkPolicy must deny")
 	positive := fs.String("positive-probe", "", "allowed host:port that must remain reachable during denial checks")
 	wait := fs.Duration("wait", 2*time.Minute, "how long a denied probe may keep answering before the gate refuses startup")
+	kubernetes := fs.Bool("kubernetes", true, "deny the Kubernetes API as well")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	deniedProbes, err := resolveDeniedProbes(*probe, os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"))
+	var k8sHost, k8sPort string
+	if *kubernetes {
+		k8sHost, k8sPort = os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
+	}
+	deniedProbes, err := resolveDeniedProbes(*probe, k8sHost, k8sPort)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis egress-gate: %v\n", err)
 		return 2

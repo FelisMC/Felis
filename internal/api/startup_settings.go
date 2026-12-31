@@ -24,7 +24,11 @@ const (
 	maxStartupSettingBytes  = 64 << 10
 )
 
-var startupEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var (
+	startupEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// programEnvName admits the dots and hyphens that some images read, such as discovery.type.
+	programEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+)
 
 type ServerStartupSettings struct {
 	JavaFlags    []string        `json:"java_flags"`
@@ -49,7 +53,7 @@ type settingsBase struct {
 
 func (b *settingsBase) matches(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch) bool {
 	return b == nil || listMatches(spec.JavaFlags, b.JavaFlags, p.JavaFlags) && listMatches(spec.Args, b.Args, p.Args) &&
-		listMatches(userStartupEnv(spec.Env), b.Env, p.Env) &&
+		listMatches(userStartupEnv(spec), b.Env, p.Env) &&
 		stopCommandsMatch(spec.Lifecycle.StopCommands, b.StopCommands, p.StopCommands) &&
 		listMatches(spec.ExtraPorts, b.ExtraPorts, p.ExtraPorts)
 }
@@ -82,7 +86,7 @@ func serverStartupSettings(spec *v1alpha1.MinecraftServerSpec) *ServerStartupSet
 		Env:          []StartupEnvVar{},
 		StopCommands: append([]string{}, spec.Lifecycle.StopCommands...),
 	}
-	for _, entry := range userStartupEnv(spec.Env) {
+	for _, entry := range userStartupEnv(spec) {
 		settings.Env = append(settings.Env, StartupEnvVar{Name: entry.Name, Value: entry.Value})
 	}
 	return settings
@@ -110,10 +114,15 @@ func startupSettingsError(message string) error {
 	return newError(http.StatusBadRequest, "bad_startup_settings", "%s", message)
 }
 
-func userStartupEnv(env []v1alpha1.EnvVar) []v1alpha1.EnvVar {
+// reservedEnv reports a variable the platform sets itself, of which a program has none.
+func reservedEnv(spec *v1alpha1.MinecraftServerSpec, name string) bool {
+	return spec.Program == nil && software.IsReservedEnv(name)
+}
+
+func userStartupEnv(spec *v1alpha1.MinecraftServerSpec) []v1alpha1.EnvVar {
 	out := []v1alpha1.EnvVar{}
-	for _, entry := range env {
-		if !software.IsReservedEnv(entry.Name) {
+	for _, entry := range spec.Env {
+		if !reservedEnv(spec, entry.Name) {
 			out = append(out, entry)
 		}
 	}
@@ -129,13 +138,13 @@ func applyStartupSettings(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 	}
 	if p.Env != nil {
 		for _, entry := range *p.Env {
-			if software.IsReservedEnv(entry.Name) {
+			if reservedEnv(spec, entry.Name) {
 				return startupSettingsError("env cannot replace a reserved runtime variable")
 			}
 		}
 		env := []v1alpha1.EnvVar{}
 		for _, entry := range spec.Env {
-			if software.IsReservedEnv(entry.Name) {
+			if reservedEnv(spec, entry.Name) {
 				env = append(env, entry)
 			}
 		}
@@ -161,7 +170,10 @@ func forbiddenJavaFlag(flag string) bool {
 }
 
 func validateStartupSettings(spec *v1alpha1.MinecraftServerSpec) error {
-	env := userStartupEnv(spec.Env)
+	env, envName := userStartupEnv(spec), startupEnvName
+	if spec.Program != nil {
+		envName = programEnvName
+	}
 	if len(spec.JavaFlags) > maxStartupJavaFlags || len(spec.Args) > maxStartupArgs || len(env) > maxStartupEnv || len(spec.Lifecycle.StopCommands) > maxStartupStopCommands {
 		return startupSettingsError("startup settings contain too many entries")
 	}
@@ -180,7 +192,7 @@ func validateStartupSettings(spec *v1alpha1.MinecraftServerSpec) error {
 	}
 	names := make(map[string]bool, len(env))
 	for _, entry := range env {
-		if len(entry.Name) > maxStartupEnvNameBytes || !startupEnvName.MatchString(entry.Name) || names[entry.Name] {
+		if len(entry.Name) > maxStartupEnvNameBytes || !envName.MatchString(entry.Name) || names[entry.Name] {
 			return startupSettingsError("env names must be unique portable names of at most 128 bytes")
 		}
 		if !startupTextValid(entry.Value, maxStartupEnvValueBytes) {

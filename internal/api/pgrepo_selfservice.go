@@ -103,8 +103,9 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 	return p.seed(ctx, seedRow{name: name, subdomain: subdomain, owner: userID, res: res})
 }
 
-func (p *PGRepo) SeedProgram(ctx context.Context, name, ownerID string, res ResourceSpec) (time.Time, error) {
-	return p.seed(ctx, seedRow{name: name, subdomain: name, owner: ownerID, program: true, res: res})
+func (p *PGRepo) SeedProgram(ctx context.Context, name string, res ResourceSpec) error {
+	_, err := p.seed(ctx, seedRow{name: name, subdomain: name, program: true, res: res})
+	return err
 }
 
 type seedRow struct {

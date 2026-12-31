@@ -111,7 +111,7 @@ func (r *Restorer) Restore(ctx context.Context, serverName, backupRef, sha256 st
 		if err != nil {
 			return err
 		}
-		p.WorldPVC = w.Claim
+		p.WorldPVC, p.KeepOwners = w.Claim, w.Program
 	}
 	if err := r.Jobs.CreateRestoreJob(ctx, p); err != nil {
 		if errors.Is(err, ErrAlreadyExists) {

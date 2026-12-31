@@ -24,6 +24,9 @@ func cmdInitVolume(args []string, stdout, stderr io.Writer) int {
 	dataDir := fs.String("data", defaultForwardingDataDir, "world volume mount to hand to the game uid")
 	uid := fs.Int64("uid", naming.GameUID, "owner uid for every entry")
 	gid := fs.Int64("gid", naming.GameGID, "owner gid for every entry")
+	keepOwners := fs.Bool("keep-owners", false, "leave the owner of every entry as it is")
+	var folders []string
+	fs.Func("folder", "folder to create where nothing exists yet; repeat for each one", func(value string) error { folders = append(folders, value); return nil })
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -37,12 +40,25 @@ func cmdInitVolume(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "The last restore into this world stopped before it finished, so the world may be part old and part new. Restore a backup again, or delete %s in the file manager to start the world as it is.\n", backup.IncompleteRestoreMarker)
 		return 1
 	}
-	res, err := chownTree(root, int(*uid), int(*gid), root.Lchown)
+	for _, name := range folders {
+		if _, err := root.Stat(name); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := root.MkdirAll(name, 0o755); err != nil {
+			fmt.Fprintf(stderr, "felis init-volume: create %s: %v\n", name, err)
+			return 1
+		}
+	}
+	own := root.Lchown
+	if *keepOwners {
+		own = func(string, int, int) error { return nil }
+	}
+	res, err := chownTree(root, int(*uid), int(*gid), own)
 	if err == nil && len(res.staging) > 0 {
 		for _, dir := range res.staging {
 			fileedit.SweepStaging(root, dir)
 		}
-		res, err = chownTree(root, int(*uid), int(*gid), root.Lchown)
+		res, err = chownTree(root, int(*uid), int(*gid), own)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "felis init-volume: %v\n", err)
@@ -50,6 +66,10 @@ func cmdInitVolume(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, f := range res.failures {
 		fmt.Fprintf(stderr, "felis init-volume: %s\n", f)
+	}
+	if *keepOwners {
+		fmt.Fprintf(stdout, "felis init-volume: %d entries checked, owners kept\n", res.checked)
+		return 0
 	}
 	fmt.Fprintf(stdout, "felis init-volume: %d entries checked, %d handed to %d:%d, %d failed\n",
 		res.checked, res.changed, *uid, *gid, len(res.failures))

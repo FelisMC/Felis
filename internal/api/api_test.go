@@ -2755,6 +2755,7 @@ type fakeCluster struct {
 	desired       map[string]v1alpha1.DesiredState
 	created       map[string]CreateServerInput
 	patched       map[string]ServerSpecPatch
+	closedGames   []string // servers whose game port the last OpenGamePorts left closed to programs
 	startupSpecs  map[string]v1alpha1.MinecraftServerSpec
 	startupReads  []string
 	noWorld       map[string]bool
@@ -2856,6 +2857,11 @@ func (c *fakeCluster) EnsureWorldVolume(_ context.Context, n string) error {
 	}
 	delete(c.noWorld, n)
 	c.ensured = append(c.ensured, n)
+	return nil
+}
+
+func (c *fakeCluster) OpenGamePorts(_ context.Context, except []string) error {
+	c.closedGames = except
 	return nil
 }
 

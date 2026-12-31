@@ -350,14 +350,9 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 	if p.Op == OpDiskUsage {
 		cfg.Timeout = diskUsageTimeout
 	}
-	p = cfg.params(server, p)
-
-	if cfg.ResolveWorld != nil {
-		world, err := cfg.ResolveWorld(ctx, server)
-		if err != nil {
-			return Result{}, err
-		}
-		p.WorldPVC, p.NodeName = world.Claim, world.Node
+	p, err := cfg.params(ctx, server, p)
+	if err != nil {
+		return Result{}, err
 	}
 	if p.Op == OpDelete {
 		// Removing a large folder goes on after its caller stopped waiting.
@@ -389,7 +384,7 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 	return res, resultError(res)
 }
 
-func (c Config) params(server string, p JobParams) JobParams {
+func (c Config) params(ctx context.Context, server string, p JobParams) (JobParams, error) {
 	p.Server = server
 	if p.OpID == "" {
 		p.OpID = randid.Hex(8)
@@ -406,7 +401,18 @@ func (c Config) params(server string, p JobParams) JobParams {
 	p.RunAsGroup = c.RunAsGroup
 	p.FSGroup = c.FSGroup
 	p.TTLAfterFinished = c.TTLAfterFinished
-	return p
+	if c.ResolveWorld == nil {
+		return p, nil
+	}
+	world, err := c.ResolveWorld(ctx, server)
+	if err != nil {
+		return p, err
+	}
+	p.WorldPVC, p.NodeName = world.Claim, world.Node
+	if world.Program {
+		p.RunAsUser, p.RunAsGroup = 0, 0
+	}
+	return p, nil
 }
 
 const (
@@ -459,13 +465,9 @@ func (e *Editor) Ops(ctx context.Context, server string) ([]OpState, error) {
 
 func (e *Editor) start(ctx context.Context, server string, p JobParams) (OpState, error) {
 	cfg := e.Config.withDefaults()
-	p = cfg.params(server, p)
-	if cfg.ResolveWorld != nil {
-		world, err := cfg.ResolveWorld(ctx, server)
-		if err != nil {
-			return OpState{}, err
-		}
-		p.WorldPVC, p.NodeName = world.Claim, world.Node
+	p, err := cfg.params(ctx, server, p)
+	if err != nil {
+		return OpState{}, err
 	}
 	if growsWorld(p.Op) {
 		p.StorageLeft, p.StorageSampledAt = e.storageToFill(ctx, server)

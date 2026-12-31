@@ -117,7 +117,7 @@ func applyPlan(r *os.Root, rootPath, tmp string, p unzipPlan, req Request) Resul
 		grew -= fileSize(r, path.Join(dest, name))
 	}
 
-	if res := extractAll(r, staged, p, req.Progress); res.Code != "" {
+	if res := extractAll(r, staged, dest, p, req.Progress); res.Code != "" {
 		return res
 	}
 	guard := NewGuard(r)
@@ -308,13 +308,13 @@ func typeConflict(at, why string) Result {
 	return Result{Code: CodeTypeConflict, Entry: at, Error: fmt.Sprintf("%s %s; nothing was changed", at, why)}
 }
 
-func extractAll(r *os.Root, staged string, p unzipPlan, progress func(done, total int64)) Result {
+func extractAll(r *os.Root, staged, dest string, p unzipPlan, progress func(done, total int64)) Result {
 	for _, d := range p.dirs {
 		at := path.Join(staged, d)
 		if err := r.Mkdir(at, 0o755); err != nil {
 			return unzipWriteFailure(err, d)
 		}
-		_ = ownWritten(r, at)
+		_ = ownWritten(r, at, path.Join(dest, d))
 	}
 	var done int64
 	count := func(n int) {
@@ -340,7 +340,12 @@ func extractAll(r *os.Root, staged string, p unzipPlan, progress func(done, tota
 			return sourceChanged(name)
 		}
 		delete(expected, name)
-		return extractOne(r, path.Join(staged, name), file, entry, count)
+		at := path.Join(staged, name)
+		if res := extractOne(r, at, file, entry, count); res.Code != "" {
+			return res
+		}
+		_ = ownWritten(r, at, path.Join(dest, name))
+		return Result{}
 	})
 	if res.Code != "" {
 		return res
@@ -381,7 +386,7 @@ func extractOne(r *os.Root, at string, zf zipFile, entry archiveEntry, count fun
 		return sourceFailure(entry, zf.name, err)
 	}
 	defer src.Close()
-	w, err := r.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, zf.mode)
+	w, err := r.OpenFile(at, os.O_RDWR|os.O_CREATE|os.O_EXCL, zf.mode)
 	if err != nil {
 		return unzipWriteFailure(err, zf.name)
 	}
@@ -402,6 +407,10 @@ func extractOne(r *os.Root, at string, zf zipFile, entry archiveEntry, count fun
 		w.Close()
 		return sourceFailure(entry, zf.name, fmt.Errorf("read %d bytes, expected %d", n, zf.size))
 	}
+	if err := allowRunning(w, zf.mode); err != nil {
+		w.Close()
+		return unzipWriteFailure(err, zf.name)
+	}
 	if err := syncWritten(w); err != nil {
 		w.Close()
 		return unzipWriteFailure(err, zf.name)
@@ -409,7 +418,6 @@ func extractOne(r *os.Root, at string, zf zipFile, entry archiveEntry, count fun
 	if err := w.Close(); err != nil {
 		return unzipWriteFailure(err, zf.name)
 	}
-	_ = ownWritten(r, at)
 	return Result{}
 }
 

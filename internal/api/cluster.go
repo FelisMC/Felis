@@ -147,8 +147,11 @@ type CreateServerInput struct {
 	Software *v1alpha1.SoftwareSpec
 	// WorldSeed needs Software, which writes it at the first start; empty leaves the seed to the game.
 	WorldSeed string
-	// Program makes the server a program, without RCON and idle stop.
-	Program *v1alpha1.ProgramSpec
+	// Program makes the server a program, without RCON and idle stop; the fields below are for programs only.
+	Program    *v1alpha1.ProgramSpec
+	Args       []string
+	Env        []v1alpha1.EnvVar
+	ExtraPorts []v1alpha1.ExtraPort
 }
 
 type serverSize struct {
@@ -274,6 +277,8 @@ type Cluster interface {
 	MarkEventsMailed(ctx context.Context, name string, seq int64) error
 	// NotePanelUse restarts the idle timer of a running server at the given time.
 	NotePanelUse(ctx context.Context, name string, at time.Time) error
+	// OpenGamePorts lets programs connect to the game port of every server not in except.
+	OpenGamePorts(ctx context.Context, except []string) error
 }
 
 type ServerSoftware struct {

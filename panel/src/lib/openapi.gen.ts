@@ -1136,7 +1136,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Give the server up (owner) or delete it (admin, or the owner of a program). The reaper carries it out.
+         * Give the server up (owner) or delete it (admin). The reaper carries it out.
          * @description The server is stopped and the request recorded; the reaper, the one component that deletes a world, carries it out on its next run (every 15 minutes by default). It archives the world as a released backup (kept for the reaper's retention, recorded against the owner), deletes the world volume and releases the server for anyone to claim; with delete it also removes the server, which frees its name and subdomain. Until then the server cannot be woken or claimed and still counts against the owner's quota, and the request can be cancelled. Repeating it keeps the first request time, and a deletion stays a deletion. confirm must repeat the server's ID (its name field). For a server whose creation was cut short and which has no world volume, either request removes its entry and frees its name. A world whose node is lost cannot be archived and is kept until the node returns or the platform Owner sends world_lost with the deletion; this removes the server's pods left on the lost node, and the reaper then deletes the world without an archive. That confirmation ends with the request it was given for. Audited as server.release / server.delete.
          */
         put: operations["retireServer"];
@@ -1699,16 +1699,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List the programs the caller may see.
-         * @description Staff see every program, everybody else those they own or collaborate on.
-         */
+        /** List every program (admin). */
         get: operations["listPrograms"];
         put?: never;
         /**
-         * Create a program.
-         * @description Staff create programs of every kind; these have no owner and count towards no quota. Everybody else creates frpc and jar programs of their own in community mode, under the rules of createMyServer: a linked Minecraft account (412 not_linked) and room in the quota (403 self_service_disabled, cpu_limit_required or quota_exceeded). An image program is 403 program_staff_only for them. The program runs without root rights. The frp client and the Java runtimes come from the platform registry (503 runtime_unavailable until they have been copied there).
-         *     reach is checked against the caller: servers they manage (403 reach_foreign_server, 400 reach_unknown_server), and the game entry and private networks for staff only (403 reach_staff_only).
+         * Create a program (admin).
+         * @description Runs any command of any image in a container of its own, as root unless runAs names another user. A program has no owner and counts towards no quota.
+         *     It may connect to the internet, the local network, the host, other programs, and the game port and extra ports of the servers. The game port of the login server, the lobby and protected servers stays closed, and so do the platform's own services and the cluster's internal addresses. Whatever listens in the program is reached under its name by other programs, by the servers with openToServers, and from outside through extraPorts.
          */
         post: operations["createProgram"];
         delete?: never;
@@ -1731,8 +1728,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change what a program runs or may connect to.
-         * @description Only the supplied fields change. Resources, startup settings, additional ports and everything else a program shares with a server are changed with the server patches. A new reach applies to a running program within seconds; the other changes at its next start. image and command are for staff only (403 program_staff_only). Whoever manages the program may keep what it already reaches; anything added is checked as in createProgram.
+         * Change what a program runs (admin).
+         * @description Only the supplied fields change, at the next start of the program. Setting a command line drops the stored args. Resources, environment variables, additional ports and everything else a program shares with a server are changed with the server patches.
          */
         patch: operations["patchProgram"];
         trace?: never;
@@ -1745,13 +1742,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read the tunnels of an frp client.
-         * @description Reads frpc.toml from the program's files. 409 not_frp for another kind of program, 409 frp_unreadable when the file is not TOML, as after an edit by hand.
+         * Read the tunnels of an frp client (admin).
+         * @description Reads frpc.toml from the program's files. 409 frp_unreadable when the file is not TOML, as after an edit by hand.
          */
         get: operations["readFrp"];
         /**
-         * Save the tunnels of an frp client.
-         * @description Writes frpc.toml, keeping settings and proxies this form does not cover but not the comments, and lets the program connect to what the tunnels lead to, checked as in createProgram. An frp server at a private address needs a grant of that address as well. A running client uses the new tunnels after a restart. 409 file_changed when revision is not the file's present one, 400 bad_frp for an invalid setting, 409 no_game_entry when the platform has no proxy a tunnel could lead to.
+         * Save the tunnels of an frp client (admin).
+         * @description Writes frpc.toml, keeping settings and proxies this form does not cover but not the comments. A running client uses the new tunnels after a restart. 409 file_changed when revision is not the file's present one, 400 bad_frp for an invalid setting, 409 no_game_entry when the platform has no proxy a tunnel could lead to.
          */
         put: operations["writeFrp"];
         post?: never;
@@ -5123,7 +5120,7 @@ export interface components {
                 /** Format: int64 */
                 size: number;
                 sha256: string;
-                /** @description Links, devices and sockets of the world that the archive does not contain; omitted when there are none. */
+                /** @description Pipes, devices and sockets of the world that the archive does not contain; omitted when there are none. */
                 skippedEntries?: number;
             };
             /** Format: date-time */
@@ -5680,41 +5677,27 @@ export interface components {
             /** @description True for a platform-provisioned system service (the login gate, the lobby). Staff can manage them through the existing server routes; players see them read-only. Creating, claiming and deleting these reserved names remain prohibited. */
             system?: boolean;
         };
-        /**
-         * @description frpc runs the platform's frp client with frpc.toml from the program's files, jar runs a jar from its files on a Java runtime image, image runs any container image.
-         * @enum {string}
-         */
-        ProgramKind: "frpc" | "jar" | "image";
-        /** @description What a program may connect to besides the public internet. No program can connect to the game port of a server, which players reach through the game entry only. */
-        ProgramReach: {
-            /** @description The proxy players join through. */
-            gameEntry?: boolean;
-            /** @description Servers whose additional ports the program may connect to, under the server's name as the host name. */
-            servers?: string[];
-            /** @description Private networks or single private addresses such as 192.168.1.10. The addresses of the platform's own nodes and Pods stay closed even inside them. */
-            cidrs?: string[];
+        ProgramMount: {
+            /** @description Absolute path in the container, such as /etc/nginx/conf.d; neither / nor /data. */
+            path: string;
+            /** @description File or folder of the program's files that appears there, relative to /data. One that does not exist at the start is created as a folder. */
+            source: string;
         };
         ProgramSpec: {
-            kind: components["schemas"]["ProgramKind"];
-            /**
-             * @description The Java version of a jar program.
-             * @enum {integer}
-             */
-            java?: 8 | 17 | 21 | 25;
-            /** @description The jar of a jar program, relative to the program's directory. */
-            jar?: string;
-            /** @description Replaces the entrypoint of an image program. */
-            command?: string[];
-            reach?: components["schemas"]["ProgramReach"];
+            commandLine?: components["schemas"]["ProgramCommandLine"];
+            runAs?: components["schemas"]["ProgramUser"];
+            mounts?: components["schemas"]["ProgramMounts"];
+            /** @description Game servers may connect to every port of the program. */
+            openToServers?: boolean;
         };
-        /** @description One program, with the state a server has. */
-        Program: components["schemas"]["ServerInfo"] & {
-            /** @description The owner's display identity, by the rules of FleetServer.owner. Absent for a program of the staff. */
-            owner?: string;
-            /** @description True when the program belongs to the caller. */
-            owned: boolean;
-        };
-        /** @description One port of the frp server and where it leads: exactly one of gameEntry, server with port, or address with port. */
+        /** @description Runs through /bin/sh in /data, where the program's files are. When absent or empty, the image's own command runs in the image's own directory. */
+        ProgramCommandLine: string;
+        /** @description The user of the container as uid or uid:gid. When absent or empty, it is root and the files keep their owners; any other user is given all files at every start. */
+        ProgramUser: string;
+        ProgramMounts: components["schemas"]["ProgramMount"][];
+        /** @description Arguments for the image's own command; refused together with commandLine (400 bad_program). */
+        ProgramArgs: string[];
+        /** @description One port of the frp server and where it leads, either gameEntry or a port of host. */
         FrpTunnel: {
             /** @description The name the frp server knows the tunnel by. */
             name: string;
@@ -5722,11 +5705,9 @@ export interface components {
             protocol: "tcp" | "udp";
             /** @description Leads to the proxy players join through, which then sees the address each player connects from. Only tcp. */
             gameEntry?: boolean;
-            /** @description Leads to an additional port of this server. */
-            server?: string;
-            /** @description Leads to a port of this private address. */
-            address?: string;
-            /** @description The target port with server or address. */
+            /** @description The name of a server or program, or any other host name or IP address. */
+            host?: string;
+            /** @description The port of host. */
             port?: number;
             /** @description The port on the frp server; 0 lets the frp server choose. */
             remotePort: number;
@@ -6068,7 +6049,7 @@ export interface components {
              * @description The archive's last read-back that matched. Omitted until the first.
              */
             verified_at?: string;
-            /** @description World entries the archive could not hold (symbolic links, devices, sockets). Omitted when zero. */
+            /** @description World entries the archive could not hold (pipes, devices, sockets). Omitted when zero. */
             skipped_entries?: number;
             /** @description The server software the world ran on when it was archived. Omitted for a server image and for backups taken before it was recorded. */
             software?: {
@@ -9985,7 +9966,7 @@ export interface operations {
                 "application/json": {
                     /** @description The server's ID, typed back. */
                     confirm: string;
-                    /** @description Delete the server (admin only) or the program (its owner as well). Default false gives a server up; a program can only be deleted (400 bad_request). */
+                    /** @description Delete the server (admin only). Default false gives it up; a program can only be deleted (400 bad_request). */
                     delete?: boolean;
                     /** @description Confirm that the world is on a lost node and cannot be archived (platform Owner, only with delete, distributed deployments). */
                     world_lost?: boolean;
@@ -11605,11 +11586,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        programs: components["schemas"]["Program"][];
+                        programs: components["schemas"]["ServerInfo"][];
                     };
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createProgram: {
@@ -11625,25 +11607,27 @@ export interface operations {
                     /** @description May be omitted or empty when displayName is given; the program then takes the first free name program-1, program-2 and so on. Servers and programs share their names. */
                     name?: string;
                     displayName?: string;
-                    kind: components["schemas"]["ProgramKind"];
-                    /** @description The image of an image program with its registry, such as docker.io/library/nginx:1.29 (400 bad_program otherwise). */
-                    image?: string;
-                    command?: string[];
+                    /** @description Any Linux image. A name without a registry, such as nginx:1.29, means Docker Hub. The version of the tag at this moment is kept until the image is set again. */
+                    image: string;
+                    commandLine?: components["schemas"]["ProgramCommandLine"];
+                    args?: components["schemas"]["ProgramArgs"];
+                    env?: components["schemas"]["StartupEnvVar"][];
+                    runAs?: components["schemas"]["ProgramUser"];
+                    mounts?: components["schemas"]["ProgramMounts"];
                     /**
-                     * @description Required for a jar program.
-                     * @enum {integer}
+                     * @description Lets game servers connect to every port of the program.
+                     * @default false
                      */
-                    java?: 8 | 17 | 21 | 25;
-                    /** @description Required for a jar program: the jar's path in the program's files, where it may be uploaded after the creation. */
-                    jar?: string;
-                    reach?: components["schemas"]["ProgramReach"];
+                    openToServers?: boolean;
+                    /** @description Ports opened on the host; the platform picks the numbers used outside. */
+                    extraPorts?: components["schemas"]["ExtraPortRequest"][];
                     /** @description The memory limit, a Kubernetes quantity of at least 64Mi (400 bad_request otherwise). */
                     memory: string;
-                    /** @description The CPU limit, a Kubernetes quantity such as 1 or 500m. Required when the quota in force has max_cpu_milli. */
+                    /** @description The CPU limit, a Kubernetes quantity such as 1 or 500m. */
                     cpu?: string;
-                    /** @description The disk quota, a Kubernetes quantity of at least 1Gi (400 bad_request otherwise). */
+                    /** @description The disk quota of /data, a Kubernetes quantity of at least 1Gi (400 bad_request otherwise). */
                     storage: string;
-                    /** @description Required approved worker in distributed mode; staff only. */
+                    /** @description Required approved worker in distributed mode. */
                     nodeName?: string;
                 };
             };
@@ -11667,7 +11651,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
-            412: components["responses"]["PreconditionFailed"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -11683,12 +11666,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description The tag it already has fetches the newest version of that tag. */
                     image?: string;
-                    command?: string[];
-                    /** @enum {integer} */
-                    java?: 8 | 17 | 21 | 25;
-                    jar?: string;
-                    reach?: components["schemas"]["ProgramReach"];
+                    commandLine?: components["schemas"]["ProgramCommandLine"];
+                    args?: components["schemas"]["ProgramArgs"];
+                    runAs?: components["schemas"]["ProgramUser"];
+                    mounts?: components["schemas"]["ProgramMounts"];
+                    openToServers?: boolean;
                 };
             };
         };

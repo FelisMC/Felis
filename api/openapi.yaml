@@ -85,9 +85,10 @@ info:
     * `session` takes no API key at all (`403 session_required`).
 
     A program shares the names and most routes of the servers: `/api/v1/servers/{name}`
-    routes for start and stop, status, console output, files, backups, schedules,
-    collaborators and retirement serve it as well. The routes of a game, such as commands,
-    player lists, claiming and server plugins, answer `409 not_for_programs`.
+    routes for start and stop, status, console output, files, backups, schedules and
+    retirement serve it as well, for administrators only. The routes of a game, such as
+    commands, player lists, collaborators, claiming and server plugins, answer
+    `409 not_for_programs`.
 
     Behaviour every operation shares, and so not repeated under each:
 
@@ -142,7 +143,7 @@ tags:
   - name: servers
     description: Operate on your own servers (external face, app tier).
   - name: programs
-    description: Programs that run beside the servers, such as an frp client (external face, app tier).
+    description: Containers of any image and command that run beside the servers (external face, admin tier).
   - name: console
     description: Read (SSE) and write (RCON) server console (external face, app tier).
   - name: backups
@@ -1015,7 +1016,7 @@ components:
             ref: { type: string }
             size: { type: integer, format: int64 }
             sha256: { type: string }
-            skippedEntries: { type: integer, description: "Links, devices and sockets of the world that the archive does not contain; omitted when there are none." }
+            skippedEntries: { type: integer, description: "Pipes, devices and sockets of the world that the archive does not contain; omitted when there are none." }
         started: { type: string, format: date-time }
         updated: { type: string, format: date-time }
         switched: { type: boolean }
@@ -1702,64 +1703,49 @@ components:
                 players see them read-only. Creating, claiming and deleting these
                 reserved names remain prohibited.
 
-    ProgramKind:
-      type: string
-      enum: [frpc, jar, image]
-      description: >-
-        frpc runs the platform's frp client with frpc.toml from the program's files, jar runs
-        a jar from its files on a Java runtime image, image runs any container image.
-
-    ProgramReach:
+    ProgramMount:
       type: object
-      description: >-
-        What a program may connect to besides the public internet. No program can connect
-        to the game port of a server, which players reach through the game entry only.
+      required: [path, source]
       properties:
-        gameEntry: { type: boolean, description: The proxy players join through. }
-        servers:
-          type: array
-          maxItems: 16
-          items: { type: string }
-          description: Servers whose additional ports the program may connect to, under the server's name as the host name.
-        cidrs:
-          type: array
-          maxItems: 16
-          items: { type: string }
-          description: >-
-            Private networks or single private addresses such as 192.168.1.10. The addresses of
-            the platform's own nodes and Pods stay closed even inside them.
+        path: { type: string, maxLength: 255, description: "Absolute path in the container, such as /etc/nginx/conf.d; neither / nor /data." }
+        source: { type: string, maxLength: 255, description: "File or folder of the program's files that appears there, relative to /data. One that does not exist at the start is created as a folder." }
 
     ProgramSpec:
       type: object
-      required: [kind]
       properties:
-        kind: { $ref: '#/components/schemas/ProgramKind' }
-        java: { type: integer, enum: [8, 17, 21, 25], description: The Java version of a jar program. }
-        jar: { type: string, maxLength: 255, description: "The jar of a jar program, relative to the program's directory." }
-        command:
-          type: array
-          maxItems: 64
-          items: { type: string, maxLength: 4096 }
-          description: Replaces the entrypoint of an image program.
-        reach: { $ref: '#/components/schemas/ProgramReach' }
+        commandLine: { $ref: '#/components/schemas/ProgramCommandLine' }
+        runAs: { $ref: '#/components/schemas/ProgramUser' }
+        mounts: { $ref: '#/components/schemas/ProgramMounts' }
+        openToServers: { type: boolean, description: Game servers may connect to every port of the program. }
 
-    Program:
-      description: One program, with the state a server has.
-      allOf:
-        - $ref: '#/components/schemas/ServerInfo'
-        - type: object
-          required: [owned]
-          properties:
-            owner:
-              type: string
-              description: The owner's display identity, by the rules of FleetServer.owner. Absent for a program of the staff.
-            owned: { type: boolean, description: True when the program belongs to the caller. }
+    ProgramCommandLine:
+      type: string
+      maxLength: 8192
+      description: >-
+        Runs through /bin/sh in /data, where the program's files are. When absent or empty, the
+        image's own command runs in the image's own directory.
+
+    ProgramUser:
+      type: string
+      pattern: '^([0-9]{1,9}(:[0-9]{1,9})?)?$'
+      description: >-
+        The user of the container as uid or uid:gid. When absent or empty, it is root and the
+        files keep their owners; any other user is given all files at every start.
+
+    ProgramMounts:
+      type: array
+      maxItems: 16
+      items: { $ref: '#/components/schemas/ProgramMount' }
+
+    ProgramArgs:
+      type: array
+      maxItems: 128
+      items: { type: string, maxLength: 2048 }
+      description: Arguments for the image's own command; refused together with commandLine (400 bad_program).
 
     FrpTunnel:
       type: object
-      description: >-
-        One port of the frp server and where it leads: exactly one of gameEntry, server with
-        port, or address with port.
+      description: One port of the frp server and where it leads, either gameEntry or a port of host.
       required: [name, protocol, remotePort]
       properties:
         name: { type: string, maxLength: 64, description: The name the frp server knows the tunnel by. }
@@ -1767,9 +1753,8 @@ components:
         gameEntry:
           type: boolean
           description: Leads to the proxy players join through, which then sees the address each player connects from. Only tcp.
-        server: { type: string, description: Leads to an additional port of this server. }
-        address: { type: string, description: Leads to a port of this private address. }
-        port: { type: integer, minimum: 1, maximum: 65535, description: The target port with server or address. }
+        host: { type: string, maxLength: 253, description: "The name of a server or program, or any other host name or IP address." }
+        port: { type: integer, minimum: 1, maximum: 65535, description: The port of host. }
         remotePort: { type: integer, minimum: 0, maximum: 65535, description: The port on the frp server; 0 lets the frp server choose. }
 
     FrpSettings:
@@ -2175,7 +2160,7 @@ components:
           description: The archive's last read-back that matched. Omitted until the first.
         skipped_entries:
           type: integer
-          description: World entries the archive could not hold (symbolic links, devices, sockets). Omitted when zero.
+          description: World entries the archive could not hold (pipes, devices, sockets). Omitted when zero.
         software:
           type: object
           description: The server software the world ran on when it was archived. Omitted for a server image and for backups taken before it was recorded.
@@ -6160,7 +6145,7 @@ paths:
     put:
       tags: [servers]
       operationId: retireServer
-      summary: Give the server up (owner) or delete it (admin, or the owner of a program). The reaper carries it out.
+      summary: Give the server up (owner) or delete it (admin). The reaper carries it out.
       description: >-
         The server is stopped and the request recorded; the reaper, the one component
         that deletes a world, carries it out on its next run (every 15 minutes by
@@ -6194,7 +6179,7 @@ paths:
               required: [confirm]
               properties:
                 confirm: { type: string, description: "The server's ID, typed back." }
-                delete: { type: boolean, description: "Delete the server (admin only) or the program (its owner as well). Default false gives a server up; a program can only be deleted (400 bad_request)." }
+                delete: { type: boolean, description: "Delete the server (admin only). Default false gives it up; a program can only be deleted (400 bad_request)." }
                 world_lost:
                   type: boolean
                   description: >-
@@ -7779,10 +7764,9 @@ paths:
     get:
       tags: [programs]
       operationId: listPrograms
-      summary: List the programs the caller may see.
-      description: Staff see every program, everybody else those they own or collaborate on.
+      summary: List every program (admin).
       x-felis-face: [external]
-      x-felis-tier: app
+      x-felis-tier: admin
       x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
@@ -7796,26 +7780,25 @@ paths:
                 properties:
                   programs:
                     type: array
-                    items: { $ref: '#/components/schemas/Program' }
+                    items: { $ref: '#/components/schemas/ServerInfo' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [programs]
       operationId: createProgram
-      summary: Create a program.
+      summary: Create a program (admin).
       description: >-
-        Staff create programs of every kind; these have no owner and count towards no quota.
-        Everybody else creates frpc and jar programs of their own in community mode, under the
-        rules of createMyServer: a linked Minecraft account (412 not_linked) and room in the
-        quota (403 self_service_disabled, cpu_limit_required or quota_exceeded). An image
-        program is 403 program_staff_only for them. The program runs without root rights. The
-        frp client and the Java runtimes come from the platform registry (503
-        runtime_unavailable until they have been copied there).
+        Runs any command of any image in a container of its own, as root unless runAs names
+        another user. A program has no owner and counts towards no quota.
 
-        reach is checked against the caller: servers they manage (403 reach_foreign_server, 400
-        reach_unknown_server), and the game entry and private networks for staff only (403
-        reach_staff_only).
+        It may connect to the internet, the local network, the host, other programs, and the
+        game port and extra ports of the servers. The game port of the login server, the lobby
+        and protected servers stays closed, and so do the platform's own services and the
+        cluster's internal addresses. Whatever listens in the program is reached under its name
+        by other programs, by the servers with openToServers, and from outside through
+        extraPorts.
       x-felis-face: [external]
-      x-felis-tier: app
+      x-felis-tier: admin
       x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
@@ -7824,20 +7807,29 @@ paths:
           application/json:
             schema:
               type: object
-              required: [kind, memory, storage]
+              required: [image, memory, storage]
               properties:
                 name: { type: string, description: "May be omitted or empty when displayName is given; the program then takes the first free name program-1, program-2 and so on. Servers and programs share their names." }
                 displayName: { type: string, maxLength: 64 }
-                kind: { $ref: '#/components/schemas/ProgramKind' }
-                image: { type: string, description: "The image of an image program with its registry, such as docker.io/library/nginx:1.29 (400 bad_program otherwise)." }
-                command: { type: array, maxItems: 64, items: { type: string, maxLength: 4096 } }
-                java: { type: integer, enum: [8, 17, 21, 25], description: Required for a jar program. }
-                jar: { type: string, maxLength: 255, description: "Required for a jar program: the jar's path in the program's files, where it may be uploaded after the creation." }
-                reach: { $ref: '#/components/schemas/ProgramReach' }
+                image: { type: string, description: "Any Linux image. A name without a registry, such as nginx:1.29, means Docker Hub. The version of the tag at this moment is kept until the image is set again." }
+                commandLine: { $ref: '#/components/schemas/ProgramCommandLine' }
+                args: { $ref: '#/components/schemas/ProgramArgs' }
+                env:
+                  type: array
+                  maxItems: 64
+                  items: { $ref: '#/components/schemas/StartupEnvVar' }
+                runAs: { $ref: '#/components/schemas/ProgramUser' }
+                mounts: { $ref: '#/components/schemas/ProgramMounts' }
+                openToServers: { type: boolean, default: false, description: Lets game servers connect to every port of the program. }
+                extraPorts:
+                  type: array
+                  maxItems: 5
+                  items: { $ref: '#/components/schemas/ExtraPortRequest' }
+                  description: Ports opened on the host; the platform picks the numbers used outside.
                 memory: { type: string, description: "The memory limit, a Kubernetes quantity of at least 64Mi (400 bad_request otherwise)." }
-                cpu: { type: string, description: "The CPU limit, a Kubernetes quantity such as 1 or 500m. Required when the quota in force has max_cpu_milli." }
-                storage: { type: string, description: "The disk quota, a Kubernetes quantity of at least 1Gi (400 bad_request otherwise)." }
-                nodeName: { type: string, description: Required approved worker in distributed mode; staff only. }
+                cpu: { type: string, description: "The CPU limit, a Kubernetes quantity such as 1 or 500m." }
+                storage: { type: string, description: "The disk quota of /data, a Kubernetes quantity of at least 1Gi (400 bad_request otherwise)." }
+                nodeName: { type: string, description: Required approved worker in distributed mode. }
       responses:
         '201':
           description: Created; starts Stopped.
@@ -7853,23 +7845,19 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
-        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /api/v1/programs/{name}:
     patch:
       tags: [programs]
       operationId: patchProgram
-      summary: Change what a program runs or may connect to.
+      summary: Change what a program runs (admin).
       description: >-
-        Only the supplied fields change. Resources, startup settings, additional ports and
+        Only the supplied fields change, at the next start of the program. Setting a command
+        line drops the stored args. Resources, environment variables, additional ports and
         everything else a program shares with a server are changed with the server patches.
-        A new reach applies to a running program within seconds; the other changes at its next
-        start. image and command are for staff only (403 program_staff_only). Whoever manages
-        the program may keep what it already reaches; anything added is checked as in
-        createProgram.
       x-felis-face: [external]
-      x-felis-tier: app
+      x-felis-tier: admin
       x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
@@ -7881,11 +7869,12 @@ paths:
             schema:
               type: object
               properties:
-                image: { type: string }
-                command: { type: array, maxItems: 64, items: { type: string, maxLength: 4096 } }
-                java: { type: integer, enum: [8, 17, 21, 25] }
-                jar: { type: string, maxLength: 255 }
-                reach: { $ref: '#/components/schemas/ProgramReach' }
+                image: { type: string, description: The tag it already has fetches the newest version of that tag. }
+                commandLine: { $ref: '#/components/schemas/ProgramCommandLine' }
+                args: { $ref: '#/components/schemas/ProgramArgs' }
+                runAs: { $ref: '#/components/schemas/ProgramUser' }
+                mounts: { $ref: '#/components/schemas/ProgramMounts' }
+                openToServers: { type: boolean }
       responses:
         '200':
           description: The program as it is now.
@@ -7909,12 +7898,12 @@ paths:
     get:
       tags: [programs]
       operationId: readFrp
-      summary: Read the tunnels of an frp client.
+      summary: Read the tunnels of an frp client (admin).
       description: >-
-        Reads frpc.toml from the program's files. 409 not_frp for another kind of program, 409
-        frp_unreadable when the file is not TOML, as after an edit by hand.
+        Reads frpc.toml from the program's files. 409 frp_unreadable when the file is not TOML,
+        as after an edit by hand.
       x-felis-face: [external]
-      x-felis-tier: app
+      x-felis-tier: admin
       x-felis-key: read
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
@@ -7935,16 +7924,14 @@ paths:
     put:
       tags: [programs]
       operationId: writeFrp
-      summary: Save the tunnels of an frp client.
+      summary: Save the tunnels of an frp client (admin).
       description: >-
         Writes frpc.toml, keeping settings and proxies this form does not cover but not the
-        comments, and lets the program connect to what the tunnels lead to, checked as in
-        createProgram. An frp server at a private address needs a grant of that address as
-        well. A running client uses the new tunnels after a restart. 409 file_changed when
+        comments. A running client uses the new tunnels after a restart. 409 file_changed when
         revision is not the file's present one, 400 bad_frp for an invalid setting, 409
         no_game_entry when the platform has no proxy a tunnel could lead to.
       x-felis-face: [external]
-      x-felis-tier: app
+      x-felis-tier: admin
       x-felis-key: full
       security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:

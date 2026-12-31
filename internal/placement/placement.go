@@ -102,7 +102,11 @@ func requiredNodeAffinity(terms []corev1.NodeSelectorTerm) *corev1.Affinity {
 	}
 }
 
-type World struct{ Claim, Node string }
+// World names a server's volume; the files of a Program may belong to any user.
+type World struct {
+	Claim, Node string
+	Program     bool
+}
 type Resolver func(context.Context, string) (World, error)
 
 func Online(n *corev1.Node) bool {
@@ -181,7 +185,7 @@ func Resolve(r client.Reader, namespace string, controller ...string) Resolver {
 				return World{}, err
 			}
 		}
-		return World{Claim: s.WorldPVC(), Node: node}, nil
+		return World{Claim: s.WorldPVC(), Node: node, Program: s.IsProgram()}, nil
 	}
 }
 

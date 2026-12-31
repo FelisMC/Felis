@@ -133,7 +133,7 @@ func TestUnzip(t *testing.T) {
 		)
 		var owned []string
 		prev := ownWritten
-		ownWritten = func(_ *os.Root, name string) error { owned = append(owned, name); return nil }
+		ownWritten = func(_ *os.Root, name, _ string) error { owned = append(owned, name); return nil }
 		defer func() { ownWritten = prev }()
 
 		res := unzipAt(t, root, "plugins/pack.zip", false)

@@ -589,15 +589,6 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 		return ctrl.Result{RequeueAfter: requeueSecret}, nil
 	}
 
-	if server.IsProgram() {
-		if err := r.applyReach(ctx, server); err != nil {
-			if apierrors.IsConflict(err) {
-				return ctrl.Result{}, err
-			}
-			return r.holdStart(ctx, server, "ReachNotApplied", "what the program may connect to could not be applied: "+err.Error())
-		}
-	}
-
 	desired, err := r.desiredStatefulSet(server, passwordStamp)
 	if err != nil {
 		r.markFailed(server, statefulSetErrorReason(err), err.Error())
@@ -617,7 +608,7 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if current.Status.ReadyReplicas < 1 || (pod != nil && pod.DeletionTimestamp != nil) {
 		return r.reconcilePodNotReady(ctx, server, pod, &current)
 	}
-	if endpointAddress == "" {
+	if endpointAddress == "" && !server.IsProgram() {
 		r.markStarting(server, "ServiceAddressPending", "waiting for the client Service ClusterIP")
 		if err := r.patchStatus(ctx, server); err != nil {
 			return ctrl.Result{}, err

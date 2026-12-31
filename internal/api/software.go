@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -99,16 +98,12 @@ func (a *API) resolveManagedSoftware(ctx context.Context, req softwareRequest, s
 	return s, nil
 }
 
+// pinRuntime keeps currentImage when it is the same runtime and the registry cannot be asked for a newer one.
 func (a *API) pinRuntime(ctx context.Context, java int, currentImage string) (string, error) {
 	ref := build.RuntimeImageRef(a.RuntimeRegistry, java)
 	if ref == "" {
 		return "", errSoftwareUnavailable
 	}
-	return a.pinMirrored(ctx, ref, fmt.Sprintf("the Java %d runtime", java), currentImage)
-}
-
-// pinMirrored keeps currentImage when it is the same image and the registry cannot be asked for a newer one.
-func (a *API) pinMirrored(ctx context.Context, ref, what, currentImage string) (string, error) {
 	image, err := a.pinImage(ctx, ref)
 	var apiErr *apiError
 	if !errors.As(err, &apiErr) {
@@ -119,7 +114,7 @@ func (a *API) pinMirrored(ctx context.Context, ref, what, currentImage string) (
 		return currentImage, nil
 	case apiErr.code == "image_not_in_registry":
 		return "", newError(http.StatusServiceUnavailable, "runtime_unavailable",
-			"%s has not been copied into the platform registry yet; the first copy after installation takes a few minutes, and if it persists, run `sudo felis mirror-build-tools` on the host", what)
+			"the Java %d runtime has not been copied into the platform registry yet; the first copy after installation takes a few minutes, and if it persists, run `sudo felis mirror-build-tools` on the host", java)
 	}
 	return "", err
 }

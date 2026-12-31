@@ -258,7 +258,7 @@ type querier interface {
 // schedulesWithAccess reads the live servers' schedules matching where, runs in progress first.
 func schedulesWithAccess(ctx context.Context, q querier, where string, args ...any) ([]DueSchedule, error) {
 	rows, err := q.QueryContext(ctx,
-		`SELECT `+scheduleColumns+`, COALESCE(v.owner_id, ''), v.protected, COALESCE(s.author_id, ''),
+		`SELECT `+scheduleColumns+`, COALESCE(v.owner_id, ''), v.protected, v.program, COALESCE(s.author_id, ''),
 		   COALESCE(u.role::text, ''), COALESCE(u.disabled OR u.deleted_at IS NOT NULL, false), COALESCE(c.role, '')
 		 FROM server_schedules s JOIN servers v ON v.name = s.server_name
 		 LEFT JOIN users u ON u.id = s.author_id
@@ -272,8 +272,8 @@ func schedulesWithAccess(ctx context.Context, q querier, where string, args ...a
 	var out []DueSchedule
 	for rows.Next() {
 		var owner, author, authorRole, collabRole string
-		var protected, authorBarred bool
-		s, err := scanSchedule(rows, &owner, &protected, &author, &authorRole, &authorBarred, &collabRole)
+		var protected, program, authorBarred bool
+		s, err := scanSchedule(rows, &owner, &protected, &program, &author, &authorRole, &authorBarred, &collabRole)
 		if err != nil {
 			return nil, err
 		}
@@ -285,6 +285,7 @@ func schedulesWithAccess(ctx context.Context, q querier, where string, args ...a
 			Protected:    protected,
 			CollabRole:   collabRole,
 			System:       naming.IsSystemServer(s.Server),
+			Program:      program,
 			Action:       ActionManage,
 		})
 		out = append(out, DueSchedule{Schedule: *s, ServerOwner: owner, AuthorLostAccess: author != "" && !mayManage})

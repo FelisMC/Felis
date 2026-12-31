@@ -73,11 +73,10 @@ func (in *MinecraftServerList) DeepCopyObject() runtime.Object {
 // DeepCopyInto copies the receiver into out.
 func (in *ProgramSpec) DeepCopyInto(out *ProgramSpec) {
 	*out = *in
-	if in.Command != nil {
-		out.Command = make([]string, len(in.Command))
-		copy(out.Command, in.Command)
+	if in.Mounts != nil {
+		out.Mounts = make([]ProgramMount, len(in.Mounts))
+		copy(out.Mounts, in.Mounts)
 	}
-	in.Reach.DeepCopyInto(&out.Reach)
 }
 
 // DeepCopy returns a deep copy of the receiver.
@@ -86,29 +85,6 @@ func (in *ProgramSpec) DeepCopy() *ProgramSpec {
 		return nil
 	}
 	out := new(ProgramSpec)
-	in.DeepCopyInto(out)
-	return out
-}
-
-// DeepCopyInto copies the receiver into out.
-func (in *ProgramReach) DeepCopyInto(out *ProgramReach) {
-	*out = *in
-	if in.Servers != nil {
-		out.Servers = make([]string, len(in.Servers))
-		copy(out.Servers, in.Servers)
-	}
-	if in.CIDRs != nil {
-		out.CIDRs = make([]string, len(in.CIDRs))
-		copy(out.CIDRs, in.CIDRs)
-	}
-}
-
-// DeepCopy returns a deep copy of the receiver.
-func (in *ProgramReach) DeepCopy() *ProgramReach {
-	if in == nil {
-		return nil
-	}
-	out := new(ProgramReach)
 	in.DeepCopyInto(out)
 	return out
 }

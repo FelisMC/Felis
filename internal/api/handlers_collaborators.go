@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -89,6 +90,9 @@ func (a *API) handleSetServerProtection(w http.ResponseWriter, r *http.Request) 
 		detail["removal_cancelled"] = true
 	}
 	a.auditDetail(r, "server.protection", name, detail)
+	if err := a.SyncProgramAccess(r.Context()); err != nil {
+		log.Printf("api: programs keep their access to %s until the next minute (request_id=%s): %v", name, requestIDFromContext(r.Context()), err)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "protected": protected})
 }
 
@@ -249,6 +253,7 @@ func managesServerFiles(rec *ServerRecord, userID, platformRole, collabRole stri
 		Protected:    rec.Protected,
 		CollabRole:   collabRole,
 		System:       naming.IsSystemServer(rec.Name),
+		Program:      rec.Program,
 		Action:       ActionManage,
 	})
 }
