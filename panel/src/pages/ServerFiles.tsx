@@ -37,11 +37,13 @@ export function ServerFiles() {
   const live = status.phase === "Running" && status.desiredState === "Running";
   const accessible = status.phase === "Stopped" || live;
 
-  const world = useFileWorldConfirmation(name, canManage, live);
+  const worldAtRisk = live && !status.program;
+  const world = useFileWorldConfirmation(name, canManage, worldAtRisk);
   const { confirmed: worldConfirmed, setConfirmed: setWorldConfirmed,
     requireConfirmation: requireWorldConfirmation, reload: reloadWorlds } = world;
 
   function worldConfirmation(id: string) {
+    if (!worldAtRisk) return null;
     return (
       <label htmlFor={id} className="flex items-start gap-2 text-sm">
         <Checkbox id={id} checked={worldConfirmed} onChange={(e) => setWorldConfirmed(e.target.checked)} />

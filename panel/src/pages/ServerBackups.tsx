@@ -182,7 +182,8 @@ export function ServerBackups() {
   const latestID = page === 1 ? all.find((b) => !b.corrupt)?.id : undefined;
   // Gate by desired state as well as phase and world holders; backup downloads do not hold the world.
   const phase = shownPhase(status);
-  const backupReady = phase === "Stopped" || phase === "Hibernated" || (phase === "Running" && status.ready);
+  const liveBackup = phase === "Running" && status.ready && !status.program;
+  const backupReady = phase === "Stopped" || phase === "Hibernated" || liveBackup;
   const worldBusy = (jobsQ.data ?? []).some(
     (j) => (j.state === "running" && j.kind !== "export_backup") || j.then_restore === "pending",
   );

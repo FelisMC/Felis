@@ -9,7 +9,7 @@ import { serverNow } from "@/lib/clock";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { cpuLimitMilli, cpuUsage, limitsInForce, measuredDisk, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
 import {
-  crashDetails, diagnoseHibernation, diagnoseStartup, outOfMemory, startupHeld, startupOverran, type HibernationDiagnosis,
+  crashDetails, diagnoseHibernation, diagnoseStartup, outOfMemory, startupHeld, startupOverran, type HibernationDiagnosis, type RunContent,
 } from "@/lib/serverDiagnosis";
 import type { Phase, ServerHibernation, ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -62,7 +62,7 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
     { key: "mem", label: t("usage_memory"), value: memText, pct: memPct, accent: false, to: `/servers/${name}/monitor` },
     { key: "disk", label: t("disk_title"), value: diskText, pct: diskPct, accent: false, to: `/servers/${name}/monitor` },
     { key: "players", label: t("tab_players"), value: playersText, pct: playerPct, accent: true, to: `/servers/${name}/players` },
-  ];
+  ].filter(({ key }) => key !== "players" || !data.program);
 
   return (
     <div
@@ -70,12 +70,19 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
       aria-label={t("telemetry_label")}
       className={cn(
         "grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-border bg-card",
-        "shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:grid-cols-4 dark:shadow-none",
+        "shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none",
+        cells.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4",
       )}
     >
       {cells.map(({ key, label, value, pct, accent, to }, i) => {
-        // Two columns on phones and one row of four from sm, so each cell draws only its inner edges.
-        const edges = cn("border-border/60", i >= 2 && "border-t sm:border-t-0", i % 2 === 1 && "border-l", i === 2 && "sm:border-l");
+        // Two columns on phones and a single row from sm, so each cell draws only its inner edges.
+        const edges = cn(
+          "border-border/60",
+          i >= 2 && "border-t sm:border-t-0",
+          i % 2 === 1 && "border-l",
+          i === 2 && "sm:border-l",
+          i === 2 && cells.length === 3 && "col-span-2 sm:col-span-1",
+        );
         const inner = (
           <>
             <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -172,7 +179,7 @@ export function StoppingStrip({ name, countingDown, canManage }: { name: string;
 export function StartupStrip({
   name,
   startup,
-  software,
+  content,
   blocked,
   canManage,
   isOwner,
@@ -181,7 +188,7 @@ export function StartupStrip({
 }: {
   name: string;
   startup: NonNullable<ServerStatus["startup"]>;
-  software: ServerStatus["software"];
+  content: RunContent;
   blocked: boolean;
   canManage: boolean;
   isOwner: boolean;
@@ -190,7 +197,7 @@ export function StartupStrip({
 }) {
   const { t } = useTranslation("servers");
   const waited = startup.startedAt ? Math.max(0, Math.floor((serverNow() - new Date(startup.startedAt).getTime()) / 1000)) : null;
-  const diagnosis = diagnoseStartup(startup, software);
+  const diagnosis = diagnoseStartup(startup, content);
   const held = startupHeld(startup);
   // The message of a held start can contain a host's address.
   const rawLine = held && !isOwner ? undefined : diagnosis?.rawLine;
@@ -265,7 +272,7 @@ export function FailedStartNotice({
   const retrying = failure === "retrying";
   const titleId = useId();
   const details = data.lastCrash ? crashDetails(data.lastCrash) : [];
-  const startupDiag = data.startup ? diagnoseStartup(data.startup, data.software) : null;
+  const startupDiag = data.startup ? diagnoseStartup(data.startup, data) : null;
   const overran = data.startup !== undefined && startupOverran(data.startup);
   const actionKind = startupDiag?.actionKind ?? (overran || outOfMemory(data.lastCrash) ? "settings" : undefined);
 

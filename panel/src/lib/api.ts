@@ -21,6 +21,12 @@ import type {
   BuildScan,
   ContextUploadProgress,
   CreateServerRequest,
+  CreateProgramRequest,
+  FrpSettings,
+  FrpSettingsRequest,
+  Program,
+  ProgramPatch,
+  ProgramSpec,
   SelfCreateRequest,
   SelfServiceQuotaSettings,
   ServerNotify,
@@ -831,6 +837,16 @@ export const api = rejectingSync({
     notify?: Partial<ServerNotify>;
     startTimeoutSeconds?: number;
   }) => longRequest<{ name: string; patched: string[] }>("PATCH", urlPath`/me/servers/${name}`, req),
+
+  listPrograms: () => request<{ programs: Program[] }>("GET", "/programs").then((r) => r.programs ?? []),
+  createProgram: (req: CreateProgramRequest) =>
+    longRequest<{ name: string; desiredState: string }>("POST", "/programs", req),
+  // Changes only the given fields; resources, startup settings and ports go through the server patches.
+  patchProgram: (name: string, patch: ProgramPatch) =>
+    longRequest<{ name: string; program: ProgramSpec; image: string }>("PATCH", urlPath`/programs/${name}`, patch),
+  readFrp: (name: string) => longRequest<FrpSettings>("GET", urlPath`/programs/${name}/frp`),
+  writeFrp: (name: string, settings: FrpSettingsRequest) =>
+    longRequest<FrpSettings>("PUT", urlPath`/programs/${name}/frp`, settings),
 
   // The Owner's default quota: the caps of every user without one of their own.
   getSelfServiceQuota: () => request<SelfServiceQuotaSettings>("GET", "/settings/self-service"),

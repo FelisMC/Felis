@@ -7,7 +7,7 @@ import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { useFeatures } from "@/lib/features";
 import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
-import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
+import type { AutostartPolicy, FleetServer, IdleAction, Phase, ProgramKind, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { quantityGiB } from "@/components/gib.utils";
 import { useToast } from "@/components/Toaster";
@@ -52,6 +52,8 @@ export interface ServerConfigProps {
   playerCountUnknown?: boolean;
   /** What the server runs from the runtime image; absent for a server image. */
   currentSoftware?: ServerSoftware;
+  /** Set for a program, which has neither server software nor players. */
+  programKind?: ProgramKind;
   legacyForwarding?: boolean;
   currentResume?: boolean;
   currentCrashRestart?: boolean;
@@ -63,6 +65,11 @@ export interface ServerConfigProps {
   /** owner edits a server of the caller's own (PATCH /me/servers/{name}), without an image and within their quota; admin is the staff patch. */
   mode?: "admin" | "owner";
   onUpdated: () => void;
+}
+
+/** listOwned lists all servers, or all programs, with their owners. */
+function listOwned(programs: boolean): Promise<Pick<FleetServer, "name" | "owner" | "owned" | "ownerUnknown">[]> {
+  return programs ? api.listPrograms() : api.fleet();
 }
 
 function startupHintKey(serverName: string, isOwner: boolean): string {
@@ -86,6 +93,7 @@ export function ServerConfigForm({
   currentIdleAction = "hibernate",
   playerCountUnknown = false,
   currentSoftware,
+  programKind,
   legacyForwarding = false,
   currentResume = true,
   currentCrashRestart = true,
@@ -99,6 +107,7 @@ export function ServerConfigForm({
   inDialog = false,
   onDone,
   onDirtyChange,
+  runContent,
   network,
   resourcesHint,
   room = null,
@@ -110,6 +119,8 @@ export function ServerConfigForm({
   onDone?: () => void;
   /** Reports whether closing now loses edits or interrupts a save. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** runContent stands in for the software and image of a server when a program is edited. */
+  runContent?: ReactNode;
   /** network adds rows the page manages itself to the network section. */
   network?: ReactNode;
   resourcesHint?: string;
@@ -126,16 +137,20 @@ export function ServerConfigForm({
   const toast = useToast();
   const { features } = useFeatures();
   const teamMode = features.mode === "team";
-  const canEditImage = mode === "admin" && features.customImages;
+  const isProgram = programKind !== undefined;
+  const canEditImage = mode === "admin" && features.customImages && !isProgram;
   const admin = mode === "admin";
   const images = useAsync(() => (canEditImage ? api.listImages() : Promise.resolve([])), [canEditImage]);
   const { isOwner } = useTier();
   const showOwner = isOwner && !systemService && !teamMode;
   const [assignOpen, setAssignOpen] = useState(false);
-  const fleet = useAsync(() => (showOwner ? api.fleet() : Promise.resolve(null)), [showOwner]);
+  const fleet = useAsync(() => (showOwner ? listOwned(isProgram) : Promise.resolve(null)), [showOwner, isProgram]);
   const ownerRow = fleet.data?.find((s) => s.name === serverName);
   const ownerName = ownerRow?.owner ?? "";
-  const ownerLabel = resolveOwnerLabel(ownerName, fleet.loading, !!fleet.data, ownerRow?.ownerUnknown, !!ownerRow, t);
+  const ownerLabel =
+    isProgram && ownerRow && !ownerName
+      ? t("programs:owner_platform")
+      : resolveOwnerLabel(ownerName, fleet.loading, !!fleet.data, ownerRow?.ownerUnknown, !!ownerRow, t);
 
   const {
     source, setSource, changingSoftware, setChangingSoftware, software, setSoftware, softwareConfirmed, setSoftwareConfirmed,
@@ -186,6 +201,7 @@ export function ServerConfigForm({
   const state = evaluateServerFormState({
     form,
     systemService,
+    isProgram,
     canEditImage,
     source,
     changingSoftware,
@@ -320,6 +336,7 @@ export function ServerConfigForm({
           }}
           pendingTag={pendingTag}
           tagError={tagError}
+          runContent={runContent}
           canEditImage={canEditImage}
           source={source}
           onSourceChange={setSource}
@@ -350,6 +367,7 @@ export function ServerConfigForm({
 
         <RuntimeSettingsSection
           systemService={systemService}
+          isProgram={isProgram}
           form={form}
           onSetField={set}
           memoryChanged={state.memoryChanged}
@@ -374,6 +392,7 @@ export function ServerConfigForm({
           inDialog={inDialog}
           startupHint={t(startupHintKey(serverName, isOwner))}
           startupLocked={loginOwnerOnly(serverName, isOwner)}
+          programKind={programKind}
           network={network}
           submitting={submitting}
           portsId={drafts.portsId}

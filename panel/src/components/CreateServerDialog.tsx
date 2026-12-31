@@ -19,12 +19,13 @@ import { isDistributedConfig } from "@/lib/capabilities";
 import type { RuntimeConfig } from "@/lib/config";
 import { deriveServerSlug } from "@/lib/naming";
 import { useTier } from "@/lib/tier";
-import type { AutostartPolicy, ServerQuota } from "@/lib/types";
+import type { ServerQuota } from "@/lib/types";
 import { InlineError } from "@/components/MessageLine";
 import type { AssignUser } from "@/components/AssignServerDialog";
 import { ServerIdentityFields } from "./create-server/ServerIdentityFields";
 import { ServerNodeField } from "./create-server/ServerNodeField";
 import { ServerOwnerField } from "./create-server/ServerOwnerField";
+import { ServerPolicyField } from "./create-server/ServerPolicyField";
 import { ServerResourcesFields } from "./create-server/ServerResourcesFields";
 import { ServerSourceField } from "./create-server/ServerSourceField";
 import { StartCheckbox } from "./create-server/StartCheckbox";
@@ -379,7 +380,6 @@ export function CreateServerDialog({ cfg, onOutcomeUnknown, onOpenChange, self, 
             cpu={resources.cpu}
             memory={resources.memory}
             storage={form.storage}
-            autostartPolicy={form.autostartPolicy}
             memoryLeft={resources.memoryLeft}
             storageLeft={resources.storageLeft}
             freeBytes={resources.freeBytes}
@@ -390,12 +390,15 @@ export function CreateServerDialog({ cfg, onOutcomeUnknown, onOpenChange, self, 
             onCpuChange={(v) => set("cpu", v)}
             onMemoryChange={(v) => { setMemoryTouched(true); set("memory", v); }}
             onStorageChange={(v) => set("storage", v)}
-            onPolicyChange={(v: AutostartPolicy) => { setPolicyTouched(true); set("autostartPolicy", v); }}
+          />
+          <ServerPolicyField
+            policy={form.autostartPolicy}
+            onChange={(v) => { setPolicyTouched(true); set("autostartPolicy", v); }}
           />
 
           {useSoftware && <WorldSeedField value={form.seed} onChange={(v) => set("seed", v)} />}
 
-          <StartCheckbox checked={start} jarMissing={jarMissing} onChange={setStart} />
+          <StartCheckbox checked={start} missing={jarMissing ? t("create_server_start_needs_jar") : null} onChange={setStart} />
           {useSoftware && <EulaCheckbox checked={eula} onChange={(v) => { setEula(v); setError(null); }} />}
 
           {uploaded !== null && jarFile && (

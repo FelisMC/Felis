@@ -56,6 +56,12 @@ const ServerMonitor = lazyWithReload(() =>
 const ServerSettings = lazyWithReload(() =>
   import("@/pages/ServerSettings").then((m) => ({ default: m.ServerSettings })),
 );
+const ProgramsPage = lazyWithReload(() =>
+  import("@/pages/programs/ProgramsPage").then((m) => ({ default: m.ProgramsPage })),
+);
+const ProgramTunnels = lazyWithReload(() =>
+  import("@/pages/programs/ProgramTunnels").then((m) => ({ default: m.ProgramTunnels })),
+);
 const Account = lazyWithReload(() => import("@/pages/Account").then((m) => ({ default: m.Account })));
 const Authorize = lazyWithReload(() => import("@/pages/Authorize").then((m) => ({ default: m.Authorize })));
 const ApprovalsPage = lazyWithReload(() =>
@@ -140,9 +146,11 @@ const router = createBrowserRouter([
                   <Route path="extensions" element={<ServerExtensions />} />
                   <Route path="schedules" element={<ServerSchedules />} />
                   <Route path="luckperms" element={<ServerLuckPerms />} />
+                  <Route path="tunnels" element={<ProgramTunnels />} />
                   <Route path="settings" element={<ServerSettings />} />
                 </Route>
               </Route>
+              <Route path="programs" element={<ProgramsPage />} />
               <Route path="submissions" element={<MySubmissionsPage />} />
               <Route path="archives" element={<ArchivesPage />} />
               </Route>

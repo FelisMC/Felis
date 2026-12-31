@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AssignServerDialog } from "@/components/AssignServerDialog";
@@ -68,6 +69,7 @@ export function GeneralAndSoftwareSection({
   onAddPendingTag,
   pendingTag,
   tagError,
+  runContent,
   canEditImage,
   source,
   onSourceChange,
@@ -112,6 +114,8 @@ export function GeneralAndSoftwareSection({
   onAddPendingTag: () => void;
   pendingTag: string;
   tagError: string | null;
+  /** The row of a program; it takes the place of the software and the image. */
+  runContent?: ReactNode;
   canEditImage: boolean;
   source: "software" | "image";
   onSourceChange: (next: "software" | "image") => void;
@@ -311,6 +315,7 @@ export function GeneralAndSoftwareSection({
       </SettingsSection>
 
       <SettingsSection title={t("settings_section_software")}>
+        {runContent}
         {canEditImage && !systemService && (
           <SettingRow label={t("create_server_source")} hint={t("settings_source_hint")}>
             <div className="flex lg:justify-end">
@@ -337,7 +342,7 @@ export function GeneralAndSoftwareSection({
             </p>
           </SettingRow>
         )}
-        {!systemService && (source === "software" || !canEditImage) && (
+        {!runContent && !systemService && (source === "software" || !canEditImage) && (
           <SettingRow label={t("edit_server_software")} hint={t("settings_software_hint")} block={pickingSoftware}>
             {renderSoftwareControl()}
           </SettingRow>

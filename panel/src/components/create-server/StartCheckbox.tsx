@@ -3,24 +3,24 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 interface StartCheckboxProps {
   checked: boolean;
-  /** A custom server without its jar cannot start yet. */
-  jarMissing: boolean;
+  /** Says what the first start still needs, and switches the choice off. */
+  missing: string | null;
   onChange: (checked: boolean) => void;
 }
 
-export function StartCheckbox({ checked, jarMissing, onChange }: StartCheckboxProps) {
+export function StartCheckbox({ checked, missing, onChange }: StartCheckboxProps) {
   const { t } = useTranslation("servers");
   return (
     <label className="flex cursor-pointer items-start gap-2 text-sm">
       <Checkbox
         className="mt-0.5"
-        checked={checked && !jarMissing}
-        disabled={jarMissing}
+        checked={checked && !missing}
+        disabled={!!missing}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span>
         {t("create_server_start")}
-        {jarMissing && <span className="block text-xs text-muted-foreground">{t("create_server_start_needs_jar")}</span>}
+        {missing && <span className="block text-xs text-muted-foreground">{missing}</span>}
       </span>
     </label>
   );

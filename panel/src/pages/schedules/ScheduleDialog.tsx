@@ -29,6 +29,7 @@ import {
   powers,
   problems,
   settle,
+  STEP_TYPES,
   toInput,
   WARN_OPTIONS,
   warns,
@@ -40,12 +41,15 @@ import {
 /** ScheduleDialog stays open on a refusal and shows the server's reason above its buttons. */
 export function ScheduleDialog({
   serverName,
+  program,
   editing,
   initial,
   onClose,
   onSaved,
 }: {
   serverName: string;
+  /** A program has no game console and no players to warn. */
+  program: boolean;
   editing: Schedule | null;
   initial: Form;
   onClose: () => void;
@@ -96,7 +100,7 @@ export function ScheduleDialog({
   }
 
   function addStep() {
-    const step = draftOf({ type: "command" });
+    const step = draftOf(program ? { type: "delay", seconds: Number(DEFAULT_DELAY_SECONDS) } : { type: "command" });
     focusAfter.current = stepId(step.key, "type");
     setSteps((steps) => (steps.length < MAX_STEPS ? [...steps, step] : steps));
   }
@@ -120,7 +124,11 @@ export function ScheduleDialog({
     });
   }
 
-  const templates: [string, () => Partial<Form>][] = [
+  const stopBackupStart: [string, () => Partial<Form>] = [
+    "tpl_stop_backup_start",
+    () => ({ steps: draftsOf([{ type: "stop" }, { type: "backup" }, { type: "start" }]), warn: 5 }),
+  ];
+  const templates: (typeof stopBackupStart)[] = program ? [stopBackupStart] : [
     [
       "tpl_remind_restart",
       () => ({
@@ -128,7 +136,7 @@ export function ScheduleDialog({
         warn: 0,
       }),
     ],
-    ["tpl_stop_backup_start", () => ({ steps: draftsOf([{ type: "stop" }, { type: "backup" }, { type: "start" }]), warn: 5 })],
+    stopBackupStart,
     ["tpl_save_backup", () => ({ steps: draftsOf([{ type: "command", command: "save-all" }, { type: "backup" }]), warn: 5 })],
   ];
 
@@ -136,7 +144,7 @@ export function ScheduleDialog({
     setBusy("save");
     setError(null);
     try {
-      const input = toInput(form);
+      const input = toInput(program ? { ...form, warn: 0 } : form);
       const update = base && !overwrite ? { ...input, updated_at: base.updated_at } : input;
       onSaved(
         base
@@ -197,6 +205,7 @@ export function ScheduleDialog({
         <div className="grid gap-5">
           <ScheduleStepsFieldset
             id={id}
+            types={program ? STEP_TYPES.filter((type) => type !== "command") : STEP_TYPES}
             steps={form.steps}
             bad={bad}
             stepId={stepId}
@@ -240,7 +249,7 @@ export function ScheduleDialog({
             </div>
           )}
 
-          {warns(form.steps) && (
+          {!program && warns(form.steps) && (
             <div className="grid gap-2">
               <Label htmlFor={`${id}-warn`}>{t("field_warn")}</Label>
               <Select value={String(form.warn)} onValueChange={(v) => set("warn", Number(v) as ScheduleWarnMinutes)}>

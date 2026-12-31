@@ -14,15 +14,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import type { ServerExtraPort, ServerStartupSettings } from "@/lib/types";
+import type { ProgramKind, ServerExtraPort, ServerStartupSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { MAX_EXTRA_PORTS, STARTUP_LISTS, type ExtraPortDraft } from "./config.utils";
+import { MAX_EXTRA_PORTS, startupLists, type ExtraPortDraft } from "./config.utils";
 import { SettingRow, SettingsSection, StartupArgumentList } from "./SettingsLayout";
 
 export function NetworkAndStartupSection({
   inDialog,
   startupHint,
   startupLocked,
+  programKind,
   network,
   submitting,
   portsId,
@@ -44,6 +45,7 @@ export function NetworkAndStartupSection({
   inDialog: boolean;
   startupHint: string;
   startupLocked: boolean;
+  programKind?: ProgramKind;
   network?: ReactNode;
   submitting: boolean;
   portsId: string;
@@ -213,7 +215,7 @@ export function NetworkAndStartupSection({
                 )}
                 {currentStartupDraft && (
                   <fieldset disabled={submitting} className="grid min-w-0 gap-3 lg:grid-cols-2">
-                    {STARTUP_LISTS.map(({ key, max }) => (
+                    {startupLists(programKind).map(({ key, max }) => (
                       <StartupArgumentList
                         key={key}
                         label={t(`edit_startup_${key}`)}

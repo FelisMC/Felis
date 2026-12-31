@@ -177,15 +177,18 @@ export function SoftwarePicker({
       )}
 
       {type === "custom" && (
-        <CustomJarField
-          idPrefix={idPrefix}
-          path={value.jar}
-          onPath={(jar) => onChange({ ...value, jar })}
-          file={jarFile}
-          onFile={onJarFile}
-          server={jarServer}
-          disabled={disabled}
-        />
+        <div className="grid gap-3">
+          <CustomJarField
+            idPrefix={idPrefix}
+            path={value.jar}
+            onPath={(jar) => onChange({ ...value, jar })}
+            file={jarFile}
+            onFile={onJarFile}
+            server={jarServer}
+            disabled={disabled}
+          />
+          <p className="text-xs text-muted-foreground">{t("software_identity_none_custom")}</p>
+        </div>
       )}
 
       {(type === "custom" || (versioned && info)) && (

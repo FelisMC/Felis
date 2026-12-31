@@ -87,6 +87,80 @@ export interface ServerSettingsBase extends Partial<ServerStartupSettings> {
   extraPorts?: ServerExtraPortRequest[];
 }
 
+export type ProgramKind = "frpc" | "jar" | "image";
+
+/** What a program may connect to besides the public internet. */
+export interface ProgramReach {
+  gameEntry?: boolean;
+  /** Servers whose extra ports are open to the program. */
+  servers?: string[];
+  /** Private networks or addresses. */
+  cidrs?: string[];
+}
+
+export interface ProgramSpec {
+  kind: ProgramKind;
+  java?: SoftwareRequest["java"];
+  jar?: string;
+  /** Replaces the entrypoint of an image program. */
+  command?: string[];
+  reach?: ProgramReach;
+}
+
+export interface Program extends ServerStatus {
+  /** Display text; absent for a program without an owner. */
+  owner?: string;
+  owned: boolean;
+}
+
+export interface CreateProgramRequest {
+  /** May be empty with a display name: the server then picks the first free program-<n>. */
+  name?: string;
+  displayName?: string;
+  kind: ProgramKind;
+  image?: string;
+  command?: string[];
+  java?: ProgramSpec["java"];
+  jar?: string;
+  reach?: ProgramReach;
+  memory: string;
+  cpu?: string;
+  storage: string;
+  nodeName?: string;
+}
+
+export type ProgramPatch = Partial<Pick<CreateProgramRequest, "image" | "command" | "java" | "jar" | "reach">>;
+
+/** One port of the frp server, leading to exactly one of the game entry, a server's port or an address's port. */
+export interface FrpTunnel {
+  name: string;
+  protocol: "tcp" | "udp";
+  gameEntry?: boolean;
+  server?: string;
+  address?: string;
+  port?: number;
+  /** 0 lets the frp server choose. */
+  remotePort: number;
+}
+
+export interface FrpSettings {
+  serverAddr: string;
+  serverPort: number;
+  user: string;
+  tokenSet: boolean;
+  tunnels: FrpTunnel[];
+  /** Names of the proxies in frpc.toml the form leaves alone. */
+  otherProxies: string[];
+  /** Empty while there is no file. */
+  revision: string;
+}
+
+export interface FrpSettingsRequest extends Pick<FrpSettings, "serverAddr" | "serverPort" | "tunnels" | "revision"> {
+  user?: string;
+  /** Absent keeps the stored token, empty removes it. */
+  token?: string;
+}
+
 /** How players reach a server through the bare address of the host; only set on a platform without a root domain. */
 export interface ServerEntry {
   via: "direct" | "lobby";
@@ -194,6 +268,8 @@ export interface ServerStatus {
   reaperExempt?: boolean;
   /** Absent for a server image; owner and admin view only. */
   software?: ServerSoftware;
+  /** Absent for a game server. */
+  program?: ProgramSpec;
   /** Owner and admin view only. */
   retiring?: RetireState;
   /** When an idle server is archived and released; owner, collaborator and admin view only. */

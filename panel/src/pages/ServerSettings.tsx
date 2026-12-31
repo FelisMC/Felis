@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ForwardingDialog } from "@/components/ForwardingDialog";
+import { ProgramReachRow, ProgramRunRow } from "@/components/programs/ProgramSettingsRows";
 import { DangerZone, IdleRemovalNotice, RetireNotice } from "@/components/Retirement";
 import { ServerAccessCard } from "@/components/ServerAccessCard";
 import { ServerConfigForm } from "@/components/ServerConfigForm";
@@ -21,21 +22,26 @@ import { useTier } from "@/lib/tier";
 import type { AutostartPolicy, FleetServer } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
 
+type NoticeRow = Pick<FleetServer, "name" | "owner" | "owned" | "ownerUnknown">;
+
 /** receivesNotices follows the mail's own rule: the server's owner, or the platform owners while it has none. */
-function receivesNotices(server: FleetServer | undefined, isOwner: boolean): boolean {
+function receivesNotices(server: NoticeRow | undefined, isOwner: boolean): boolean {
   if (!server || server.ownerUnknown) return false;
   return server.owned || (isOwner && !server.owner);
 }
 
 /** NotifyStatus says why the notifications of this server cannot arrive now. */
-function NotifyStatus({ name, ownsAsPlayer }: { name: string; ownsAsPlayer: boolean }) {
+function NotifyStatus({ name, isProgram, ownsAsPlayer }: { name: string; isProgram: boolean; ownsAsPlayer: boolean }) {
   const { t } = useTranslation("servers");
   const { identity, isAdmin, isOwner } = useTier();
   const unavailable = identity?.mail_available === false;
   const unverified = !unavailable && identity?.email_verified === false;
   const lookup = isAdmin && unverified;
-  const fleet = useAsync(() => (lookup ? api.fleet() : Promise.resolve(null)), [lookup]);
-  const recipient = ownsAsPlayer || receivesNotices(fleet.data?.find((s) => s.name === name), isOwner);
+  const rows = useAsync<NoticeRow[] | null>(async () => {
+    if (!lookup) return null;
+    return isProgram ? api.listPrograms() : api.fleet();
+  }, [lookup, isProgram]);
+  const recipient = ownsAsPlayer || receivesNotices(rows.data?.find((s) => s.name === name), isOwner);
   if (!unavailable && !(unverified && recipient)) return null;
   return (
     <span className="mt-1 block text-amber-700 dark:text-amber-300">
@@ -62,9 +68,12 @@ export function ServerSettings() {
   const { features } = useFeatures();
   const { t } = useTranslation("servers");
   const system = isSystemServer(name);
+  const { program } = data;
+  const isProgram = program !== undefined;
   const teamMode = features.mode === "team";
   const editable = canManage;
-  const forwarding = isOwner && !system;
+  const forwarding = isOwner && !system && !isProgram;
+  const remover = { isOwner, isAdmin, accessRole, isProtected: data.protected, isProgram };
   const showAccessCard = !system && (isOwner || (isAdmin && !data.protected));
   const releaseLocked = !teamMode && !!data.protected && !isOwner && accessRole === AccessRoles.Owner;
   const ownsAsPlayer = !isAdmin && !system && accessRole === AccessRoles.Owner;
@@ -108,6 +117,7 @@ export function ServerSettings() {
           currentIdleAction={data.idleAction}
           playerCountUnknown={data.playerCountUnknown}
           currentSoftware={data.software}
+          programKind={program?.kind}
           legacyForwarding={data.legacyForwarding}
           currentResume={data.resumeAfterHostRestart}
           currentCrashRestart={data.restartOnCrash}
@@ -117,11 +127,12 @@ export function ServerSettings() {
           currentExtraPorts={data.extraPorts}
           currentExtraPortsPending={data.extraPortsPending}
           onUpdated={reload}
-          network={forwardingRow}
+          runContent={program && <ProgramRunRow name={name} status={data} program={program} staff={isAdmin} onUpdated={reload} />}
+          network={program ? <ProgramReachRow name={name} program={program} staff={isAdmin} onUpdated={reload} /> : forwardingRow}
           resourcesHint={resourcesHint ? t(resourcesHint) : undefined}
           room={room}
           usedDisk={measuredDisk(data.disk)?.usedBytes}
-          notifyHint={<NotifyStatus name={name} ownsAsPlayer={ownsAsPlayer} />}
+          notifyHint={<NotifyStatus name={name} isProgram={isProgram} ownsAsPlayer={ownsAsPlayer} />}
         />
       ) : forwardingRow && (
         <SettingsSection title={t("settings_network_title")}>{forwardingRow}</SettingsSection>
@@ -145,7 +156,7 @@ export function ServerSettings() {
           name={name}
           nodeName={data.nodeName}
           retiring={data.retiring}
-          canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected })}
+          canCancel={canCancelRetire(data.retiring, remover)}
           onChanged={reload}
         />
       )}
@@ -161,8 +172,8 @@ export function ServerSettings() {
           isAdmin={isAdmin}
           isOwner={isOwner}
           canKill={canOperate && !error && (data.phase !== "Stopped" || data.desiredState === "Running")}
-          canRelease={!teamMode && !data.reaperExempt && !data.retiring && canReleaseServer(accessRole, data.protected)}
-          canDelete={!data.reaperExempt && !data.retiring && canDeleteServer(isOwner, isAdmin, data.protected)}
+          canRelease={!teamMode && !isProgram && !data.reaperExempt && !data.retiring && canReleaseServer(accessRole, data.protected)}
+          canDelete={!data.reaperExempt && !data.retiring && canDeleteServer(remover)}
           onChanged={reload}
         />
       )}

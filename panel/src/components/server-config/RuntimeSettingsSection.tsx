@@ -48,8 +48,124 @@ function LimitHint({ id, error, hint, line }: {
   );
 }
 
+/** WakeAndIdleRows decide which players start the server and what happens once nobody is online. */
+function WakeAndIdleRows({
+  form,
+  onSetField,
+  policies,
+  idleOn,
+  currentIdleStop,
+  playerCountUnknown,
+}: {
+  form: EditServerForm;
+  onSetField: <K extends keyof EditServerForm>(key: K, value: EditServerForm[K]) => void;
+  policies: { value: AutostartPolicy; label: string }[];
+  idleOn: boolean;
+  currentIdleStop: string;
+  playerCountUnknown: boolean;
+}) {
+  const { t } = useTranslation("servers");
+  return (
+    <>
+      <SettingRow
+        label={t("create_server_policy")}
+        htmlFor="edit-server-policy"
+        hint={
+          <>
+            {t("settings_policy_hint")}
+            {form.autostartPolicy === "ownerOnly" && idleOn && (
+              <span className="mt-1 block">{t("settings_policy_owner_idle_hint")}</span>
+            )}
+            {form.autostartPolicy === "allowlist" && (
+              <span className="mt-1 block">{t("create_server_policy_hint_allowlist")}</span>
+            )}
+          </>
+        }
+      >
+        <Select value={form.autostartPolicy} onValueChange={(v) => onSetField("autostartPolicy", v as AutostartPolicy)}>
+          <SelectTrigger id="edit-server-policy">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {policies.map((p) => (
+              <SelectItem key={p.value} value={p.value}>
+                {p.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </SettingRow>
+      <SettingRow
+        label={t("edit_server_idle")}
+        htmlFor="es-idle"
+        hint={
+          <>
+            {t("edit_server_idle_hint")}
+            {playerCountUnknown && idleOn && (
+              <span className="mt-1 flex items-start gap-1.5 text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+                {t("edit_server_idle_unknown")}
+              </span>
+            )}
+          </>
+        }
+      >
+        <div className="flex items-center gap-3 lg:justify-end">
+          {idleOn && (
+            <Select value={form.idleStop} onValueChange={(v) => onSetField("idleStop", v)}>
+              <SelectTrigger id="edit-server-idle" aria-label={t("settings_idle_after")} className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {!IDLE_OPTIONS.includes(form.idleStop) && (
+                  <SelectItem value={form.idleStop}>
+                    {t("settings_idle_after_value", { duration: idleLabel(t, Number(form.idleStop)) })}
+                  </SelectItem>
+                )}
+                {IDLE_OPTIONS.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {t("settings_idle_after_value", { duration: idleLabel(t, Number(s)) })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <Switch
+            id="es-idle"
+            checked={idleOn}
+            onCheckedChange={(on) => {
+              const nextIdle = currentIdleStop !== "0" ? currentIdleStop : DEFAULT_IDLE_STOP;
+              onSetField("idleStop", on ? nextIdle : "0");
+            }}
+          />
+        </div>
+      </SettingRow>
+      {idleOn && (
+        <SettingRow
+          label={t("edit_server_idle_action")}
+          htmlFor="es-idle-action"
+          hint={t(`edit_server_idle_action_${form.idleAction}_hint`)}
+        >
+          <div className="flex lg:justify-end">
+            <Select value={form.idleAction} onValueChange={(v) => onSetField("idleAction", v as IdleAction)}>
+              <SelectTrigger id="es-idle-action" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="hibernate">{t("idle_action_hibernate")}</SelectItem>
+                <SelectItem value="stop">{t("idle_action_stop")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </SettingRow>
+      )}
+    </>
+  );
+}
+
 export function RuntimeSettingsSection({
   systemService,
+  isProgram,
   form,
   onSetField,
   memoryChanged,
@@ -70,6 +186,7 @@ export function RuntimeSettingsSection({
   notifyHint,
 }: {
   systemService: boolean;
+  isProgram: boolean;
   form: EditServerForm;
   onSetField: <K extends keyof EditServerForm>(key: K, value: EditServerForm[K]) => void;
   memoryChanged: boolean;
@@ -164,127 +281,47 @@ export function RuntimeSettingsSection({
 
       {!systemService && (
         <SettingsSection title={t("settings_section_running")}>
-          <SettingRow
-            label={t("create_server_policy")}
-            htmlFor="edit-server-policy"
-            hint={
-              <>
-                {t("settings_policy_hint")}
-                {form.autostartPolicy === "ownerOnly" && idleOn && (
-                  <span className="mt-1 block">{t("settings_policy_owner_idle_hint")}</span>
-                )}
-                {form.autostartPolicy === "allowlist" && (
-                  <span className="mt-1 block">{t("create_server_policy_hint_allowlist")}</span>
-                )}
-              </>
-            }
-          >
-            <Select value={form.autostartPolicy} onValueChange={(v) => onSetField("autostartPolicy", v as AutostartPolicy)}>
-              <SelectTrigger id="edit-server-policy">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {policies.map((p) => (
-                  <SelectItem key={p.value} value={p.value}>
-                    {p.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </SettingRow>
-          <SettingRow
-            label={t("edit_server_idle")}
-            htmlFor="es-idle"
-            hint={
-              <>
-                {t("edit_server_idle_hint")}
-                {playerCountUnknown && idleOn && (
-                  <span className="mt-1 flex items-start gap-1.5 text-amber-600 dark:text-amber-400">
-                    <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-                    {t("edit_server_idle_unknown")}
-                  </span>
-                )}
-              </>
-            }
-          >
-            <div className="flex items-center gap-3 lg:justify-end">
-              {idleOn && (
-                <Select value={form.idleStop} onValueChange={(v) => onSetField("idleStop", v)}>
-                  <SelectTrigger id="edit-server-idle" aria-label={t("settings_idle_after")} className="w-44">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {!IDLE_OPTIONS.includes(form.idleStop) && (
-                      <SelectItem value={form.idleStop}>
-                        {t("settings_idle_after_value", { duration: idleLabel(t, Number(form.idleStop)) })}
-                      </SelectItem>
-                    )}
-                    {IDLE_OPTIONS.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {t("settings_idle_after_value", { duration: idleLabel(t, Number(s)) })}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-              <Switch
-                id="es-idle"
-                checked={idleOn}
-                onCheckedChange={(on) => {
-                  const nextIdle = currentIdleStop !== "0" ? currentIdleStop : DEFAULT_IDLE_STOP;
-                  onSetField("idleStop", on ? nextIdle : "0");
-                }}
-              />
-            </div>
-          </SettingRow>
-          {idleOn && (
-            <SettingRow
-              label={t("edit_server_idle_action")}
-              htmlFor="es-idle-action"
-              hint={t(`edit_server_idle_action_${form.idleAction}_hint`)}
-            >
-              <div className="flex lg:justify-end">
-                <Select value={form.idleAction} onValueChange={(v) => onSetField("idleAction", v as IdleAction)}>
-                  <SelectTrigger id="es-idle-action" className="w-44">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="hibernate">{t("idle_action_hibernate")}</SelectItem>
-                    <SelectItem value="stop">{t("idle_action_stop")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </SettingRow>
+          {!isProgram && (
+            <WakeAndIdleRows
+              form={form}
+              onSetField={onSetField}
+              policies={policies}
+              idleOn={idleOn}
+              currentIdleStop={currentIdleStop}
+              playerCountUnknown={playerCountUnknown}
+            />
           )}
           <SettingRow label={t("edit_server_resume")} hint={t("edit_server_resume_hint")} htmlFor="es-resume">
             <div className="flex lg:justify-end">
               <Switch id="es-resume" checked={form.resume} onCheckedChange={(v) => onSetField("resume", v)} />
             </div>
           </SettingRow>
-          <SettingRow
-            label={t("edit_server_start_timeout")}
-            htmlFor="es-start-timeout"
-            hint={
-              <span id="es-start-timeout-hint" className={startTimeoutOk ? undefined : "text-destructive"}>
-                {startTimeoutOk
-                  ? t("edit_server_start_timeout_hint")
-                  : t("edit_server_start_timeout_invalid", { max: MAX_START_TIMEOUT_MINUTES })}
-              </span>
-            }
-          >
-            <div className="flex items-center gap-2 text-sm lg:justify-end">
-              <Input
-                id="es-start-timeout"
-                inputMode="numeric"
-                className="w-20 text-center"
-                value={form.startTimeout}
-                onChange={(e) => onSetField("startTimeout", e.target.value)}
-                aria-invalid={!startTimeoutOk}
-                aria-describedby="es-start-timeout-hint"
-              />
-              <span className="text-muted-foreground">{t("edit_server_start_timeout_unit")}</span>
-            </div>
-          </SettingRow>
+          {!isProgram && (
+            <SettingRow
+              label={t("edit_server_start_timeout")}
+              htmlFor="es-start-timeout"
+              hint={
+                <span id="es-start-timeout-hint" className={startTimeoutOk ? undefined : "text-destructive"}>
+                  {startTimeoutOk
+                    ? t("edit_server_start_timeout_hint")
+                    : t("edit_server_start_timeout_invalid", { max: MAX_START_TIMEOUT_MINUTES })}
+                </span>
+              }
+            >
+              <div className="flex items-center gap-2 text-sm lg:justify-end">
+                <Input
+                  id="es-start-timeout"
+                  inputMode="numeric"
+                  className="w-20 text-center"
+                  value={form.startTimeout}
+                  onChange={(e) => onSetField("startTimeout", e.target.value)}
+                  aria-invalid={!startTimeoutOk}
+                  aria-describedby="es-start-timeout-hint"
+                />
+                <span className="text-muted-foreground">{t("edit_server_start_timeout_unit")}</span>
+              </div>
+            </SettingRow>
+          )}
           <SettingRow
             label={t("edit_server_crash_restart")}
             htmlFor="es-crash-restart"

@@ -26,11 +26,12 @@ import { useArchiveDownload } from "./backups/useArchiveDownload";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
 
-/** Administrators may restore into any server they manage, which leaves out protected ones; everyone else only into servers they own. */
+/** Administrators may restore into any server or program they manage, which leaves out protected ones; everyone else only into their own. */
 async function restoreTargets(isAdmin: boolean): Promise<ServerChoice[]> {
+  const programs = await api.listPrograms();
   return isAdmin
-    ? (await api.fleet()).filter((s) => !s.system && canManageRole(s.accessRole ?? AccessRoles.None))
-    : (await api.myServers()).filter((s) => s.owned);
+    ? [...(await api.fleet()).filter((s) => !s.system), ...programs].filter((s) => canManageRole(s.accessRole ?? AccessRoles.None))
+    : [...(await api.myServers()), ...programs].filter((s) => s.owned);
 }
 
 export function ArchivesPage() {

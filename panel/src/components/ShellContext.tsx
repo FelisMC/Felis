@@ -5,6 +5,7 @@ export interface ActiveServerMeta {
   name: string;
   displayName?: string;
   phase?: Phase;
+  program?: boolean;
 }
 
 export interface ShellContextValue {

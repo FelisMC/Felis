@@ -2,12 +2,14 @@ import type { TFunction } from "i18next";
 import { EMPTY_SOFTWARE,LOADERS, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/gib.utils";
 import { imageReady } from "@/components/image.utils";
+import { MIN_PROGRAM_MEMORY_GIB } from "@/components/programs/program.utils";
 import type { api } from "@/lib/api";
 import { rebase, sameValue } from "@/lib/rebase";
 import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
 import type {
   AutostartPolicy,
   IdleAction,
+  ProgramKind,
   ServerExtraPort,
   ServerNotify,
   ServerSettingsBase,
@@ -95,6 +97,12 @@ export const STARTUP_LISTS = [
   { key: "args", max: 128 },
   { key: "stop_commands", max: 16 },
 ] as const;
+/** startupLists names the argument lists that apply to a server, or to a program of the given kind. */
+export function startupLists(program?: ProgramKind) {
+  if (!program) return STARTUP_LISTS;
+  return STARTUP_LISTS.filter(({ key }) => key === "args" || (key === "java_flags" && program === "jar"));
+}
+
 export const MAX_EXTRA_PORTS = 5;
 export type ExtraPortDraft = { protocol: ServerExtraPort["protocol"]; port: string };
 
@@ -156,6 +164,7 @@ export type SettingsBlocker = (typeof SETTINGS_BLOCKERS)[number];
 export function evaluateServerFormState(input: {
   form: EditServerForm;
   systemService: boolean;
+  isProgram: boolean;
   canEditImage: boolean;
   source: "software" | "image";
   changingSoftware: boolean;
@@ -188,7 +197,7 @@ export function evaluateServerFormState(input: {
   const displayName = input.form.displayName.trim();
   const cpu = input.form.cpu.trim();
   const cpuOk = cpu === input.currentCpu || cpuValid(cpu);
-  const source = input.systemService ? "image" : input.source;
+  const source = input.systemService || input.isProgram ? "image" : input.source;
   const pickingSoftware = source === "software" && (input.changingSoftware || !input.currentSoftware);
   const jarUpload = pickingSoftware && input.software.type === "custom" ? input.jarFile : null;
   const cur = choiceOf(input.currentSoftware);
@@ -208,7 +217,7 @@ export function evaluateServerFormState(input: {
   const imageChanged = input.canEditImage && source === "image" && input.form.image !== input.currentImage;
 
   const memoryGiB = parseGiB(input.form.memory);
-  const memoryOk = memoryGiB !== null && memoryGiB >= 1;
+  const memoryOk = memoryGiB !== null && memoryGiB >= (input.isProgram ? MIN_PROGRAM_MEMORY_GIB : 1);
   const memoryChanged =
     memoryGiB === null ? input.form.memory.trim() !== input.currentMemoryGiB : memoryGiB !== parseGiB(input.currentMemoryGiB);
   const storageGiB = parseGiB(input.form.storage);

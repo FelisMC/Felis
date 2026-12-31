@@ -1,8 +1,10 @@
 import { useContext, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Link, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from "react-router";
-import { Activity, Archive, ArrowLeft, CalendarClock, FolderOpen, Lock, Puzzle, Settings, Shield, ShieldCheck, Terminal, Users } from "lucide-react";
-import { useTranslation } from "react-i18next";
+import { Link, Navigate, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from "react-router";
+import { Activity, Archive, ArrowLeft, CalendarClock, FolderOpen, Lock, Puzzle, Settings, Shield, ShieldCheck, Terminal, Users, Waypoints } from "lucide-react";
+import i18next from "i18next";
+import { I18nextProvider, useTranslation } from "react-i18next";
+import programI18n from "@/i18n/programPages";
 import { Badge } from "@/components/ui/badge";
 import { BackLink } from "@/components/BackLink";
 import { softwareSummary } from "@/components/server-config/config.utils";
@@ -14,6 +16,7 @@ import { pendingPower, phaseColor, shownPhase, startFailure } from "@/components
 import { PowerButton } from "@/components/PowerButton";
 import { RailIndicator } from "@/components/shell/ShellParts";
 import { ShellContext } from "@/components/ShellContext";
+import { programSummary } from "@/components/programs/program.utils";
 import { ErrorState, Loading } from "@/components/States";
 import { TechnicalDetails } from "@/components/TechnicalDetails";
 import { Button } from "@/components/ui/button";
@@ -48,14 +51,25 @@ export function useServer(): ServerContext {
   return useOutletContext<ServerContext>();
 }
 
+const GAME_TABS = ["players", "extensions", "luckperms"];
+const TUNNELS_TAB = "tunnels";
+
+/** absentTabs names the tabs that do not apply to what the server runs. */
+function absentTabs(program: ServerStatus["program"]): string[] {
+  if (!program) return [TUNNELS_TAB];
+  return program.kind === "frpc" ? GAME_TABS : [...GAME_TABS, TUNNELS_TAB];
+}
+
 function ServerSidebarRail({
   data,
   tabs,
+  backTo,
   backLabel,
   navLabel,
 }: {
   data: ServerStatus;
   tabs: LinkTab[];
+  backTo: string;
   backLabel: string;
   navLabel: string;
 }) {
@@ -67,7 +81,7 @@ function ServerSidebarRail({
   return (
     <div className="flex animate-fade-in flex-col">
       <Link
-        to={serverListPath()}
+        to={backTo}
         className={cn(
           "group -mt-1 mb-1.5 flex items-center gap-1.5 border-b border-border/60 px-4 py-2 text-xs text-muted-foreground",
           "transition-colors duration-150 hover:bg-accent/55 hover:text-foreground",
@@ -87,7 +101,7 @@ function ServerSidebarRail({
         </div>
         <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
           {data.name}
-          {data.phase === "Running" && !data.playerCountUnknown
+          {data.phase === "Running" && !data.program && !data.playerCountUnknown
             ? ` · ${t("header_players", { online: data.playersOnline, max: data.playersMax })}`
             : ""}
         </div>
@@ -144,10 +158,12 @@ export function ServerLayout() {
   const caps = useCapabilities();
   const lobbyDisabled = isDisabledLobbyServer(name, caps);
   const { isOwner } = useTier();
-  const { t } = useTranslation("servers");
   const shell = useContext(ShellContext);
   const setActiveServer = shell?.setActiveServer;
   const { data, error, loading, reload, updatedAt } = useAsync(() => api.status(name), [name], { coalesce: true });
+  const program = !!data?.program;
+  const texts = program ? programI18n : i18next;
+  const { t } = useTranslation("servers", { i18n: texts });
   useEnterAnimation(outletRef, pathname, -6, 200, 0.4);
   // Poll faster during power transitions and retry backoff.
   const moving = !!data && (isServerTransient(data.phase) ||
@@ -165,11 +181,12 @@ export function ServerLayout() {
   const displayName = data?.displayName;
   useEffect(() => {
     if (!setActiveServer) return;
-    setActiveServer({ name, displayName, phase: currentPhase });
+    setActiveServer({ name, displayName, phase: currentPhase, program });
     return () => setActiveServer(null);
-  }, [setActiveServer, name, displayName, currentPhase]);
+  }, [setActiveServer, name, displayName, currentPhase, program]);
 
-  const backLink = <BackLink to={serverListPath()} label={t("my_servers_breadcrumb")} />;
+  const listPath = program ? "/programs" : serverListPath();
+  const backLink = <BackLink to={listPath} label={t("my_servers_breadcrumb")} />;
   const back = <div>{backLink}</div>;
   const errorDetails = extractErrorTechnicalDetails(error);
   if (loading && !data) return <div className="flex flex-col gap-4">{back}<Loading /></div>;
@@ -189,10 +206,15 @@ export function ServerLayout() {
   const failure = startFailure(data);
   const startup = data.startup;
   const base = `/servers/${name}`;
-  const tabs: LinkTab[] = readonly ? [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }] : [
+  const absent = absentTabs(data.program).map((tab) => `${base}/${tab}`);
+  if (absent.includes(pathname)) return <Navigate to={base} replace />;
+  const allTabs: LinkTab[] = readonly ? [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }] : [
     { to: base, end: true, label: t("tab_console"), icon: Terminal },
     { to: `${base}/monitor`, label: t("tab_monitor"), icon: Activity },
-    ...(canManage ? [{ to: `${base}/files`, label: t("tab_files"), icon: FolderOpen }] : []),
+    ...(canManage ? [
+      { to: `${base}/${TUNNELS_TAB}`, label: t("programs:tunnels"), icon: Waypoints },
+      { to: `${base}/files`, label: t("tab_files"), icon: FolderOpen },
+    ] : []),
     { to: `${base}/players`, label: t("tab_players"), icon: Users },
     { to: `${base}/backups`, label: t("tab_backups"), icon: Archive },
     ...(canManage ? [
@@ -202,9 +224,11 @@ export function ServerLayout() {
       { to: `${base}/settings`, label: t("tab_settings"), icon: Settings },
     ] : []),
   ];
+  const tabs = allTabs.filter(({ to }) => !absent.includes(to));
   const facts = [
     data.software && softwareSummary(t, data.software),
-    data.phase === "Running" && !data.playerCountUnknown && t("header_players", { online: data.playersOnline, max: data.playersMax }),
+    data.program && programSummary(t, data.program, data.image),
+    data.phase === "Running" && !program && !data.playerCountUnknown && t("header_players", { online: data.playersOnline, max: data.playersMax }),
   ].filter(Boolean);
   const context: ServerContext = {
     name,
@@ -228,13 +252,14 @@ export function ServerLayout() {
     return <PhaseBadge phase={shownPhase(serverData)} failure={failure} autoRestarts={serverData.autoRestarts} />;
   }
 
-  return (
+  const page = (
     <div className={cn("flex flex-col gap-4", onConsole && "min-h-0 flex-1")}>
       {shell?.sidebarSlot &&
         createPortal(
           <ServerSidebarRail
             data={data}
             tabs={tabs}
+            backTo={listPath}
             backLabel={t("my_servers_breadcrumb")}
             navLabel={t("server_tabs")}
           />,
@@ -278,7 +303,7 @@ export function ServerLayout() {
         title={data.displayName || data.name}
         subtitle={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {cfg && <HeaderAddress server={data} cfg={cfg} isOwner={isOwner} />}
+            {cfg && !program && <HeaderAddress server={data} cfg={cfg} isOwner={isOwner} />}
             {facts.map((fact) => <span key={String(fact)} className="text-xs">{fact}</span>)}
           </div>
         }
@@ -318,4 +343,5 @@ export function ServerLayout() {
       </div>
     </div>
   );
+  return <I18nextProvider i18n={texts}>{page}</I18nextProvider>;
 }

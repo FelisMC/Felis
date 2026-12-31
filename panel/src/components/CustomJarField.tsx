@@ -243,8 +243,6 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
       )}
 
       {installer && <p role="note" className="text-xs text-amber-700 dark:text-amber-300">{t("software_jar_installer")}</p>}
-
-      <p className="text-xs text-muted-foreground">{t("software_identity_none_custom")}</p>
     </div>
   );
 }

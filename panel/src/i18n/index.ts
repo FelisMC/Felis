@@ -5,6 +5,7 @@ import enCommon from "./resources/en-US/common.json";
 import enAuth from "./resources/en-US/auth.json";
 import enDashboard from "./resources/en-US/dashboard.json";
 import enServers from "./resources/en-US/servers.json";
+import enPrograms from "./resources/en-US/programs.json";
 import enAccount from "./resources/en-US/account.json";
 import enAdmin from "./resources/en-US/admin.json";
 import enOps from "./resources/en-US/ops.json";
@@ -22,6 +23,7 @@ import zhCommon from "./resources/zh-CN/common.json";
 import zhAuth from "./resources/zh-CN/auth.json";
 import zhDashboard from "./resources/zh-CN/dashboard.json";
 import zhServers from "./resources/zh-CN/servers.json";
+import zhPrograms from "./resources/zh-CN/programs.json";
 import zhAccount from "./resources/zh-CN/account.json";
 import zhAdmin from "./resources/zh-CN/admin.json";
 import zhOps from "./resources/zh-CN/ops.json";
@@ -33,43 +35,47 @@ import zhFiles from "./resources/zh-CN/files.json";
 import zhSchedules from "./resources/zh-CN/schedules.json";
 import { LANGUAGE_STORAGE_KEY, panelLanguage, SUPPORTED_LANGUAGES } from "./language";
 
-const i18nOptions: InitOptions = {
-  resources: {
-    "en-US": {
-      common: enCommon,
-      auth: enAuth,
-      dashboard: enDashboard,
-      servers: enServers,
-      account: enAccount,
-      admin: enAdmin,
-      ops: enOps,
-      errors: enErrors,
-      navigation: enNavigation,
-      backups: enBackups,
-      submissions: enSubmissions,
-      files: enFiles,
-      schedules: enSchedules,
-      lobby: enLobby,
-      authSources: enAuthSources,
-    },
-    "zh-CN": {
-      common: zhCommon,
-      auth: zhAuth,
-      dashboard: zhDashboard,
-      servers: zhServers,
-      account: zhAccount,
-      admin: zhAdmin,
-      ops: zhOps,
-      errors: zhErrors,
-      navigation: zhNavigation,
-      backups: zhBackups,
-      submissions: zhSubmissions,
-      files: zhFiles,
-      schedules: zhSchedules,
-      lobby: zhLobby,
-      authSources: zhAuthSources,
-    },
+export const resources = {
+  "en-US": {
+    common: enCommon,
+    auth: enAuth,
+    dashboard: enDashboard,
+    servers: enServers,
+    programs: enPrograms,
+    account: enAccount,
+    admin: enAdmin,
+    ops: enOps,
+    errors: enErrors,
+    navigation: enNavigation,
+    backups: enBackups,
+    submissions: enSubmissions,
+    files: enFiles,
+    schedules: enSchedules,
+    lobby: enLobby,
+    authSources: enAuthSources,
   },
+  "zh-CN": {
+    common: zhCommon,
+    auth: zhAuth,
+    dashboard: zhDashboard,
+    servers: zhServers,
+    programs: zhPrograms,
+    account: zhAccount,
+    admin: zhAdmin,
+    ops: zhOps,
+    errors: zhErrors,
+    navigation: zhNavigation,
+    backups: zhBackups,
+    submissions: zhSubmissions,
+    files: zhFiles,
+    schedules: zhSchedules,
+    lobby: zhLobby,
+    authSources: zhAuthSources,
+  },
+};
+
+export const i18nOptions: InitOptions = {
+  resources,
   supportedLngs: [...SUPPORTED_LANGUAGES],
   fallbackLng: "en-US",
   defaultNS: "common",

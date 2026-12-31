@@ -99,6 +99,8 @@ const CUSTOM_ERROR_FORMATTERS: Readonly<Record<string, ErrorFormatter>> = {
   bad_schedule: formatWithDetail("bad_schedule"),
   bad_build_context: formatWithDetail("bad_build_context"),
   bad_path: formatWithDetail("bad_path"),
+  bad_program: formatWithDetail("bad_program"),
+  bad_frp: formatWithDetail("bad_frp"),
   internal: formatInternalError,
   rate_limited: formatWithWait("rate_limited"),
   mail_rate_limited: formatWithWait("mail_rate_limited"),

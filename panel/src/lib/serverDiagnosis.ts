@@ -46,10 +46,11 @@ type Startup = NonNullable<ServerStatus["startup"]>;
 
 const INSTALL_CONTAINER = "install-server";
 
-const HELD_REASONS: ReadonlySet<string> = new Set(["NodeAddressReachable", "NetworkPolicyMissing"]);
+const REACH_NOT_APPLIED = "ReachNotApplied";
+const HELD_REASONS: ReadonlySet<string> = new Set(["NodeAddressReachable", "NetworkPolicyMissing", REACH_NOT_APPLIED]);
 const REFUSED_REASONS: ReadonlySet<string> = new Set(["InvalidSpec", "EgressGateUnavailable"]);
 
-/** startupHeld reports whether the platform holds the start back until its network rules are repaired. */
+/** startupHeld reports whether the platform holds the start back until its network rules are in place. */
 export function startupHeld(startup: Startup): boolean {
   return HELD_REASONS.has(startup.reason ?? "");
 }
@@ -63,14 +64,21 @@ export function startupOverran(startup: Startup): boolean {
   return startup.stage !== "failed" && !REFUSED_REASONS.has(startup.reason ?? "") && diagnoseStartup(startup) === null;
 }
 
+/** What a server runs, which decides where the usual cause of a crash is undone. */
+export type RunContent = Pick<ServerStatus, "software" | "program">;
+
 /** crashAction opens the page that undoes the usual cause of a crash; vanilla servers take no plugins or mods. */
-function crashAction(software: ServerStatus["software"]): DiagnosisActionKind {
+function crashAction({ software, program }: RunContent): DiagnosisActionKind {
+  if (program) return "files";
   return software?.type === "vanilla" ? "settings" : "extensions";
 }
 
-function classifyStartupReason(reason: string, message: string, container?: string, software?: ServerStatus["software"]): StartupClass {
+function classifyStartupReason(reason: string, message: string, container: string | undefined, content: RunContent): StartupClass {
   if (container === INSTALL_CONTAINER && reason === "Error") {
     return { summaryKey: "diag_software_install_failed", suggestionKey: "diag_software_install_failed_hint", actionKind: "settings" };
+  }
+  if (reason === REACH_NOT_APPLIED) {
+    return { summaryKey: "diag_reach_hold", suggestionKey: "diag_reach_hold_hint" };
   }
   if (HELD_REASONS.has(reason)) {
     return { summaryKey: "diag_isolation_hold", suggestionKey: "diag_isolation_hold_hint" };
@@ -89,7 +97,7 @@ function classifyStartupReason(reason: string, message: string, container?: stri
     return { summaryKey: "diag_unschedulable_generic", actionKind: "settings" };
   }
   if (reason === "ImagePullBackOff" || reason === "ErrImagePull" || reason === "InvalidImageName") {
-    if (message.includes("/mirror/eclipse-temurin:")) return { summaryKey: "diag_runtime_pull", suggestionKey: "diag_runtime_pull_hint" };
+    if (message.includes("/mirror/")) return { summaryKey: "diag_runtime_pull", suggestionKey: "diag_runtime_pull_hint" };
     return { summaryKey: "diag_image_pull", actionKind: "settings" };
   }
   if (reason === "OOMKilled" || /exit(?:ed with)? code 137\b/i.test(message)) {
@@ -99,7 +107,7 @@ function classifyStartupReason(reason: string, message: string, container?: stri
     return { summaryKey: "diag_heap_exhausted", actionKind: "settings" };
   }
   if (reason === "CrashLoopBackOff" || reason === "Error") {
-    return { summaryKey: "diag_crash_loop", suggestionKey: "diag_crash_loop_hint", actionKind: crashAction(software) };
+    return { summaryKey: "diag_crash_loop", suggestionKey: "diag_crash_loop_hint", actionKind: crashAction(content) };
   }
   if (reason === "CreateContainerConfigError" || reason === "RunContainerError") {
     return { summaryKey: "diag_container_config", actionKind: "settings" };
@@ -113,10 +121,10 @@ function classifyStartupReason(reason: string, message: string, container?: stri
   return { summaryKey: "diag_startup_generic" };
 }
 
-export function diagnoseStartup(startup: Startup, software?: ServerStatus["software"]): ServerDiagnosis | null {
+export function diagnoseStartup(startup: Startup, content: RunContent = {}): ServerDiagnosis | null {
   const reason = startup.reason?.trim() ?? "";
   const message = startup.message?.trim() ?? "";
-  const matched = classifyStartupReason(reason, message, startup.container, software);
+  const matched = classifyStartupReason(reason, message, startup.container, content);
   // An unrecognised reason before failure is ordinary progress such as PodInitializing or RconNotReachable.
   if (startup.stage !== "failed" && matched.summaryKey === "diag_startup_generic") return null;
 
@@ -179,7 +187,7 @@ export function diagnoseRecovery(data: ServerStatus): RecoveryDiagnosis | null {
         ],
       };
     }
-    const crashLimitAction = stop.reason === "CrashLimit" ? crashAction(data.software) : undefined;
+    const crashLimitAction = stop.reason === "CrashLimit" ? crashAction(data) : undefined;
     return {
       actionKind: outOfMemory(crash) ? "settings" : crashLimitAction,
       details: crashDetails(crash ?? stop, stop.reason),

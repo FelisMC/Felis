@@ -22,6 +22,11 @@ type Holds<X extends true> = X;
 export type WireParity = [
   Holds<Parity<T.ServerPowerResult, operations["wake" | "stop" | "cancelStop" | "restart" | "kill"]["responses"][202]["content"]["application/json"]>>,
   Holds<Parity<T.ServerStatus, S["ServerInfo"]>>,
+  Holds<Parity<T.ProgramSpec, S["ProgramSpec"]>>,
+  Holds<Parity<T.ProgramReach, S["ProgramReach"]>>,
+  Holds<Parity<T.Program, S["Program"]>>,
+  Holds<Parity<T.FrpTunnel, S["FrpTunnel"]>>,
+  Holds<Parity<T.FrpSettings, S["FrpSettings"]>>,
   Holds<Parity<T.StartupEnvVar, S["StartupEnvVar"]>>,
   Holds<Parity<T.ServerStartupSettings, S["ServerStartupSettings"]>>,
   Holds<Parity<T.StartupSettingsPatch, S["ServerStartupSettingsPatch"]>>,

@@ -8,7 +8,6 @@ import {
   MAX_DELAY_SECONDS,
   MAX_STEPS,
   STEP_ICONS,
-  STEP_TYPES,
   type Form,
   type StepDraft,
 } from "./schedule.utils";
@@ -29,6 +28,8 @@ export function FieldNote({ error, hint }: { error?: string; hint?: string }) {
 
 interface ScheduleStepsFieldsetProps {
   id: string;
+  /** The step types on offer. */
+  types: ScheduleStepType[];
   steps: StepDraft[];
   bad: Record<string, string>;
   stepId: (key: number, part: string) => string;
@@ -43,6 +44,7 @@ interface ScheduleStepsFieldsetProps {
 
 export function ScheduleStepsFieldset({
   id,
+  types,
   steps,
   bad,
   stepId,
@@ -88,7 +90,7 @@ export function ScheduleStepsFieldset({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {STEP_TYPES.map((type) => (
+                  {types.map((type) => (
                     <SelectItem key={type} value={type}>
                       {t(`step_${type}`)}
                     </SelectItem>

@@ -34,8 +34,18 @@ export function loginOwnerOnly(name: string, isOwner: boolean): boolean {
   return name === SystemSpace.Login && !isOwner;
 }
 
-export function canDeleteServer(isOwner: boolean, isAdmin: boolean, isProtected?: boolean): boolean {
-  return isOwner || (isAdmin && !isProtected);
+export interface RemovalActor {
+  isOwner: boolean;
+  isAdmin: boolean;
+  accessRole: EffectiveAccessRole;
+  isProtected?: boolean;
+  isProgram?: boolean;
+}
+
+/** canDeleteServer includes the owner of a program, which is never given up to somebody else. */
+export function canDeleteServer(who: RemovalActor): boolean {
+  const ownProgram = !!who.isProgram && who.accessRole === AccessRoles.Owner;
+  return who.isOwner || ((who.isAdmin || ownProgram) && !who.isProtected);
 }
 
 /** Reports whether the caller may give the server up: its owner and the platform's staff, unless it is protected. */
@@ -44,10 +54,7 @@ export function canReleaseServer(role: EffectiveAccessRole, isProtected?: boolea
 }
 
 /** Reports whether the caller may withdraw a pending release or deletion. */
-export function canCancelRetire(
-  retiring: RetireState,
-  who: { isOwner: boolean; isAdmin: boolean; accessRole: EffectiveAccessRole; isProtected?: boolean },
-): boolean {
-  if (retiring.delete) return canDeleteServer(who.isOwner, who.isAdmin, who.isProtected);
+export function canCancelRetire(retiring: RetireState, who: RemovalActor): boolean {
+  if (retiring.delete) return canDeleteServer(who);
   return who.isOwner || canReleaseServer(who.accessRole, who.isProtected);
 }

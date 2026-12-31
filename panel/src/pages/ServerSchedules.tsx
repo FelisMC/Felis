@@ -29,7 +29,8 @@ import {
 } from "./schedules/schedule.utils";
 
 export function ServerSchedules() {
-  const { name, reload: reloadStatus, canManage } = useServer();
+  const { name, data: status, reload: reloadStatus, canManage } = useServer();
+  const program = !!status.program;
   const { t, i18n } = useTranslation("schedules");
   // The route answers 403 to anyone who may not manage the server.
   const listQ = useAsync(() => (canManage ? api.listSchedules(name) : Promise.resolve(null)), [name, canManage], {
@@ -83,18 +84,19 @@ export function ServerSchedules() {
   const list = listQ.data;
   const note = runTarget && runNote(runTarget.steps);
   const full = !!list && list.schedules.length >= list.limit;
-  const templates: [string, LucideIcon, () => Partial<Form>][] = [
+  const announce: [string, LucideIcon, () => Partial<Form>] = [
+    "template_announce",
+    Megaphone,
+    () => ({
+      steps: draftsOf([{ type: "command", command: t("template_announce_command") }]),
+      mode: "interval",
+      every: 30,
+    }),
+  ];
+  const templates: (typeof announce)[] = [
     ["template_restart", RotateCw, () => ({})],
     ["template_backup", Archive, () => ({ steps: draftsOf([{ type: "backup" }]), time: "05:00" })],
-    [
-      "template_announce",
-      Megaphone,
-      () => ({
-        steps: draftsOf([{ type: "command", command: t("template_announce_command") }]),
-        mode: "interval",
-        every: 30,
-      }),
-    ],
+    ...(program ? [] : [announce]),
   ];
 
   const header = (
@@ -211,6 +213,7 @@ export function ServerSchedules() {
       {editor && (
         <ScheduleDialog
           serverName={name}
+          program={program}
           editing={editor.editing}
           initial={editor.form}
           onClose={() => {

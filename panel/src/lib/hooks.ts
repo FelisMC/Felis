@@ -279,6 +279,8 @@ export function useAsyncAction() {
   return { run, busy, message, setMessage, clear };
 }
 
+const STALE_CODES = new Set<string | undefined>(["conflict", "file_changed"]);
+
 /** useSettingsDraft loads one settings document and edits a draft of it; toDraft must keep its identity between renders. */
 export function useSettingsDraft<S, D extends object>(load: () => Promise<S>, toDraft: (saved: S) => D) {
   const query = useAsync(load, []);
@@ -324,7 +326,7 @@ export function useSettingsDraft<S, D extends object>(load: () => Promise<S>, to
       try {
         return await request(draft, saved);
       } catch (error) {
-        if (errorCode(error) !== "conflict") throw error;
+        if (!STALE_CODES.has(errorCode(error))) throw error;
         const stored = await load().catch(() => {
           throw error;
         });

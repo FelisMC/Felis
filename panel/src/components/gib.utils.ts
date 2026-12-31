@@ -27,8 +27,11 @@ export function gibQuantity(n: number): string {
   return isWholeGiB(n) ? `${Math.round(n)}Gi` : `${Math.round(n * 1024)}Mi`;
 }
 
-/** quantityGiB writes a Kubernetes quantity in GiB for a form field. */
+/** quantityGiB writes a Kubernetes quantity for a form field: in GiB, or in MiB when two decimals would change it. */
 export function quantityGiB(q: string | undefined): string {
   const bytes = memoryLimit(q);
-  return bytes ? String(Math.round((bytes / 2 ** 30) * 100) / 100) : "";
+  if (!bytes) return "";
+  const mib = bytes / 2 ** 20;
+  const gib = Math.round((mib / 1024) * 100) / 100;
+  return Number.isInteger(mib) && gib * 1024 !== mib ? `${mib} MiB` : String(gib);
 }

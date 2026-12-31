@@ -155,6 +155,7 @@ export function computeResourceState({
   distributed,
   nodeName,
   workers,
+  minMemoryGiB = 1,
 }: {
   cpuInput: string | null;
   memoryInput: string;
@@ -165,6 +166,7 @@ export function computeResourceState({
   distributed: boolean;
   nodeName: string;
   workers: ExecutionNode[];
+  minMemoryGiB?: number;
 }): ComputedResourceState {
   const limits = selfQuota?.limits ?? null;
   const quotaUsage = selfQuota?.usage;
@@ -187,7 +189,7 @@ export function computeResourceState({
   const memoryGiB = parseGiB(memory);
   const storageGiB = parseGiB(storageInput);
   let memoryIssue: ResourceIssue = null;
-  if (memoryGiB === null || memoryGiB < 1) {
+  if (memoryGiB === null || memoryGiB < minMemoryGiB) {
     memoryIssue = "invalid";
   } else if (memoryGiB * 1024 > memoryLeft) {
     memoryIssue = "quota";
