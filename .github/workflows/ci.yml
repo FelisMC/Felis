@@ -1,10 +1,8 @@
 # Run CI on pull requests and main, including panel tests omitted from the image build.
 name: ci
 
-# Release tags reuse these gates through workflow_call; workflow_dispatch supports manual reruns.
+# containers.yml calls these gates for main and release.yml for release tags; workflow_dispatch supports manual reruns.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_call:
   workflow_dispatch:
@@ -45,8 +43,9 @@ jobs:
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
-  # Check reachable vulnerabilities separately; standard-library fixes also require updating the Dockerfile toolchain.
+  # Pull requests skip this, since a newly published vulnerability fails whatever they change; standard-library fixes also require updating the Dockerfile toolchain.
   vuln:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
