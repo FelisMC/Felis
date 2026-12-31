@@ -126,7 +126,7 @@ func (k *K8sCluster) Inspect(ctx context.Context, name string) (ServerCRD, error
 		return ServerCRD{}, err
 	}
 	return ServerCRD{
-		Exempt: ms.Spec.ReaperExempt, PVC: ms.WorldPVC(), UID: string(ms.UID), Software: SoftwareOf(ms.Spec.Software),
+		Exempt: ms.Spec.ReaperExempt, Program: ms.IsProgram(), PVC: ms.WorldPVC(), UID: string(ms.UID), Software: SoftwareOf(ms.Spec.Software),
 		Revision: fmt.Sprintf("%s/%d", ms.UID, ms.Generation), Moved: ms.Spec.Storage.ClaimName != "",
 		WorldLost: ms.Annotations[v1alpha1.AnnotationWorldLost],
 	}, nil

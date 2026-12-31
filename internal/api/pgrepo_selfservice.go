@@ -93,34 +93,46 @@ func nullToPtr(v sql.NullInt64) *int {
 	return &n
 }
 
+func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMilli, memoryMB, storageMB int) error {
+	res := ResourceSpec{CPUMilli: cpuMilli, MemoryMB: memoryMB, StorageMB: storageMB}
+	_, err := p.seed(ctx, seedRow{name: name, subdomain: subdomain, res: res})
+	return err
+}
+
 func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error) {
+	return p.seed(ctx, seedRow{name: name, subdomain: subdomain, owner: userID, res: res})
+}
+
+func (p *PGRepo) SeedProgram(ctx context.Context, name, ownerID string, res ResourceSpec) (time.Time, error) {
+	return p.seed(ctx, seedRow{name: name, subdomain: name, owner: ownerID, program: true, res: res})
+}
+
+type seedRow struct {
+	name, subdomain string
+	owner           string // empty leaves it unclaimed; set, their quota must allow it
+	program         bool
+	res             ResourceSpec
+}
+
+// seed returns the time of the claim, zero without an owner.
+func (p *PGRepo) seed(ctx context.Context, row seedRow) (time.Time, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer tx.Rollback()
 
-	if err := lockLiveOwnerTx(ctx, tx, userID); err != nil {
-		return time.Time{}, err
+	if row.owner != "" {
+		if err := checkSeedOwnerTx(ctx, tx, row); err != nil {
+			return time.Time{}, err
+		}
 	}
-	caps, err := readQuota(ctx, tx, userID)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if caps.Source == "" {
-		return time.Time{}, ErrSelfServiceDisabled
-	}
-	if caps.MaxCPU.Valid && res.CPUMilli <= 0 {
-		return time.Time{}, ErrCPUQuotaRequired
-	}
-	if err := checkOwnerQuota(ctx, tx, userID, name, caps, oneServer(res)); err != nil {
-		return time.Time{}, err
-	}
-	var claimedAt time.Time
+	var claimedAt sql.NullTime
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO servers (name, owner_id, claimed_at, cached_cpu_milli, cached_memory_mb, cached_storage_mb)
-		 VALUES ($1, $2, clock_timestamp(), $3, $4, $5)
-		 ON CONFLICT (name) DO UPDATE SET owner_id = EXCLUDED.owner_id, claimed_at = EXCLUDED.claimed_at, last_active_at = now(),
+		`INSERT INTO servers (name, program, owner_id, claimed_at, cached_cpu_milli, cached_memory_mb, cached_storage_mb)
+		 VALUES ($1, $2, NULLIF($3, ''), CASE WHEN $3 = '' THEN NULL ELSE clock_timestamp() END, $4, $5, $6)
+		 ON CONFLICT (name) DO UPDATE SET program = EXCLUDED.program, owner_id = EXCLUDED.owner_id, claimed_at = EXCLUDED.claimed_at,
+		   last_active_at = now(),
 		   warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL, restored_backup_id = NULL, restored_at = NULL,
 		   cached_phase = NULL, created_at = now(), deleted_at = NULL,
 		   retire_requested_at = NULL, retire_delete = false, removal_started_at = NULL, protected = false, tags = '{}',
@@ -128,20 +140,34 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 		   cached_storage_mb = EXCLUDED.cached_storage_mb
 		 WHERE `+seedReclaimable+`
 		 RETURNING claimed_at`,
-		name, userID, res.CPUMilli, res.MemoryMB, res.StorageMB).Scan(&claimedAt)
+		row.name, row.program, row.owner, row.res.CPUMilli, row.res.MemoryMB, row.res.StorageMB).Scan(&claimedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, ErrServerExists
 	}
 	if err != nil {
 		return time.Time{}, fmt.Errorf("seed server row: %w", err)
 	}
-	if err := resetServerRowsTx(ctx, tx, name, subdomain); err != nil {
+	if err := resetServerRowsTx(ctx, tx, row.name, row.subdomain); err != nil {
 		return time.Time{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return time.Time{}, err
+	return claimedAt.Time, tx.Commit()
+}
+
+func checkSeedOwnerTx(ctx context.Context, tx *sql.Tx, row seedRow) error {
+	if err := lockLiveOwnerTx(ctx, tx, row.owner); err != nil {
+		return err
 	}
-	return claimedAt, nil
+	caps, err := readQuota(ctx, tx, row.owner)
+	if err != nil {
+		return err
+	}
+	if caps.Source == "" {
+		return ErrSelfServiceDisabled
+	}
+	if caps.MaxCPU.Valid && row.res.CPUMilli <= 0 {
+		return ErrCPUQuotaRequired
+	}
+	return checkOwnerQuota(ctx, tx, row.owner, row.name, caps, oneServer(row.res))
 }
 
 func (p *PGRepo) DiscardSeededServer(ctx context.Context, name, ownerID string, claimedAt time.Time) error {

@@ -19,6 +19,7 @@ type ServerRecord struct {
 	Idle        *IdleNotice  // nil when no idle removal is announced; set by ServerByName only
 	// RemovalStarted means the reaper has begun to archive and delete the world; set by ServerByName only.
 	RemovalStarted bool
+	Program        bool // set by ServerByName only
 }
 
 // IdleNotice is the reaper's announcement that an idle server will be removed.
@@ -427,6 +428,8 @@ type Repo interface {
 	SeedServer(ctx context.Context, name, subdomain string, cpuMilli, memoryMB, storageMB int) error
 	// SeedOwnedServer checks effective quotas and inserts ownership atomically; absent quotas disable self-service creation.
 	SeedOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error)
+	// SeedProgram is SeedOwnedServer for a program, or SeedServer when ownerID is empty.
+	SeedProgram(ctx context.Context, name, ownerID string, res ResourceSpec) (time.Time, error)
 	DiscardSeededServer(ctx context.Context, name, ownerID string, claimedAt time.Time) error
 	SelfServiceState(ctx context.Context, userID string) (QuotaState, error)
 	// ModTags returns what the mods of every live server define, as software.ModTags names it, those read last first.

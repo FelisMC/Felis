@@ -17,6 +17,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -232,6 +233,10 @@ func (k *K8sCluster) CreateServer(ctx context.Context, in CreateServerInput) err
 				},
 			},
 		},
+	}
+	if in.Program != nil {
+		ms.Spec.Program, ms.Spec.FallbackServer = in.Program, ""
+		ms.Spec.Idle, ms.Spec.Rcon = v1alpha1.IdleSpec{}, v1alpha1.RconSpec{}
 	}
 	if err := k.c.Create(ctx, ms); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -704,6 +709,9 @@ func applyServerSpecPatch(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 	} else if p.ClearSoftware {
 		spec.Software = nil
 	}
+	if p.Program != nil {
+		spec.Program = p.Program.DeepCopy()
+	}
 	if p.JavaMemory != nil {
 		spec.JavaMemory = *p.JavaMemory
 	}
@@ -760,7 +768,7 @@ func applyServerSpecPatch(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerSpecPatch) error {
 	sized := p.Resources != nil || p.StorageSize != nil
 	swapped := p.Image != nil || p.Software != nil || p.ClearSoftware
-	checked := p.setsStartupSettings() || p.ExtraPorts != nil || sized || swapped
+	checked := p.setsStartupSettings() || p.ExtraPorts != nil || p.Program != nil || sized || swapped
 	apply := func() error {
 		var ms v1alpha1.MinecraftServer
 		if err := k.getServer(ctx, name, &ms); err != nil {
@@ -775,6 +783,9 @@ func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerS
 			return ErrConflict
 		}
 		if !p.Base.matches(&ms.Spec, p) {
+			return ErrConflict
+		}
+		if p.Program != nil && !equality.Semantic.DeepEqual(ms.Spec.Program, p.ProgramBase) {
 			return ErrConflict
 		}
 		original := ms.DeepCopy()
@@ -847,6 +858,7 @@ func serverInfo(ms *v1alpha1.MinecraftServer, now time.Time) *ServerInfo {
 		ReaperExempt:     ms.Spec.ReaperExempt,
 		Resources:        *ms.Spec.Resources.DeepCopy(),
 		Software:         serverSoftware(ms.Spec.Software),
+		Program:          ms.Spec.Program.DeepCopy(),
 
 		ResumeAfterHostRestart: ms.Spec.Recovery.ResumesAfterHostRestart(),
 		RestartOnCrash:         ms.Spec.Recovery.RestartsOnCrash(),

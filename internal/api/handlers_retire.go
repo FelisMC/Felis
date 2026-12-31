@@ -116,6 +116,10 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only an administrator can delete a server"))
 		return
 	}
+	if rec.Program && !req.Delete {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a program is deleted; it cannot be given up for others to claim"))
+		return
+	}
 	if req.WorldLost && !a.mayConfirmWorldLoss(w, r, req) {
 		return
 	}

@@ -68,7 +68,9 @@ type ServerInfo struct {
 	CreatedAt time.Time                   `json:"-"`
 	// Software is nil for a server image.
 	Software *ServerSoftware `json:"software,omitempty"`
-	Startup  *StartupStatus  `json:"startup,omitempty"`
+	// Program is nil for a game server.
+	Program *v1alpha1.ProgramSpec `json:"program,omitempty"`
+	Startup *StartupStatus        `json:"startup,omitempty"`
 	// System servers always resume and restart, whatever these say.
 	ResumeAfterHostRestart bool         `json:"resumeAfterHostRestart"`
 	RestartOnCrash         bool         `json:"restartOnCrash"`
@@ -145,6 +147,8 @@ type CreateServerInput struct {
 	Software *v1alpha1.SoftwareSpec
 	// WorldSeed needs Software, which writes it at the first start; empty leaves the seed to the game.
 	WorldSeed string
+	// Program makes the server a program, without RCON and idle stop.
+	Program *v1alpha1.ProgramSpec
 }
 
 type serverSize struct {
@@ -206,6 +210,10 @@ type ServerSpecPatch struct {
 	NotifyProblems         *bool
 	IdleAction             *v1alpha1.IdleAction
 	StartTimeoutSeconds    *int32
+
+	Program *v1alpha1.ProgramSpec
+	// ProgramBase is what Program was worked out from.
+	ProgramBase *v1alpha1.ProgramSpec
 }
 
 func (s *ServerInfo) hibernated() bool {

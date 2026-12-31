@@ -54,7 +54,7 @@ func dependencyReady(ctx context.Context, name string, ping func(context.Context
 }
 
 func (a *API) handleListServers(w http.ResponseWriter, r *http.Request) {
-	servers, err := a.Cluster.ListServers(r.Context())
+	servers, err := a.gameServers(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -379,7 +379,7 @@ func (a *API) handleInternalMenuAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	infos, err := a.Cluster.ListServers(r.Context())
+	infos, err := a.gameServers(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return

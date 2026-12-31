@@ -297,7 +297,7 @@ func TestDBRestoreKnowsAnAdoptedServerAgain(t *testing.T) {
 		if err := d.DB().QueryRow(`DELETE FROM servers WHERE name = 'bob-smp' RETURNING created_at`).Scan(&created); err != nil {
 			t.Fatal(err)
 		}
-		ok, err := dbbackup.AdoptServer(ctx, d.DB(), "bob-smp", "bob", created.Truncate(time.Second).Add(2*time.Second))
+		ok, err := dbbackup.AdoptServer(ctx, d.DB(), "bob-smp", "bob", false, created.Truncate(time.Second).Add(2*time.Second))
 		if err != nil || !ok {
 			t.Fatalf("AdoptServer = (%v, %v), want true", ok, err)
 		}
@@ -356,7 +356,7 @@ func TestARecoveredDatabaseGivesAReusedNameToNobody(t *testing.T) {
 		t.Errorf("forgotten after a recovery = %v, want only the server whose name was reused", got)
 	}
 	r.with(t, r.url, func(d *store.PostgresDriver) {
-		if ok, err := dbbackup.AdoptServer(ctx, d.DB(), "alice-smp", "alice", afterBackup); err != nil || !ok {
+		if ok, err := dbbackup.AdoptServer(ctx, d.DB(), "alice-smp", "alice", false, afterBackup); err != nil || !ok {
 			t.Fatalf("AdoptServer = (%v, %v), want true", ok, err)
 		}
 	})
@@ -418,7 +418,7 @@ func TestAdoptServer(t *testing.T) {
 	mustExec(t, `INSERT INTO servers (name, deleted_at) VALUES ($1, now())`, name)
 	mustExec(t, `INSERT INTO server_collaborators (server_name, user_id, role) VALUES ($1, $2, 'manager')`, name, owner.ID)
 
-	if ok, err := dbbackup.AdoptServer(ctx, db, name, name, time.Now()); err != nil || !ok {
+	if ok, err := dbbackup.AdoptServer(ctx, db, name, name, false, time.Now()); err != nil || !ok {
 		t.Fatalf("AdoptServer of a server without a live row = (%v, %v), want true", ok, err)
 	}
 	rec, err := repo.ServerByName(ctx, name)
@@ -433,7 +433,7 @@ func TestAdoptServer(t *testing.T) {
 	}
 
 	mustExec(t, `UPDATE servers SET owner_id = $2 WHERE name = $1`, name, owner.ID)
-	if ok, err := dbbackup.AdoptServer(ctx, db, name, name, time.Now()); err != nil || ok {
+	if ok, err := dbbackup.AdoptServer(ctx, db, name, name, false, time.Now()); err != nil || ok {
 		t.Fatalf("AdoptServer of a recorded server = (%v, %v), want false", ok, err)
 	}
 	if rec, err := repo.ServerByName(ctx, name); err != nil || rec.OwnerID != owner.ID {

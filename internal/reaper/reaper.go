@@ -151,9 +151,10 @@ func (c Candidate) lossConfirmed(crd ServerCRD) bool {
 }
 
 type ServerCRD struct {
-	Exempt bool
-	PVC    string
-	UID    string
+	Exempt  bool
+	Program bool // nobody joins a program, so nothing tells that it is idle
+	PVC     string
+	UID     string
 	// Revision changes with every start, because a start changes the server's spec.
 	Revision string
 	// Moved reports a world on a volume that a migration or failover created.
@@ -478,7 +479,7 @@ func (r *Reaper) evaluate(ctx context.Context, now time.Time, onHold bool, offs 
 			return err
 		}
 	}
-	announce := !r.Cfg.KeepIdle && !c.Protected && now.Sub(c.LastActiveAt) > r.Cfg.IdleBeforeReap-r.Cfg.Notice()
+	announce := !r.Cfg.KeepIdle && !c.Protected && !crd.Program && now.Sub(c.LastActiveAt) > r.Cfg.IdleBeforeReap-r.Cfg.Notice()
 	switch {
 	case !announce && c.IdleNoticeAt.IsZero():
 		return nil

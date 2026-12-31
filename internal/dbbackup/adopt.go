@@ -87,8 +87,8 @@ func ForgetReplacedServers(ctx context.Context, db *sql.DB, created map[string]t
 }
 
 // adoptServer keeps the server protected, so that nobody can claim it and the cleanup leaves it alone.
-const adoptServer = `INSERT INTO servers (name, protected, created_at) VALUES ($1, true, $2)
-	ON CONFLICT (name) DO UPDATE SET owner_id = NULL, claimed_at = NULL, last_active_at = now(),
+const adoptServer = `INSERT INTO servers (name, protected, created_at, program) VALUES ($1, true, $2, $3)
+	ON CONFLICT (name) DO UPDATE SET program = EXCLUDED.program, owner_id = NULL, claimed_at = NULL, last_active_at = now(),
 	  warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL, restored_backup_id = NULL, restored_at = NULL,
 	  cached_phase = NULL, created_at = EXCLUDED.created_at, deleted_at = NULL,
 	  retire_requested_at = NULL, retire_delete = false, removal_started_at = NULL, protected = true, tags = '{}'
@@ -96,14 +96,14 @@ const adoptServer = `INSERT INTO servers (name, protected, created_at) VALUES ($
 	RETURNING name`
 
 // AdoptServer records a server without a live row, unowned and with the creation time of its object; it returns false when the server has one by now.
-func AdoptServer(ctx context.Context, db *sql.DB, name, subdomain string, created time.Time) (bool, error) {
+func AdoptServer(ctx context.Context, db *sql.DB, name, subdomain string, program bool, created time.Time) (bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
 	var adopted string
-	err = tx.QueryRowContext(ctx, adoptServer, name, created).Scan(&adopted)
+	err = tx.QueryRowContext(ctx, adoptServer, name, created, program).Scan(&adopted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

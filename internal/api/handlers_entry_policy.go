@@ -173,7 +173,7 @@ func (a *API) impliedEntryTarget(ctx context.Context, p entryPolicy) (string, er
 	if p.Mode != string(EntryModeDomain) || p.DefaultServer != "" || p.UseLobby {
 		return "", nil
 	}
-	servers, err := a.Cluster.ListServers(ctx)
+	servers, err := a.gameServers(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -330,8 +330,12 @@ func (a *API) withdrawEntryPolicy(ctx context.Context, refused []byte, previous 
 // checkEntryTargets refuses a policy that names a missing server or one that is being deleted.
 func (a *API) checkEntryTargets(ctx context.Context, p entryPolicy) error {
 	for _, name := range p.targets() {
-		if _, err := a.Cluster.GetServer(ctx, name); err != nil {
+		info, err := a.Cluster.GetServer(ctx, name)
+		if err != nil {
 			return err
+		}
+		if info.Program != nil {
+			return errNotForPrograms
 		}
 	}
 	doomed, err := a.doomedEntryTarget(ctx, p)

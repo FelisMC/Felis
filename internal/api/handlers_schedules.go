@@ -99,7 +99,7 @@ func (a *API) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principalFromContext(r.Context())
 	s := &Schedule{Server: rec.Name, OwnerID: rec.OwnerID, CreatedBy: staffIdentity(p), AuthorID: p.UserID}
-	if err := in.apply(s, a.now()); err != nil {
+	if err := in.applyTo(rec, s, a.now()); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -133,7 +133,7 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	was := *s
-	if err := in.apply(s, a.now()); err != nil {
+	if err := in.applyTo(rec, s, a.now()); err != nil {
 		writeError(w, r, err)
 		return
 	}

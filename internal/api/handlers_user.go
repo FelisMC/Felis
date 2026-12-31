@@ -352,6 +352,10 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		accessRole := effectiveAccessRole(access)
 		entry := a.readBareEntry(r.Context())
+		if accessRole == AccessRoleNone && info.Program != nil {
+			writeLookupError(w, r, ErrNotFound)
+			return
+		}
 		if accessRole == AccessRoleNone {
 			info = publicServerInfo(info)
 			info.Entry = entry.withoutAddress().to(name)
@@ -461,7 +465,7 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 	}
 	servers = filtered
 	// Live counts fall back to zero and cached phase on cluster failure; detailed status is joined for owned or collaborated rows.
-	if infos, err := a.Cluster.ListServers(r.Context()); err == nil {
+	if infos, err := a.gameServers(r.Context()); err == nil {
 		byName := make(map[string]ServerInfo, len(infos))
 		for _, s := range infos {
 			byName[s.Name] = s
@@ -505,7 +509,7 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
-	servers, err := a.Cluster.ListServers(r.Context())
+	servers, err := a.gameServers(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -698,6 +702,19 @@ func (a *API) createSeededServer(ctx context.Context, in CreateServerInput, owne
 	return err
 }
 
+func (a *API) checkChosenNode(ctx context.Context, node string) error {
+	if a.Distribution == nil {
+		if node != "" {
+			return newError(http.StatusBadRequest, "bad_node", "node selection requires distributed deployment")
+		}
+		return nil
+	}
+	if err := a.Distribution.ValidateNode(ctx, node); err != nil {
+		return newError(http.StatusBadRequest, "bad_node", "select an approved worker: %v", err)
+	}
+	return nil
+}
+
 func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	var body createServerRequest
 	if err := decodeJSON(w, r, &body); err != nil {
@@ -718,13 +735,8 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only the platform owner can create a server for another account"))
 		return
 	}
-	if a.Distribution != nil {
-		if err := a.Distribution.ValidateNode(r.Context(), body.NodeName); err != nil {
-			writeError(w, r, newError(400, "bad_node", "select an approved worker: %v", err))
-			return
-		}
-	} else if body.NodeName != "" {
-		writeError(w, r, newError(400, "bad_node", "node selection requires distributed deployment"))
+	if err := a.checkChosenNode(r.Context(), body.NodeName); err != nil {
+		writeError(w, r, err)
 		return
 	}
 
@@ -751,7 +763,7 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	javaMemory, resources, err := resolveResources(body.Memory, body.Resources)
+	javaMemory, resources, err := resolveResources(body.Memory, body.Resources, minServerMemory)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -780,7 +792,7 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := detachedCleanupCtx(r.Context())
 	defer cancel()
 	r = r.WithContext(ctx)
-	body.Name, body.Subdomain, err = a.reserveServerName(ctx, body.Name, body.Subdomain, func(name, subdomain string) error {
+	body.Name, body.Subdomain, err = a.reserveServerName(ctx, "server", body.Name, body.Subdomain, func(name, subdomain string) error {
 		return a.Repo.SeedServer(ctx, name, subdomain, res.CPUMilli, res.MemoryMB, res.StorageMB)
 	})
 	if err != nil {
@@ -831,7 +843,7 @@ func parseAutostartPolicy(s string) (v1alpha1.AutostartPolicy, error) {
 }
 
 // resolveResources derives the heap from the final nonzero pod memory limit, including overrides.
-func resolveResources(memory string, rr *resourceRequest) (string, corev1.ResourceRequirements, error) {
+func resolveResources(memory string, rr *resourceRequest, floor resource.Quantity) (string, corev1.ResourceRequirements, error) {
 	memQ, err := parsePositiveQuantity(memory, "memory")
 	if err != nil {
 		return "", corev1.ResourceRequirements{}, err
@@ -879,7 +891,7 @@ func resolveResources(memory string, rr *resourceRequest) (string, corev1.Resour
 		return "", corev1.ResourceRequirements{}, newError(http.StatusInternalServerError, "internal",
 			"refusing to create a server without a memory ceiling")
 	}
-	if err := checkMemoryFloor(memLim); err != nil {
+	if err := checkMemoryFloor(memLim, floor); err != nil {
 		return "", corev1.ResourceRequirements{}, err
 	}
 
@@ -926,7 +938,7 @@ type patchResourceRequest struct {
 }
 
 // mergeResources preserves absent fields and derives the heap from the final memory limit; top-level memory sets both request and limit.
-func mergeResources(cur corev1.ResourceRequirements, memory *string, rr *patchResourceRequest) (string, bool, corev1.ResourceRequirements, error) {
+func mergeResources(cur corev1.ResourceRequirements, memory *string, rr *patchResourceRequest, floor resource.Quantity) (string, bool, corev1.ResourceRequirements, error) {
 	out := *cur.DeepCopy()
 	if out.Limits == nil {
 		out.Limits = corev1.ResourceList{}
@@ -992,7 +1004,7 @@ func mergeResources(cur corev1.ResourceRequirements, memory *string, rr *patchRe
 	curLim := cur.Limits[corev1.ResourceMemory]
 	moved := memLim.Cmp(curLim) != 0
 	if moved {
-		if err := checkMemoryFloor(memLim); err != nil {
+		if err := checkMemoryFloor(memLim, floor); err != nil {
 			return fail(err)
 		}
 	}
@@ -1002,9 +1014,9 @@ func mergeResources(cur corev1.ResourceRequirements, memory *string, rr *patchRe
 // minServerMemory is the smallest memory ceiling a player server is created or resized to; below it Paper fills its container and pages the whole host.
 var minServerMemory = resource.MustParse("768Mi")
 
-func checkMemoryFloor(limit resource.Quantity) error {
-	if limit.Cmp(minServerMemory) < 0 {
-		return newError(http.StatusBadRequest, "bad_request", "memory must be at least %s", minServerMemory.String())
+func checkMemoryFloor(limit, floor resource.Quantity) error {
+	if limit.Cmp(floor) < 0 {
+		return newError(http.StatusBadRequest, "bad_request", "memory must be at least %s", floor.String())
 	}
 	return nil
 }
@@ -1101,6 +1113,12 @@ type notifyPatchRequest struct {
 
 func (r patchServerRequest) setsRecovery() bool {
 	return r.ResumeAfterHostRestart != nil || r.RestartOnCrash != nil || r.MaxCrashRestarts != nil || r.Notify != nil
+}
+
+// setsGame reports a setting that a program lacks or that PATCH /api/v1/programs/{name} changes.
+func (r patchServerRequest) setsGame() bool {
+	return r.AutostartPolicy != nil || r.Image != nil || r.Software != nil || r.IdleStopSeconds != nil || r.IdleAction != nil ||
+		r.StopCommands != nil || r.StartTimeoutSeconds != nil
 }
 
 func (r patchServerRequest) setsLoginExecutable() bool {
@@ -1380,7 +1398,11 @@ func applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body p
 		writeLookupError(w, r, err)
 		return corev1.ResourceRequirements{}, false, false
 	}
-	javaMemory, memMoved, resources, err := mergeResources(info.Resources, body.Memory, body.Resources)
+	floor := minServerMemory
+	if info.Program != nil {
+		floor = minProgramMemory
+	}
+	javaMemory, memMoved, resources, err := mergeResources(info.Resources, body.Memory, body.Resources, floor)
 	if err != nil {
 		writeError(w, r, err)
 		return corev1.ResourceRequirements{}, false, false
@@ -1493,6 +1515,10 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 	}
 	if err := validateSystemServerPatch(name, body); err != nil {
 		writeError(w, r, err)
+		return
+	}
+	if rec.Program && body.setsGame() {
+		writeError(w, r, errGameSetting)
 		return
 	}
 	if isEmptyServerPatch(body) {

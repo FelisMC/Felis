@@ -94,7 +94,7 @@ func adoptServer(ctx context.Context, cl client.Client, db *sql.DB, ms *v1alpha1
 	if err != nil {
 		return err
 	}
-	adopted, err := dbbackup.AdoptServer(ctx, db, ms.Name, ms.Spec.Subdomain, ms.CreationTimestamp.Time)
+	adopted, err := dbbackup.AdoptServer(ctx, db, ms.Name, ms.Spec.Subdomain, ms.IsProgram(), ms.CreationTimestamp.Time)
 	if err != nil || !adopted {
 		return err
 	}

@@ -582,6 +582,17 @@ func TestProtectedServerIsNotReapedForInactivity(t *testing.T) {
 	}
 }
 
+func TestProgramIsNotReapedForInactivity(t *testing.T) {
+	r, st, cl, ar := newReaper(DefaultConfig(),
+		Candidate{Name: "tunnel", OwnerID: "user-7", LastActiveAt: idleBy(100 * Day)})
+	cl.crds["tunnel"] = ServerCRD{Program: true, PVC: "world-tunnel-0", UID: "uid-tunnel"}
+
+	sum := mustRun(t, r)
+	if sum.WorldsReaped != 0 || ar.archives != 0 || cl.deletePVCCalls != 0 || len(st.released) != 0 {
+		t.Fatalf("program was reaped: %+v archives=%d deletePVC=%d released=%v", sum, ar.archives, cl.deletePVCCalls, st.released)
+	}
+}
+
 func TestReapIdleWorldFullSequence(t *testing.T) {
 	r, st, cl, _ := newReaper(DefaultConfig(),
 		Candidate{Name: "alpha", OwnerID: "user-7", LastActiveAt: idleBy(20 * Day)})

@@ -68,8 +68,8 @@ func (a *API) checkNewServerName(ctx context.Context, name, subdomain string) er
 	return nil
 }
 
-// reserveServerName checks and seeds a name, picking the first free server-<n> for an empty one; an empty subdomain becomes the name.
-func (a *API) reserveServerName(ctx context.Context, name, subdomain string, seed func(name, subdomain string) error) (string, string, error) {
+// reserveServerName checks and seeds a name, picking the first free <prefix>-<n> for an empty one; an empty subdomain becomes the name.
+func (a *API) reserveServerName(ctx context.Context, prefix, name, subdomain string, seed func(name, subdomain string) error) (string, string, error) {
 	if name != "" {
 		subdomain = cmp.Or(subdomain, name)
 		return name, subdomain, a.seedCheckedName(ctx, name, subdomain, seed)
@@ -80,7 +80,7 @@ func (a *API) reserveServerName(ctx context.Context, name, subdomain string, see
 		return "", "", err
 	}
 	for n := 1; ; n++ {
-		name = fmt.Sprintf("server-%d", n)
+		name = fmt.Sprintf("%s-%d", prefix, n)
 		if _, used := recorded[name]; used {
 			continue
 		}
@@ -299,18 +299,38 @@ type selfCreateRequest struct {
 	Seed            string          `json:"seed,omitempty"`
 }
 
-func (a *API) seedSelfOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error) {
-	seededAt, err := a.Repo.SeedOwnedServer(ctx, name, subdomain, userID, res)
+// selfServiceError words what the caller's quota refused and returns any other error unchanged.
+func selfServiceError(err error) error {
 	switch {
 	case errors.Is(err, ErrSelfServiceDisabled):
-		err = newError(http.StatusForbidden, "self_service_disabled",
+		return newError(http.StatusForbidden, "self_service_disabled",
 			"creating servers is not enabled for your account; ask the platform owner for a quota")
 	case errors.Is(err, ErrCPUQuotaRequired):
-		err = newError(http.StatusBadRequest, "cpu_limit_required", "%v", ErrCPUQuotaRequired)
+		return newError(http.StatusBadRequest, "cpu_limit_required", "%v", ErrCPUQuotaRequired)
 	case errors.Is(err, ErrQuotaExceeded):
-		err = newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota").exceeding(err)
+		return newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota").exceeding(err)
 	}
-	return seededAt, err
+	return err
+}
+
+func (a *API) selfServiceNode(ctx context.Context) (string, error) {
+	if a.Distribution == nil {
+		return "", nil
+	}
+	node, err := a.Distribution.FailoverTarget(ctx)
+	if err != nil {
+		return "", newError(http.StatusServiceUnavailable, "no_node", "no node can take a new server right now: %v", err)
+	}
+	return node, nil
+}
+
+func (a *API) requireLinked(ctx context.Context, p *Principal) error {
+	linked, err := a.Repo.IsLinked(ctx, p.UserID)
+	if err == nil && !linked {
+		err = newError(http.StatusPreconditionFailed, "not_linked",
+			"link your Minecraft account before creating a server (see /api/v1/account/link/start)")
+	}
+	return err
 }
 
 // handleSelfCreateServer checks quota and inserts ownership in one transaction to prevent concurrent quota overshoot.
@@ -325,14 +345,8 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	linked, err := a.Repo.IsLinked(ctx, p.UserID)
-	if err != nil {
+	if err := a.requireLinked(ctx, p); err != nil {
 		writeError(w, r, err)
-		return
-	}
-	if !linked {
-		writeError(w, r, newError(http.StatusPreconditionFailed, "not_linked",
-			"link your Minecraft account before creating a server (see /api/v1/account/link/start)"))
 		return
 	}
 	displayName, err := parseServerCreateIdentity(body.Name, body.Subdomain, body.DisplayName)
@@ -354,7 +368,7 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 	if body.CPU != "" {
 		rr = &resourceRequest{CPU: body.CPU}
 	}
-	javaMemory, resources, err := resolveResources(body.Memory, rr)
+	javaMemory, resources, err := resolveResources(body.Memory, rr, minServerMemory)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -377,12 +391,10 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	var node string
-	if a.Distribution != nil {
-		if node, err = a.Distribution.FailoverTarget(ctx); err != nil {
-			writeError(w, r, newError(http.StatusServiceUnavailable, "no_node", "no node can take a new server right now: %v", err))
-			return
-		}
+	node, err := a.selfServiceNode(ctx)
+	if err != nil {
+		writeError(w, r, err)
+		return
 	}
 
 	res := ResourceSpec{
@@ -395,9 +407,9 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	r = r.WithContext(ctx)
 	var seededAt time.Time
-	body.Name, body.Subdomain, err = a.reserveServerName(ctx, body.Name, body.Subdomain, func(name, subdomain string) (err error) {
-		seededAt, err = a.seedSelfOwnedServer(ctx, name, subdomain, p.UserID, res)
-		return err
+	body.Name, body.Subdomain, err = a.reserveServerName(ctx, "server", body.Name, body.Subdomain, func(name, subdomain string) (err error) {
+		seededAt, err = a.Repo.SeedOwnedServer(ctx, name, subdomain, p.UserID, res)
+		return selfServiceError(err)
 	})
 	if err != nil {
 		writeError(w, r, err)

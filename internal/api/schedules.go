@@ -313,6 +313,15 @@ func (in *scheduleInput) apply(s *Schedule, now time.Time) error {
 	return nil
 }
 
+// applyTo is apply for a schedule of rec, which takes no commands or player warnings when it is a program.
+func (in *scheduleInput) applyTo(rec *ServerRecord, s *Schedule, now time.Time) error {
+	commands := slices.ContainsFunc(in.Steps, func(st ScheduleStep) bool { return st.Type == StepCommand })
+	if rec.Program && (commands || in.WarnMinutes > 0) {
+		return badSchedule("a program has no game console, so its schedules take no command steps and warn no players")
+	}
+	return in.apply(s, now)
+}
+
 // powers reports whether a step starts, stops or backs up the server.
 func (s *Schedule) powers() bool {
 	return slices.ContainsFunc(s.Steps, func(st ScheduleStep) bool {

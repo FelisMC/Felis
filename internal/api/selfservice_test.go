@@ -69,6 +69,18 @@ func (f *fakeRepo) SeedOwnedServer(_ context.Context, name, subdomain, userID st
 	return now, nil
 }
 
+func (f *fakeRepo) SeedProgram(ctx context.Context, name, ownerID string, res ResourceSpec) (time.Time, error) {
+	if ownerID == "" {
+		f.byName[name] = &ServerRecord{Name: name, Program: true}
+		return time.Time{}, nil
+	}
+	at, err := f.SeedOwnedServer(ctx, name, name, ownerID, res)
+	if err == nil {
+		f.byName[name].Program = true
+	}
+	return at, err
+}
+
 func (f *fakeRepo) DiscardSeededServer(_ context.Context, name, ownerID string, claimedAt time.Time) error {
 	if ownerID != "" {
 		o, ok := f.owned[name]
@@ -175,7 +187,7 @@ func TestAutomaticNameLeavesARecordedServerToItsOwner(t *testing.T) {
 	repo.owners["server-1"] = ServerOwnership{OwnerID: "u2"}
 	a := newTestAPI(repo, newFakeCluster())
 
-	name, _, err := a.reserveServerName(t.Context(), "", "", func(string, string) error { return nil })
+	name, _, err := a.reserveServerName(t.Context(), "server", "", "", func(string, string) error { return nil })
 	if err != nil || name != "server-2" {
 		t.Errorf("the new server was named %q (%v), want server-2: server-1 belongs to another account", name, err)
 	}

@@ -78,6 +78,9 @@ func (k *K8sCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFr
 		if err := k.getServer(ctx, name, &ms); err != nil {
 			return err
 		}
+		if ms.IsProgram() {
+			return errLiveBackupUnavailable
+		}
 		if ms.Spec.DesiredState != v1alpha1.DesiredRunning || !ms.Status.Ready || ms.Status.Phase != v1alpha1.PhaseRunning {
 			return ErrNotRunning
 		}

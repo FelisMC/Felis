@@ -30,7 +30,7 @@ func (p *PGRepo) ServerBySubdomain(ctx context.Context, subdomain string) (*Serv
 func (p *PGRepo) ServerByName(ctx context.Context, name string) (*ServerRecord, error) {
 	const q = `SELECT s.name, COALESCE(sa.subdomain, ''), COALESCE(s.owner_id, ''), s.protected, s.claimed_at, COALESCE(s.cached_phase, ''),
 		s.retire_requested_at, s.retire_delete, to_jsonb(s.tags), COALESCE(s.claimed_at, s.created_at), s.last_active_at, s.idle_notice_at, ` + removalStarted + `,
-		EXISTS (SELECT 1 FROM world_backups b WHERE b.server_name = s.name AND b.status = 'present'
+		s.program, EXISTS (SELECT 1 FROM world_backups b WHERE b.server_name = s.name AND b.status = 'present'
 		  AND b.reason IN ('released', 'inactive_15d') AND b.corrupt_at IS NULL AND b.offsite_at IS NULL AND b.created_at >= s.retire_requested_at)
 		FROM servers s LEFT JOIN server_aliases sa ON sa.server_name = s.name
 		WHERE s.name = $1 AND s.deleted_at IS NULL`
@@ -40,7 +40,7 @@ func (p *PGRepo) ServerByName(ctx context.Context, name string) (*ServerRecord, 
 	var retireDelete, awaitingOffsite bool
 	var rawTags []byte
 	switch err := p.db.QueryRowContext(ctx, q, name).Scan(&r.Name, &r.Subdomain, &r.OwnerID, &r.Protected, &claimedAt, &r.CachedPhase,
-		&retireAt, &retireDelete, &rawTags, &r.HeldSince, &lastActive, &noticeAt, &r.RemovalStarted, &awaitingOffsite); {
+		&retireAt, &retireDelete, &rawTags, &r.HeldSince, &lastActive, &noticeAt, &r.RemovalStarted, &r.Program, &awaitingOffsite); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
@@ -303,7 +303,7 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	switch err := tx.QueryRowContext(ctx,
 		`SELECT owner_id, retire_requested_at IS NOT NULL OR `+removalStarted+`, protected,
 		        cached_cpu_milli, cached_memory_mb, cached_storage_mb
-		 FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
+		 FROM servers WHERE name = $1 AND deleted_at IS NULL AND NOT program FOR UPDATE`,
 		name).Scan(&owned, &retiring, &protected, &cached.CPUMilli, &cached.MemoryMB, &cached.StorageMB); {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, ErrNotFound
@@ -502,7 +502,7 @@ func (p *PGRepo) MyServers(ctx context.Context, userID string) ([]MyServerView, 
 		FROM servers s
 		LEFT JOIN server_aliases sa ON sa.server_name = s.name
 		LEFT JOIN server_collaborators sc ON sc.server_name = s.name AND sc.user_id = $1
-		WHERE s.deleted_at IS NULL AND (s.owner_id = $1 OR sc.user_id IS NOT NULL OR (s.owner_id IS NULL AND NOT s.protected))
+		WHERE s.deleted_at IS NULL AND NOT s.program AND (s.owner_id = $1 OR sc.user_id IS NOT NULL OR (s.owner_id IS NULL AND NOT s.protected))
 		ORDER BY s.name`
 	rows, err := p.db.QueryContext(ctx, q, userID)
 	if err != nil {
@@ -608,37 +608,6 @@ func (p *PGRepo) ServerNoticeRecipients(ctx context.Context, server string) ([]s
 
 // seedReclaimable lets a new server take a row only once no create still in flight can own it.
 const seedReclaimable = `servers.deleted_at IS NOT NULL OR servers.created_at < now() - interval '10 minutes'`
-
-func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMilli, memoryMB, storageMB int) error {
-	tx, err := p.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var seeded string
-	err = tx.QueryRowContext(ctx,
-		`INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb) VALUES ($1, $2, $3, $4)
-		 ON CONFLICT (name) DO UPDATE SET owner_id = NULL, claimed_at = NULL, last_active_at = now(),
-		   warned_3d_at = NULL, warned_1d_at = NULL, idle_notice_at = NULL, restored_backup_id = NULL, restored_at = NULL,
-		   cached_phase = NULL, created_at = now(), deleted_at = NULL,
-		   retire_requested_at = NULL, retire_delete = false, removal_started_at = NULL, protected = false, tags = '{}',
-		   cached_cpu_milli = EXCLUDED.cached_cpu_milli, cached_memory_mb = EXCLUDED.cached_memory_mb,
-		   cached_storage_mb = EXCLUDED.cached_storage_mb
-		 WHERE `+seedReclaimable+`
-		 RETURNING name`,
-		name, cpuMilli, memoryMB, storageMB).Scan(&seeded)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrServerExists
-	}
-	if err != nil {
-		return fmt.Errorf("seed server row: %w", err)
-	}
-	if err := resetServerRowsTx(ctx, tx, name, subdomain); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 
 // resetServerRowsTx drops what an earlier server of the same name left and binds the subdomain to the new one.
 func resetServerRowsTx(ctx context.Context, tx *sql.Tx, name, subdomain string) error {

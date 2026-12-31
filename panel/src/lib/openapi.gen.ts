@@ -1136,7 +1136,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Give the server up (owner) or delete it (admin). The reaper carries it out.
+         * Give the server up (owner) or delete it (admin, or the owner of a program). The reaper carries it out.
          * @description The server is stopped and the request recorded; the reaper, the one component that deletes a world, carries it out on its next run (every 15 minutes by default). It archives the world as a released backup (kept for the reaper's retention, recorded against the owner), deletes the world volume and releases the server for anyone to claim; with delete it also removes the server, which frees its name and subdomain. Until then the server cannot be woken or claimed and still counts against the owner's quota, and the request can be cancelled. Repeating it keeps the first request time, and a deletion stays a deletion. confirm must repeat the server's ID (its name field). For a server whose creation was cut short and which has no world volume, either request removes its entry and frees its name. A world whose node is lost cannot be archived and is kept until the node returns or the platform Owner sends world_lost with the deletion; this removes the server's pods left on the lost node, and the reaper then deletes the world without an archive. That confirmation ends with the request it was given for. Audited as server.release / server.delete.
          */
         put: operations["retireServer"];
@@ -1690,6 +1690,75 @@ export interface paths {
          * @description The owner's spec change: display name, who may wake it, idle stop, memory and CPU (growth is held to the owner's quota, 403 quota_exceeded; only an admin raises them for an owner without a quota, 403 resize_no_quota, or at a server without an owner, 403 resize_admin_only), its server software, crash restarts, resuming after a host restart and lifecycle mail, and private startup settings, under the same rules as the admin patch.
          */
         patch: operations["patchMyServer"];
+        trace?: never;
+    };
+    "/api/v1/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the programs the caller may see.
+         * @description Staff see every program, everybody else those they own or collaborate on.
+         */
+        get: operations["listPrograms"];
+        put?: never;
+        /**
+         * Create a program.
+         * @description Staff create programs of every kind; these have no owner and count towards no quota. Everybody else creates frpc and jar programs of their own in community mode, under the rules of createMyServer: a linked Minecraft account (412 not_linked) and room in the quota (403 self_service_disabled, cpu_limit_required or quota_exceeded). An image program is 403 program_staff_only for them. The program runs without root rights. The frp client and the Java runtimes come from the platform registry (503 runtime_unavailable until they have been copied there).
+         *     reach is checked against the caller: servers they manage (403 reach_foreign_server, 400 reach_unknown_server), and the game entry and private networks for staff only (403 reach_staff_only).
+         */
+        post: operations["createProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/programs/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change what a program runs or may connect to.
+         * @description Only the supplied fields change. Resources, startup settings, additional ports and everything else a program shares with a server are changed with the server patches. A new reach applies to a running program within seconds; the other changes at its next start. image and command are for staff only (403 program_staff_only). Whoever manages the program may keep what it already reaches; anything added is checked as in createProgram.
+         */
+        patch: operations["patchProgram"];
+        trace?: never;
+    };
+    "/api/v1/programs/{name}/frp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the tunnels of an frp client.
+         * @description Reads frpc.toml from the program's files. 409 not_frp for another kind of program, 409 frp_unreadable when the file is not TOML, as after an edit by hand.
+         */
+        get: operations["readFrp"];
+        /**
+         * Save the tunnels of an frp client.
+         * @description Writes frpc.toml, keeping settings and proxies this form does not cover but not the comments, and lets the program connect to what the tunnels lead to, checked as in createProgram. An frp server at a private address needs a grant of that address as well. A running client uses the new tunnels after a restart. 409 file_changed when revision is not the file's present one, 400 bad_frp for an invalid setting, 409 no_game_entry when the platform has no proxy a tunnel could lead to.
+         */
+        put: operations["writeFrp"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/server-quota": {
@@ -5475,6 +5544,8 @@ export interface components {
             reaperExempt?: boolean;
             /** @description Present for a server built from server software on the runtime image; absent for a server image. */
             software?: components["schemas"]["ServerSoftware"];
+            /** @description Present for a program; absent for a game server. */
+            program?: components["schemas"]["ProgramSpec"];
             /** @description Owner, collaborators and staff only. Present while the owner has given the server up or an admin is deleting it; the reaper carries that out on its next run. */
             retiring?: components["schemas"]["RetireState"];
             /**
@@ -5608,6 +5679,70 @@ export interface components {
             ownerUnknown?: boolean;
             /** @description True for a platform-provisioned system service (the login gate, the lobby). Staff can manage them through the existing server routes; players see them read-only. Creating, claiming and deleting these reserved names remain prohibited. */
             system?: boolean;
+        };
+        /**
+         * @description frpc runs the platform's frp client with frpc.toml from the program's files, jar runs a jar from its files on a Java runtime image, image runs any container image.
+         * @enum {string}
+         */
+        ProgramKind: "frpc" | "jar" | "image";
+        /** @description What a program may connect to besides the public internet. No program can connect to the game port of a server, which players reach through the game entry only. */
+        ProgramReach: {
+            /** @description The proxy players join through. */
+            gameEntry?: boolean;
+            /** @description Servers whose additional ports the program may connect to, under the server's name as the host name. */
+            servers?: string[];
+            /** @description Private networks or single private addresses such as 192.168.1.10. The addresses of the platform's own nodes and Pods stay closed even inside them. */
+            cidrs?: string[];
+        };
+        ProgramSpec: {
+            kind: components["schemas"]["ProgramKind"];
+            /**
+             * @description The Java version of a jar program.
+             * @enum {integer}
+             */
+            java?: 8 | 17 | 21 | 25;
+            /** @description The jar of a jar program, relative to the program's directory. */
+            jar?: string;
+            /** @description Replaces the entrypoint of an image program. */
+            command?: string[];
+            reach?: components["schemas"]["ProgramReach"];
+        };
+        /** @description One program, with the state a server has. */
+        Program: components["schemas"]["ServerInfo"] & {
+            /** @description The owner's display identity, by the rules of FleetServer.owner. Absent for a program of the staff. */
+            owner?: string;
+            /** @description True when the program belongs to the caller. */
+            owned: boolean;
+        };
+        /** @description One port of the frp server and where it leads: exactly one of gameEntry, server with port, or address with port. */
+        FrpTunnel: {
+            /** @description The name the frp server knows the tunnel by. */
+            name: string;
+            /** @enum {string} */
+            protocol: "tcp" | "udp";
+            /** @description Leads to the proxy players join through, which then sees the address each player connects from. Only tcp. */
+            gameEntry?: boolean;
+            /** @description Leads to an additional port of this server. */
+            server?: string;
+            /** @description Leads to a port of this private address. */
+            address?: string;
+            /** @description The target port with server or address. */
+            port?: number;
+            /** @description The port on the frp server; 0 lets the frp server choose. */
+            remotePort: number;
+        };
+        FrpSettings: {
+            /** @description Host name or IP address of the frp server; empty while none is set. */
+            serverAddr: string;
+            serverPort: number;
+            user: string;
+            /** @description Whether a token is stored; the token itself is never returned. */
+            tokenSet: boolean;
+            tunnels: components["schemas"]["FrpTunnel"][];
+            /** @description Names of proxies in frpc.toml that this form does not cover; saving keeps them. */
+            otherProxies: string[];
+            /** @description The file's SHA-256 to send back with a change; empty while there is no file. */
+            revision: string;
         };
         /** @description A pending retirement: the owner gave the server up, or with delete an admin is deleting it. The reaper carries it out on its next run (every 15 minutes by default): it archives the world as a released backup, deletes the world volume and releases the server, and for a deletion also removes it. Until then the server stays stopped and cannot be woken or claimed. */
         RetireState: {
@@ -9850,7 +9985,7 @@ export interface operations {
                 "application/json": {
                     /** @description The server's ID, typed back. */
                     confirm: string;
-                    /** @description Delete the server (admin only). Default false gives it up. */
+                    /** @description Delete the server (admin only) or the program (its owner as well). Default false gives a server up; a program can only be deleted (400 bad_request). */
                     delete?: boolean;
                     /** @description Confirm that the world is on a lost node and cannot be archived (platform Owner, only with delete, distributed deployments). */
                     world_lost?: boolean;
@@ -11452,6 +11587,203 @@ export interface operations {
             409: components["responses"]["Conflict"];
             502: components["responses"]["SoftwareUpstream"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The programs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        programs: components["schemas"]["Program"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description May be omitted or empty when displayName is given; the program then takes the first free name program-1, program-2 and so on. Servers and programs share their names. */
+                    name?: string;
+                    displayName?: string;
+                    kind: components["schemas"]["ProgramKind"];
+                    /** @description The image of an image program with its registry, such as docker.io/library/nginx:1.29 (400 bad_program otherwise). */
+                    image?: string;
+                    command?: string[];
+                    /**
+                     * @description Required for a jar program.
+                     * @enum {integer}
+                     */
+                    java?: 8 | 17 | 21 | 25;
+                    /** @description Required for a jar program: the jar's path in the program's files, where it may be uploaded after the creation. */
+                    jar?: string;
+                    reach?: components["schemas"]["ProgramReach"];
+                    /** @description The memory limit, a Kubernetes quantity of at least 64Mi (400 bad_request otherwise). */
+                    memory: string;
+                    /** @description The CPU limit, a Kubernetes quantity such as 1 or 500m. Required when the quota in force has max_cpu_milli. */
+                    cpu?: string;
+                    /** @description The disk quota, a Kubernetes quantity of at least 1Gi (400 bad_request otherwise). */
+                    storage: string;
+                    /** @description Required approved worker in distributed mode; staff only. */
+                    nodeName?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created; starts Stopped. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The final name, assigned or given. */
+                        name: string;
+                        /** @constant */
+                        desiredState: "Stopped";
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    patchProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    image?: string;
+                    command?: string[];
+                    /** @enum {integer} */
+                    java?: 8 | 17 | 21 | 25;
+                    jar?: string;
+                    reach?: components["schemas"]["ProgramReach"];
+                };
+            };
+        };
+        responses: {
+            /** @description The program as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        program: components["schemas"]["ProgramSpec"];
+                        image: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    readFrp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The frp server and the tunnels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FrpSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyFileOps"];
+            503: components["responses"]["FilesUnavailable"];
+        };
+    };
+    writeFrp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    serverAddr: string;
+                    serverPort: number;
+                    user?: string;
+                    /** @description When omitted, the stored token stays; an empty one removes it. */
+                    token?: string;
+                    tunnels: components["schemas"]["FrpTunnel"][];
+                    /** @description The revision the tunnels were read with, empty while there was no file. */
+                    revision: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The settings as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FrpSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyFileOps"];
+            503: components["responses"]["FilesUnavailable"];
+            507: components["responses"]["InsufficientStorage"];
         };
     };
     myServerQuota: {

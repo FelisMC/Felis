@@ -32,6 +32,7 @@ func (s KeyScope) covers(need KeyScope) bool {
 var readKeyRoutes = routeSet(
 	"GET /api/v1/auth/setup/status",
 	"GET /api/v1/me", "GET /api/v1/me/servers", "GET /api/v1/me/server-quota",
+	"GET /api/v1/programs", "GET /api/v1/programs/{name}/frp",
 	"GET /api/v1/me/submissions", "GET /api/v1/me/submissions/limits", "GET /api/v1/me/submissions/{id}/context/upload",
 	"GET /api/v1/players/{mc_uuid}/avatar",
 	"GET /api/v1/software", "GET /api/v1/software/{type}/versions", "GET /api/v1/software/{type}/versions/{version}",
@@ -88,6 +89,7 @@ var operateKeyRoutes = routeSet(
 
 var fullKeyRoutes = routeSet(
 	"POST /api/v1/me/servers", "PATCH /api/v1/me/servers/{name}", "POST /api/v1/servers", "PATCH /api/v1/servers/{name}",
+	"POST /api/v1/programs", "PATCH /api/v1/programs/{name}", "PUT /api/v1/programs/{name}/frp",
 	"POST /api/v1/servers/{name}/emergency-stop", "POST /api/v1/servers/{name}/claim", "PUT /api/v1/servers/{name}/protection",
 	"DELETE /api/v1/servers/{name}/collaborators/{user_id}",
 	"PUT /api/v1/servers/{name}/retirement", "DELETE /api/v1/servers/{name}/retirement",

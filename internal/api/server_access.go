@@ -108,8 +108,10 @@ func canManageCollaborators(platformRole string, protected bool) bool {
 	}
 }
 
+// canDeleteServer includes the owner of a program, which is never given up to somebody else.
 func canDeleteServer(p *Principal, rec *ServerRecord) bool {
-	return p.IsOwner() || (p.IsAdmin() && !rec.Protected)
+	ownProgram := rec.Program && rec.OwnerID != "" && rec.OwnerID == p.UserID
+	return p.IsOwner() || ((p.IsAdmin() || ownProgram) && !rec.Protected)
 }
 
 func canReleaseServer(p *Principal, rec *ServerRecord) bool {

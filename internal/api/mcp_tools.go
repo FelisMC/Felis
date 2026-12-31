@@ -88,6 +88,7 @@ type pathInput struct {
 
 func (c *agentCall) addTools(s *mcp.Server) {
 	c.addServerTools(s)
+	c.addProgramTools(s)
 	c.addConsoleTools(s)
 	c.addFileTools(s)
 	c.addPlayerTools(s)

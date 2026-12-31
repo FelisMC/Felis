@@ -54,6 +54,8 @@ type API struct {
 	Software SoftwareCatalog
 	// RuntimeRegistry is the registry host[:port] the Java runtime images are mirrored into.
 	RuntimeRegistry string
+	// TunnelEntry is the host:port of the proxy where programs hand in the players of a tunnel; empty offers no such tunnel.
+	TunnelEntry string
 
 	Console   Console
 	Logs      LogStreamer
@@ -465,6 +467,11 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "GET", Pattern: "/api/v1/me/server-quota", h: a.handleMyServerQuota},
 		{Method: "POST", Pattern: "/api/v1/me/servers", h: a.handleSelfCreateServer},
 		{Method: "PATCH", Pattern: "/api/v1/me/servers/{name}", h: a.handleOwnerPatchServer},
+		{Method: "GET", Pattern: "/api/v1/programs", h: a.handleListPrograms},
+		{Method: "POST", Pattern: "/api/v1/programs", h: a.handleCreateProgram},
+		{Method: "PATCH", Pattern: "/api/v1/programs/{name}", h: a.handlePatchProgram},
+		{Method: "GET", Pattern: "/api/v1/programs/{name}/frp", h: a.handleReadFrp},
+		{Method: "PUT", Pattern: "/api/v1/programs/{name}/frp", h: a.handleWriteFrp},
 		{Method: "GET", Pattern: "/api/v1/backups", h: a.handleListBackups},
 		{Method: "DELETE", Pattern: "/api/v1/backups/{id}", h: a.handleDeleteBackup},
 		{Method: "POST", Pattern: "/api/v1/backups/{id}/export", h: a.handleExportArchive},
@@ -749,6 +756,9 @@ func (a *API) buildFace(face apiFace, routes []apiRoute, guard func(http.Handler
 			continue
 		}
 		h := rt.h
+		if refusesPrograms(rt) {
+			h = a.gamesOnly(h)
+		}
 		if isPanelUse(rt) {
 			h = a.notesPanelUse(h)
 		}
@@ -1033,13 +1043,13 @@ func (l *streamLimiter) release(key string) {
 
 // withinRunningCap counts desired-Running servers; count-then-flip is non-atomic and may briefly overshoot during bursts.
 func (a *API) withinRunningCap(ctx context.Context, info *ServerInfo, cap int) (bool, error) {
-	if cap <= 0 || naming.IsSystemServer(info.Name) {
+	if cap <= 0 || naming.IsSystemServer(info.Name) || info.Program != nil {
 		return true, nil
 	}
 	if info.DesiredState == string(v1alpha1.DesiredRunning) {
 		return true, nil
 	}
-	servers, err := a.Cluster.ListServers(ctx)
+	servers, err := a.gameServers(ctx)
 	if err != nil {
 		return false, err
 	}

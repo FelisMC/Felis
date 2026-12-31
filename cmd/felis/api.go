@@ -568,6 +568,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		Images:                  imagePinner(cfg.Registry.URL),
 		Software:                &software.Resolver{HTTP: software.CatalogClient(downloadProxy()), CacheTTL: 10 * time.Minute},
 		RuntimeRegistry:         cfg.Registry.URL,
+		TunnelEntry:             os.Getenv("FELIS_TUNNEL_ENTRY"),
 		Restorer:                d.restorer,
 		Backuper:                d.backuper,
 		JobStatus:               d.jobStatus,
