@@ -70,6 +70,7 @@ const (
 	FilesModeRead            = "read"
 	FilesModeSearch          = "search"
 	FilesModeExtensions      = "extensions"
+	FilesModeModTags         = "mod-tags"
 	FilesModePaperGlobalRead = "paper-global-read"
 	FilesModeLogTail         = "log-tail"
 	FilesModeDiskUsage       = "disk-usage"
@@ -97,7 +98,10 @@ func JobKind(j *batchv1.Job) (string, bool) {
 	case "felis-backup":
 		return KindBackup, true
 	case "felis-files":
-		if mode := j.Labels[LabelFilesMode]; mode != FilesModeList && mode != FilesModeRead && mode != FilesModeSearch && mode != FilesModeExtensions && mode != FilesModePaperGlobalRead && mode != FilesModeLogTail && mode != FilesModeDiskUsage {
+		switch j.Labels[LabelFilesMode] {
+		case FilesModeList, FilesModeRead, FilesModeSearch, FilesModeExtensions, FilesModeModTags, FilesModePaperGlobalRead,
+			FilesModeLogTail, FilesModeDiskUsage:
+		default:
 			return KindFileWrite, true
 		}
 	case "felis-export":

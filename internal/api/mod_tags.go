@@ -59,7 +59,7 @@ func (s *ModTagSweep) Run(ctx context.Context) error {
 	var errs []error
 	for i := range servers {
 		name := servers[i].Name
-		if !mayNeedModTags(servers[i].Software) || servers[i].ReaperExempt {
+		if !mayNeedModTags(servers[i].Software) || servers[i].ReaperExempt || servers[i].Program != nil {
 			continue
 		}
 		s.seen[name] = before[name]
